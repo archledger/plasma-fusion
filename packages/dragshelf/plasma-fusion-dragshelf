@@ -1,0 +1,1624 @@
+#!/usr/bin/python3
+# SPDX-FileCopyrightText: 2026 Wisbendji Fimerlus <archledger236@gmail.com>
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""Local-first Wayland Drag Shelf helper for Plasma Fusion.
+
+    plasma-fusion-dragshelf inspect -- <path_or_uri>...
+    plasma-fusion-dragshelf list-actions -- <path_or_uri>...
+    plasma-fusion-dragshelf run-action [--dry-run] <menu-file> <action-id> -- <path_or_uri>...
+    plasma-fusion-dragshelf builtin zip -- <path_or_uri>...
+    plasma-fusion-dragshelf send-targets
+    plasma-fusion-dragshelf send-kdeconnect [--dry-run] <device-id> -- <path_or_uri>...
+    plasma-fusion-dragshelf send-localsend [--dry-run] -- <path_or_uri>...
+
+All subcommands emit a single ASCII JSON object on stdout and never use shell
+evaluation or initiate unsolicited network or D-Bus daemon activation.
+"""
+
+from __future__ import annotations
+
+import argparse
+from collections import deque
+from dataclasses import dataclass
+import errno
+import json
+import mimetypes
+import os
+from pathlib import Path
+import re
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+from typing import Any, NoReturn
+import urllib.parse
+import zipfile
+
+MAX_BATCH_ITEMS = 64
+MAX_DESKTOP_FILE_BYTES = 256 * 1024
+MAX_SERVICEMENU_FILES = 256
+MAX_SUBCLASSES_BYTES = 1024 * 1024
+MAX_ZIP_ENTRIES = 4096
+MAX_ZIP_UNCOMPRESSED_BYTES = 512 * 1024 * 1024
+ZIP_CHUNK_BYTES = 65536
+MAX_COLLISION_INDEX = 10000
+
+GIO_TIMEOUT_S = 1.0
+DBUS_TIMEOUT_S = 2.0
+KDECONNECT_LIST_TIMEOUT_S = 2.0
+KDECONNECT_SHARE_TIMEOUT_S = 15.0
+KSTART_TIMEOUT_S = 15.0
+
+SCHEME_RE = re.compile(r"\A[A-Za-z][A-Za-z0-9+.-]*:", re.ASCII)
+DESKTOP_FILE_RE = re.compile(r"\A[A-Za-z0-9._-]+\.desktop\Z", re.ASCII)
+ACTION_ID_RE = re.compile(r"\A[A-Za-z0-9._-]+\Z", re.ASCII)
+DEVICE_ID_RE = re.compile(r"\A[A-Za-z0-9._:-]{1,128}\Z", re.ASCII)
+MIME_TYPE_RE = re.compile(r"\A[A-Za-z0-9.+-]+/[A-Za-z0-9.+_-]+\Z", re.ASCII)
+CONTROL_AND_BIDI_RE = re.compile(r"[\x00-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]")
+EXEC_QUOTE_ESCAPES = frozenset('"`$\\')
+
+FALLBACK_MIME_EXTENSIONS = {
+    ".7z": "application/x-7z-compressed",
+    ".flac": "audio/flac",
+    ".md": "text/markdown",
+    ".mkv": "video/x-matroska",
+    ".pdf": "application/pdf",
+    ".toml": "application/toml",
+    ".webp": "image/webp",
+    ".yaml": "application/yaml",
+    ".yml": "application/yaml",
+    ".zip": "application/zip",
+    ".zst": "application/zstd",
+}
+
+ARCHIVE_MIMES = frozenset(
+    {
+        "application/gzip",
+        "application/java-archive",
+        "application/vnd.rar",
+        "application/x-7z-compressed",
+        "application/x-archive",
+        "application/x-bzip-compressed-tar",
+        "application/x-bzip2",
+        "application/x-compressed-tar",
+        "application/x-cpio",
+        "application/x-gzip",
+        "application/x-rar",
+        "application/x-tar",
+        "application/x-xz",
+        "application/x-xz-compressed-tar",
+        "application/x-zstd",
+        "application/x-zstd-compressed-tar",
+        "application/zip",
+        "application/zstd",
+    }
+)
+
+OFFICE_DOCUMENT_MIMES = frozenset(
+    {
+        "application/msword",
+        "application/rtf",
+        "application/vnd.oasis.opendocument.text",
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    }
+)
+
+OFFICE_SPREADSHEET_MIMES = frozenset(
+    {
+        "application/vnd.ms-excel",
+        "application/vnd.oasis.opendocument.spreadsheet",
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    }
+)
+
+OFFICE_PRESENTATION_MIMES = frozenset(
+    {
+        "application/vnd.ms-powerpoint",
+        "application/vnd.oasis.opendocument.presentation",
+        "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    }
+)
+
+EXECUTABLE_MIMES = frozenset(
+    {
+        "application/x-executable",
+        "application/x-pie-executable",
+        "application/x-sharedlib",
+    }
+)
+
+
+class DragshelfError(Exception):
+    """Structured error serialized as ASCII JSON on stdout."""
+
+    def __init__(
+        self,
+        code: str,
+        message: str,
+        exit_code: int = 1,
+        extra: dict[str, Any] | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.code = code
+        self.message = message
+        self.exit_code = exit_code
+        self.extra = extra or {}
+
+    def to_dict(self) -> dict[str, Any]:
+        payload: dict[str, Any] = {
+            "status": "error",
+            "code": self.code,
+            "message": self.message,
+        }
+        payload.update(self.extra)
+        return payload
+
+
+@dataclass(frozen=True)
+class InspectedItem:
+    path: str
+    url: str
+    name: str
+    mime: str
+    icon: str
+    size: int
+    is_dir: bool
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "path": self.path,
+            "url": self.url,
+            "name": self.name,
+            "mime": self.mime,
+            "icon": self.icon,
+            "size": self.size,
+            "isDir": self.is_dir,
+        }
+
+
+@dataclass(frozen=True)
+class DesktopActionDef:
+    action_id: str
+    name: str
+    icon: str
+    exec_raw: str
+    try_exec: str
+
+
+@dataclass(frozen=True)
+class ServiceMenu:
+    path: Path
+    filename: str
+    entry_type: str
+    name: str
+    icon: str
+    submenu: str
+    working_dir: str
+    hidden: bool
+    no_display: bool
+    only_show_in: tuple[str, ...]
+    not_show_in: tuple[str, ...]
+    try_exec: str
+    protocols: tuple[str, ...]
+    min_urls: int | None
+    max_urls: int | None
+    required_urls: int | None
+    invalid_url_constraint: bool
+    include_mimes: tuple[str, ...]
+    exclude_mimes: tuple[str, ...]
+    action_ids: tuple[str, ...]
+    actions: dict[str, DesktopActionDef]
+
+
+def _emit_json(payload: dict[str, Any]) -> None:
+    sys.stdout.write(json.dumps(payload, ensure_ascii=True, separators=(",", ":")) + "\n")
+
+
+class _JsonArgumentParser(argparse.ArgumentParser):
+    """ArgumentParser that emits structured error JSON instead of stderr prose."""
+
+    def error(self, message: str) -> NoReturn:
+        _emit_json({"status": "error", "code": "invalid_args", "message": message})
+        raise SystemExit(2)
+
+
+def sanitize_display_text(value: str) -> str:
+    """Remove ASCII/C1 control characters and Unicode BiDi override controls."""
+    return CONTROL_AND_BIDI_RE.sub("", value)
+
+
+def is_safe_desktop_filename(value: str) -> bool:
+    if not isinstance(value, str) or not value:
+        return False
+    if value.startswith(".") or ".." in value:
+        return False
+    return DESKTOP_FILE_RE.match(value) is not None
+
+
+def is_safe_action_id(value: str) -> bool:
+    if not isinstance(value, str) or not value:
+        return False
+    if value in (".", "..", "_SEPARATOR_"):
+        return False
+    return ACTION_ID_RE.match(value) is not None
+
+
+def is_safe_device_id(value: str) -> bool:
+    if not isinstance(value, str) or not value:
+        return False
+    if value in (".", "..") or value.startswith("-"):
+        return False
+    return DEVICE_ID_RE.match(value) is not None
+
+
+def normalize_local_path(raw: str) -> str:
+    """Validate and normalize a local filesystem path or file:// URI."""
+    if not isinstance(raw, str) or not raw:
+        raise ValueError("path must not be empty")
+    if "\x00" in raw:
+        raise ValueError("path must not contain NUL bytes")
+
+    if not raw.startswith(("/", "./", "../")) and SCHEME_RE.match(raw):
+        parsed = urllib.parse.urlsplit(raw)
+        if parsed.scheme.lower() != "file":
+            raise ValueError(f"unsupported URI scheme: {parsed.scheme}")
+        if parsed.netloc and parsed.netloc.lower() != "localhost":
+            raise ValueError(f"non-local file URI host is not supported: {parsed.netloc}")
+        if parsed.query or parsed.fragment:
+            raise ValueError("file URI must not contain a query string or fragment")
+        decoded = urllib.parse.unquote(parsed.path)
+        if "\x00" in decoded:
+            raise ValueError("file URI must not contain NUL bytes")
+        if not decoded.startswith("/"):
+            raise ValueError("file URI must contain an absolute path")
+        collapsed = re.sub(r"^/+", "/", decoded)
+        return os.path.normpath(collapsed)
+
+    abspath = os.path.abspath(raw)
+    return re.sub(r"^//+", "/", abspath)
+
+
+def normalize_batch(raw_inputs: list[str]) -> list[str]:
+    if not raw_inputs:
+        raise DragshelfError("invalid_args", "at least one path or file:// URI is required", 2)
+    if len(raw_inputs) > MAX_BATCH_ITEMS:
+        raise DragshelfError(
+            "batch_limit_exceeded",
+            f"batch size {len(raw_inputs)} exceeds limit of {MAX_BATCH_ITEMS}",
+            2,
+        )
+    normalized: list[str] = []
+    for raw in raw_inputs:
+        try:
+            normalized.append(normalize_local_path(raw))
+        except ValueError as exc:
+            raise DragshelfError("invalid_input", str(exc), 2) from exc
+    return normalized
+
+
+def _detect_mime_gio(path: str, env: dict[str, str]) -> str | None:
+    gio_bin = shutil.which("gio", path=env.get("PATH"))
+    if not gio_bin:
+        return None
+    try:
+        res = subprocess.run(
+            [gio_bin, "info", "-a", "standard::content-type", "--", path],
+            env=env,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            timeout=GIO_TIMEOUT_S,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if res.returncode != 0 or not res.stdout:
+        return None
+    prefix = "standard::content-type:"
+    for line in res.stdout.splitlines():
+        stripped = line.strip()
+        if stripped.startswith(prefix):
+            candidate = stripped[len(prefix) :].strip().lower()
+            if MIME_TYPE_RE.match(candidate):
+                return candidate
+    return None
+
+
+def detect_mime(path: str, is_dir: bool, env: dict[str, str]) -> str:
+    if is_dir:
+        return "inode/directory"
+    gio_mime = _detect_mime_gio(path, env)
+    if gio_mime:
+        return gio_mime
+    guessed, _ = mimetypes.guess_type(path, strict=False)
+    if guessed and MIME_TYPE_RE.match(guessed):
+        return guessed.lower()
+    ext = Path(path).suffix.lower()
+    if ext in FALLBACK_MIME_EXTENSIONS:
+        return FALLBACK_MIME_EXTENSIONS[ext]
+    return "application/octet-stream"
+
+
+def mime_to_icon(mime: str) -> str:
+    m = mime.lower()
+    if m == "inode/directory":
+        return "folder"
+    if m == "application/pdf":
+        return "application-pdf"
+    if m in ARCHIVE_MIMES:
+        return "application-x-archive"
+    if m in OFFICE_DOCUMENT_MIMES:
+        return "x-office-document"
+    if m in OFFICE_SPREADSHEET_MIMES:
+        return "x-office-spreadsheet"
+    if m in OFFICE_PRESENTATION_MIMES:
+        return "x-office-presentation"
+    if m in EXECUTABLE_MIMES:
+        return "application-x-executable"
+    if m.startswith("image/"):
+        return "image-x-generic"
+    if m.startswith("audio/"):
+        return "audio-x-generic"
+    if m.startswith("video/"):
+        return "video-x-generic"
+    if m.startswith("font/") or m.startswith("application/font-") or m.startswith("application/x-font-"):
+        return "font-x-generic"
+    if m.startswith("text/"):
+        return "text-plain"
+    return "application-octet-stream"
+
+
+def _inspect_one(norm_path: str, env: dict[str, str]) -> tuple[InspectedItem | None, str | None]:
+    if not os.path.exists(norm_path):
+        reason = "broken_symlink" if os.path.lexists(norm_path) else "not_found"
+        return None, reason
+    try:
+        st = os.stat(norm_path)
+    except OSError as exc:
+        return None, exc.strerror or "stat_failed"
+
+    is_dir = stat.S_ISDIR(st.st_mode)
+    is_reg = stat.S_ISREG(st.st_mode)
+    if not is_dir and not is_reg:
+        return None, "unsupported_file_type"
+
+    mime = detect_mime(norm_path, is_dir, env)
+    icon = mime_to_icon(mime)
+    raw_name = os.path.basename(norm_path) or norm_path
+    display_name = sanitize_display_text(raw_name)
+    size = 0 if is_dir else int(st.st_size)
+    return (
+        InspectedItem(
+            path=norm_path,
+            url=Path(norm_path).as_uri(),
+            name=display_name,
+            mime=mime,
+            icon=icon,
+            size=size,
+            is_dir=is_dir,
+        ),
+        None,
+    )
+
+
+def cmd_inspect(raw_inputs: list[str], env: dict[str, str]) -> dict[str, Any]:
+    norm_paths = normalize_batch(raw_inputs)
+    items: list[dict[str, Any]] = []
+    skipped: list[dict[str, Any]] = []
+    for raw, norm in zip(raw_inputs, norm_paths):
+        inspected, reason = _inspect_one(norm, env)
+        if inspected is not None:
+            items.append(inspected.to_dict())
+        else:
+            skipped.append({"input": raw, "path": norm, "reason": reason or "unavailable"})
+    return {"status": "ok", "items": items, "skipped": skipped}
+
+
+def _inspect_existing_required(raw_inputs: list[str], env: dict[str, str]) -> list[InspectedItem]:
+    norm_paths = normalize_batch(raw_inputs)
+    items: list[InspectedItem] = []
+    for norm in norm_paths:
+        inspected, reason = _inspect_one(norm, env)
+        if inspected is None:
+            code = "not_found" if reason in ("not_found", "broken_symlink") else "unsupported_file_type"
+            raise DragshelfError(code, f"path is not usable ({reason}): {norm}", 1)
+        items.append(inspected)
+    return items
+
+
+def _xdg_data_roots(env: dict[str, str]) -> list[Path]:
+    home = Path(env.get("HOME") or str(Path.home()))
+    data_home = env.get("XDG_DATA_HOME", "").strip()
+    raw_roots: list[Path] = [Path(data_home) if data_home else (home / ".local/share")]
+
+    data_dirs = env.get("XDG_DATA_DIRS", "").strip()
+    if not data_dirs:
+        data_dirs = "/usr/local/share:/usr/share"
+    for entry in data_dirs.split(":"):
+        entry = entry.strip()
+        if entry:
+            raw_roots.append(Path(entry))
+
+    seen: set[str] = set()
+    roots: list[Path] = []
+    for root in raw_roots:
+        key = str(root)
+        if key not in seen:
+            seen.add(key)
+            roots.append(root)
+    return roots
+
+
+def _xdg_servicemenu_dirs(env: dict[str, str]) -> list[Path]:
+    return [root / "kio/servicemenus" for root in _xdg_data_roots(env)]
+
+
+def _read_regular_file_bounded(path: Path, max_bytes: int, *, nofollow: bool = True) -> bytes:
+    flags = os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC
+    if nofollow:
+        flags |= os.O_NOFOLLOW
+    try:
+        fd = os.open(path, flags)
+    except OSError as exc:
+        if exc.errno == errno.ELOOP:
+            raise DragshelfError("symlink_refused", f"refusing symlink: {path.name}", 2) from exc
+        if exc.errno == errno.ENOENT:
+            raise DragshelfError("not_found", f"file not found: {path.name}", 1) from exc
+        raise DragshelfError("io_error", f"unable to open {path.name}: {exc.strerror}", 1) from exc
+
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise DragshelfError("unsupported_file_type", f"not a regular file: {path.name}", 2)
+        if st.st_size > max_bytes:
+            raise DragshelfError("file_too_large", f"file exceeds {max_bytes} bytes: {path.name}", 2)
+        chunks: list[bytes] = []
+        total = 0
+        while True:
+            chunk = os.read(fd, 65536)
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > max_bytes:
+                raise DragshelfError("file_too_large", f"file exceeds {max_bytes} bytes: {path.name}", 2)
+            chunks.append(chunk)
+        return b"".join(chunks)
+    finally:
+        os.close(fd)
+
+
+def load_mime_subclasses(env: dict[str, str]) -> dict[str, set[str]]:
+    candidates = [root / "mime/subclasses" for root in _xdg_data_roots(env)]
+    sys_subclasses = Path("/usr/share/mime/subclasses")
+    if all(str(c) != str(sys_subclasses) for c in candidates):
+        candidates.append(sys_subclasses)
+
+    subclasses: dict[str, set[str]] = {}
+    for cand in candidates:
+        if not cand.exists():
+            continue
+        try:
+            raw = _read_regular_file_bounded(cand, MAX_SUBCLASSES_BYTES, nofollow=False)
+        except DragshelfError:
+            continue
+        for line in raw.decode("utf-8", errors="replace").splitlines():
+            stripped = line.strip()
+            if not stripped or stripped.startswith("#"):
+                continue
+            parts = stripped.split()
+            if len(parts) >= 2:
+                child = parts[0].lower()
+                parent = parts[1].lower()
+                subclasses.setdefault(child, set()).add(parent)
+    return subclasses
+
+
+def mime_ancestors(mime: str, subclasses: dict[str, set[str]]) -> set[str]:
+    start = mime.lower()
+    visited: set[str] = {start}
+    queue: deque[str] = deque([start])
+    while queue:
+        cur = queue.popleft()
+        parents = set(subclasses.get(cur, ()))
+        if cur.startswith("text/") and cur != "text/plain":
+            parents.add("text/plain")
+        for parent in parents:
+            if parent not in visited:
+                visited.add(parent)
+                queue.append(parent)
+    return visited
+
+
+def mime_matches_pattern(mime: str, is_dir: bool, pattern: str, subclasses: dict[str, set[str]]) -> bool:
+    pat = pattern.lower()
+    if pat == "all/all":
+        return True
+    if pat == "all/allfiles":
+        return not is_dir
+    if pat == "inode/directory":
+        return is_dir or mime.lower() == "inode/directory"
+    ancestors = mime_ancestors(mime, subclasses)
+    if pat.endswith("/*"):
+        prefix = pat[:-1]
+        return any(m.startswith(prefix) for m in ancestors)
+    return pat in ancestors
+
+
+def _unescape_desktop_string(value: str) -> str:
+    out: list[str] = []
+    i = 0
+    n = len(value)
+    while i < n:
+        ch = value[i]
+        if ch == "\\" and i + 1 < n:
+            nxt = value[i + 1]
+            if nxt == "s":
+                out.append(" ")
+                i += 2
+                continue
+            if nxt == "n":
+                out.append("\n")
+                i += 2
+                continue
+            if nxt == "t":
+                out.append("\t")
+                i += 2
+                continue
+            if nxt == "r":
+                out.append("\r")
+                i += 2
+                continue
+            if nxt == "\\":
+                out.append("\\")
+                i += 2
+                continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def _locale_keys(env: dict[str, str]) -> list[str]:
+    raw = env.get("LC_ALL") or env.get("LC_MESSAGES") or env.get("LANG") or ""
+    cleaned = raw.split(".", 1)[0].strip()
+    if not cleaned or cleaned in ("C", "POSIX"):
+        return []
+    modifier = ""
+    if "@" in cleaned:
+        cleaned, modifier = cleaned.split("@", 1)
+    parts = cleaned.split("_", 1)
+    lang = parts[0]
+    country = parts[1] if len(parts) > 1 else ""
+    keys: list[str] = []
+    if country and modifier:
+        keys.append(f"{lang}_{country}@{modifier}")
+    if country:
+        keys.append(f"{lang}_{country}")
+    if modifier:
+        keys.append(f"{lang}@{modifier}")
+    if lang:
+        keys.append(lang)
+    return keys
+
+
+def _localized_field(fields: dict[str, str], base_key: str, locale_keys: list[str]) -> str:
+    for lk in locale_keys:
+        key = f"{base_key}[{lk}]"
+        if key in fields:
+            return _unescape_desktop_string(fields[key]).strip()
+    if base_key in fields:
+        return _unescape_desktop_string(fields[base_key]).strip()
+    return ""
+
+
+def _split_list(raw: str, *, allow_comma: bool = False) -> list[str]:
+    if not raw:
+        return []
+    parts = re.split(r"[;,]", raw) if allow_comma else raw.split(";")
+    return [p.strip() for p in parts if p.strip()]
+
+
+def _parse_optional_int(raw: str) -> tuple[int | None, bool]:
+    val = raw.strip()
+    if not val:
+        return None, False
+    try:
+        return int(val), False
+    except ValueError:
+        return None, True
+
+
+def parse_service_menu(path: Path, raw_text: str, env: dict[str, str]) -> ServiceMenu | None:
+    groups: dict[str, dict[str, str]] = {}
+    current_group: str | None = None
+    for raw_line in raw_text.splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("[") and line.endswith("]"):
+            current_group = line[1:-1].strip()
+            groups.setdefault(current_group, {})
+            continue
+        if current_group is None or "=" not in raw_line:
+            continue
+        key, val = raw_line.split("=", 1)
+        key = key.strip()
+        if key and key not in groups[current_group]:
+            groups[current_group][key] = val.lstrip()
+
+    entry = groups.get("Desktop Entry")
+    if entry is None:
+        return None
+
+    loc_keys = _locale_keys(env)
+    entry_type = _unescape_desktop_string(entry.get("Type", "")).strip()
+    name = sanitize_display_text(_localized_field(entry, "Name", loc_keys))
+    icon = sanitize_display_text(_unescape_desktop_string(entry.get("Icon", "")).strip())
+    submenu = sanitize_display_text(_localized_field(entry, "X-KDE-Submenu", loc_keys))
+    working_dir = _unescape_desktop_string(entry.get("Path", "")).strip()
+    hidden = entry.get("Hidden", "").strip().lower() == "true"
+    no_display = entry.get("NoDisplay", "").strip().lower() == "true"
+    only_show_in = tuple(_split_list(entry.get("OnlyShowIn", "")))
+    not_show_in = tuple(_split_list(entry.get("NotShowIn", "")))
+    try_exec = _unescape_desktop_string(entry.get("TryExec", "")).strip()
+    protocols = tuple(p.lower() for p in _split_list(entry.get("X-KDE-Protocols", ""), allow_comma=True))
+
+    min_urls, bad_min = _parse_optional_int(entry.get("X-KDE-MinNumberOfUrls", ""))
+    max_urls, bad_max = _parse_optional_int(entry.get("X-KDE-MaxNumberOfUrls", ""))
+    req_urls, bad_req = _parse_optional_int(entry.get("X-KDE-RequiredNumberOfUrls", ""))
+    invalid_url_constraint = bad_min or bad_max or bad_req
+
+    include_list: list[str] = []
+    for mime in _split_list(entry.get("MimeType", ""), allow_comma=True):
+        low = mime.lower()
+        if low not in include_list:
+            include_list.append(low)
+    for stype in _split_list(entry.get("X-KDE-ServiceTypes", ""), allow_comma=True):
+        low = stype.lower()
+        if low == "konqpopupmenu/plugin":
+            continue
+        if low not in include_list:
+            include_list.append(low)
+
+    exclude_list: list[str] = []
+    for field_name in ("ExcludeServiceTypes", "X-KDE-ExcludeServiceTypes"):
+        for ex in _split_list(entry.get(field_name, ""), allow_comma=True):
+            low = ex.lower()
+            if low not in exclude_list:
+                exclude_list.append(low)
+
+    action_ids: list[str] = []
+    seen_actions: set[str] = set()
+    for aid in _split_list(entry.get("Actions", "")):
+        if aid == "_SEPARATOR_" or not is_safe_action_id(aid) or aid in seen_actions:
+            continue
+        seen_actions.add(aid)
+        action_ids.append(aid)
+
+    actions: dict[str, DesktopActionDef] = {}
+    for aid in action_ids:
+        grp = groups.get(f"Desktop Action {aid}")
+        if grp is None:
+            continue
+        exec_raw = _unescape_desktop_string(grp.get("Exec", "")).strip()
+        act_name = sanitize_display_text(_localized_field(grp, "Name", loc_keys)) or aid
+        act_icon = sanitize_display_text(_unescape_desktop_string(grp.get("Icon", "")).strip()) or icon
+        act_try_exec = _unescape_desktop_string(grp.get("TryExec", "")).strip()
+        actions[aid] = DesktopActionDef(
+            action_id=aid,
+            name=act_name,
+            icon=act_icon,
+            exec_raw=exec_raw,
+            try_exec=act_try_exec,
+        )
+
+    return ServiceMenu(
+        path=path,
+        filename=path.name,
+        entry_type=entry_type,
+        name=name,
+        icon=icon,
+        submenu=submenu,
+        working_dir=working_dir,
+        hidden=hidden,
+        no_display=no_display,
+        only_show_in=only_show_in,
+        not_show_in=not_show_in,
+        try_exec=try_exec,
+        protocols=protocols,
+        min_urls=min_urls,
+        max_urls=max_urls,
+        required_urls=req_urls,
+        invalid_url_constraint=invalid_url_constraint,
+        include_mimes=tuple(include_list),
+        exclude_mimes=tuple(exclude_list),
+        action_ids=tuple(action_ids),
+        actions=actions,
+    )
+
+
+def service_menu_matches(
+    menu: ServiceMenu,
+    items: list[InspectedItem],
+    subclasses: dict[str, set[str]],
+    env: dict[str, str],
+) -> tuple[bool, str]:
+    if menu.entry_type != "Service":
+        return False, "not a Service desktop entry"
+    if not menu.action_ids:
+        return False, "no actions declared"
+    if menu.hidden or menu.no_display:
+        return False, "desktop entry is hidden"
+    if menu.only_show_in and "KDE" not in menu.only_show_in:
+        return False, "entry is restricted to non-KDE desktops"
+    if "KDE" in menu.not_show_in:
+        return False, "entry is excluded on KDE"
+    if menu.try_exec and not shutil.which(menu.try_exec, path=env.get("PATH")):
+        return False, f"TryExec binary not found: {menu.try_exec}"
+    if menu.protocols and "file" not in menu.protocols:
+        return False, "entry does not support file protocol"
+    if menu.invalid_url_constraint:
+        return False, "invalid URL count constraint"
+
+    count = len(items)
+    if menu.min_urls is not None and count < menu.min_urls:
+        return False, "fewer items than X-KDE-MinNumberOfUrls"
+    if menu.max_urls is not None and count > menu.max_urls:
+        return False, "more items than X-KDE-MaxNumberOfUrls"
+    if menu.required_urls is not None and count != menu.required_urls:
+        return False, "item count does not match X-KDE-RequiredNumberOfUrls"
+
+    if not menu.include_mimes:
+        return False, "no MIME types declared"
+
+    for item in items:
+        if any(mime_matches_pattern(item.mime, item.is_dir, ex, subclasses) for ex in menu.exclude_mimes):
+            return False, f"item excluded by ExcludeServiceTypes: {item.mime}"
+        if not any(mime_matches_pattern(item.mime, item.is_dir, pat, subclasses) for pat in menu.include_mimes):
+            return False, f"item MIME does not match menu: {item.mime}"
+
+    return True, ""
+
+
+def _tokenize_exec(exec_line: str) -> list[tuple[str, bool]]:
+    tokens: list[tuple[str, bool]] = []
+    buf: list[str] = []
+    in_token = False
+    was_quoted = False
+    in_quote = False
+    i = 0
+    n = len(exec_line)
+
+    while i < n:
+        ch = exec_line[i]
+        if in_quote:
+            if ch == '"':
+                in_quote = False
+                i += 1
+                continue
+            if ch == "\\" and i + 1 < n and exec_line[i + 1] in EXEC_QUOTE_ESCAPES:
+                buf.append(exec_line[i + 1])
+                i += 2
+                continue
+            buf.append(ch)
+            i += 1
+            continue
+
+        if ch in (" ", "\t"):
+            if in_token:
+                tokens.append(("".join(buf), was_quoted))
+                buf = []
+                in_token = False
+                was_quoted = False
+            i += 1
+            continue
+        if ch == '"':
+            in_quote = True
+            in_token = True
+            was_quoted = True
+            i += 1
+            continue
+        if ch == "\\" and i + 1 < n:
+            buf.append(exec_line[i + 1])
+            in_token = True
+            i += 2
+            continue
+        buf.append(ch)
+        in_token = True
+        i += 1
+
+    if in_quote:
+        raise ValueError("unterminated quote in Exec=")
+    if in_token:
+        tokens.append(("".join(buf), was_quoted))
+    return tokens
+
+
+def _classify_field_codes(tokens: list[tuple[str, bool]]) -> tuple[bool, bool]:
+    has_multi = False
+    has_single = False
+    for token, _ in tokens:
+        i = 0
+        n = len(token)
+        while i < n:
+            if token[i] == "%" and i + 1 < n:
+                code = token[i + 1]
+                if code == "%":
+                    i += 2
+                    continue
+                if code in ("F", "U", "D", "N"):
+                    has_multi = True
+                elif code in ("f", "u", "d", "n"):
+                    has_single = True
+                i += 2
+                continue
+            i += 1
+    return has_multi, has_single
+
+
+def _expand_token(
+    token: str,
+    *,
+    single_path: str,
+    single_url: str,
+    all_paths: list[str],
+    all_urls: list[str],
+    desktop_path: Path,
+    display_name: str,
+    icon_name: str,
+) -> list[str]:
+    if token == "%F":
+        return list(all_paths)
+    if token == "%U":
+        return list(all_urls)
+    if token == "%D":
+        return [os.path.dirname(p) for p in all_paths]
+    if token == "%N":
+        return [os.path.basename(p) for p in all_paths]
+    if token == "%f":
+        return [single_path]
+    if token == "%u":
+        return [single_url]
+    if token == "%d":
+        return [os.path.dirname(single_path)]
+    if token == "%n":
+        return [os.path.basename(single_path)]
+    if token == "%i":
+        return ["--icon", icon_name] if icon_name else []
+    if token == "%c":
+        return [display_name] if display_name else []
+    if token == "%k":
+        return [str(desktop_path)]
+    if token in ("%v", "%m"):
+        return []
+
+    out: list[str] = []
+    i = 0
+    n = len(token)
+    while i < n:
+        ch = token[i]
+        if ch == "%" and i + 1 < n:
+            code = token[i + 1]
+            if code == "%":
+                out.append("%")
+                i += 2
+                continue
+            if code in ("f", "F"):
+                out.append(single_path)
+                i += 2
+                continue
+            if code in ("u", "U"):
+                out.append(single_url)
+                i += 2
+                continue
+            if code in ("d", "D"):
+                out.append(os.path.dirname(single_path))
+                i += 2
+                continue
+            if code in ("n", "N"):
+                out.append(os.path.basename(single_path))
+                i += 2
+                continue
+            if code == "c":
+                out.append(display_name)
+                i += 2
+                continue
+            if code == "k":
+                out.append(str(desktop_path))
+                i += 2
+                continue
+            if code in ("i", "v", "m"):
+                i += 2
+                continue
+        out.append(ch)
+        i += 1
+    return ["".join(out)]
+
+
+def expand_action_commands(
+    menu: ServiceMenu,
+    action: DesktopActionDef,
+    items: list[InspectedItem],
+) -> list[list[str]]:
+    if not action.exec_raw:
+        raise ValueError("missing Exec= in desktop action")
+    tokens = _tokenize_exec(action.exec_raw)
+    if not tokens:
+        raise ValueError("Exec= resolved to empty command")
+
+    has_multi, has_single = _classify_field_codes(tokens)
+    all_paths = [it.path for it in items]
+    all_urls = [it.url for it in items]
+    display_name = action.name or menu.name
+    icon_name = action.icon or menu.icon
+
+    # Per Freedesktop Desktop Entry Spec, single-item codes (%f/%u/%d/%n) without multi-item codes
+    # launch one command per dropped file.
+    target_pairs = list(zip(all_paths, all_urls)) if (has_single and not has_multi) else [(all_paths[0], all_urls[0])]
+
+    commands: list[list[str]] = []
+    for single_path, single_url in target_pairs:
+        argv: list[str] = []
+        for token, was_quoted in tokens:
+            expanded = _expand_token(
+                token,
+                single_path=single_path,
+                single_url=single_url,
+                all_paths=all_paths,
+                all_urls=all_urls,
+                desktop_path=menu.path,
+                display_name=display_name,
+                icon_name=icon_name,
+            )
+            for arg in expanded:
+                if "\x00" in arg:
+                    raise ValueError("NUL byte in expanded Exec=")
+                if arg or was_quoted:
+                    argv.append(arg)
+        if not argv or not argv[0]:
+            raise ValueError("Exec= resolved to empty command")
+        commands.append(argv)
+    return commands
+
+
+def cmd_list_actions(raw_inputs: list[str], env: dict[str, str]) -> dict[str, Any]:
+    items = _inspect_existing_required(raw_inputs, env)
+    subclasses = load_mime_subclasses(env)
+    path_env = env.get("PATH")
+
+    seen_basenames: set[str] = set()
+    scanned_files = 0
+    actions_out: list[dict[str, str]] = []
+
+    for menu_dir in _xdg_servicemenu_dirs(env):
+        if scanned_files >= MAX_SERVICEMENU_FILES:
+            break
+        if not menu_dir.is_dir():
+            continue
+        try:
+            names = sorted(os.listdir(menu_dir))
+        except OSError:
+            continue
+
+        for name in names:
+            if scanned_files >= MAX_SERVICEMENU_FILES:
+                break
+            if not is_safe_desktop_filename(name) or name in seen_basenames:
+                continue
+            cand = menu_dir / name
+            # Higher-precedence entries shadow lower-precedence files of the same basename,
+            # including Hidden=true/NoDisplay=true overrides and refused symlinks.
+            seen_basenames.add(name)
+            scanned_files += 1
+            try:
+                raw_bytes = _read_regular_file_bounded(cand, MAX_DESKTOP_FILE_BYTES, nofollow=True)
+            except DragshelfError:
+                continue
+
+            menu = parse_service_menu(cand, raw_bytes.decode("utf-8", errors="replace"), env)
+            if menu is None:
+                continue
+            matched, _ = service_menu_matches(menu, items, subclasses, env)
+            if not matched:
+                continue
+
+            for aid in menu.action_ids:
+                act = menu.actions.get(aid)
+                if act is None or not act.exec_raw:
+                    continue
+                if act.try_exec and not shutil.which(act.try_exec, path=path_env):
+                    continue
+                try:
+                    _tokenize_exec(act.exec_raw)
+                except ValueError:
+                    continue
+                # Never return raw Exec= to the caller; run-action re-resolves by (menuFile, actionId).
+                actions_out.append(
+                    {
+                        "menuFile": menu.filename,
+                        "actionId": act.action_id,
+                        "name": act.name,
+                        "icon": act.icon,
+                        "submenu": menu.submenu,
+                    }
+                )
+
+    return {"status": "ok", "actions": actions_out}
+
+
+def _resolve_servicemenu_file(menu_file: str, env: dict[str, str]) -> tuple[Path, bytes]:
+    if not is_safe_desktop_filename(menu_file):
+        raise DragshelfError("invalid_menu_file", f"invalid service menu filename: {menu_file!r}", 2)
+    for menu_dir in _xdg_servicemenu_dirs(env):
+        if not menu_dir.is_dir():
+            continue
+        cand = menu_dir / menu_file
+        if not os.path.lexists(cand):
+            continue
+        raw_bytes = _read_regular_file_bounded(cand, MAX_DESKTOP_FILE_BYTES, nofollow=True)
+        return cand, raw_bytes
+    raise DragshelfError("not_found", f"service menu not found: {menu_file}", 1)
+
+
+def cmd_run_action(
+    menu_file: str,
+    action_id: str,
+    raw_inputs: list[str],
+    dry_run: bool,
+    env: dict[str, str],
+) -> dict[str, Any]:
+    if not is_safe_desktop_filename(menu_file):
+        raise DragshelfError("invalid_menu_file", f"invalid service menu filename: {menu_file!r}", 2)
+    if not is_safe_action_id(action_id):
+        raise DragshelfError("invalid_action_id", f"invalid action id: {action_id!r}", 2)
+
+    items = _inspect_existing_required(raw_inputs, env)
+    menu_path, raw_bytes = _resolve_servicemenu_file(menu_file, env)
+    menu = parse_service_menu(menu_path, raw_bytes.decode("utf-8", errors="replace"), env)
+    if menu is None:
+        raise DragshelfError("invalid_menu", f"invalid desktop entry: {menu_file}", 2)
+
+    subclasses = load_mime_subclasses(env)
+    matched, reason = service_menu_matches(menu, items, subclasses, env)
+    if not matched:
+        raise DragshelfError("action_not_applicable", reason, 2)
+
+    if action_id not in menu.action_ids or action_id not in menu.actions:
+        raise DragshelfError("action_not_found", f"action {action_id!r} not declared in {menu_file}", 1)
+    action = menu.actions[action_id]
+    if action.try_exec and not shutil.which(action.try_exec, path=env.get("PATH")):
+        raise DragshelfError("tool_missing", f"TryExec binary not found: {action.try_exec}", 1)
+
+    try:
+        commands = expand_action_commands(menu, action, items)
+    except ValueError as exc:
+        raise DragshelfError("invalid_exec", str(exc), 2) from exc
+
+    kstart_bin = shutil.which("kstart", path=env.get("PATH"))
+    launcher = "kstart" if kstart_bin else "direct"
+    if dry_run:
+        return {
+            "status": "ok",
+            "dryRun": True,
+            "menuFile": menu.filename,
+            "actionId": action.action_id,
+            "launcher": launcher,
+            "commands": commands,
+        }
+
+    working_dir = menu.working_dir if menu.working_dir and os.path.isdir(menu.working_dir) else None
+    for argv in commands:
+        if kstart_bin:
+            try:
+                res = subprocess.run(
+                    [kstart_bin, "--", *argv],
+                    cwd=working_dir,
+                    env=env,
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                    timeout=KSTART_TIMEOUT_S,
+                    check=False,
+                )
+            except (OSError, subprocess.SubprocessError) as exc:
+                raise DragshelfError("launch_failed", f"kstart failed: {exc}", 1) from exc
+            if res.returncode != 0:
+                detail = (res.stderr or "").strip() or f"kstart exited with status {res.returncode}"
+                raise DragshelfError("launch_failed", detail, 1)
+        else:
+            try:
+                subprocess.Popen(
+                    argv,
+                    cwd=working_dir,
+                    env=env,
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    start_new_session=True,
+                )
+            except OSError as exc:
+                raise DragshelfError("launch_failed", f"failed to launch command: {exc}", 1) from exc
+
+    return {
+        "status": "ok",
+        "dryRun": False,
+        "menuFile": menu.filename,
+        "actionId": action.action_id,
+        "launcher": launcher,
+        "launched": len(commands),
+    }
+
+
+def _zip_date_time(mtime: float) -> tuple[int, int, int, int, int, int]:
+    tm = time.localtime(mtime)
+    if tm.tm_year < 1980:
+        return (1980, 1, 1, 0, 0, 0)
+    return (tm.tm_year, tm.tm_mon, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec)
+
+
+def _unique_top_arcname(name: str, is_dir: bool, used: set[str]) -> str:
+    clean = name.strip("/") or "item"
+    if clean not in used:
+        used.add(clean)
+        return clean
+    if is_dir:
+        stem, suffix = clean, ""
+    else:
+        p = Path(clean)
+        stem, suffix = (p.stem, p.suffix) if p.stem else (clean, "")
+    idx = 2
+    while True:
+        cand = f"{stem}-{idx}{suffix}"
+        if cand not in used:
+            used.add(cand)
+            return cand
+        idx += 1
+
+
+def _pick_archive_destination(parent: Path, base_stem: str) -> Path:
+    safe_stem = sanitize_display_text(base_stem).replace("/", "_").strip()
+    if not safe_stem or safe_stem in (".", ".."):
+        safe_stem = "staged-files"
+    first = parent / f"{safe_stem}.zip"
+    if not os.path.lexists(first):
+        return first
+    for idx in range(2, MAX_COLLISION_INDEX + 1):
+        cand = parent / f"{safe_stem}-{idx}.zip"
+        if not os.path.lexists(cand):
+            return cand
+    raise DragshelfError("collision_limit", "unable to find an unused archive filename", 1)
+
+
+def create_zip_archive(
+    raw_inputs: list[str],
+    *,
+    max_entries: int = MAX_ZIP_ENTRIES,
+    max_bytes: int = MAX_ZIP_UNCOMPRESSED_BYTES,
+) -> dict[str, Any]:
+    norm_paths = normalize_batch(raw_inputs)
+    # Deduplicate identical normalized paths while preserving input order.
+    dedup_paths: list[str] = list(dict.fromkeys(norm_paths))
+
+    top_items: list[tuple[str, os.stat_result]] = []
+    for p in dedup_paths:
+        try:
+            lst = os.lstat(p)
+        except OSError as exc:
+            raise DragshelfError("not_found", f"path not found: {p}", 1) from exc
+        if stat.S_ISLNK(lst.st_mode):
+            raise DragshelfError("symlink_refused", f"refusing symlink in zip archive: {p}", 2)
+        if not (stat.S_ISREG(lst.st_mode) or stat.S_ISDIR(lst.st_mode)):
+            raise DragshelfError("unsupported_file_type", f"unsupported file type in zip archive: {p}", 2)
+        top_items.append((p, lst))
+
+    first_path = Path(top_items[0][0])
+    parent_dir = first_path.parent
+    if len(top_items) == 1:
+        first_is_dir = stat.S_ISDIR(top_items[0][1].st_mode)
+        base_stem = first_path.name if first_is_dir else (first_path.stem or first_path.name)
+    else:
+        base_stem = "staged-files"
+
+    try:
+        tmp_fh = tempfile.NamedTemporaryFile(
+            dir=parent_dir,
+            prefix=".plasma-fusion-dragshelf-",
+            suffix=".tmp",
+            delete=False,
+        )
+        tmp_path = Path(tmp_fh.name)
+        tmp_fh.close()
+    except OSError as exc:
+        raise DragshelfError("io_error", f"cannot create temporary archive in {parent_dir}: {exc.strerror}", 1) from exc
+
+    entry_count = 0
+    total_bytes = 0
+    used_top: set[str] = set()
+
+    def _check_entry_budget() -> None:
+        nonlocal entry_count
+        entry_count += 1
+        if entry_count > max_entries:
+            raise DragshelfError("zip_limit_exceeded", f"archive exceeds entry limit of {max_entries}", 2)
+
+    def _add_regular_file(zf: zipfile.ZipFile, fpath: str, arcname: str) -> None:
+        nonlocal total_bytes
+        _check_entry_budget()
+        try:
+            fd = os.open(fpath, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+        except OSError as exc:
+            if exc.errno == errno.ELOOP:
+                raise DragshelfError("symlink_refused", f"refusing symlink in zip archive: {fpath}", 2) from exc
+            raise DragshelfError("io_error", f"cannot read file {fpath}: {exc.strerror}", 1) from exc
+
+        try:
+            fst = os.fstat(fd)
+            if not stat.S_ISREG(fst.st_mode):
+                raise DragshelfError("unsupported_file_type", f"unsupported file type in zip archive: {fpath}", 2)
+            if total_bytes + fst.st_size > max_bytes:
+                raise DragshelfError("zip_limit_exceeded", f"archive exceeds uncompressed limit of {max_bytes} bytes", 2)
+            zinfo = zipfile.ZipInfo(filename=arcname, date_time=_zip_date_time(fst.st_mtime))
+            zinfo.compress_type = zipfile.ZIP_DEFLATED
+            zinfo.external_attr = (fst.st_mode & 0xFFFF) << 16
+            with os.fdopen(fd, "rb") as src:
+                fd = -1
+                with zf.open(zinfo, "w") as dst:
+                    while True:
+                        chunk = src.read(ZIP_CHUNK_BYTES)
+                        if not chunk:
+                            break
+                        total_bytes += len(chunk)
+                        if total_bytes > max_bytes:
+                            raise DragshelfError(
+                                "zip_limit_exceeded",
+                                f"archive exceeds uncompressed limit of {max_bytes} bytes",
+                                2,
+                            )
+                        dst.write(chunk)
+        finally:
+            if fd >= 0:
+                os.close(fd)
+
+    def _add_empty_dir(zf: zipfile.ZipFile, arcname: str, st: os.stat_result) -> None:
+        _check_entry_budget()
+        zinfo = zipfile.ZipInfo(filename=arcname.rstrip("/") + "/", date_time=_zip_date_time(st.st_mtime))
+        zinfo.compress_type = zipfile.ZIP_STORED
+        zinfo.external_attr = ((st.st_mode & 0xFFFF) << 16) | 0x10
+        zf.writestr(zinfo, b"")
+
+    def _walk_error(exc: OSError) -> None:
+        raise DragshelfError("io_error", f"error walking directory: {exc}", 1) from exc
+
+    try:
+        with zipfile.ZipFile(tmp_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            for item_path, lst in top_items:
+                is_dir = stat.S_ISDIR(lst.st_mode)
+                top_arc = _unique_top_arcname(os.path.basename(item_path), is_dir, used_top)
+                if not is_dir:
+                    _add_regular_file(zf, item_path, top_arc)
+                    continue
+
+                for dirpath, dirnames, filenames in os.walk(item_path, topdown=True, onerror=_walk_error, followlinks=False):
+                    dirnames.sort()
+                    filenames.sort()
+                    rel_dir = os.path.relpath(dirpath, item_path)
+                    arc_dir = top_arc if rel_dir == "." else f"{top_arc}/{rel_dir.replace(os.sep, '/')}"
+
+                    # Inspect every directory entry with lstat so symlinked directories are refused
+                    # rather than silently skipped by os.walk(followlinks=False).
+                    for dname in dirnames:
+                        sub_path = os.path.join(dirpath, dname)
+                        try:
+                            sub_lst = os.lstat(sub_path)
+                        except OSError as exc:
+                            raise DragshelfError("io_error", f"cannot stat {sub_path}: {exc.strerror}", 1) from exc
+                        if stat.S_ISLNK(sub_lst.st_mode):
+                            raise DragshelfError("symlink_refused", f"refusing symlink in zip archive: {sub_path}", 2)
+                        if not stat.S_ISDIR(sub_lst.st_mode):
+                            raise DragshelfError("unsupported_file_type", f"unsupported entry in zip archive: {sub_path}", 2)
+
+                    if not dirnames and not filenames:
+                        try:
+                            dir_lst = os.lstat(dirpath)
+                        except OSError as exc:
+                            raise DragshelfError("io_error", f"cannot stat {dirpath}: {exc.strerror}", 1) from exc
+                        _add_empty_dir(zf, arc_dir, dir_lst)
+
+                    for fname in filenames:
+                        fpath = os.path.join(dirpath, fname)
+                        try:
+                            flst = os.lstat(fpath)
+                        except OSError as exc:
+                            raise DragshelfError("io_error", f"cannot stat {fpath}: {exc.strerror}", 1) from exc
+                        if stat.S_ISLNK(flst.st_mode):
+                            raise DragshelfError("symlink_refused", f"refusing symlink in zip archive: {fpath}", 2)
+                        if not stat.S_ISREG(flst.st_mode):
+                            raise DragshelfError("unsupported_file_type", f"unsupported file type in zip archive: {fpath}", 2)
+                        _add_regular_file(zf, fpath, f"{arc_dir}/{fname}")
+
+        os.chmod(tmp_path, 0o644)
+        dest_path = _pick_archive_destination(parent_dir, base_stem)
+        os.replace(tmp_path, dest_path)
+    except Exception:
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+        raise
+
+    final_stat = dest_path.stat()
+    return {
+        "status": "ok",
+        "archive": {
+            "path": str(dest_path),
+            "url": dest_path.as_uri(),
+            "name": sanitize_display_text(dest_path.name),
+            "size": int(final_stat.st_size),
+            "entries": entry_count,
+        },
+    }
+
+
+def _kdeconnect_daemon_running(env: dict[str, str]) -> bool:
+    busctl_bin = shutil.which("busctl", path=env.get("PATH"))
+    if not busctl_bin:
+        return False
+    # NameHasOwner queries the bus daemon table directly without D-Bus-activating kdeconnectd.
+    try:
+        res = subprocess.run(
+            [
+                busctl_bin,
+                "--user",
+                "call",
+                "org.freedesktop.DBus",
+                "/org/freedesktop/DBus",
+                "org.freedesktop.DBus",
+                "NameHasOwner",
+                "s",
+                "org.kde.kdeconnect",
+            ],
+            env=env,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            timeout=DBUS_TIMEOUT_S,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return res.returncode == 0 and res.stdout.strip() == "b true"
+
+
+def _list_kdeconnect_devices(env: dict[str, str]) -> list[dict[str, str]]:
+    kc_bin = shutil.which("kdeconnect-cli", path=env.get("PATH"))
+    if not kc_bin:
+        return []
+    try:
+        res = subprocess.run(
+            [kc_bin, "-a", "--id-name-only"],
+            env=env,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            timeout=KDECONNECT_LIST_TIMEOUT_S,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return []
+    if res.returncode != 0 or not res.stdout:
+        return []
+
+    devices: list[dict[str, str]] = []
+    seen: set[str] = set()
+    for raw_line in res.stdout.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        parts = line.split(None, 1)
+        dev_id = parts[0]
+        if not is_safe_device_id(dev_id) or dev_id in seen:
+            continue
+        raw_name = parts[1].strip() if len(parts) > 1 else dev_id
+        clean_name = sanitize_display_text(raw_name).strip() or dev_id
+        seen.add(dev_id)
+        devices.append({"id": dev_id, "name": clean_name})
+    return devices
+
+
+def cmd_send_targets(env: dict[str, str]) -> dict[str, Any]:
+    kc_running = _kdeconnect_daemon_running(env)
+    kc_devices = _list_kdeconnect_devices(env) if kc_running else []
+    localsend_available = bool(shutil.which("localsend-cli", path=env.get("PATH")))
+    return {
+        "status": "ok",
+        "kdeConnectRunning": kc_running,
+        "kdeConnectDevices": kc_devices,
+        "localsendAvailable": localsend_available,
+    }
+
+
+def cmd_send_kdeconnect(
+    device_id: str,
+    raw_inputs: list[str],
+    dry_run: bool,
+    env: dict[str, str],
+) -> dict[str, Any]:
+    if not is_safe_device_id(device_id):
+        raise DragshelfError("invalid_device_id", f"invalid KDE Connect device id: {device_id!r}", 2)
+
+    norm_paths = normalize_batch(raw_inputs)
+    for norm in norm_paths:
+        if not os.path.exists(norm):
+            raise DragshelfError("not_found", f"path not found: {norm}", 1)
+        try:
+            st = os.stat(norm)
+        except OSError as exc:
+            raise DragshelfError("io_error", f"cannot stat {norm}: {exc.strerror}", 1) from exc
+        if stat.S_ISDIR(st.st_mode):
+            raise DragshelfError(
+                "directory_not_supported",
+                f"kdeconnect-cli --share supports files only, not directories: {norm}",
+                2,
+            )
+        if not stat.S_ISREG(st.st_mode):
+            raise DragshelfError("unsupported_file_type", f"not a regular file: {norm}", 2)
+
+    kc_bin = shutil.which("kdeconnect-cli", path=env.get("PATH"))
+    if not kc_bin:
+        raise DragshelfError("tool_missing", "kdeconnect-cli is not installed", 1)
+
+    commands = [[kc_bin, "-d", device_id, "--share", p] for p in norm_paths]
+    if dry_run:
+        return {
+            "status": "ok",
+            "dryRun": True,
+            "deviceId": device_id,
+            "commands": commands,
+        }
+
+    sent: list[str] = []
+    for p, cmd in zip(norm_paths, commands):
+        try:
+            res = subprocess.run(
+                cmd,
+                env=env,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                timeout=KDECONNECT_SHARE_TIMEOUT_S,
+                check=False,
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise DragshelfError(
+                "send_failed",
+                f"kdeconnect-cli failed for {p}: {exc}",
+                1,
+                {"sent": sent, "failedPath": p},
+            ) from exc
+        if res.returncode != 0:
+            detail = (res.stderr or res.stdout or "").strip() or f"kdeconnect-cli exited with status {res.returncode}"
+            raise DragshelfError("send_failed", detail, 1, {"sent": sent, "failedPath": p})
+        sent.append(p)
+
+    return {
+        "status": "ok",
+        "dryRun": False,
+        "deviceId": device_id,
+        "sent": sent,
+    }
+
+
+def cmd_send_localsend(raw_inputs: list[str], dry_run: bool, env: dict[str, str]) -> dict[str, Any]:
+    ls_bin = shutil.which("localsend-cli", path=env.get("PATH"))
+    if not ls_bin:
+        raise DragshelfError("tool_missing", "localsend-cli is not installed", 1)
+
+    items = _inspect_existing_required(raw_inputs, env)
+    norm_paths = [it.path for it in items]
+    cmd = [ls_bin, "send", "--", *norm_paths]
+    if dry_run:
+        return {
+            "status": "ok",
+            "dryRun": True,
+            "command": cmd,
+        }
+
+    try:
+        subprocess.Popen(
+            cmd,
+            env=env,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+    except OSError as exc:
+        raise DragshelfError("launch_failed", f"failed to launch localsend-cli: {exc}", 1) from exc
+
+    return {
+        "status": "ok",
+        "dryRun": False,
+        "launched": True,
+        "items": norm_paths,
+    }
+
+
+def _build_parser() -> _JsonArgumentParser:
+    parser = _JsonArgumentParser(
+        prog="plasma-fusion-dragshelf",
+        description="Local-first Wayland Drag Shelf helper for Dolphin Service Menus, local actions, and send targets.",
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p_inspect = sub.add_parser("inspect", help="Inspect local paths or file:// URIs as JSON")
+    p_inspect.add_argument("paths", nargs="+", metavar="PATH_OR_URI", help="Local paths or file:// URIs")
+
+    p_list = sub.add_parser("list-actions", help="List applicable Dolphin .desktop Service Menu actions")
+    p_list.add_argument("paths", nargs="+", metavar="PATH_OR_URI", help="Local paths or file:// URIs")
+
+    p_run = sub.add_parser("run-action", help="Validate and run a Dolphin Service Menu action")
+    p_run.add_argument("--dry-run", action="store_true", help="Print resolved commands without executing them")
+    p_run.add_argument("menu_file", metavar="MENU_FILE", help="Validated .desktop filename in kio/servicemenus")
+    p_run.add_argument("action_id", metavar="ACTION_ID", help="Validated action ID declared in the menu")
+    p_run.add_argument("paths", nargs="+", metavar="PATH_OR_URI", help="Local paths or file:// URIs")
+
+    p_builtin = sub.add_parser("builtin", help="Run built-in local shelf actions")
+    builtin_sub = p_builtin.add_subparsers(dest="builtin_cmd", required=True)
+    p_zip = builtin_sub.add_parser("zip", help="Create a local .zip archive next to the first item")
+    p_zip.add_argument("paths", nargs="+", metavar="PATH_OR_URI", help="Local paths or file:// URIs")
+
+    sub.add_parser("send-targets", help="Discover running KDE Connect devices and localsend-cli availability")
+
+    p_kc = sub.add_parser("send-kdeconnect", help="Send local files via kdeconnect-cli")
+    p_kc.add_argument("--dry-run", action="store_true", help="Print resolved commands without executing them")
+    p_kc.add_argument("device_id", metavar="DEVICE_ID", help="Validated KDE Connect device ID")
+    p_kc.add_argument("paths", nargs="+", metavar="PATH_OR_URI", help="Local file paths or file:// URIs")
+
+    p_ls = sub.add_parser("send-localsend", help="Send local items via localsend-cli")
+    p_ls.add_argument("--dry-run", action="store_true", help="Print resolved command without executing it")
+    p_ls.add_argument("paths", nargs="+", metavar="PATH_OR_URI", help="Local paths or file:// URIs")
+
+    return parser
+
+
+def main(argv: list[str] | None = None, env: dict[str, str] | None = None) -> int:
+    parser = _build_parser()
+    args = parser.parse_args(argv)
+    env_map = dict(os.environ) if env is None else dict(env)
+
+    try:
+        if args.command == "inspect":
+            payload = cmd_inspect(args.paths, env_map)
+        elif args.command == "list-actions":
+            payload = cmd_list_actions(args.paths, env_map)
+        elif args.command == "run-action":
+            payload = cmd_run_action(args.menu_file, args.action_id, args.paths, bool(args.dry_run), env_map)
+        elif args.command == "builtin":
+            if args.builtin_cmd == "zip":
+                payload = create_zip_archive(args.paths)
+            else:
+                raise DragshelfError("invalid_args", f"unsupported builtin action: {args.builtin_cmd}", 2)
+        elif args.command == "send-targets":
+            payload = cmd_send_targets(env_map)
+        elif args.command == "send-kdeconnect":
+            payload = cmd_send_kdeconnect(args.device_id, args.paths, bool(args.dry_run), env_map)
+        elif args.command == "send-localsend":
+            payload = cmd_send_localsend(args.paths, bool(args.dry_run), env_map)
+        else:
+            raise DragshelfError("invalid_args", f"unknown command: {args.command}", 2)
+    except DragshelfError as exc:
+        _emit_json(exc.to_dict())
+        return exc.exit_code
+
+    _emit_json(payload)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
