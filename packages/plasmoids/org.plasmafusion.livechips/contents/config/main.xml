@@ -9,6 +9,10 @@
       http://www.kde.org/standards/kcfg/1.0/kcfg.xsd" >
   <kcfgfile name=""/>
   <group name="General">
+    <entry name="alwaysShowIsland" type="Bool">
+      <label>Show the Live Activity pill at the top centre of the screen even while the top bar is visible (offset below the top bar).</label>
+      <default>false</default>
+    </entry>
     <entry name="barHidden" type="Bool">
       <label>Written by the plasmafusion-tablet KWin script: whether the top bar of this widget's screen is hidden now (the settings page's "Hide the top bar automatically"). The island shows while it is.</label>
       <default>false</default>

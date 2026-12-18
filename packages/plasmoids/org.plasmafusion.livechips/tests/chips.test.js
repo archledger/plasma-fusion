@@ -12,7 +12,8 @@ const { pathToFileURL } = require("url");
 const file = path.join(__dirname, "..", "contents", "code", "chips.js");
 const code = fs.readFileSync(file, "utf8").replace(/^\.pragma library$/m, (line) => " ".repeat(line.length));
 vm.runInThisContext(code, { filename: pathToFileURL(file).href });
-const { capsule, argument, portalKind, remoteLogins, cameraApps, timeLeft, tint, GLYPHS, PRIVACY_ORDER,
+const { capsule, argument, portalKind, remoteLogins, remoteLoginDetail, isValidSessionId, cameraApps, cameraReaders, v4l2Readers,
+        mergeCameraReaders, matchCameraWindow, isRealMicStream, mergePhoneBatteries, screenTopInset, timeLeft, tint, GLYPHS, PRIVACY_ORDER,
         newReads, readStarted, readForgotten, readCurrent, layoutKey, island, islandRows, iconGuess, ISLAND_COLOURS, fullScreenOf,
         notice, noticeGlyph, NOTICE_COLOURS, NOTICE_GLYPHS } = globalThis;
 
@@ -56,19 +57,29 @@ check(() => assert.strictEqual(portalKind("dialog-information"), "", "another po
 
 // systemd-logind: remote sessions that are not closing, oldest first.
 const sessions = [
-    { id: "2", user: "test", remote: false, remoteHost: "", service: "sddm", state: "active", since: 1000 },
-    { id: "41", user: "alice", remote: true, remoteHost: "192.0.2.54", service: "sshd", state: "active", since: 2000000 },
-    { id: "40", user: "test", remote: true, remoteHost: "100.64.0.1", service: "tailscaled", state: "online", since: 1000000 },
-    { id: "42", user: "test", remote: true, remoteHost: "192.0.2.9", service: "sshd", state: "closing", since: 3000000 },
-    { id: "43", user: "guest", remote: true, remoteHost: "192.0.2.7", service: "xrdp-sesman", state: "active", since: 4000000 }
+    { id: "2", uid: 1000, user: "test", remote: false, remoteHost: "", service: "sddm", state: "active", tty: "tty2", type: "wayland", leader: 900, since: 1000 },
+    { id: "41", uid: 1001, user: "alice", remote: true, remoteHost: "192.0.2.54", service: "sshd", state: "active", tty: "pts/2", type: "tty", leader: 4123, since: 2000000 },
+    { id: "40", uid: 1000, user: "test", remote: true, remoteHost: "100.64.0.1", service: "tailscaled", state: "online", tty: "", type: "tty", leader: 3100, since: 1000000 },
+    { id: "42", uid: 1000, user: "test", remote: true, remoteHost: "192.0.2.9", service: "sshd", state: "closing", tty: "pts/5", type: "tty", leader: 4200, since: 3000000 },
+    { id: "43", uid: 1002, user: "guest", remote: true, remoteHost: "192.0.2.7", service: "xrdp-sesman", state: "active", tty: "", type: "x11", leader: 4300, since: 4000000 }
 ];
 const logins = remoteLogins(sessions);
 check(() => assert.deepStrictEqual(logins.map((l) => l.id), ["40", "41", "43"], "remote, not closing, oldest first"));
-check(() => assert.deepStrictEqual(logins[1], { id: "41", user: "alice", host: "192.0.2.54", ssh: true, since: 2000 },
-    "user, host, ssh and the start in milliseconds"));
+check(() => assert.deepStrictEqual(logins[1], {
+    id: "41", user: "alice", host: "192.0.2.54", service: "sshd", tty: "pts/2", type: "tty", leader: 4123, uid: 1001, ssh: true, since: 2000, canDisconnect: true
+}, "user, host, details, ssh, disconnectable and the start in milliseconds"));
+check(() => assert.strictEqual(remoteLoginDetail(logins[1]), "sshd · pts/2 · PID 4123", "rich SSH detail with service, tty and PID"));
+check(() => assert.strictEqual(remoteLoginDetail(logins[0]), "tailscaled · tty · PID 3100", "fallback to session type when tty is empty"));
+check(() => assert.strictEqual(remoteLoginDetail({ service: "sshd", tty: "", type: "unspecified", leader: 0 }), "sshd", "omits unspecified type and zero PID"));
 check(() => assert.strictEqual(logins[0].ssh, true, "Tailscale SSH is SSH"));
 check(() => assert.strictEqual(logins[2].ssh, false, "another remote login is not SSH"));
 check(() => assert.deepStrictEqual(remoteLogins([]), [], "no sessions"));
+// Session ID validation before passing to loginctl terminate-session -- <id>.
+check(() => assert.deepStrictEqual(
+    ["41", "c2", "session_1-a", "", "41;rm -rf /", "../41", "41\n42", "41 42", null, 41].map(isValidSessionId),
+    [true, true, true, false, false, false, false, false, false, false],
+    "strict session ID validation accepts only [A-Za-z0-9_-]+"
+));
 
 // pw-dump: the apps whose video streams are linked from a camera.
 const dump = [
@@ -156,7 +167,8 @@ check(() => assert.strictEqual(ISLAND_COLOURS.camera, "#7fd99c", "the dark schem
     check(() => assert.deepStrictEqual([rows[0].action, rows[0].session], ["end", "r1"], "remote control: End"));
     const zoom = rows.find((r) => r.app === "Zoom");
     check(() => assert.deepStrictEqual([zoom.kinds, zoom.action, zoom.microphones], [["microphone"], "unmute", [1]], "a muted app: Unmute"));
-    check(() => assert.deepStrictEqual([rows[4].kinds, rows[4].action, rows[4].login], [["ssh"], "", "7"], "a login: no action"));
+    check(() => assert.deepStrictEqual([rows[4].kinds, rows[4].action, rows[4].login], [["ssh"], "disconnect", "7"],
+        "a login with valid session ID offers Disconnect"));
 }
 // An app with two streams, one muted and one recording: Mute, for both (the unmuted one is the one
 // that matters), whichever comes first; both muted: Unmute.
@@ -256,5 +268,123 @@ check(() => {
     assert.strictEqual(island({ privacy: [], notice: n }).mode, "compact", "nothing else in use: the island shows for the notice");
     assert.strictEqual(island({ privacy: [], notice: null }).mode, "none", "and goes after it");
 });
+
+// ---- Live Chips 2.0: monitor-sink mic filter, V4L2 camera readers, window matching, phone battery, top bar inset
+
+// Monitor-sink / visualizer microphone false-positive filter (isRealMicStream).
+check(() => assert.strictEqual(isRealMicStream({ virtualStream: false, deviceIndex: 53, properties: { "media.role": "Communication" } }, [53, 55]), true,
+    "real mic stream on a real SourceModel index passes"));
+check(() => assert.strictEqual(isRealMicStream({ virtualStream: true, deviceIndex: 53, properties: {} }, [53]), false,
+    "virtualStream (e.g. peak meter) is filtered out"));
+check(() => assert.strictEqual(isRealMicStream({ virtualStream: false, deviceIndex: 52, properties: {} }, [53]), false,
+    "deviceIndex absent from SourceModel (cava / OBS desktop audio / EasyEffects output monitor / pw-loopback) is filtered out"));
+check(() => assert.strictEqual(isRealMicStream({ virtualStream: false, deviceIndex: 53, properties: {} }, []), false,
+    "no real sources in SourceModel: filtered out"));
+check(() => assert.strictEqual(isRealMicStream({ virtualStream: false, deviceIndex: -1, properties: {} }, [53]), false,
+    "invalid deviceIndex is filtered out"));
+check(() => assert.strictEqual(isRealMicStream({ virtualStream: false, deviceIndex: 53, properties: { "stream.capture.sink": "true" } }, [53]), false,
+    "defense-in-depth: stream.capture.sink=true is filtered out even if deviceIndex matched"));
+check(() => assert.strictEqual(isRealMicStream({ virtualStream: false, deviceIndex: 53, properties: { "media.role": "DSP" } }, [53]), false,
+    "defense-in-depth: media.role=DSP is filtered out"));
+check(() => assert.strictEqual(isRealMicStream({ virtualStream: false, deviceIndex: 53, properties: { "media.role": "Test" } }, [53]), false,
+    "defense-in-depth: media.role=Test is filtered out"));
+check(() => assert.strictEqual(isRealMicStream({ virtualStream: false, deviceIndex: 53, properties: { "node.name": "alsa_output.pci.monitor" } }, [53]), false,
+    "defense-in-depth: node.name ending in .monitor is filtered out"));
+check(() => assert.strictEqual(isRealMicStream({ virtualStream: false, deviceIndex: 53, properties: { "target.object": "sink.monitor" } }, [53]), false,
+    "defense-in-depth: target.object ending in .monitor is filtered out"));
+
+// Enriched PipeWire camera readers + V4L2 readers + mergeCameraReaders deduplication.
+{
+    const richDump = [
+        { id: 30, type: "PipeWire:Interface:Node", info: { props: { "media.class": "Video/Source", "media.role": "Camera", "node.nick": "Integrated Camera" } } },
+        { id: 50, type: "PipeWire:Interface:Node", info: { props: { "media.class": "Stream/Input/Video", "application.name": "Firefox",
+            "application.process.id": "2048", "pipewire.access.portal.app_id": "org.mozilla.firefox" } } },
+        { id: 60, type: "PipeWire:Interface:Link", info: { "output-node-id": 30, "input-node-id": 50 } }
+    ];
+    const pw = cameraReaders(richDump);
+    check(() => assert.deepStrictEqual(pw, [{
+        name: "Firefox", pid: 2048, appId: "org.mozilla.firefox", camera: "Integrated Camera", device: "", source: "pipewire"
+    }], "cameraReaders extracts pid, appId, camera label and source from pw-dump"));
+
+    const v4l2 = v4l2Readers([
+        { pid: 2048, app: "firefox", appId: "org.mozilla.firefox", device: "/dev/video0", camera: "Integrated Camera" },
+        { pid: 3333, app: "ffmpeg", appId: "", device: "/dev/video4", camera: "USB Camera" },
+        { pid: 3333, app: "ffmpeg", appId: "", device: "/dev/video5", camera: "USB Camera" },
+        { pid: 0, app: "bad", device: "/dev/null", camera: "" }
+    ]);
+    check(() => assert.strictEqual(v4l2.length, 3, "v4l2Readers filters invalid non-/dev/video* entries"));
+
+    const merged = mergeCameraReaders(pw, v4l2);
+    check(() => assert.deepStrictEqual(merged.map((r) => [r.name, r.pid, r.source, r.camera]), [
+        ["Firefox", 2048, "pipewire", "Integrated Camera"],
+        ["ffmpeg", 3333, "v4l2", "USB Camera"]
+    ], "mergeCameraReaders deduplicates same-PID across PipeWire/V4L2 and multi-node V4L2 readers"));
+
+    // Deduplication by name when PipeWire lacks PID.
+    const mergedByName = mergeCameraReaders(
+        [{ name: "OBS", pid: 0, appId: "", camera: "", device: "", source: "pipewire" }],
+        [{ name: "obs", pid: 777, appId: "com.obsproject.Studio", camera: "USB Camera", device: "/dev/video4", source: "v4l2" }]
+    );
+    check(() => assert.deepStrictEqual(mergedByName, [{
+        name: "OBS", pid: 777, appId: "com.obsproject.Studio", camera: "USB Camera", device: "/dev/video4", source: "pipewire"
+    }], "mergeCameraReaders enriches PipeWire reader with V4L2 pid/appId/camera on name match"));
+}
+
+// Camera window matching (AppPid -> AppId -> AppName; never matches non-window items).
+{
+    const windows = [
+        { row: 0, appId: "org.kde.konsole.desktop", appName: "Konsole", pid: 1000, closable: true, isWindow: true },
+        { row: 1, appId: "org.mozilla.firefox.desktop", appName: "Firefox", pid: 2048, closable: true, isWindow: true },
+        { row: 2, appId: "com.obsproject.Studio", appName: "OBS Studio", pid: 3000, closable: false, isWindow: true },
+        { row: 3, appId: "org.kde.kamoso", appName: "Kamoso", pid: 4000, closable: true, isWindow: false }
+    ];
+    check(() => assert.strictEqual(matchCameraWindow({ name: "Other", pid: 2048, appId: "" }, windows).row, 1, "matches by exact AppPid first"));
+    check(() => assert.strictEqual(matchCameraWindow({ name: "obs", pid: 9999, appId: "com.obsproject.Studio" }, windows).row, 2, "matches by normalized AppId"));
+    check(() => assert.strictEqual(matchCameraWindow({ name: "Firefox", pid: 0, appId: "" }, windows).row, 1, "matches by case-insensitive AppName"));
+    check(() => assert.strictEqual(matchCameraWindow({ name: "ffmpeg", pid: 8888, appId: "" }, windows), null, "CLI tool without a window returns null"));
+    check(() => assert.strictEqual(matchCameraWindow({ name: "Kamoso", pid: 4000, appId: "org.kde.kamoso" }, windows), null, "non-window items are never matched"));
+}
+
+// Enriched islandRows with camera reader objects and SSH session detail/validation.
+{
+    const camReaders = [{ name: "Firefox", pid: 2048, appId: "org.mozilla.firefox", camera: "USB Camera", canFocus: true, canClose: true }];
+    const rows = islandRows([], camReaders, true, [], [], [
+        { id: "41", user: "alice", host: "10.0.0.2", service: "sshd", tty: "pts/2", type: "tty", leader: 4123 },
+        { id: "bad;id", user: "mallory", host: "10.0.0.9", service: "sshd", tty: "", type: "", leader: 0 }
+    ]);
+    check(() => assert.strictEqual(rows[0].canFocus, true, "camera row preserves canFocus"));
+    check(() => assert.strictEqual(rows[0].canClose, true, "camera row preserves canClose"));
+    check(() => assert.strictEqual(rows[0].camera, "USB Camera", "camera row preserves camera label"));
+    check(() => assert.strictEqual(rows[1].action, "disconnect", "valid SSH login gets disconnect action"));
+    check(() => assert.strictEqual(rows[1].detail, "sshd · pts/2 · PID 4123", "SSH login carries rich detail"));
+    check(() => assert.strictEqual(rows[2].action, "", "invalid SSH session id never gets disconnect action"));
+}
+
+// Paired-phone battery merging, deduplication, chip layoutKey and island slot.
+{
+    const merged = mergePhoneBatteries(
+        [{ name: "Pixel 8", percent: 84, charging: true, source: "solid" }, { name: "Bad", percent: -1, charging: false, source: "solid" }],
+        [{ name: " pixel 8 ", percent: 83, charging: false, source: "kdeconnect" }, { name: "Work Phone", percent: 42, charging: false, source: "kdeconnect" },
+         { name: "Unknown", percent: -1, charging: false, source: "kdeconnect" }]
+    );
+    check(() => assert.deepStrictEqual(merged, [
+        { name: "Pixel 8", percent: 84, charging: true, source: "solid" },
+        { name: "Work Phone", percent: 42, charging: false, source: "kdeconnect" }
+    ], "mergePhoneBatteries filters invalid charges and deduplicates by name preferring Solid"));
+    check(() => assert.ok(GLYPHS.phone && /^M/.test(GLYPHS.phone) && GLYPHS.bolt && /^M/.test(GLYPHS.bolt), "phone and bolt glyphs defined"));
+    check(() => assert.ok(tint("phoneCharging", true) && tint("phoneCharging", false), "phoneCharging dark and light tints defined"));
+    check(() => assert.strictEqual(layoutKey([], null, false, false), layoutKey([], null, false), "layoutKey backward-compatible without phone"));
+    check(() => assert.notStrictEqual(layoutKey([], null, false, false), layoutKey([], null, false, true), "phone battery changes layoutKey"));
+    check(() => assert.deepStrictEqual(island({ privacy: [], phoneBattery: true }), { mode: "compact", items: ["phone"], dots: [] }, "phone battery shows in island when idle"));
+    check(() => assert.deepStrictEqual(island({ privacy: ["camera"], phoneBattery: true }).items, ["privacy", "phone"], "phone battery sits in bubble beside privacy"));
+    check(() => assert.deepStrictEqual(island({ privacy: [], phoneBattery: true, fullScreen: true }).mode, "none", "phone battery hidden in full screen"));
+}
+
+// Screen top inset calculation for alwaysShowIsland top-bar clearance.
+check(() => assert.strictEqual(screenTopInset({ y: 34, height: 866 }, { y: 0, height: 900 }), 34, "standard screen-local availableScreenRect"));
+check(() => assert.strictEqual(screenTopInset({ y: 0, height: 900 }, { y: 0, height: 900 }), 0, "no top bar inset"));
+check(() => assert.strictEqual(screenTopInset({ y: 34, height: 1046 }, { y: 1080, height: 1080 }), 34, "stacked lower monitor with screen-local availableScreenRect"));
+check(() => assert.strictEqual(screenTopInset({ y: 1114, height: 1046 }, { y: 1080, height: 1080 }), 34, "stacked lower monitor with global availableScreenRect"));
+check(() => assert.strictEqual(screenTopInset(null, { y: 0, height: 900 }), 0, "null availableScreenRect returns 0"));
 
 console.log("chips.test.js: " + checks + " checks passed");

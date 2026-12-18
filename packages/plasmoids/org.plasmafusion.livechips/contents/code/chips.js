@@ -34,7 +34,10 @@ var GLYPHS = {
     clock: "M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18zM12 7.5v4.5l3 2",
     onScreenKeyboard: "M3 4h18v12H3zM7 8h.01M10 8h.01M13 8h.01M16 8h.01M8 12h8M9 20h6M12 16v4",
     onScreenKeyboardOff: "M3 4h18v12H3zM7 8h.01M10 8h.01M13 8h.01M16 8h.01M8 12h8M9 20h6M12 16v4M2 2l20 20",
-    keepawakeOff: "M4 9h12v5a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5zM16 10h1.5a2.5 2.5 0 0 1 0 5H16M8 3c0 1.5 1 1.5 1 3M12 3c0 1.5 1 1.5 1 3M3 3l18 18"
+    keepawakeOff: "M4 9h12v5a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5zM16 10h1.5a2.5 2.5 0 0 1 0 5H16M8 3c0 1.5 1 1.5 1 3M12 3c0 1.5 1 1.5 1 3M3 3l18 18",
+    // Paired phone battery chip (Live Chips 2.0)
+    phone: "M7 3h10a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM10.5 18h3",
+    bolt: "M13 3L5.5 13h5.5L10 21l8.5-10H13z"
 };
 
 // The badge tints of the Colors board, behind a capsule of one kind and behind each panel row's
@@ -43,11 +46,13 @@ var GLYPHS = {
 var TINTS = {
     dark: {
         microphone: [242, 166, 90, 0.20], camera: [58, 166, 91, 0.22], screen: [155, 123, 240, 0.22],
-        remote: [217, 67, 75, 0.24], recording: [217, 67, 75, 0.24], ssh: [91, 157, 255, 0.20]
+        remote: [217, 67, 75, 0.24], recording: [217, 67, 75, 0.24], ssh: [91, 157, 255, 0.20],
+        phoneCharging: [58, 166, 91, 0.22]
     },
     light: {
         microphone: [242, 166, 90, 0.24], camera: [58, 166, 91, 0.20], screen: [155, 123, 240, 0.20],
-        remote: [217, 67, 75, 0.16], recording: [217, 67, 75, 0.16], ssh: [91, 157, 255, 0.18]
+        remote: [217, 67, 75, 0.16], recording: [217, 67, 75, 0.16], ssh: [91, 157, 255, 0.18],
+        phoneCharging: [58, 166, 91, 0.20]
     }
 };
 
@@ -99,9 +104,14 @@ function portalKind(iconName) {
     return "";
 }
 
+// Strict validation of a systemd-logind session ID before passing to loginctl.
+function isValidSessionId(id) {
+    return typeof id === "string" && /^[A-Za-z0-9_-]+$/.test(id);
+}
+
 // systemd-logind sessions (Manager.ListSessions and each Session's properties) to the ones the
 // chip shows: remote ones (sshd, Tailscale SSH) that are not closing, oldest first. Each entry:
-// { id, user, remote, remoteHost, service, state, since (microseconds) }.
+// { id, uid, user, remote, remoteHost, service, state, tty, type, leader, since (microseconds) }.
 function remoteLogins(sessions) {
     var out = [];
     for (var i = 0; i < sessions.length; ++i) {
@@ -109,22 +119,111 @@ function remoteLogins(sessions) {
         if (!s || !s.remote || s.state === "closing") {
             continue;
         }
+        var id = String(s.id || "");
+        var leaderNum = Number(s.leader || 0);
+        var uidNum = (s.uid !== undefined && s.uid !== null) ? Number(s.uid) : -1;
         out.push({
-            id: String(s.id),
+            id: id,
             user: String(s.user || ""),
             host: String(s.remoteHost || ""),
+            service: String(s.service || ""),
+            tty: String(s.tty || ""),
+            type: String(s.type || ""),
+            leader: isFinite(leaderNum) && leaderNum > 0 ? Math.floor(leaderNum) : 0,
+            uid: isFinite(uidNum) && uidNum >= 0 ? Math.floor(uidNum) : -1,
             ssh: s.service === "sshd" || s.service === "tailscaled",
-            since: Number(s.since || 0) / 1000
+            since: Number(s.since || 0) / 1000,
+            canDisconnect: isValidSessionId(id)
         });
     }
     out.sort(function (a, b) { return a.since - b.since || (a.id < b.id ? -1 : 1); });
     return out;
 }
 
-// The apps reading a camera, from `pw-dump` (an array of PipeWire objects): the application name
-// of every video stream linked from a camera node (a Video/Source with media.role Camera, as
-// kpipewire's camera monitor counts them, or a libcamera/v4l2 device node). Unique, in order.
-function cameraApps(objects) {
+// Rich technical subtitle for a remote login (e.g. "sshd · pts/2 · PID 4123").
+function remoteLoginDetail(login) {
+    if (!login) {
+        return "";
+    }
+    var parts = [];
+    var svc = String(login.service || "").trim();
+    var tty = String(login.tty || "").trim();
+    var type = String(login.type || "").trim();
+    var leader = Number(login.leader || 0);
+    if (svc.length > 0) {
+        parts.push(svc);
+    }
+    if (tty.length > 0) {
+        parts.push(tty);
+    } else if (type.length > 0 && type !== "unspecified") {
+        parts.push(type);
+    }
+    if (isFinite(leader) && leader > 0) {
+        parts.push("PID " + Math.floor(leader));
+    }
+    return parts.join(" · ");
+}
+
+// Whether a PulseAudio/PipeWire SourceOutput is a real microphone capture rather than a virtual
+// stream or a sink-monitor capture (cava, OBS desktop audio, EasyEffects monitor, pw-loopback).
+// STREAM: { virtualStream, deviceIndex, properties }; REAL_SOURCE_INDICES: array of real source
+// indices from SourceModel.
+function isRealMicStream(stream, realSourceIndices) {
+    if (!stream || stream.virtualStream === true) {
+        return false;
+    }
+    var dev = Number(stream.deviceIndex);
+    if (!isFinite(dev) || dev < 0) {
+        return false;
+    }
+    var matched = false;
+    if (Array.isArray(realSourceIndices)) {
+        for (var i = 0; i < realSourceIndices.length; ++i) {
+            if (Number(realSourceIndices[i]) === dev) {
+                matched = true;
+                break;
+            }
+        }
+    } else if (realSourceIndices && typeof realSourceIndices.has === "function") {
+        matched = realSourceIndices.has(dev);
+    }
+    if (!matched) {
+        return false;
+    }
+    var props = stream.properties;
+    if (props && typeof props === "object") {
+        if (String(props["stream.capture.sink"] || "").trim().toLowerCase() === "true") {
+            return false;
+        }
+        var role = String(props["media.role"] || "").trim().toLowerCase();
+        if (role === "dsp" || role === "test") {
+            return false;
+        }
+        var nodeName = String(props["node.name"] || "").trim().toLowerCase();
+        if (nodeName.length >= 8 && nodeName.slice(-8) === ".monitor") {
+            return false;
+        }
+        var targetObj = String(props["target.object"] || "").trim().toLowerCase();
+        if (targetObj.length >= 8 && targetObj.slice(-8) === ".monitor") {
+            return false;
+        }
+    }
+    return true;
+}
+
+// Normalize a desktop/application ID for comparison (lowercase, without trailing .desktop).
+function normalizeAppId(value) {
+    var s = String(value || "").trim().toLowerCase();
+    if (s.length > 8 && s.slice(-8) === ".desktop") {
+        s = s.slice(0, -8);
+    }
+    return s;
+}
+
+// The apps reading a camera, from `pw-dump` (an array of PipeWire objects): enriched reader
+// records { name, pid, appId, camera, device, source } for every video stream linked from a
+// camera node (a Video/Source with media.role Camera, or a libcamera/v4l2 device node).
+function cameraReaders(objects) {
     if (!Array.isArray(objects)) {
         return [];
     }
@@ -148,19 +247,248 @@ function cameraApps(objects) {
         var api = String(props["device.api"] || "");
         return props["media.role"] === "Camera" || api === "libcamera" || api === "v4l2";
     }
-    var names = [];
+    var out = [];
     for (var l = 0; l < links.length; ++l) {
         var from = nodes[links[l]["output-node-id"]];
         var to = nodes[links[l]["input-node-id"]];
         if (!isCamera(from) || !to || String(to["media.class"] || "").indexOf("Stream/Input/Video") !== 0) {
             continue;
         }
-        var name = String(to["application.name"] || to["node.description"] || to["node.name"] || "");
-        if (name.length > 0 && names.indexOf(name) < 0) {
-            names.push(name);
+        var name = String(to["application.name"] || to["node.description"] || to["node.name"] || "").trim();
+        if (name.length === 0) {
+            continue;
+        }
+        var pidNum = Number(to["application.process.id"] || 0);
+        var pid = isFinite(pidNum) && pidNum > 0 ? Math.floor(pidNum) : 0;
+        var appId = String(to["pipewire.access.portal.app_id"] || to["application.id"] || "").trim();
+        var camName = String(from["node.nick"] || from["node.description"] || from["node.name"] || "").trim();
+        var existing = null;
+        for (var j = 0; j < out.length; ++j) {
+            if ((pid > 0 && out[j].pid === pid) || out[j].name.toLowerCase() === name.toLowerCase()) {
+                existing = out[j];
+                break;
+            }
+        }
+        if (existing) {
+            if (existing.pid === 0 && pid > 0) {
+                existing.pid = pid;
+            }
+            if (existing.appId === "" && appId !== "") {
+                existing.appId = appId;
+            }
+            if (existing.camera === "" && camName !== "") {
+                existing.camera = camName;
+            }
+        } else {
+            out.push({ name: name, pid: pid, appId: appId, camera: camName, device: "", source: "pipewire" });
         }
     }
-    return names;
+    return out;
+}
+
+// App names reading a camera from `pw-dump` (unique, in order).
+function cameraApps(objects) {
+    return cameraReaders(objects).map(function (r) { return r.name; });
+}
+
+// Normalize entries emitted by plasma-fusion-v4l2-readers into camera reader records.
+function v4l2Readers(entries) {
+    if (!Array.isArray(entries)) {
+        return [];
+    }
+    var out = [];
+    for (var i = 0; i < entries.length; ++i) {
+        var e = entries[i];
+        if (!e || typeof e !== "object") {
+            continue;
+        }
+        var device = String(e.device || "");
+        var pid = Number(e.pid || 0);
+        if (!/^\/dev\/video[0-9]+$/.test(device) || !isFinite(pid) || pid <= 0) {
+            continue;
+        }
+        out.push({
+            name: String(e.app || "").trim(),
+            pid: Math.floor(pid),
+            appId: String(e.appId || "").trim(),
+            camera: String(e.camera || "").trim(),
+            device: device,
+            source: "v4l2"
+        });
+    }
+    return out;
+}
+
+// Merge PipeWire and V4L2 camera readers, deduplicating by PID, normalized appId, or app name
+// while keeping the richest metadata (pid, appId, camera label, device).
+function mergeCameraReaders(pipewireReaders, v4l2List) {
+    var out = [];
+    function findMatch(cand) {
+        var candId = normalizeAppId(cand.appId);
+        var candName = String(cand.name || "").trim().toLowerCase();
+        for (var i = 0; i < out.length; ++i) {
+            var cur = out[i];
+            if (cand.pid > 0 && cur.pid === cand.pid) {
+                return cur;
+            }
+            if (candId !== "" && normalizeAppId(cur.appId) === candId) {
+                return cur;
+            }
+            if (candName !== "" && cur.name.trim().toLowerCase() === candName) {
+                return cur;
+            }
+        }
+        return null;
+    }
+    function absorb(list) {
+        if (!Array.isArray(list)) {
+            return;
+        }
+        for (var i = 0; i < list.length; ++i) {
+            var r = list[i];
+            if (!r) {
+                continue;
+            }
+            var item = {
+                name: String(r.name || "").trim(),
+                pid: Number(r.pid || 0) > 0 ? Math.floor(Number(r.pid)) : 0,
+                appId: String(r.appId || "").trim(),
+                camera: String(r.camera || "").trim(),
+                device: String(r.device || "").trim(),
+                source: String(r.source || "")
+            };
+            var hit = findMatch(item);
+            if (hit) {
+                if (hit.name === "" && item.name !== "") {
+                    hit.name = item.name;
+                }
+                if (hit.pid === 0 && item.pid > 0) {
+                    hit.pid = item.pid;
+                }
+                if (hit.appId === "" && item.appId !== "") {
+                    hit.appId = item.appId;
+                }
+                if (hit.camera === "" && item.camera !== "") {
+                    hit.camera = item.camera;
+                }
+                if (hit.device === "" && item.device !== "") {
+                    hit.device = item.device;
+                }
+            } else {
+                out.push(item);
+            }
+        }
+    }
+    absorb(pipewireReaders);
+    absorb(v4l2List);
+    return out;
+}
+
+// Match a camera reader against open task-manager windows [{ row, appId, appName, pid, closable, isWindow }]
+// by exact AppPid, then normalized AppId, then case-insensitive AppName / iconGuess.
+function matchCameraWindow(reader, windows) {
+    if (!reader || !Array.isArray(windows) || windows.length === 0) {
+        return null;
+    }
+    var r = typeof reader === "string" ? { name: reader, pid: 0, appId: "" } : reader;
+    var real = [];
+    for (var i = 0; i < windows.length; ++i) {
+        if (windows[i] && windows[i].isWindow !== false) {
+            real.push(windows[i]);
+        }
+    }
+    var pid = Number(r.pid || 0);
+    if (isFinite(pid) && pid > 0) {
+        for (var p = 0; p < real.length; ++p) {
+            if (Number(real[p].pid || 0) === pid) {
+                return real[p];
+            }
+        }
+    }
+    var rId = normalizeAppId(r.appId);
+    if (rId !== "") {
+        var rTail = rId.indexOf(".") >= 0 ? rId.split(".").pop() : "";
+        for (var a = 0; a < real.length; ++a) {
+            var wId = normalizeAppId(real[a].appId);
+            if (wId === "") {
+                continue;
+            }
+            if (wId === rId || (rTail !== "" && wId === rTail) || (wId.indexOf(".") >= 0 && wId.split(".").pop() === rId)) {
+                return real[a];
+            }
+        }
+    }
+    var rName = String(r.name || "").trim().toLowerCase();
+    if (rName !== "") {
+        var guessed = iconGuess(rName);
+        for (var n = 0; n < real.length; ++n) {
+            var wName = String(real[n].appName || "").trim().toLowerCase();
+            var wAppId = normalizeAppId(real[n].appId);
+            var wTail = wAppId.indexOf(".") >= 0 ? wAppId.split(".").pop() : "";
+            if (wName === rName || wAppId === rName || (guessed !== "" && wAppId === guessed) || (wTail !== "" && wTail === rName)) {
+                return real[n];
+            }
+        }
+    }
+    return null;
+}
+
+// Merge paired-phone batteries from BatteryControlModel (Solid, primary) and passive KDE Connect
+// D-Bus fallback, filtering invalid charges and deduplicating by device name (Solid wins).
+function mergePhoneBatteries(solidPhones, kdeConnectPhones) {
+    var out = [];
+    var seen = {};
+    function take(list, fallbackSource) {
+        if (!Array.isArray(list)) {
+            return;
+        }
+        for (var i = 0; i < list.length; ++i) {
+            var item = list[i];
+            if (!item) {
+                continue;
+            }
+            var pct = Number(item.percent);
+            if (!isFinite(pct) || pct < 0 || pct > 100) {
+                continue;
+            }
+            var name = String(item.name || "").trim();
+            var key = name.toLowerCase();
+            if (key !== "" && seen[key]) {
+                continue;
+            }
+            if (key !== "") {
+                seen[key] = true;
+            }
+            out.push({
+                name: name,
+                percent: Math.round(pct),
+                charging: item.charging === true,
+                source: String(item.source || fallbackSource)
+            });
+        }
+    }
+    take(solidPhones, "solid");
+    take(kdeConnectPhones, "kdeconnect");
+    return out;
+}
+
+// Top bar inset in screen-local pixels from containment.availableScreenRect & screenGeometry.
+// Plasma's ContainmentItem.availableScreenRect is screen-local (0..height), while global rect
+// callers pass screenGeometry.y + inset; both are handled cleanly.
+function screenTopInset(availRect, screenGeom) {
+    if (!availRect || !screenGeom || availRect.height <= 0 || screenGeom.height <= 0) {
+        return 0;
+    }
+    var ay = Number(availRect.y) || 0;
+    var sy = Number(screenGeom.y) || 0;
+    var sh = Number(screenGeom.height) || 0;
+    if (sy !== 0 && ay >= sy && ay < sy + sh && (sy > 0 || ay < 0)) {
+        return Math.max(0, ay - sy);
+    }
+    if (ay > 0 && ay < sh) {
+        return ay;
+    }
+    return 0;
 }
 
 // The status items being read (StatusItems.qml): a read gets the token of the item's registration,
@@ -185,8 +513,9 @@ function readCurrent(reads, key, token) {
 }
 
 // What the chips are, without the running time: the chips' places change only with it.
-function layoutKey(capsuleKinds, recording, keepAwake) {
-    return capsuleKinds.join(",") + "|" + (recording ? "recording" : "") + "|" + (keepAwake ? "keepawake" : "");
+function layoutKey(capsuleKinds, recording, keepAwake, phoneBattery) {
+    return capsuleKinds.join(",") + "|" + (recording ? "recording" : "") + "|" + (keepAwake ? "keepawake" : "")
+        + (phoneBattery ? "|phone" : "");
 }
 
 // Keep awake's time left as whole hours and minutes, the minutes rounded up (a timer with 30 s
@@ -303,6 +632,9 @@ function island(s) {
     if (s.music || (s.musicOpened && s.musicPlayer)) {
         items.push("music");
     }
+    if (s.phoneBattery) {
+        items.push("phone");
+    }
     items = items.slice(0, 2);
     return { mode: items.length > 0 ? "compact" : "none", items: items, dots: privacy.slice() };
 }
@@ -310,10 +642,12 @@ function island(s) {
 // The opened island's rows: one for each app (by name, whatever it uses) and each remote login,
 // the most serious first, each with its kinds in the capsule's order and the action that ends
 // the most serious of them: End (remote control), Stop sharing (the screen), Mute or Unmute (the
-// microphone: an app's streams together, Mute while any of them records). MICROPHONE_APPS
-// [{ name, muted }], CAMERA_APPS [names] (else CAMERA_NAMES while a camera is in use), PORTAL
-// [{ key, kind, app }], LOGINS [{ id, user, host }].
-// [{ app, kinds, action: "end" | "stop" | "mute" | "unmute" | "", microphones: [indexes], session: key, login }]
+// microphone: an app's streams together, Mute while any of them records), Disconnect (SSH with a
+// validated logind session id). MICROPHONE_APPS [{ name, muted }], CAMERA_APPS [names or reader
+// objects { name, pid, appId, camera, canFocus, canClose }] (else CAMERA_NAMES while a camera is
+// in use), PORTAL [{ key, kind, app }], LOGINS [{ id, user, host, service, tty, type, leader }].
+// [{ app, kinds, action: "end" | "stop" | "mute" | "unmute" | "disconnect" | "",
+//    microphones: [indexes], session: key, login, detail, pid, appId, camera, canFocus, canClose }]
 function islandRows(microphoneApps, cameraApps, cameraInUse, cameraNames, portal, logins) {
     var rows = [];
     function row(name) {
@@ -323,7 +657,10 @@ function islandRows(microphoneApps, cameraApps, cameraInUse, cameraNames, portal
                 return rows[i];
             }
         }
-        var r = { app: String(name || ""), kinds: [], action: "", microphones: [], session: "", login: "" };
+        var r = {
+            app: String(name || ""), kinds: [], action: "", microphones: [], session: "", login: "",
+            detail: "", pid: 0, appId: "", camera: "", canFocus: false, canClose: false
+        };
         rows.push(r);
         return r;
     }
@@ -344,7 +681,25 @@ function islandRows(microphoneApps, cameraApps, cameraInUse, cameraNames, portal
     if (cameraInUse) {
         var named = cameraApps.length > 0 ? cameraApps : cameraNames;
         for (var c = 0; c < named.length; ++c) {
-            add(row(named[c]), "camera");
+            var entry = named[c];
+            var camObj = (entry && typeof entry === "object") ? entry : { name: String(entry || "") };
+            var cr = row(camObj.name || camObj.camera || "");
+            add(cr, "camera");
+            if (camObj.pid && cr.pid === 0) {
+                cr.pid = Number(camObj.pid) || 0;
+            }
+            if (camObj.appId && cr.appId === "") {
+                cr.appId = String(camObj.appId);
+            }
+            if (camObj.camera && cr.camera === "") {
+                cr.camera = String(camObj.camera);
+            }
+            if (camObj.canFocus === true) {
+                cr.canFocus = true;
+            }
+            if (camObj.canClose === true) {
+                cr.canClose = true;
+            }
         }
         if (named.length === 0) {
             add(row(""), "camera");
@@ -363,8 +718,21 @@ function islandRows(microphoneApps, cameraApps, cameraInUse, cameraNames, portal
         }
     }
     for (var l = 0; l < logins.length; ++l) {
-        rows.push({ app: logins[l].host !== "" ? logins[l].user + "@" + logins[l].host : logins[l].user, kinds: ["ssh"], action: "",
-                    microphones: [], session: "", login: String(logins[l].id) });
+        var loginId = String(logins[l].id || "");
+        rows.push({
+            app: logins[l].host !== "" ? logins[l].user + "@" + logins[l].host : logins[l].user,
+            kinds: ["ssh"],
+            action: isValidSessionId(loginId) ? "disconnect" : "",
+            microphones: [],
+            session: "",
+            login: loginId,
+            detail: remoteLoginDetail(logins[l]),
+            pid: 0,
+            appId: "",
+            camera: "",
+            canFocus: false,
+            canClose: false
+        });
     }
     rows.sort(function (a, b) { return PRIVACY_ORDER.indexOf(a.kinds[0]) - PRIVACY_ORDER.indexOf(b.kinds[0]); });
     return rows;

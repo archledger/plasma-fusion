@@ -9,7 +9,8 @@ import "../../code/chips.js" as Chips
 // Who is signed in to this computer from elsewhere: systemd-logind's sessions (any user) with
 // Remote=yes, sshd's and Tailscale SSH's among them, not those closing (Chips.remoteLogins). Read
 // again when logind adds or removes a session, and every minute while one is shown (logind does
-// not announce a session's move to "closing").
+// not announce a session's move to "closing"). Offers Disconnect via `loginctl terminate-session`
+// only after strict session ID validation, letting Polkit prompt natively.
 Item {
     id: logins
 
@@ -20,17 +21,40 @@ Item {
         defaultLogLevel: LoggingCategory.Warning
     }
 
-    // [{ id, user, host, ssh, since (ms) }], oldest first.
+    // [{ id, user, host, service, tty, type, leader, uid, ssh, since (ms), canDisconnect }], oldest first.
     property var sessions: []
     readonly property bool inUse: sessions.length > 0
 
     property int serial: 0
+
+    QtObject {
+        id: life
+        property bool alive: true
+    }
+
+    // Plasma's workspace.dbus wraps typed D-Bus values (int32/uint32/uint64/string) in a gadget with .value.
+    function unwrap(value): var {
+        return value !== null && value !== undefined && typeof value === "object" && value.value !== undefined ? value.value : value;
+    }
     function str(value): string {
-        return value === undefined || value === null ? "" : String(value);
+        const v = unwrap(value);
+        return v === undefined || v === null ? "" : String(v);
+    }
+    function num(value, fallback): real {
+        const v = unwrap(value);
+        if (v === undefined || v === null || v === "") {
+            return fallback;
+        }
+        const n = Number(v);
+        return isFinite(n) ? n : fallback;
     }
 
     function reload(): void {
+        if (!life.alive) {
+            return;
+        }
         const run = ++serial;
+        const current = life;
         DBus.SystemBus.asyncCall({
             "service": "org.freedesktop.login1",
             "path": "/org/freedesktop/login1",
@@ -38,8 +62,11 @@ Item {
             "member": "ListSessions",
             "signature": "()"
         }, reply => {
+            if (!current || !current.alive) {
+                return;
+            }
             // a(susso): id, uid, user, seat, object path.
-            const list = reply.value || [];
+            const list = (reply && reply.value) ? reply.value : [];
             const found = [];
             let left = list.length;
             if (left === 0) {
@@ -56,27 +83,45 @@ Item {
                     "arguments": [new DBus.string("org.freedesktop.login1.Session")],
                     "signature": "(s)"
                 }, props => {
-                    const p = props.value || {};
+                    if (!current || !current.alive) {
+                        return;
+                    }
+                    const p = (props && props.value) ? props.value : {};
+                    const userStruct = logins.unwrap(p.User);
+                    const uidFallback = (userStruct && userStruct.length > 0) ? logins.num(userStruct[0], -1) : -1;
                     found.push({
                         id: logins.str(s[0]),
+                        uid: logins.num(s[1], uidFallback),
                         user: logins.str(p.Name || s[2]),
-                        remote: p.Remote === true,
+                        remote: logins.unwrap(p.Remote) === true,
                         remoteHost: logins.str(p.RemoteHost),
                         service: logins.str(p.Service),
                         state: logins.str(p.State),
-                        since: Number(p.Timestamp || 0)
+                        tty: logins.str(p.TTY),
+                        type: logins.str(p.Type),
+                        leader: logins.num(p.Leader, 0),
+                        since: logins.num(p.Timestamp, 0)
                     });
                     if (--left === 0) {
                         logins.publish(run, found);
                     }
                 }, () => {
+                    if (!current || !current.alive) {
+                        return;
+                    }
                     if (--left === 0) {
                         logins.publish(run, found);
                     }
                 });
             }
-        }, reply => console.debug(log, "livechips: no systemd-logind (" + logins.str(reply.error && reply.error.message) + ")"));
+        }, reply => {
+            if (!current || !current.alive) {
+                return;
+            }
+            console.debug(log, "livechips: no systemd-logind (" + logins.str(reply && reply.error && reply.error.message) + ")");
+        });
     }
+
     function publish(run: int, found: var): void {
         if (run !== serial) {
             return;
@@ -86,6 +131,29 @@ Item {
             sessions = next;
             console.debug(log, "livechips: remote logins " + JSON.stringify(next));
         }
+    }
+
+    function disconnectSession(id: string): bool {
+        if (!Chips.isValidSessionId(id)) {
+            console.warn(log, "livechips: refusing to terminate invalid session id: " + JSON.stringify(str(id)));
+            return false;
+        }
+        console.debug(log, "livechips: terminate remote session " + id);
+        const current = life;
+        exec.run("loginctl terminate-session -- " + id, (code, out) => {
+            if (!current || !current.alive) {
+                return;
+            }
+            if (code !== 0) {
+                console.warn(log, "livechips: loginctl terminate-session failed (" + code + ") for " + id);
+            }
+            logins.reload();
+        });
+        return true;
+    }
+
+    Exec {
+        id: exec
     }
 
     DBus.SignalWatcher {
@@ -103,4 +171,8 @@ Item {
         onTriggered: logins.reload()
     }
     Component.onCompleted: reload()
+    Component.onDestruction: {
+        life.alive = false;
+        ++serial;
+    }
 }

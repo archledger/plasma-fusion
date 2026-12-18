@@ -6,20 +6,17 @@ import QtQuick.Layouts
 import org.kde.kirigami as Kirigami
 import org.kde.plasma.core as PlasmaCore
 import org.kde.plasma.plasmoid
+import org.kde.taskmanager as TaskManager
 
 import "sources"
 import "../code/chips.js" as Chips
 
 // Live chips (LiveChips board, docs/parts/shell-livechips.md): at the start of the top bar's right
 // cluster, what uses the microphone, the camera or the screen, who controls this computer or has
-// signed in over SSH, and what runs on its own (a screen recording, a timed Keep awake). Nothing in
-// use: the widget is hidden and the bar is as without it. The privacy capsule opens the panel
-// under it on a click, and shows it as an interactive tooltip on hover (its buttons work there
-// too); the recording chip's button finishes the recording; the Keep awake chip opens quick
-// settings' Keep awake page. The tray items these signals come from are hidden by the layout and
-// the setup (TRAY_ITEMS_REPLACED_BY_CHIPS). While the top bar of this screen is hidden (the settings
-// page's "Hide the top bar automatically"), the island at the top centre of the screen shows them
-// instead, and the music playing (Island.qml, board Island.dc.html).
+// signed in over SSH, paired-phone battery, and what runs on its own (a screen recording, a timed
+// Keep awake). Nothing active: the widget is hidden and the bar is as without it. While the top
+// bar of this screen is hidden (barHidden) or the user enabled alwaysShowIsland, the floating Live
+// Activity pill shows at the top centre of the screen (offset below the top bar when visible).
 PlasmoidItem {
     id: root
 
@@ -35,7 +32,7 @@ PlasmoidItem {
         area: Plasmoid.containment ? Plasmoid.containment.availableScreenRect : Qt.rect(0, 0, 1440, 900)
     }
 
-    // ---- the sources (plasma-pa's and kpipewire's QML modules are optional: Loaders)
+    // ---- the sources (optional QML modules load through Loaders)
     Loader {
         id: microphoneSource
         asynchronous: true
@@ -45,6 +42,11 @@ PlasmoidItem {
         id: cameraSource
         asynchronous: true
         source: "sources/Camera.qml"
+    }
+    Loader {
+        id: phoneBatterySource
+        asynchronous: true
+        source: "sources/PhoneBattery.qml"
     }
     StatusItems {
         id: statusItems
@@ -56,17 +58,19 @@ PlasmoidItem {
         id: keepAwake
         appletRoot: root
     }
-    // The island's own sources, only while the bar is hidden (nothing runs for them with the
-    // switch off): the music playing (the MPRIS module is optional) and whether the screen's
-    // active window is full screen.
+
+    // Opt-in always-available Live Activity pill, or auto-hidden top bar.
+    readonly property bool islandEnabled: Plasmoid.configuration.barHidden || Plasmoid.configuration.alwaysShowIsland
+
+    // The island's media and full-screen sources run whenever the island is enabled.
     Loader {
         id: mediaSource
-        active: Plasmoid.configuration.barHidden
+        active: root.islandEnabled
         asynchronous: true
         source: "sources/Media.qml"
     }
-    // Plasma's own notices (the volume, the brightness and the rest), which the island shows while
-    // the tablet KWin script hides Plasma's pop-up on this screen.
+    // Plasma's own OSD notices stay gated on barHidden ONLY so visible top bars never show
+    // duplicate volume/brightness OSDs alongside Plasma's own pop-up.
     Loader {
         id: osdSource
         active: Plasmoid.configuration.barHidden
@@ -74,14 +78,99 @@ PlasmoidItem {
     }
     Loader {
         id: fullScreenSource
-        active: Plasmoid.configuration.barHidden
+        active: root.islandEnabled
         sourceComponent: FullScreen {
             screenGeometry: root.screenGeometry
         }
     }
 
+    // Open windows for interactive Camera Focus (requestActivate) and Close (requestClose when
+    // IsClosable; never kill by PID). Only inspected while a camera is active.
+    property int tasksRevision: 0
+    TaskManager.TasksModel {
+        id: cameraTasks
+        filterByScreen: false
+        filterByVirtualDesktop: false
+        filterByActivity: false
+        groupMode: TaskManager.TasksModel.GroupDisabled
+        onRowsInserted: if (root.cameraInUse) root.tasksRevision++
+        onRowsRemoved: if (root.cameraInUse) root.tasksRevision++
+        onDataChanged: if (root.cameraInUse) root.tasksRevision++
+        onModelReset: if (root.cameraInUse) root.tasksRevision++
+    }
+    function snapshotCameraWindows(): var {
+        const atm = TaskManager.AbstractTasksModel;
+        const out = [];
+        const count = cameraTasks.rowCount();
+        for (let row = 0; row < count; ++row) {
+            const idx = cameraTasks.index(row, 0);
+            const isWin = cameraTasks.data(idx, atm.IsWindow) === true;
+            if (!isWin) {
+                continue;
+            }
+            out.push({
+                row: row,
+                appId: String(cameraTasks.data(idx, atm.AppId) || ""),
+                appName: String(cameraTasks.data(idx, atm.AppName) || ""),
+                pid: Number(cameraTasks.data(idx, atm.AppPid) || 0),
+                closable: cameraTasks.data(idx, atm.IsClosable) === true,
+                isWindow: true
+            });
+        }
+        return out;
+    }
+    function focusCameraReader(reader: var): void {
+        const match = Chips.matchCameraWindow(reader, snapshotCameraWindows());
+        if (!match) {
+            return;
+        }
+        const idx = cameraTasks.index(match.row, 0);
+        if (idx.valid) {
+            console.debug(log, "livechips: focus camera window row " + match.row + " (" + match.appName + ")");
+            cameraTasks.requestActivate(idx);
+            expanded = false;
+        }
+    }
+    function closeCameraReader(reader: var): void {
+        const match = Chips.matchCameraWindow(reader, snapshotCameraWindows());
+        if (!match) {
+            return;
+        }
+        const idx = cameraTasks.index(match.row, 0);
+        if (idx.valid && cameraTasks.data(idx, TaskManager.AbstractTasksModel.IsClosable) === true) {
+            console.debug(log, "livechips: requestClose camera window row " + match.row + " (" + match.appName + ")");
+            cameraTasks.requestClose(idx);
+        }
+    }
+
     readonly property var microphoneApps: microphoneSource.item ? microphoneSource.item.apps : []
     readonly property bool cameraInUse: cameraSource.item ? cameraSource.item.inUse : false
+    readonly property var cameraNames: cameraSource.item ? cameraSource.item.cameras : []
+    readonly property var cameraReaders: {
+        void tasksRevision;
+        if (!cameraInUse || !cameraSource.item) {
+            return [];
+        }
+        const raw = cameraSource.item.readers || [];
+        if (raw.length === 0) {
+            return [];
+        }
+        const windows = snapshotCameraWindows();
+        return raw.map(r => {
+            const match = Chips.matchCameraWindow(r, windows);
+            return {
+                name: r.name,
+                pid: r.pid,
+                appId: r.appId,
+                camera: r.camera,
+                device: r.device,
+                source: r.source,
+                canFocus: match !== null,
+                canClose: match !== null && match.closable === true
+            };
+        });
+    }
+    readonly property var phoneBatteries: phoneBatterySource.item ? phoneBatterySource.item.devices : []
     readonly property var screenSessions: statusItems.portal.filter(s => s.kind === "screen")
     readonly property var remoteSessions: statusItems.portal.filter(s => s.kind === "remote")
     readonly property var capsule: Chips.capsule({
@@ -91,9 +180,14 @@ PlasmoidItem {
         "remote": remoteSessions.length > 0,
         "ssh": remoteLogins.inUse
     })
-    readonly property bool anything: capsule.kinds.length > 0 || statusItems.recording !== null || keepAwake.inUse
+    readonly property bool hasPanelContent: capsule.kinds.length > 0 || phoneBatteries.length > 0
+    readonly property bool anything: hasPanelContent || statusItems.recording !== null || keepAwake.inUse
     readonly property bool dark: Kirigami.ColorUtils.brightnessForColor(Kirigami.Theme.backgroundColor) === Kirigami.ColorUtils.Dark
     readonly property rect screenGeometry: Plasmoid.containment ? Plasmoid.containment.screenGeometry : Qt.rect(0, 0, 0, 0)
+    readonly property real screenTopInset: Chips.screenTopInset(
+        Plasmoid.containment ? Plasmoid.containment.availableScreenRect : null,
+        root.screenGeometry
+    )
 
     // ---- the island (board Island.dc.html)
     readonly property var media: mediaSource.item
@@ -104,26 +198,33 @@ PlasmoidItem {
         "music": media !== null && media.playing,
         "musicOpened": island.opened === "music",
         "musicPlayer": media !== null && !!media.player,
+        "phoneBattery": phoneBatteries.length > 0,
         "fullScreen": fullScreenSource.item ? fullScreenSource.item.active : false,
-        // An island opened by a click stays as it is (a notice would close it).
-        "notice": osdSource.item && island.opened === "" ? osdSource.item.notice : null
+        // An island opened by a click stays as it is (a notice would close it), and notices only
+        // show in the island while the top bar is hidden.
+        "notice": Plasmoid.configuration.barHidden && osdSource.item && island.opened === "" ? osdSource.item.notice : null
     })
     readonly property var islandRows: Chips.islandRows(microphoneApps.map(a => ({ name: a.name, muted: a.muted })),
-                                                       cameraSource.item ? cameraSource.item.apps : [], cameraInUse,
-                                                       cameraSource.item ? cameraSource.item.cameras : [], statusItems.portal, remoteLogins.sessions)
+                                                       root.cameraReaders, cameraInUse,
+                                                       root.cameraNames, statusItems.portal, remoteLogins.sessions)
     Island {
         id: island
         metrics: m
         dark: root.dark
         barHidden: Plasmoid.configuration.barHidden
+        alwaysShow: Plasmoid.configuration.alwaysShowIsland
+        screenTopInset: root.screenTopInset
         screenGeometry: root.screenGeometry
         content: root.islandContent
         rows: root.islandRows
         recording: statusItems.recording
         keepAwakeLeft: keepAwake.inUse ? keepAwake.remaining : null
         media: root.media
+        phoneBatteries: root.phoneBatteries
         onStopRecording: statusItems.stopRecording()
         onOpenKeepAwake: keepAwake.open()
+        onFocusCamera: row => root.focusCameraReader({ name: row.app, pid: row.pid, appId: row.appId })
+        onCloseCamera: row => root.closeCameraReader({ name: row.app, pid: row.pid, appId: row.appId })
         onRowAction: row => {
             if (row.action === "mute" || row.action === "unmute") {
                 // the app's streams together: Mute while any of them records, Unmute them all
@@ -134,6 +235,8 @@ PlasmoidItem {
                 }
             } else if (row.action === "stop" || row.action === "end") {
                 statusItems.endSession(row.session);
+            } else if (row.action === "disconnect") {
+                remoteLogins.disconnectSession(row.login);
             }
         }
     }
@@ -166,12 +269,13 @@ PlasmoidItem {
         capsule: capsule.kinds,
         tint: capsule.tintKind,
         recording: statusItems.recording ? statusItems.recording.time : null,
-        keepAwake: keepAwake.inUse ? keepAwake.remaining.total : 0
+        keepAwake: keepAwake.inUse ? keepAwake.remaining.total : 0,
+        phone: phoneBatteries.length > 0 ? phoneBatteries[0].percent : null
     })
     onSummaryChanged: console.debug(log, "livechips: state " + summary)
     // Test hook: the chips' places once the panel has laid the widget out again, when a chip comes
     // or goes (not when only the recording's time or Keep awake's moves on).
-    readonly property string layoutKey: Chips.layoutKey(capsule.kinds, statusItems.recording, keepAwake.inUse)
+    readonly property string layoutKey: Chips.layoutKey(capsule.kinds, statusItems.recording, keepAwake.inUse, phoneBatteries.length > 0)
     onLayoutKeyChanged: chipsReport.restart()
     Timer {
         id: chipsReport
@@ -184,7 +288,7 @@ PlasmoidItem {
         }
     }
     // The panel closes when nothing is left in it.
-    onCapsuleChanged: if (capsule.kinds.length === 0 && expanded) expanded = false
+    onHasPanelContentChanged: if (!hasPanelContent && expanded) expanded = false
 
     Plasmoid.backgroundHints: PlasmaCore.Types.NoBackground
     Plasmoid.status: expanded ? PlasmaCore.Types.RequiresAttentionStatus
@@ -198,7 +302,7 @@ PlasmoidItem {
     Connections {
         target: Plasmoid
         function onActivated() {
-            if (root.capsule.kinds.length > 0) {
+            if (root.hasPanelContent) {
                 root.expanded = !root.expanded;
             }
         }
@@ -220,8 +324,10 @@ PlasmoidItem {
             recording: statusItems.recording
             keepAwakeOn: keepAwake.inUse
             keepAwakeLeft: keepAwake.remaining
+            phoneBatteries: root.phoneBatteries
             panelOpen: root.expanded
             onCapsuleClicked: root.expanded = !root.expanded
+            onPhoneClicked: root.expanded = !root.expanded
             onStopRecording: statusItems.stopRecording()
             onKeepAwakeClicked: keepAwake.open()
         }
@@ -241,12 +347,43 @@ PlasmoidItem {
                 metrics: m
                 dark: root.dark
                 microphoneApps: root.microphoneApps
-                cameraApps: cameraSource.item ? cameraSource.item.apps : []
-                cameraNames: cameraSource.item ? cameraSource.item.cameras : []
+                cameraApps: root.cameraReaders
+                cameraNames: root.cameraNames
                 cameraInUse: root.cameraInUse
                 portalSessions: statusItems.portal
                 logins: remoteLogins.sessions
+                phoneBatteries: root.phoneBatteries
                 onEndSession: key => statusItems.endSession(key)
+                onFocusCamera: reader => root.focusCameraReader(reader)
+                onCloseCamera: reader => root.closeCameraReader(reader)
+                onDisconnectSession: id => remoteLogins.disconnectSession(id)
+            }
+        }
+        // Paired-phone chip hover tooltip showing plain-text device name and battery details.
+        PlasmaCore.ToolTipArea {
+            x: chips.x + chips.phoneItem.x
+            y: chips.y + chips.phoneItem.y
+            width: chips.phoneItem.width
+            height: chips.phoneItem.height
+            visible: chips.phoneItem.visible
+            active: !root.expanded
+            interactive: true
+            location: Plasmoid.location
+            mainItem: InUsePanel {
+                hover: true
+                metrics: m
+                dark: root.dark
+                microphoneApps: root.microphoneApps
+                cameraApps: root.cameraReaders
+                cameraNames: root.cameraNames
+                cameraInUse: root.cameraInUse
+                portalSessions: statusItems.portal
+                logins: remoteLogins.sessions
+                phoneBatteries: root.phoneBatteries
+                onEndSession: key => statusItems.endSession(key)
+                onFocusCamera: reader => root.focusCameraReader(reader)
+                onCloseCamera: reader => root.closeCameraReader(reader)
+                onDisconnectSession: id => remoteLogins.disconnectSession(id)
             }
         }
     }
@@ -255,12 +392,16 @@ PlasmoidItem {
         metrics: m
         dark: root.dark
         microphoneApps: root.microphoneApps
-        cameraApps: cameraSource.item ? cameraSource.item.apps : []
-        cameraNames: cameraSource.item ? cameraSource.item.cameras : []
+        cameraApps: root.cameraReaders
+        cameraNames: root.cameraNames
         cameraInUse: root.cameraInUse
         portalSessions: statusItems.portal
         logins: remoteLogins.sessions
+        phoneBatteries: root.phoneBatteries
         onEndSession: key => statusItems.endSession(key)
+        onFocusCamera: reader => root.focusCameraReader(reader)
+        onCloseCamera: reader => root.closeCameraReader(reader)
+        onDisconnectSession: id => remoteLogins.disconnectSession(id)
         onCloseRequested: root.expanded = false
     }
 }

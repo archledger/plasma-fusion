@@ -7,9 +7,10 @@ import org.kde.kirigami as Kirigami
 
 import "../code/chips.js" as Chips
 
-// The chips in the bar (LiveChips board): Keep awake's time left, a recording's time with its
-// stop button, and the privacy capsule (a glyph for each kind in use; one kind tints the capsule).
-// Chips 22 px high, radius 11, 6 px apart, 14 px glyphs, figures in Space Grotesk 600 12 px.
+// The chips in the bar (LiveChips board): paired-phone battery (when reported), Keep awake's time
+// left, a recording's time with its stop button, and the privacy capsule (a glyph for each kind in
+// use; one kind tints the capsule). Chips 22 px high, radius 11, 6 px apart, 14 px glyphs, figures
+// in Space Grotesk 600 12 px.
 RowLayout {
     id: row
 
@@ -23,15 +24,18 @@ RowLayout {
     required property bool keepAwakeOn
     required property var keepAwakeLeft
     required property bool panelOpen
+    // Paired phone batteries: [{ name, percent, charging, source }]
+    property var phoneBatteries: []
 
     signal capsuleClicked()
     signal stopRecording()
     signal keepAwakeClicked()
+    signal phoneClicked()
 
     // Test hook: where the chips are on the screen, once the panel has laid them out.
     function report(): string {
         const parts = [];
-        for (const [name, item] of [["keepawake", keepAwakeChip], ["stop", stopButton], ["capsule", capsuleChip]]) {
+        for (const [name, item] of [["phone", phoneChip], ["keepawake", keepAwakeChip], ["stop", stopButton], ["capsule", capsuleChip]]) {
             if (item.visible && item.width > 0) {
                 const g = item.mapToGlobal(0, 0);
                 parts.push(name + " " + Math.round(g.x) + "," + Math.round(g.y) + " " + Math.round(item.width) + "x" + Math.round(item.height));
@@ -40,7 +44,8 @@ RowLayout {
         return parts.join("; ");
     }
 
-    // The capsule, for the hover panel's place (main.qml); the chips, for the keyboard test.
+    // The chips, for tooltip placement (main.qml) and keyboard tests.
+    readonly property Item phoneItem: phoneChip
     readonly property Item capsuleItem: capsuleChip
     readonly property Item keepAwakeItem: keepAwakeChip
     readonly property Item stopItem: stopButton
@@ -80,6 +85,77 @@ RowLayout {
                                     : i18nc("@info time left of Keep awake, in the bar", "%1 h", left.hours);
         }
         return i18nc("@info time left of Keep awake, in the bar", "%1 min", left.minutes);
+    }
+
+    // ---- Paired-phone battery chip: subtle phone glyph + tabular %, charging accent
+    Rectangle {
+        id: phoneChip
+        readonly property var primaryPhone: row.phoneBatteries && row.phoneBatteries.length > 0 ? row.phoneBatteries[0] : null
+        readonly property bool charging: primaryPhone !== null && primaryPhone.charging === true
+        readonly property bool low: primaryPhone !== null && !charging && primaryPhone.percent <= 15
+        readonly property color accentInk: charging ? Kirigami.Theme.positiveTextColor
+                                         : low ? Kirigami.Theme.negativeTextColor : row.ink
+        visible: primaryPhone !== null
+        Layout.preferredHeight: row.chipHeight
+        Layout.preferredWidth: phoneContent.implicitWidth + row.metrics.px(16)
+        radius: height / 2
+        color: {
+            const base = charging ? row.tintColor("phoneCharging")
+                       : low ? row.tintColor("recording")
+                       : Qt.rgba(row.ink.r, row.ink.g, row.ink.b, 0.08);
+            const lift = row.panelOpen || phoneArea.containsPress ? 0.08 : phoneArea.containsMouse ? 0.04 : 0;
+            return Qt.rgba(base.r, base.g, base.b, Math.min(1, base.a + lift));
+        }
+        activeFocusOnTab: visible
+        Accessible.role: Accessible.Button
+        Accessible.name: {
+            if (!primaryPhone) {
+                return "";
+            }
+            const label = primaryPhone.name || i18nc("@info a paired phone", "Phone");
+            return primaryPhone.charging
+                ? i18nc("@action:button %1 device name, %2 percent", "%1 battery %2%, charging", label, primaryPhone.percent)
+                : i18nc("@action:button %1 device name, %2 percent", "%1 battery %2%", label, primaryPhone.percent);
+        }
+        Accessible.onPressAction: row.phoneClicked()
+        Keys.onSpacePressed: row.phoneClicked()
+        Keys.onReturnPressed: row.phoneClicked()
+        Keys.onEnterPressed: row.phoneClicked()
+        FocusRing {
+            visible: phoneChip.activeFocus
+        }
+
+        RowLayout {
+            id: phoneContent
+            anchors.centerIn: parent
+            spacing: row.metrics.px(4)
+            LineIcon {
+                path: Chips.GLYPHS.phone
+                color: phoneChip.accentInk
+                size: row.metrics.px(14)
+            }
+            LineIcon {
+                visible: phoneChip.charging
+                path: Chips.GLYPHS.bolt
+                color: phoneChip.accentInk
+                size: row.metrics.px(11)
+            }
+            Text {
+                text: phoneChip.primaryPhone ? (phoneChip.primaryPhone.percent + "%") : ""
+                textFormat: Text.PlainText
+                color: phoneChip.accentInk
+                font.family: row.metrics.displayFamily
+                font.weight: Font.DemiBold
+                font.pixelSize: row.metrics.font(12)
+                font.features: { "tnum": 1 }
+            }
+        }
+        MouseArea {
+            id: phoneArea
+            anchors.fill: parent
+            hoverEnabled: true
+            onClicked: row.phoneClicked()
+        }
     }
 
     // ---- Keep awake for a set time: a click opens it in quick settings
