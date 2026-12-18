@@ -62,7 +62,8 @@ FocusScope {
     }
     readonly property var commandMatches: searching
         ? Commands.matchCommands(
-            search.text, searchScope, launcher ? launcher.parsedQuickKeys : [], actionText.localizedMap)
+            search.text, searchScope, launcher ? launcher.parsedQuickKeys : [],
+            actionText.localizedMap, launcher ? launcher.workspaceSets : [])
         : []
     readonly property real pillY: topBar + 24
     readonly property real gridY: pillY + 48 + 52

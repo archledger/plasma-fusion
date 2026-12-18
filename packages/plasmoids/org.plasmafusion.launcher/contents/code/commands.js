@@ -157,6 +157,12 @@ for (var _bi = 0; _bi < BUILTIN_ACTIONS.length; ++_bi) {
 
 var QUICK_KEY_RE = /^[a-z0-9][a-z0-9._-]{0,23}$/;
 var DESKTOP_ID_RE = /^[A-Za-z0-9._-]+\.desktop$/;
+var WORKSPACE_SET_ID_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+var CONTROL_AND_BIDI_RE = /[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
+var MAX_WORKSPACE_SETS = 32;
+var WORKSPACE_SET_HELPER = "plasma-fusion-workspace-set";
+var HELPER_DIRS_SH = "\"$HOME/.local/libexec/plasma-fusion\" /usr/local/libexec/plasma-fusion "
+    + "/usr/libexec/plasma-fusion /usr/lib/plasma-fusion /run/current-system/sw/libexec/plasma-fusion";
 
 // Lower case without accents so diacritic queries still match built-in actions.
 function fold(text) {
@@ -332,6 +338,19 @@ function validateQuickKeyTarget(rawTarget) {
         }
         return { target: "app:" + desktopId, kind: "app", value: desktopId, error: "" };
     }
+    if (trimmed.indexOf("workspace-set:") === 0) {
+        var wsId = trimmed.slice(14).trim();
+        if (wsId.length === 0) {
+            return { target: "", kind: "", value: "", error: "invalid_target" };
+        }
+        if ((14 + wsId.length) > MAX_TARGET_LENGTH) {
+            return { target: "", kind: "", value: "", error: "target_too_long" };
+        }
+        if (!WORKSPACE_SET_ID_RE.test(wsId)) {
+            return { target: "", kind: "", value: "", error: "invalid_target" };
+        }
+        return { target: "workspace-set:" + wsId, kind: "workspace-set", value: wsId, error: "" };
+    }
     if (trimmed.indexOf("query:") === 0) {
         var queryText = trimmed.slice(6).replace(/\s+/g, " ").trim();
         if (queryText.length === 0 || /[\u0000-\u001f\u007f]/.test(queryText)) {
@@ -358,6 +377,8 @@ function normalizeQuickKeyLabel(rawLabel, parsedTarget) {
         label = action ? action.title : parsedTarget.value;
     } else if (parsedTarget.kind === "app") {
         label = parsedTarget.value.replace(/\.desktop$/, "");
+    } else if (parsedTarget.kind === "workspace-set") {
+        label = "Open Workspace Set: " + parsedTarget.value;
     } else {
         label = parsedTarget.value;
     }
@@ -551,6 +572,19 @@ function buildQuickKeyResult(entry, localizedActions) {
             pinnedTop: true,
         };
     }
+    if (targetCheck.kind === "workspace-set") {
+        return {
+            id: "qk:" + entry.key,
+            quickKey: entry.key,
+            title: entry.label,
+            description: "Open Workspace Set: " + targetCheck.value,
+            icon: "preferences-desktop-virtualdesktops",
+            target: entry.target,
+            dispatch: { kind: "workspace-set", value: targetCheck.value },
+            isQuickKey: true,
+            pinnedTop: true,
+        };
+    }
     return {
         id: "qk:" + entry.key,
         quickKey: entry.key,
@@ -629,11 +663,137 @@ function scoreBuiltinAction(action, qFold, words, loc) {
     return allPrefix ? 150 : 100;
 }
 
-// Matches user Quick Keys (exact trimmed lowercase, >= 1 char) and built-in OS Quick Actions
-// (multi-word case- & accent-insensitive, >= 2 chars), only in "all" and "actions" scopes.
-// Caps returned results at MAX_COMMAND_RESULTS (6), with exact Quick Key pinned first.
-// Optional `localizedActions` maps action id -> { title, description } from QML i18nc().
-function matchCommands(query, scope, quickKeys, localizedActions) {
+// Constant zero-interpolation canonical HELPER_DIRS lookup for `plasma-fusion-workspace-set list --json`.
+function workspaceSetListCommand() {
+    return "sh -c 'for d in " + HELPER_DIRS_SH + "; do "
+        + "if [ -x \"$d/" + WORKSPACE_SET_HELPER + "\" ]; then exec \"$d/" + WORKSPACE_SET_HELPER
+        + "\" list --json; fi; done; exit 127'";
+}
+
+// CWE-78-safe single-quoted HELPER_DIRS invocation of `plasma-fusion-workspace-set open <id>`.
+function workspaceSetCommand(rawId) {
+    if (typeof rawId !== "string") {
+        return "";
+    }
+    var id = rawId.trim();
+    if (!WORKSPACE_SET_ID_RE.test(id)) {
+        return "";
+    }
+    return "sh -c 'for d in " + HELPER_DIRS_SH + "; do "
+        + "if [ -x \"$d/" + WORKSPACE_SET_HELPER + "\" ]; then exec \"$d/" + WORKSPACE_SET_HELPER
+        + "\" open \"$1\"; fi; done; exit 127' "
+        + WORKSPACE_SET_HELPER + " '" + id + "'";
+}
+
+function cleanWorkspaceSetsSequence(seq) {
+    if (!seq) {
+        return [];
+    }
+    var out = [];
+    var seen = Object.create(null);
+    var limit = Math.min(seq.length, MAX_WORKSPACE_SETS * 4);
+    for (var i = 0; i < limit && out.length < MAX_WORKSPACE_SETS; ++i) {
+        var item = seq[i];
+        if (!item || typeof item !== "object" || Array.isArray(item)) {
+            continue;
+        }
+        var id = typeof item.id === "string" ? item.id.trim() : "";
+        if (!WORKSPACE_SET_ID_RE.test(id) || seen[id]) {
+            continue;
+        }
+        var name = typeof item.name === "string" ? item.name.replace(CONTROL_AND_BIDI_RE, "").trim() : "";
+        if (name.length === 0) {
+            continue;
+        }
+        if (name.length > MAX_LABEL_LENGTH) {
+            name = name.slice(0, MAX_LABEL_LENGTH).trim();
+        }
+        var appCount = 0;
+        if (Array.isArray(item.apps)) {
+            appCount = item.apps.length;
+        } else if (typeof item.appCount === "number" && isFinite(item.appCount) && item.appCount >= 0) {
+            appCount = Math.floor(item.appCount);
+        }
+        seen[id] = true;
+        out.push({ id: id, name: name, appCount: appCount });
+    }
+    return out;
+}
+
+// Parses workspace sets from `plasma-fusion-workspace-set list --json` output (either
+// `{ version: 1, sets: [...] }` or a raw array / QVariantList).
+function parseWorkspaceSets(raw) {
+    if (typeof raw === "string") {
+        if (raw.trim().length === 0) {
+            return [];
+        }
+        var parsed;
+        try {
+            parsed = JSON.parse(raw);
+        } catch (e) {
+            return [];
+        }
+        if (Array.isArray(parsed)) {
+            return cleanWorkspaceSetsSequence(parsed);
+        }
+        if (parsed && typeof parsed === "object" && Array.isArray(parsed.sets)) {
+            return cleanWorkspaceSetsSequence(parsed.sets);
+        }
+        return [];
+    }
+    var seq = toSequence(raw, MAX_WORKSPACE_SETS * 4);
+    return cleanWorkspaceSetsSequence(seq);
+}
+
+function scoreWorkspaceSet(ws, qFold, words) {
+    var nameFold = fold(ws.name);
+    var idFold = fold(ws.id);
+    var titleFold = "open workspace set: " + nameFold;
+    var kwFolds = ["workspace", "set", "layout", "open"];
+    var haystack = titleFold + " " + nameFold + " " + idFold + " " + kwFolds.join(" ");
+    for (var i = 0; i < words.length; ++i) {
+        if (haystack.indexOf(words[i]) === -1) {
+            return 0;
+        }
+    }
+    if (nameFold === qFold || idFold === qFold || titleFold === qFold) {
+        return 400;
+    }
+    if (nameFold.indexOf(qFold) === 0 || idFold.indexOf(qFold) === 0 || titleFold.indexOf(qFold) === 0) {
+        return 300;
+    }
+    if (nameFold.indexOf(qFold) >= 0 || idFold.indexOf(qFold) >= 0) {
+        return 220;
+    }
+    for (var j = 0; j < kwFolds.length; ++j) {
+        if (kwFolds[j] === qFold) {
+            return 200;
+        }
+    }
+    var tokens = nameFold.split(/[\s&-]+/).concat(idFold.split(/[._-]+/)).concat(kwFolds);
+    var allPrefix = true;
+    for (var w = 0; w < words.length; ++w) {
+        var foundPrefix = false;
+        for (var t = 0; t < tokens.length; ++t) {
+            if (tokens[t].indexOf(words[w]) === 0) {
+                foundPrefix = true;
+                break;
+            }
+        }
+        if (!foundPrefix) {
+            allPrefix = false;
+            break;
+        }
+    }
+    return allPrefix ? 150 : 100;
+}
+
+// Matches user Quick Keys (exact trimmed lowercase, >= 1 char), built-in OS Quick Actions, and
+// saved Named Workspace Sets (multi-word case- & accent-insensitive, >= 2 chars), only in "all"
+// and "actions" scopes. Caps returned results at MAX_COMMAND_RESULTS (6), with exact Quick Key
+// pinned first. Optional `localizedActions` maps action id -> { title, description } from QML
+// i18nc(); optional `workspaceSets` supplies saved workspace sets (Array, QVariantList, or JSON).
+function matchCommands(query, scope, quickKeys, localizedActions, workspaceSets) {
     var normScope;
     if (scope === undefined || scope === null) {
         normScope = "all";
@@ -655,11 +815,14 @@ function matchCommands(query, scope, quickKeys, localizedActions) {
 
     var results = [];
     var pinnedActionId = "";
+    var pinnedWorkspaceSetId = "";
     var qkMatch = matchQuickKey(rawQuery, quickKeys, localizedActions);
     if (qkMatch) {
         results.push(qkMatch);
         if (qkMatch.target.indexOf("action:") === 0) {
             pinnedActionId = qkMatch.target.slice(7);
+        } else if (qkMatch.target.indexOf("workspace-set:") === 0) {
+            pinnedWorkspaceSetId = qkMatch.target.slice(14);
         }
     }
 
@@ -682,27 +845,59 @@ function matchCommands(query, scope, quickKeys, localizedActions) {
         var loc = resolveLocalizedAction(action, localizedActions);
         var score = scoreBuiltinAction(action, qFold, words, loc);
         if (score > 0) {
-            scored.push({ score: score, order: i, action: action, loc: loc });
+            scored.push({
+                score: score,
+                order: i,
+                item: {
+                    id: action.id,
+                    quickKey: "",
+                    title: loc.title,
+                    description: loc.description,
+                    icon: action.icon,
+                    target: "action:" + action.id,
+                    dispatch: { kind: action.dispatch.kind, value: action.dispatch.value },
+                    isQuickKey: false,
+                    pinnedTop: false,
+                },
+            });
         }
     }
+
+    var wsList = workspaceSets !== undefined && workspaceSets !== null ? parseWorkspaceSets(workspaceSets) : [];
+    for (var wi = 0; wi < wsList.length; ++wi) {
+        var ws = wsList[wi];
+        if (pinnedWorkspaceSetId.length > 0 && ws.id === pinnedWorkspaceSetId) {
+            continue;
+        }
+        var wsScore = scoreWorkspaceSet(ws, qFold, words);
+        if (wsScore > 0) {
+            var countDesc = ws.appCount > 0
+                ? (ws.appCount + (ws.appCount === 1 ? " app" : " apps") + " · " + ws.id)
+                : ("Workspace set · " + ws.id);
+            scored.push({
+                score: wsScore,
+                order: BUILTIN_ACTIONS.length + wi,
+                item: {
+                    id: "ws:" + ws.id,
+                    quickKey: "",
+                    title: "Open Workspace Set: " + ws.name,
+                    description: countDesc,
+                    icon: "preferences-desktop-virtualdesktops",
+                    target: "workspace-set:" + ws.id,
+                    dispatch: { kind: "workspace-set", value: ws.id },
+                    isQuickKey: false,
+                    pinnedTop: false,
+                },
+            });
+        }
+    }
+
     scored.sort(function (a, b) {
         return (b.score - a.score) || (a.order - b.order);
     });
 
     for (var s = 0; s < scored.length && results.length < MAX_COMMAND_RESULTS; ++s) {
-        var act = scored[s].action;
-        var actLoc = scored[s].loc;
-        results.push({
-            id: act.id,
-            quickKey: "",
-            title: actLoc.title,
-            description: actLoc.description,
-            icon: act.icon,
-            target: "action:" + act.id,
-            dispatch: { kind: act.dispatch.kind, value: act.dispatch.value },
-            isQuickKey: false,
-            pinnedTop: false,
-        });
+        results.push(scored[s].item);
     }
     return results;
 }

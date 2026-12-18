@@ -68,6 +68,7 @@ PlasmoidItem {
     property rect dockRect: Qt.rect(0, 0, 0, 0)
     property string searchText: ""
     property string searchScope: "all"
+    property var workspaceSets: []
     readonly property bool showSearchFiles: Plasmoid.configuration.searchFiles
     readonly property bool showSearchTools: Plasmoid.configuration.searchTools
     readonly property bool showSearchWindows: Plasmoid.configuration.searchWindows
@@ -491,6 +492,7 @@ PlasmoidItem {
 
     // Opens on the active screen (M18): with several screens KWin names it first.
     function open(mode, argument) {
+        refreshWorkspaceSets();
         if (tablet) {
             openSheet(mode, argument, true);
             return;
@@ -970,6 +972,14 @@ PlasmoidItem {
         });
     }
 
+    function refreshWorkspaceSets(): void {
+        runExec(Commands.workspaceSetListCommand(), (code, out) => {
+            if (code === 0) {
+                root.workspaceSets = Commands.parseWorkspaceSets(out);
+            }
+        });
+    }
+
     function launchOnDiscreteGpu(appId: string): void {
         const cmd = ContextActions.dedicatedGpuCommand(String(appId || ""), root.hasSwitcheroo);
         if (cmd.length === 0) {
@@ -1074,6 +1084,11 @@ PlasmoidItem {
         } else if (kind === "app") {
             if (ContextActions.isSafeDesktopId(value) && !launchApp(value)) {
                 runExec("kstart --application " + value.slice(0, -8), null);
+            }
+        } else if (kind === "workspace-set") {
+            const wsCmd = Commands.workspaceSetCommand(value);
+            if (wsCmd.length > 0) {
+                runExec(wsCmd, null);
             }
         }
     }

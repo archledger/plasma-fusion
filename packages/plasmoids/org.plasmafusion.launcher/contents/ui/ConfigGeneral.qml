@@ -76,6 +76,7 @@ KCMUtils.SimpleKCM {
             opts.push({ text: actionText.titleFor(act.id, act.title), value: "action:" + act.id });
         }
         opts.push({ text: i18nc("@item:inlistbox", "App (.desktop id)…"), value: "custom:app" });
+        opts.push({ text: i18nc("@item:inlistbox", "Workspace set (id)…"), value: "custom:workspace-set" });
         opts.push({ text: i18nc("@item:inlistbox", "Search query…"), value: "custom:query" });
         return opts;
     }
@@ -97,7 +98,7 @@ KCMUtils.SimpleKCM {
             return i18nc("@info:status", "Target value exceeds the maximum length.");
         }
         if (code === "invalid_target") {
-            return i18nc("@info:status", "Target must be a built-in action, a valid .desktop id, or a search query.");
+            return i18nc("@info:status", "Target must be a built-in action, a valid .desktop id, a workspace set id, or a search query.");
         }
         if (code === "duplicate_key") {
             return i18nc("@info:status", "That key alias is already in use.");
@@ -124,6 +125,9 @@ KCMUtils.SimpleKCM {
         if (target.indexOf("app:") === 0) {
             return i18nc("@info %1 desktop id", "App: %1", target.slice(4));
         }
+        if (target.indexOf("workspace-set:") === 0) {
+            return i18nc("@info %1 workspace set id", "Workspace set: %1", target.slice(14));
+        }
         if (target.indexOf("query:") === 0) {
             return i18nc("@info %1 search query", "Query: %1", target.slice(6));
         }
@@ -136,6 +140,9 @@ KCMUtils.SimpleKCM {
         if (selected === "custom:app") {
             const rawApp = quickKeyCustomValue.text.trim();
             target = rawApp.length === 0 ? "" : (rawApp.indexOf("app:") === 0 ? rawApp : "app:" + rawApp);
+        } else if (selected === "custom:workspace-set") {
+            const rawSet = quickKeyCustomValue.text.trim();
+            target = rawSet.length === 0 ? "" : (rawSet.indexOf("workspace-set:") === 0 ? rawSet : "workspace-set:" + rawSet);
         } else if (selected === "custom:query") {
             const rawQuery = quickKeyCustomValue.text.trim();
             target = rawQuery.length === 0 ? "" : (rawQuery.indexOf("query:") === 0 ? rawQuery : "query:" + rawQuery);
@@ -350,14 +357,20 @@ KCMUtils.SimpleKCM {
             QQC2.TextField {
                 id: quickKeyCustomValue
                 objectName: "quickKeyCustomValue"
-                visible: quickKeyTargetKind.currentValue === "custom:app" || quickKeyTargetKind.currentValue === "custom:query"
+                visible: quickKeyTargetKind.currentValue === "custom:app"
+                    || quickKeyTargetKind.currentValue === "custom:workspace-set"
+                    || quickKeyTargetKind.currentValue === "custom:query"
                 Layout.fillWidth: true
                 placeholderText: quickKeyTargetKind.currentValue === "custom:app"
                     ? i18nc("@info:placeholder", "org.kde.dolphin.desktop")
-                    : i18nc("@info:placeholder", "Search query text")
+                    : (quickKeyTargetKind.currentValue === "custom:workspace-set"
+                        ? i18nc("@info:placeholder", "coding")
+                        : i18nc("@info:placeholder", "Search query text"))
                 Accessible.name: quickKeyTargetKind.currentValue === "custom:app"
                     ? i18nc("@label:textbox", "Application desktop ID")
-                    : i18nc("@label:textbox", "Search query text")
+                    : (quickKeyTargetKind.currentValue === "custom:workspace-set"
+                        ? i18nc("@label:textbox", "Workspace set ID")
+                        : i18nc("@label:textbox", "Search query text"))
                 maximumLength: Commands.MAX_TARGET_LENGTH
                 onTextChanged: page.quickKeyError = ""
                 onAccepted: page.addQuickKeyEntry()

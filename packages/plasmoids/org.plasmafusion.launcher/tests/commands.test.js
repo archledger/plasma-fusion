@@ -44,11 +44,15 @@ const {
     scopeIndexForKey,
     runnersForScope,
     builtinActionById,
+    validateQuickKeyTarget,
     parseQuickKeys,
     serializeQuickKeys,
     upsertQuickKey,
     removeQuickKey,
     matchQuickKey,
+    parseWorkspaceSets,
+    workspaceSetListCommand,
+    workspaceSetCommand,
     matchCommands,
 } = globalThis;
 
@@ -567,5 +571,100 @@ const mqDefault = matchQuickKey("cc", defaultActionQk, deActions);
 assert.strictEqual(mqDefault.title, "Zwischenablage & Snippets öffnen");
 const mqCustom = matchQuickKey("myclip", defaultActionQk, deActions);
 assert.strictEqual(mqCustom.title, "Meine Ablage");
+
+// 8. Named Workspace Sets: Quick Key targets, store parsing, command matching, and CWE-78-safe exec.
+assert.deepStrictEqual(
+    validateQuickKeyTarget("workspace-set:coding"),
+    { target: "workspace-set:coding", kind: "workspace-set", value: "coding", error: "" }
+);
+assert.deepStrictEqual(
+    validateQuickKeyTarget("workspace-set:dev.work_2-main"),
+    { target: "workspace-set:dev.work_2-main", kind: "workspace-set", value: "dev.work_2-main", error: "" }
+);
+for (const badWsTarget of [
+    "workspace-set:",
+    "workspace-set:Coding",
+    "workspace-set:-bad",
+    "workspace-set:.bad",
+    "workspace-set:../evil",
+    "workspace-set:a;id",
+    "workspace-set:" + "a".repeat(65),
+]) {
+    assert.strictEqual(validateQuickKeyTarget(badWsTarget).error, "invalid_target", `must reject ${badWsTarget}`);
+}
+
+const wsQkRes = upsertQuickKey([], { key: "ws", target: "workspace-set:coding", label: "" });
+assert.strictEqual(wsQkRes.error, "");
+const wsQkHit = matchQuickKey("ws", wsQkRes.items);
+assert.ok(wsQkHit);
+assert.deepStrictEqual(wsQkHit.dispatch, { kind: "workspace-set", value: "coding" });
+assert.strictEqual(wsQkHit.icon, "preferences-desktop-virtualdesktops");
+assert.strictEqual(wsQkHit.isQuickKey, true);
+assert.strictEqual(wsQkHit.pinnedTop, true);
+
+const sampleWsJson = JSON.stringify({
+    version: 1,
+    sets: [
+        {
+            id: "coding",
+            name: "Coding\u202e Studio",
+            desktopEntry: false,
+            apps: [
+                { desktopId: "org.kde.konsole.desktop", desktop: 1, screen: "", x: 0, y: 0, width: 0.5, height: 1 },
+                { desktopId: "org.kde.kate.desktop", desktop: 1, screen: "", x: 0.5, y: 0, width: 0.5, height: 0.5 },
+                { desktopId: "org.mozilla.firefox.desktop", desktop: 1, screen: "", x: 0.5, y: 0.5, width: 0.5, height: 0.5 },
+            ],
+        },
+        {
+            id: "writing",
+            name: "Café Notes",
+            desktopEntry: true,
+            apps: [
+                { desktopId: "org.kde.kate.desktop", desktop: 1, screen: "", x: 0, y: 0, width: 1, height: 1 },
+            ],
+        },
+        { id: "../bad", name: "Bad", apps: [] },
+    ],
+});
+const parsedWs = parseWorkspaceSets(sampleWsJson);
+assert.strictEqual(parsedWs.length, 2, "invalid workspace sets dropped during parse");
+assert.strictEqual(parsedWs[0].name, "Coding Studio", "BiDi stripped from workspace set name");
+assert.strictEqual(parsedWs[0].appCount, 3);
+
+const wsAllMatches = matchCommands("coding", "all", [], null, parsedWs);
+assert.strictEqual(wsAllMatches.length, 1);
+assert.strictEqual(wsAllMatches[0].title, "Open Workspace Set: Coding Studio");
+assert.deepStrictEqual(wsAllMatches[0].dispatch, { kind: "workspace-set", value: "coding" });
+assert.strictEqual(wsAllMatches[0].icon, "preferences-desktop-virtualdesktops");
+
+const wsActionMatches = matchCommands("cafe notes", "actions", [], null, parsedWs);
+assert.strictEqual(wsActionMatches.length, 1);
+assert.strictEqual(wsActionMatches[0].title, "Open Workspace Set: Café Notes");
+assert.deepStrictEqual(wsActionMatches[0].dispatch, { kind: "workspace-set", value: "writing" });
+
+assert.deepStrictEqual(matchCommands("coding", "apps", [], null, parsedWs), [], "workspace sets hidden in apps scope");
+assert.deepStrictEqual(matchCommands("coding", "files", [], null, parsedWs), [], "workspace sets hidden in files scope");
+assert.deepStrictEqual(matchCommands("coding", "windows", [], null, parsedWs), [], "workspace sets hidden in windows scope");
+
+// Exact Quick Key targeting workspace-set:coding suppresses duplicate row below it.
+const wsDedup = matchCommands("coding", "all", [{ key: "coding", target: "workspace-set:coding", label: "Coding" }], null, parsedWs);
+assert.strictEqual(wsDedup.filter((m) => m.target === "workspace-set:coding").length, 1);
+
+// Helper commands use canonical 5-path HELPER_DIRS and single-quoted positional arg.
+const listCmd = workspaceSetListCommand();
+const openCmd = workspaceSetCommand("coding");
+for (const dir of [
+    '"$HOME/.local/libexec/plasma-fusion"',
+    "/usr/local/libexec/plasma-fusion",
+    "/usr/libexec/plasma-fusion",
+    "/usr/lib/plasma-fusion",
+    "/run/current-system/sw/libexec/plasma-fusion",
+]) {
+    assert.ok(listCmd.includes(dir), `list command includes ${dir}`);
+    assert.ok(openCmd.includes(dir), `open command includes ${dir}`);
+}
+assert.ok(openCmd.includes("'coding'"), "open command single-quotes validated slug");
+assert.strictEqual(workspaceSetCommand("../evil"), "", "open command rejects invalid slug");
+assert.strictEqual(workspaceSetCommand("a;id"), "", "open command rejects shell metacharacters");
 
 console.log("commands: all checks passed");

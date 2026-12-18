@@ -145,8 +145,8 @@ session export "set glass 1" "set hotCorner false" "set keepAboveBorder false" "
 check "export: the file is written" test -s "$work/export.json"
 check "  with mode 0600" test "$(stat -c %a "$work/export.json")" = "600"
 check "  as a Plasma Fusion settings file of version 2" test "$(json "$work/export.json" 'f["format"], f["version"]')" = "('plasma-fusion-settings', 2)"
-check "  with v2 sections (shortcuts, appPairs, quickSettings, snippets) and tilingShortcutPreset" \
-  test "$(json "$work/export.json" 'all(k in f for k in ("shortcuts", "appPairs", "quickSettings", "snippets")) and "tilingShortcutPreset" in f["settings"]')" = True
+check "  with v2 sections (shortcuts, appPairs, workspaceSets, quickSettings, snippets) and tilingShortcutPreset" \
+  test "$(json "$work/export.json" 'all(k in f for k in ("shortcuts", "appPairs", "workspaceSets", "quickSettings", "snippets")) and "tilingShortcutPreset" in f["settings"]')" = True
 check "  with the applied settings" test "$(json "$work/export.json" '[f["settings"][k] for k in ("glass", "hotCorner", "keepAboveBorder", "reduceMotion", "iconsMode", "quickSettingsWidth")]')" = "[1, False, False, True, 0, 440]"
 check "  and not the changes still pending (magnifiedSize, quickSettingsWidth)" test "$(json "$work/export.json" '[f["settings"]["magnifiedSize"], f["settings"]["quickSettingsWidth"]]')" = "[62, 440]"
 check "  and the accent and decoration" test "$(json "$work/export.json" '"accentMode" in f["settings"] and "fusionDecoration" in f["settings"]')" = True
@@ -255,6 +255,11 @@ write("bad-pair-trav", dict(good, appPairs=[{"left": "../evil.desktop", "right":
 write("bad-qs-key", dict(good, quickSettings={"lastVpnConnection": "corp-vpn"}))
 write("bad-qs-tile", dict(good, quickSettings={"tileOrder": ["wifi", "not-a-tile"]}))
 write("bad-snippet-big", dict(good, snippets=[{"id": "s1", "title": "t", "tags": [], "body": "x" * 16385}]))
+write("bad-ws-exec", dict(good, workspaceSets=[{"id": "coding", "name": "Coding", "desktopEntry": False, "apps": [{"desktopId": "org.kde.konsole.desktop", "desktop": 1, "screen": "", "x": 0.0, "y": 0.0, "width": 0.5, "height": 1.0, "Exec": "sh -c id"}]}]))
+write("bad-ws-trav", dict(good, workspaceSets=[{"id": "coding", "name": "Coding", "desktopEntry": False, "apps": [{"desktopId": "../evil.desktop", "desktop": 1, "screen": "", "x": 0.0, "y": 0.0, "width": 0.5, "height": 1.0}]}]))
+write("bad-ws-bounds", dict(good, workspaceSets=[{"id": "coding", "name": "Coding", "desktopEntry": False, "apps": [{"desktopId": "org.kde.konsole.desktop", "desktop": 1, "screen": "", "x": 0.7, "y": 0.0, "width": 0.5, "height": 1.0}]}]))
+write("bad-ws-sc-apply", dict(good, shortcuts=[{"component": "kwin", "action": "Plasma Fusion: Apply Workspace Set", "keys": ["Meta+W"]}]))
+write("bad-ws-sc-capture", dict(good, shortcuts=[{"component": "kwin", "action": "Plasma Fusion: Capture Workspace Set", "keys": ["Meta+Shift+W"]}]))
 # v1 backward-compatible file (settings + layout only, no v2 sections, no widget shortcuts so errorText stays empty).
 v1_layout = json.loads(json.dumps(good["layout"]))
 for p in v1_layout["panels"]:
@@ -282,7 +287,7 @@ write("nokeys", bad)
 PY
 export XDG_CONFIG_HOME=$work/config-c
 mkdir -p "$XDG_CONFIG_HOME"
-for bad in garbage format version nopanels location keytype customlen floating hiding height applets missing bad-shortcut bad-pair-exec bad-pair-trav bad-qs-key bad-qs-tile bad-snippet-big; do
+for bad in garbage format version nopanels location keytype customlen floating hiding height applets missing bad-shortcut bad-pair-exec bad-pair-trav bad-qs-key bad-qs-tile bad-snippet-big bad-ws-exec bad-ws-trav bad-ws-bounds bad-ws-sc-apply bad-ws-sc-capture; do
   session "bad-$bad" "call importSettings $work/$bad.json" "get glass"
   check "a bad file ($bad) is refused" grep -q "^kcmctl: errorText=$bad.json cannot be imported: " "$work/bad-$bad.log"
   check "  and nothing is changed" bash -c "grep -q '^kcmctl: glass=0' '$work/bad-$bad.log' && ! grep -q importGot '$work/calls.log' && ! test -e '$XDG_CONFIG_HOME/plasmafusionrc'"
@@ -309,6 +314,25 @@ export XDG_CONFIG_HOME=$work/config-v2-src
 mkdir -p "$XDG_CONFIG_HOME" "$work/data/applications" "$HOME/.local/libexec/plasma-fusion"
 printf '#!/bin/sh\nexit 0\n' >"$HOME/.local/libexec/plasma-fusion/plasma-fusion-app-pair"
 chmod +x "$HOME/.local/libexec/plasma-fusion/plasma-fusion-app-pair"
+printf '#!/bin/sh\nexit 0\n' >"$HOME/.local/libexec/plasma-fusion/plasma-fusion-workspace-set"
+chmod +x "$HOME/.local/libexec/plasma-fusion/plasma-fusion-workspace-set"
+cat >"$XDG_CONFIG_HOME/plasmafusion-workspacesets.json" <<'WSJSON'
+{
+  "version": 1,
+  "sets": [
+    {
+      "id": "coding",
+      "name": "Coding Studio",
+      "desktopEntry": true,
+      "apps": [
+        {"desktopId": "org.kde.konsole.desktop", "desktop": 1, "screen": "DP-1", "x": 0.0, "y": 0.0, "width": 0.3333, "height": 1.0},
+        {"desktopId": "org.kde.kate.desktop", "desktop": 1, "screen": "DP-1", "x": 0.3333, "y": 0.0, "width": 0.3334, "height": 1.0},
+        {"desktopId": "org.mozilla.firefox.desktop", "desktop": 2, "screen": "", "x": 0.6667, "y": 0.0, "width": 0.3333, "height": 1.0}
+      ]
+    }
+  ]
+}
+WSJSON
 cat >"$work/data/applications/org.plasmafusion.pair-abc123def456.desktop" <<'DESKTOP'
 [Desktop Entry]
 Type=Application
@@ -344,7 +368,9 @@ cat >"$work/kga-v2-src.json" <<'JSON'
     "Plasma Fusion: Toggle Scratchpad": [[402653255, 0, 0, 0]],
     "Plasma Fusion: Assign Window to Scratchpad": [[402653256, 0, 0, 0]],
     "Plasma Fusion: Toggle Sticky Floating Window": [[402653264, 0, 0, 0]],
-    "Plasma Fusion: Tablet Window Mode": [[268435540, 0, 0, 0]]
+    "Plasma Fusion: Tablet Window Mode": [[268435540, 0, 0, 0]],
+    "Plasma Fusion: Apply Workspace Set": [[268435543, 0, 0, 0]],
+    "Plasma Fusion: Capture Workspace Set": [[268435544, 0, 0, 0]]
   },
   "org.plasmafusion.notifications.desktop": {
     "_launch": [[268435534, 0, 0, 0]]
@@ -366,9 +392,12 @@ assert ("kwin", "Plasma Fusion: Assign Window to Scratchpad") in pairs
 assert ("kwin", "Plasma Fusion: Toggle Sticky Floating Window") in pairs
 assert ("org.plasmafusion.notifications.desktop", "_launch") in pairs
 assert ("kwin", "Plasma Fusion: Tablet Window Mode") not in pairs
+assert ("kwin", "Plasma Fusion: Apply Workspace Set") not in pairs
+assert ("kwin", "Plasma Fusion: Capture Workspace Set") not in pairs
 assert f["settings"]["keepAboveBorder"] is True
 assert f["settings"]["tilingShortcutPreset"] == 1
 assert f["appPairs"] == [{"id": "org.plasmafusion.pair-abc123def456.desktop", "left": "org.kde.dolphin.desktop", "right": "org.kde.konsole.desktop", "share": 0.6667}]
+assert len(f["workspaceSets"]) == 1 and f["workspaceSets"][0]["id"] == "coding" and len(f["workspaceSets"][0]["apps"]) == 3
 assert f["quickSettings"] == {"tileOrder": ["wifi", "bluetooth", "vpn"], "hiddenTiles": ["hotspot"], "addedTiles": ["chargelimit"], "popupWidth": 420}
 assert len(f["snippets"]) == 1 and f["snippets"][0]["body"] == "Hello\u2028World"
 PY' "$work/v2-full.json"
@@ -406,6 +435,16 @@ check "v2 without layout imports cleanly without replacing panels" bash -c '
 check "  v2 import preserved appPair desktop id pinned to installed plasma-fusion-app-pair helper" bash -c '
   f="$0/org.plasmafusion.pair-abc123def456.desktop"
   [ -f "$f" ] && grep -qF "Exec=\"$1/.local/libexec/plasma-fusion/plasma-fusion-app-pair\" open %k" "$f" && grep -qF "X-PlasmaFusion-PairShare=0.6667" "$f"' "$work/data/applications" "$HOME"
+check "  v2 import wrote workspaceSets store (0600) and optional desktop entry pinned to helper" bash -c '
+  store="$0/plasmafusion-workspacesets.json"
+  de="$1/org.plasmafusion.workspaceset-coding.desktop"
+  [ -f "$store" ] && [ "$(stat -c %a "$store")" = "600" ] &&
+  [ -f "$de" ] && grep -qF "Exec=\"$2/.local/libexec/plasma-fusion/plasma-fusion-workspace-set\" open coding" "$de" &&
+  python3 - "$store" <<PY
+import json, sys
+s = json.load(open(sys.argv[1]))
+assert s["version"] == 1 and len(s["sets"]) == 1 and s["sets"][0]["id"] == "coding" and len(s["sets"][0]["apps"]) == 3
+PY' "$XDG_CONFIG_HOME" "$work/data/applications" "$HOME"
 check "  v2 import updated Quick Settings tiles, popupWidth, snippets (U+2028) and bumped sharedRevision" bash -c '
   python3 - "$0" <<PY
 import json, sys

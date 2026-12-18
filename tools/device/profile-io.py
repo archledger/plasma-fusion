@@ -180,6 +180,18 @@ APP_PAIRS_MAX = 64
 APP_ID_RE = re.compile(r"^[A-Za-z0-9._-]+\.desktop$")
 PAIR_FILE_RE = re.compile(r"^org\.plasmafusion\.pair-[0-9A-Za-z]{1,64}\.desktop$")
 
+# Exact rules from packages/workspacesets/plasma-fusion-workspace-set.
+WORKSPACE_SETS_MAX = 32
+WORKSPACE_SET_APPS_MIN = 1
+WORKSPACE_SET_APPS_MAX = 12
+WORKSPACE_SET_DESKTOP_MIN = 1
+WORKSPACE_SET_DESKTOP_MAX = 25
+WORKSPACE_SET_NAME_MAX = 80
+WORKSPACE_SET_SCREEN_MAX = 64
+WORKSPACE_SET_STORE_MAX_BYTES = 1024 * 1024
+WORKSPACE_SET_ID_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
+WORKSPACE_SET_CONTROL_BIDI_RE = re.compile(r"[\x00-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]")
+
 # Layout reserved keys (matches export-layout.js and settingsfile.cpp).
 LAYOUT_SKIP = frozenset({
     "debugAction", "debugPointerX", "debugHoverIndex", "splitRequest", "activateRequest",
@@ -203,12 +215,15 @@ SECTION_ALIASES = {
     "app-pairs": "appPairs",
     "apppairs": "appPairs",
     "appPairs": "appPairs",
+    "workspace-sets": "workspaceSets",
+    "workspacesets": "workspaceSets",
+    "workspaceSets": "workspaceSets",
     "quick-settings": "quickSettings",
     "quicksettings": "quickSettings",
     "quickSettings": "quickSettings",
     "snippets": "snippets",
 }
-ALL_SECTIONS = ("settings", "layout", "shortcuts", "appPairs", "quickSettings", "snippets")
+ALL_SECTIONS = ("settings", "layout", "shortcuts", "appPairs", "workspaceSets", "quickSettings", "snippets")
 
 # Qt 6 keyboard modifiers and key codes (matching QKeySequence::PortableText).
 QT_MOD_MASK = 0xFE000000
@@ -355,6 +370,7 @@ def helper_dirs():
         "/run/current-system/sw/libexec/plasma-fusion",
         os.path.abspath(os.path.join(here, "..", "..", "packages", "config-write")),
         os.path.abspath(os.path.join(here, "..", "..", "packages", "apppairs")),
+        os.path.abspath(os.path.join(here, "..", "..", "packages", "workspacesets")),
     ])
     return dirs
 
@@ -1988,6 +2004,187 @@ def import_app_pairs(pairs, dry_run=False):
     if written > 0 and not dry_run and shutil.which("kbuildsycoca6"):
         subprocess.run(["kbuildsycoca6"], capture_output=True, check=False)
     return written, notes, id_remap
+
+
+# ---------- Workspace Sets export / import ----------
+
+def _ws_store_path():
+    return os.path.join(xdg_config_home(), "plasmafusion-workspacesets.json")
+
+
+def _sanitize_ws_text(raw, max_len, field_label, allow_empty=False):
+    if not isinstance(raw, str):
+        raise ValueError(f"{field_label} must be a string")
+    cleaned = WORKSPACE_SET_CONTROL_BIDI_RE.sub("", raw).strip()
+    if not allow_empty and not cleaned:
+        raise ValueError(f"{field_label} cannot be empty")
+    if len(cleaned) > max_len:
+        raise ValueError(f"{field_label} exceeds {max_len} characters")
+    return cleaned
+
+
+def _validate_ws_fraction(val, label, lo, hi, inclusive_hi=True):
+    if isinstance(val, bool) or not isinstance(val, (int, float)):
+        raise ValueError(f"{label} must be a finite number")
+    num = float(val)
+    if not math.isfinite(num) or num < lo or (num > hi if inclusive_hi else num >= hi):
+        raise ValueError(f"{label} is out of range")
+    return num
+
+
+def validate_workspace_sets(value):
+    if not isinstance(value, list):
+        raise ValueError("workspaceSets must be an array")
+    if len(value) > WORKSPACE_SETS_MAX:
+        raise ValueError(f"workspaceSets exceeds maximum of {WORKSPACE_SETS_MAX} entries")
+    allowed_set = {"id", "name", "desktopEntry", "apps"}
+    allowed_app = {"desktopId", "desktop", "screen", "x", "y", "width", "height"}
+    out = []
+    seen_ids = set()
+    for idx, item in enumerate(value):
+        if not isinstance(item, dict):
+            raise ValueError(f"workspaceSets[{idx}] must be an object")
+        extra = set(item.keys()) - allowed_set
+        if extra:
+            raise ValueError(f"workspaceSets[{idx}] has unsupported keys: {', '.join(sorted(extra))}")
+        set_id = item.get("id")
+        if not isinstance(set_id, str) or not WORKSPACE_SET_ID_RE.fullmatch(set_id):
+            raise ValueError(f"workspaceSets[{idx}].id is not a valid workspace set id")
+        if set_id in seen_ids:
+            raise ValueError(f"workspaceSets[{idx}].id duplicates {set_id}")
+        seen_ids.add(set_id)
+        name = _sanitize_ws_text(item.get("name"), WORKSPACE_SET_NAME_MAX, f"workspaceSets[{idx}].name", allow_empty=False)
+        desktop_entry = item.get("desktopEntry", False)
+        if not isinstance(desktop_entry, bool):
+            raise ValueError(f"workspaceSets[{idx}].desktopEntry must be a boolean")
+        raw_apps = item.get("apps")
+        if not isinstance(raw_apps, list) or not (WORKSPACE_SET_APPS_MIN <= len(raw_apps) <= WORKSPACE_SET_APPS_MAX):
+            raise ValueError(
+                f"workspaceSets[{idx}].apps must contain between {WORKSPACE_SET_APPS_MIN} and {WORKSPACE_SET_APPS_MAX} entries"
+            )
+        apps = []
+        for aidx, app in enumerate(raw_apps):
+            if not isinstance(app, dict):
+                raise ValueError(f"workspaceSets[{idx}].apps[{aidx}] must be an object")
+            extra_app = set(app.keys()) - allowed_app
+            if extra_app:
+                raise ValueError(f"workspaceSets[{idx}].apps[{aidx}] has unsupported keys: {', '.join(sorted(extra_app))}")
+            desktop_id = app.get("desktopId")
+            if not valid_app_id(desktop_id):
+                raise ValueError(f"workspaceSets[{idx}].apps[{aidx}].desktopId is invalid")
+            desk = app.get("desktop")
+            if not _is_whole_int(desk) or not (WORKSPACE_SET_DESKTOP_MIN <= desk <= WORKSPACE_SET_DESKTOP_MAX):
+                raise ValueError(
+                    f"workspaceSets[{idx}].apps[{aidx}].desktop must be an integer between "
+                    f"{WORKSPACE_SET_DESKTOP_MIN} and {WORKSPACE_SET_DESKTOP_MAX}"
+                )
+            raw_screen = app.get("screen", "")
+            screen = _sanitize_ws_text(raw_screen, WORKSPACE_SET_SCREEN_MAX, f"workspaceSets[{idx}].apps[{aidx}].screen", allow_empty=True)
+            x = _validate_ws_fraction(app.get("x"), f"workspaceSets[{idx}].apps[{aidx}].x", 0.0, 1.0, inclusive_hi=False)
+            y = _validate_ws_fraction(app.get("y"), f"workspaceSets[{idx}].apps[{aidx}].y", 0.0, 1.0, inclusive_hi=False)
+            w = _validate_ws_fraction(app.get("width"), f"workspaceSets[{idx}].apps[{aidx}].width", 0.05, 1.0, inclusive_hi=True)
+            h = _validate_ws_fraction(app.get("height"), f"workspaceSets[{idx}].apps[{aidx}].height", 0.05, 1.0, inclusive_hi=True)
+            if x + w > 1.001 or y + h > 1.001:
+                raise ValueError(f"workspaceSets[{idx}].apps[{aidx}] geometry exceeds screen bounds")
+            apps.append({
+                "desktopId": desktop_id,
+                "desktop": int(desk),
+                "screen": screen,
+                "x": x,
+                "y": y,
+                "width": w,
+                "height": h,
+            })
+        out.append({"id": set_id, "name": name, "desktopEntry": desktop_entry, "apps": apps})
+    return out
+
+
+def export_workspace_sets():
+    path = _ws_store_path()
+    try:
+        os.lstat(path)
+    except FileNotFoundError:
+        return []
+    raw_bytes = read_regular_bounded(path, max_bytes=WORKSPACE_SET_STORE_MAX_BYTES)
+    try:
+        doc = json.loads(raw_bytes.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError) as exc:
+        raise ValueError(f"invalid workspace sets JSON in {path}: {exc}") from exc
+    if not isinstance(doc, dict) or not _is_whole_int(doc.get("version")) or doc.get("version") != 1:
+        raise ValueError(f"unsupported workspace sets store format in {path}")
+    return validate_workspace_sets(doc.get("sets"))
+
+
+def import_workspace_sets(sets_in, dry_run=False):
+    notes = []
+    normalized = validate_workspace_sets(sets_in)
+    if not normalized:
+        return 0, notes
+    path = _ws_store_path()
+    check_target_not_symlink_or_special(path)
+    existing = []
+    if os.path.lexists(path):
+        existing = export_workspace_sets()
+    merged = list(existing)
+    by_id = {s["id"]: i for i, s in enumerate(merged)}
+    for item in normalized:
+        sid = item["id"]
+        if sid in by_id:
+            merged[by_id[sid]] = item
+        else:
+            if len(merged) >= WORKSPACE_SETS_MAX:
+                raise ValueError(f"merged workspace sets exceed maximum of {WORKSPACE_SETS_MAX} entries")
+            by_id[sid] = len(merged)
+            merged.append(item)
+    if dry_run:
+        return len(normalized), notes
+
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    payload = (json.dumps({"version": 1, "sets": merged}, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
+    if len(payload) > WORKSPACE_SET_STORE_MAX_BYTES:
+        raise ValueError("workspace sets store exceeds maximum size of 1 MiB")
+    atomic_write_bytes(path, payload, mode=0o600)
+
+    helper = find_helper("plasma-fusion-workspace-set")
+    helper_ok = bool(helper and _safe_exec_helper_path(helper))
+    apps_dir = os.path.join(xdg_data_home(), "applications")
+    sycoca_dirty = False
+    skipped_desktop_entries = False
+    for item in normalized:
+        dest = os.path.join(apps_dir, f"org.plasmafusion.workspaceset-{item['id']}.desktop")
+        if item["desktopEntry"]:
+            if not helper_ok:
+                skipped_desktop_entries = True
+                continue
+            os.makedirs(apps_dir, exist_ok=True)
+            count = len(item["apps"])
+            app_word = "app" if count == 1 else "apps"
+            content = (
+                "[Desktop Entry]\n"
+                "Type=Application\n"
+                f"Name={item['name']}\n"
+                f"Comment=Workspace set: opens {count} {app_word} in their saved layout\n"
+                "Icon=preferences-desktop-virtualdesktops\n"
+                f'Exec="{os.path.abspath(helper)}" open {item["id"]}\n'
+                "StartupNotify=false\n"
+                "NoDisplay=false\n"
+                f"X-PlasmaFusion-WorkspaceSet={item['id']}\n"
+            )
+            atomic_write_bytes(dest, content.encode("utf-8"), mode=0o644)
+            sycoca_dirty = True
+        else:
+            try:
+                st = os.lstat(dest)
+                if not stat.S_ISLNK(st.st_mode) and stat.S_ISREG(st.st_mode):
+                    os.unlink(dest)
+                    sycoca_dirty = True
+            except FileNotFoundError:
+                pass
+    if skipped_desktop_entries:
+        notes.append("plasma-fusion-workspace-set helper not found; workspace set desktop entries were skipped")
+    if sycoca_dirty and shutil.which("kbuildsycoca6"):
+        subprocess.run(["kbuildsycoca6"], capture_output=True, check=False)
+    return len(normalized), notes
 
 
 def remap_layout_app_pair_ids(layout, id_remap):
@@ -4647,6 +4844,8 @@ def parse_and_validate_profile(raw_bytes):
         validated["shortcuts"] = validate_shortcuts(doc["shortcuts"])
     if "appPairs" in doc:
         validated["appPairs"] = validate_app_pairs(doc["appPairs"])
+    if "workspaceSets" in doc:
+        validated["workspaceSets"] = validate_workspace_sets(doc["workspaceSets"])
     if "quickSettings" in doc:
         validated["quickSettings"] = validate_quick_settings(doc["quickSettings"])
     if "snippets" in doc:
@@ -4668,7 +4867,7 @@ def parse_sections_arg(raw_list):
             canon = SECTION_ALIASES.get(key) or SECTION_ALIASES.get(key.lower())
             if not canon:
                 raise ValueError(
-                    f"unknown section '{key}' (valid: settings, layout, shortcuts, app-pairs, quick-settings, snippets)"
+                    f"unknown section '{key}' (valid: settings, layout, shortcuts, app-pairs, workspace-sets, quick-settings, snippets)"
                 )
             if canon not in chosen:
                 chosen.append(canon)
@@ -4682,13 +4881,13 @@ def export_usage():
         "  plasma-fusion export [FILE] [--section S ...] [--no-layout]\n"
         "\n"
         "  Export a Plasma Fusion v2 JSON profile (settings, panel layout, allowlisted\n"
-        "  shortcuts, App Pairs, Quick Settings tile layout/width, and clipboard snippets).\n"
+        "  shortcuts, App Pairs, Workspace Sets, Quick Settings tile layout/width, and clipboard snippets).\n"
         "  Writes JSON to stdout when FILE is omitted or '-', otherwise writes FILE\n"
         "  atomically with mode 0600 (refusing symlinks and files over 8 MiB).\n"
         "\n"
         "  Options:\n"
         "    --section S   export only the named section (repeatable: settings, layout,\n"
-        "                  shortcuts, app-pairs, quick-settings, snippets)\n"
+        "                  shortcuts, app-pairs, workspace-sets, quick-settings, snippets)\n"
         "    --no-layout   omit the panel layout (works offline without plasmashell)\n"
         "    -h, --help    show this help and exit\n"
     )
@@ -4705,7 +4904,7 @@ def import_usage():
         "  Options:\n"
         "    --dry-run     validate and preview changes without writing anything\n"
         "    --section S   import only the named section (repeatable: settings, layout,\n"
-        "                  shortcuts, app-pairs, quick-settings, snippets)\n"
+        "                  shortcuts, app-pairs, workspace-sets, quick-settings, snippets)\n"
         "    -h, --help    show this help and exit\n"
     )
 
@@ -4799,6 +4998,12 @@ def cmd_export(argv):
     if "appPairs" in selected:
         try:
             doc["appPairs"] = export_app_pairs()
+        except ValueError as exc:
+            print(f"plasma-fusion export: {exc}", file=sys.stderr)
+            return 1
+    if "workspaceSets" in selected:
+        try:
+            doc["workspaceSets"] = export_workspace_sets()
         except ValueError as exc:
             print(f"plasma-fusion export: {exc}", file=sys.stderr)
             return 1
@@ -4917,6 +5122,15 @@ def cmd_import(argv):
         count, notes, pair_id_remap = import_app_pairs(doc["appPairs"], dry_run=dry_run)
         all_notes.extend(notes)
         print(f"{prefix}appPairs: {count} pair(s) {'would write' if dry_run else 'written'}")
+
+    if "workspaceSets" in selected and "workspaceSets" in doc:
+        try:
+            ws_count, ws_notes = import_workspace_sets(doc["workspaceSets"], dry_run=dry_run)
+        except ValueError as exc:
+            print(f"plasma-fusion import: cannot import workspaceSets: {exc}", file=sys.stderr)
+            return 1
+        all_notes.extend(ws_notes)
+        print(f"{prefix}workspaceSets: {ws_count} set(s) {'would write' if dry_run else 'written'}")
 
     will_import_shortcuts = "shortcuts" in selected and "shortcuts" in doc
     pending_widget_keys = []

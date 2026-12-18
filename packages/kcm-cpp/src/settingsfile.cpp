@@ -10,6 +10,7 @@
         "layout": {...},          // optional in v2 (required in v1)
         "shortcuts": [...],       // allowlisted Plasma Fusion-managed global shortcuts
         "appPairs": [...],        // {left, right, share} pairs backed by pair-*.desktop files
+        "workspaceSets": [...],   // named multi-app workspace sets (plasmafusion-workspacesets.json)
         "quickSettings": {...},   // tileOrder, hiddenTiles, addedTiles, popupWidth
         "snippets": [...]         // Quick Settings clipboard snippets (never Klipper history)
       }
@@ -81,9 +82,17 @@ constexpr int s_snippetMaxBody = 16384;
 constexpr int s_snippetMaxIdLength = 64;
 constexpr int s_snippetFallbackTitleLength = 48;
 
-// Limits matching packages/apppairs/plasma-fusion-app-pair and shortcut schema.
+// Limits matching packages/apppairs/plasma-fusion-app-pair, workspacesets, and shortcut schema.
 constexpr int s_appPairsMax = 64;
 constexpr int s_maxShortcutBindings = 32;
+constexpr int s_workspaceSetsMax = 32;
+constexpr int s_workspaceSetAppsMin = 1;
+constexpr int s_workspaceSetAppsMax = 12;
+constexpr int s_workspaceSetDesktopMin = 1;
+constexpr int s_workspaceSetDesktopMax = 25;
+constexpr int s_workspaceSetNameMax = 80;
+constexpr int s_workspaceSetScreenMax = 64;
+constexpr qint64 s_workspaceSetStoreMaxBytes = 1024 * 1024;
 
 const QString s_readQuickSettingsScript =
     uR"JS(
@@ -1374,6 +1383,357 @@ QHash<QString, QString> importAppPairsSection(const QJsonArray &pairs, QStringLi
     return idRemap;
 }
 
+// ---------- Named Workspace Sets validation / export / import ----------
+
+QString workspaceSetStorePath()
+{
+    return QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + u"/plasmafusion-workspacesets.json"_s;
+}
+
+bool validWorkspaceSetId(const QString &value)
+{
+    static const QRegularExpression wsIdRe(u"^[a-z0-9][a-z0-9._-]{0,63}$"_s);
+    return wsIdRe.match(value).hasMatch();
+}
+
+QString stripWorkspaceSetControlAndBidi(const QString &raw)
+{
+    QString out;
+    out.reserve(raw.size());
+    for (const QChar ch : raw) {
+        const ushort u = ch.unicode();
+        if (u <= 0x1F || (u >= 0x7F && u <= 0x9F) || u == 0x061C || u == 0x200E || u == 0x200F || (u >= 0x202A && u <= 0x202E)
+            || (u >= 0x2066 && u <= 0x2069)) {
+            continue;
+        }
+        out.append(ch);
+    }
+    return out.trimmed();
+}
+
+QString resolveWorkspaceSetHelper()
+{
+    const QStringList candidates = {
+        QDir::homePath() + u"/.local/libexec/plasma-fusion/plasma-fusion-workspace-set"_s,
+        u"/usr/local/libexec/plasma-fusion/plasma-fusion-workspace-set"_s,
+        u"/usr/libexec/plasma-fusion/plasma-fusion-workspace-set"_s,
+        u"/usr/lib/plasma-fusion/plasma-fusion-workspace-set"_s,
+        u"/run/current-system/sw/libexec/plasma-fusion/plasma-fusion-workspace-set"_s,
+        QStandardPaths::findExecutable(u"plasma-fusion-workspace-set"_s),
+    };
+    for (const QString &cand : candidates) {
+        if (cand.isEmpty() || !QDir::isAbsolutePath(cand)) {
+            continue;
+        }
+        const QFileInfo info(cand);
+        if (!info.isFile() || !info.isExecutable()) {
+            continue;
+        }
+        const QString abs = info.absoluteFilePath();
+        bool safe = true;
+        for (const QChar c : abs) {
+            if (c == u'"' || c == u'`' || c == u'$' || c == u'\\' || c == u'%' || c == u'\n' || c == u'\r') {
+                safe = false;
+                break;
+            }
+        }
+        if (safe) {
+            return abs;
+        }
+    }
+    return {};
+}
+
+bool validWsFraction(const QJsonValue &val, double lo, double hi, bool inclusiveHi, double *out)
+{
+    if (!val.isDouble()) {
+        return false;
+    }
+    const double d = val.toDouble();
+    if (!std::isfinite(d) || d < lo || (inclusiveHi ? d > hi : d >= hi)) {
+        return false;
+    }
+    *out = d;
+    return true;
+}
+
+QString workspaceSetsProblem(const QJsonValue &value, QJsonArray *normalizedOut = nullptr)
+{
+    if (!value.isArray()) {
+        return i18nc("@info reason", "its workspace sets list is invalid");
+    }
+    const QJsonArray arr = value.toArray();
+    if (arr.size() > s_workspaceSetsMax) {
+        return i18nc("@info reason", "it contains too many workspace sets");
+    }
+    QJsonArray normalized;
+    QSet<QString> seenIds;
+    for (const QJsonValue &setVal : arr) {
+        if (!setVal.isObject()) {
+            return i18nc("@info reason", "a workspace set entry is invalid");
+        }
+        const QJsonObject entry = setVal.toObject();
+        for (auto it = entry.constBegin(); it != entry.constEnd(); ++it) {
+            if (it.key() != u"id"_s && it.key() != u"name"_s && it.key() != u"desktopEntry"_s && it.key() != u"apps"_s) {
+                return i18nc("@info reason", "a workspace set entry has unsupported keys");
+            }
+        }
+        if (!entry.value(u"id"_s).isString() || !entry.value(u"name"_s).isString() || !entry.value(u"apps"_s).isArray()) {
+            return i18nc("@info reason", "a workspace set entry is incomplete or invalid");
+        }
+        const QString setId = entry.value(u"id"_s).toString();
+        if (!validWorkspaceSetId(setId) || seenIds.contains(setId)) {
+            return i18nc("@info reason", "a workspace set entry has an invalid or duplicate id");
+        }
+        seenIds.insert(setId);
+        const QString name = stripWorkspaceSetControlAndBidi(entry.value(u"name"_s).toString());
+        if (name.isEmpty() || name.size() > s_workspaceSetNameMax) {
+            return i18nc("@info reason", "a workspace set name is empty or too long");
+        }
+        bool desktopEntry = false;
+        if (entry.contains(u"desktopEntry"_s)) {
+            if (!entry.value(u"desktopEntry"_s).isBool()) {
+                return i18nc("@info reason", "a workspace set desktopEntry flag is invalid");
+            }
+            desktopEntry = entry.value(u"desktopEntry"_s).toBool();
+        }
+        const QJsonArray rawApps = entry.value(u"apps"_s).toArray();
+        if (rawApps.size() < s_workspaceSetAppsMin || rawApps.size() > s_workspaceSetAppsMax) {
+            return i18nc("@info reason", "a workspace set has an invalid number of apps");
+        }
+        QJsonArray appsOut;
+        for (const QJsonValue &appVal : rawApps) {
+            if (!appVal.isObject()) {
+                return i18nc("@info reason", "a workspace set app entry is invalid");
+            }
+            const QJsonObject app = appVal.toObject();
+            for (auto it = app.constBegin(); it != app.constEnd(); ++it) {
+                if (it.key() != u"desktopId"_s && it.key() != u"desktop"_s && it.key() != u"screen"_s && it.key() != u"x"_s && it.key() != u"y"_s
+                    && it.key() != u"width"_s && it.key() != u"height"_s) {
+                    return i18nc("@info reason", "a workspace set app entry has unsupported keys");
+                }
+            }
+            const QString desktopId = app.value(u"desktopId"_s).toString();
+            if (!app.value(u"desktopId"_s).isString() || !validAppId(desktopId)) {
+                return i18nc("@info reason", "a workspace set app entry has an invalid desktop id");
+            }
+            int desktop = 0;
+            if (!wholeNumber(app.value(u"desktop"_s), &desktop) || desktop < s_workspaceSetDesktopMin || desktop > s_workspaceSetDesktopMax) {
+                return i18nc("@info reason", "a workspace set app entry has an invalid desktop number");
+            }
+            QString screen;
+            if (app.contains(u"screen"_s)) {
+                if (!app.value(u"screen"_s).isString()) {
+                    return i18nc("@info reason", "a workspace set app entry has an invalid screen");
+                }
+                screen = stripWorkspaceSetControlAndBidi(app.value(u"screen"_s).toString());
+                if (screen.size() > s_workspaceSetScreenMax) {
+                    return i18nc("@info reason", "a workspace set app entry screen name is too long");
+                }
+            }
+            double x = 0.0;
+            double y = 0.0;
+            double width = 0.0;
+            double height = 0.0;
+            if (!validWsFraction(app.value(u"x"_s), 0.0, 1.0, false, &x) || !validWsFraction(app.value(u"y"_s), 0.0, 1.0, false, &y)
+                || !validWsFraction(app.value(u"width"_s), 0.05, 1.0, true, &width) || !validWsFraction(app.value(u"height"_s), 0.05, 1.0, true, &height)
+                || (x + width > 1.001) || (y + height > 1.001)) {
+                return i18nc("@info reason", "a workspace set app entry has invalid geometry");
+            }
+            appsOut.append(QJsonObject{
+                {u"desktopId"_s, desktopId},
+                {u"desktop"_s, desktop},
+                {u"screen"_s, screen},
+                {u"x"_s, x},
+                {u"y"_s, y},
+                {u"width"_s, width},
+                {u"height"_s, height},
+            });
+        }
+        normalized.append(QJsonObject{
+            {u"id"_s, setId},
+            {u"name"_s, name},
+            {u"desktopEntry"_s, desktopEntry},
+            {u"apps"_s, appsOut},
+        });
+    }
+    if (normalizedOut) {
+        *normalizedOut = normalized;
+    }
+    return {};
+}
+
+QJsonArray exportWorkspaceSetsSection(QString *errorOut = nullptr)
+{
+    if (errorOut) {
+        errorOut->clear();
+    }
+    const QString path = workspaceSetStorePath();
+    struct stat st{};
+    if (::lstat(QFile::encodeName(path).constData(), &st) != 0) {
+        if (errno == ENOENT) {
+            return {};
+        }
+        if (errorOut) {
+            *errorOut = QString::fromLocal8Bit(std::strerror(errno));
+        }
+        return {};
+    }
+    QByteArray raw;
+    const QString readErr = readRegularFileBounded(path, s_workspaceSetStoreMaxBytes, &raw);
+    if (!readErr.isEmpty()) {
+        if (errorOut) {
+            *errorOut = readErr;
+        }
+        return {};
+    }
+    QJsonParseError err;
+    const QJsonDocument doc = QJsonDocument::fromJson(raw, &err);
+    int version = 0;
+    if (err.error != QJsonParseError::NoError || !doc.isObject() || !wholeNumber(doc.object().value(u"version"_s), &version) || version != 1) {
+        if (errorOut) {
+            *errorOut = i18nc("@info reason", "the workspace sets file is not valid");
+        }
+        return {};
+    }
+    QJsonArray normalized;
+    const QString prob = workspaceSetsProblem(doc.object().value(u"sets"_s), &normalized);
+    if (!prob.isEmpty()) {
+        if (errorOut) {
+            *errorOut = prob;
+        }
+        return {};
+    }
+    return normalized;
+}
+
+void importWorkspaceSetsSection(const QJsonArray &setsIn, QStringList *notes, int *writtenOut = nullptr)
+{
+    if (writtenOut) {
+        *writtenOut = 0;
+    }
+    QJsonArray normalized;
+    if (!workspaceSetsProblem(setsIn, &normalized).isEmpty() || normalized.isEmpty()) {
+        return;
+    }
+    const QString storePath = workspaceSetStorePath();
+    const QString targetProblem = checkWritableTarget(storePath);
+    if (!targetProblem.isEmpty()) {
+        notes->append(i18nc("@info %1 reason", "Workspace sets could not be written: %1.", targetProblem));
+        return;
+    }
+    QString existingErr;
+    const QJsonArray existing = exportWorkspaceSetsSection(&existingErr);
+    if (!existingErr.isEmpty()) {
+        notes->append(i18nc("@info %1 reason", "Workspace sets could not be read before merging: %1.", existingErr));
+        return;
+    }
+
+    QList<QJsonObject> merged;
+    QHash<QString, int> indexById;
+    for (const QJsonValue &val : existing) {
+        const QJsonObject obj = val.toObject();
+        indexById.insert(obj.value(u"id"_s).toString(), merged.size());
+        merged.append(obj);
+    }
+    for (const QJsonValue &val : normalized) {
+        const QJsonObject obj = val.toObject();
+        const QString id = obj.value(u"id"_s).toString();
+        if (indexById.contains(id)) {
+            merged[indexById.value(id)] = obj;
+        } else {
+            if (merged.size() >= s_workspaceSetsMax) {
+                notes->append(i18nc("@info %1 limit", "Workspace sets could not be merged: more than %1 workspace sets would result.", s_workspaceSetsMax));
+                return;
+            }
+            indexById.insert(id, merged.size());
+            merged.append(obj);
+        }
+    }
+
+    QJsonArray mergedArr;
+    for (const QJsonObject &obj : merged) {
+        mergedArr.append(obj);
+    }
+    const QJsonObject storeObj{{u"version"_s, 1}, {u"sets"_s, mergedArr}};
+    const QByteArray bytes = QJsonDocument(storeObj).toJson(QJsonDocument::Indented);
+    if (bytes.size() > s_workspaceSetStoreMaxBytes) {
+        notes->append(i18nc("@info", "Workspace sets could not be written: the store exceeds 1 MiB."));
+        return;
+    }
+    const QString storeDir = QFileInfo(storePath).absolutePath();
+    if (!QDir().mkpath(storeDir)) {
+        notes->append(i18nc("@info %1 directory", "Workspace sets could not be written: could not create %1.", storeDir));
+        return;
+    }
+    QSaveFile out(storePath);
+    constexpr QFileDevice::Permissions ownerMask = QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ReadUser | QFileDevice::WriteUser;
+    if (!out.open(QIODevice::WriteOnly) || !out.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner) || (out.permissions() & ~ownerMask) != 0
+        || !checkWritableTarget(storePath).isEmpty() || out.write(bytes) < 0 || !out.commit()) {
+        out.cancelWriting();
+        notes->append(i18nc("@info %1 reason", "Workspace sets could not be written: %1.", out.errorString()));
+        return;
+    }
+    if (writtenOut) {
+        *writtenOut = normalized.size();
+    }
+
+    const QString helper = resolveWorkspaceSetHelper();
+    const QString appsDirPath = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + u"/applications"_s;
+    bool sycocaDirty = false;
+    bool skippedDesktopEntries = false;
+    for (const QJsonValue &val : normalized) {
+        const QJsonObject obj = val.toObject();
+        const QString id = obj.value(u"id"_s).toString();
+        const QString name = obj.value(u"name"_s).toString();
+        const bool wantDesktop = obj.value(u"desktopEntry"_s).toBool();
+        const QString dest = appsDirPath + u"/org.plasmafusion.workspaceset-"_s + id + u".desktop"_s;
+        if (wantDesktop) {
+            if (helper.isEmpty()) {
+                skippedDesktopEntries = true;
+                continue;
+            }
+            if (!QDir().mkpath(appsDirPath) || !checkWritableTarget(dest).isEmpty()) {
+                continue;
+            }
+            const int appCount = obj.value(u"apps"_s).toArray().size();
+            const QString appWord = appCount == 1 ? u"app"_s : u"apps"_s;
+            const QString content =
+                u"[Desktop Entry]\n"
+                "Type=Application\n"
+                "Name=%1\n"
+                "Comment=Workspace set: opens %2 %3 in their saved layout\n"
+                "Icon=preferences-desktop-virtualdesktops\n"
+                "Exec=\"%4\" open %5\n"
+                "StartupNotify=false\n"
+                "NoDisplay=false\n"
+                "X-PlasmaFusion-WorkspaceSet=%5\n"_s.arg(name, QString::number(appCount), appWord, helper, id);
+            QSaveFile deOut(dest);
+            if (deOut.open(QIODevice::WriteOnly) && deOut.write(content.toUtf8()) >= 0 && checkWritableTarget(dest).isEmpty() && deOut.commit()) {
+                sycocaDirty = true;
+            } else {
+                deOut.cancelWriting();
+            }
+        } else {
+            struct stat destSt{};
+            if (::lstat(QFile::encodeName(dest).constData(), &destSt) == 0 && S_ISREG(destSt.st_mode)) {
+                if (QFile::remove(dest)) {
+                    sycocaDirty = true;
+                }
+            }
+        }
+    }
+    if (skippedDesktopEntries) {
+        notes->append(i18nc("@info", "The workspace-set helper is not installed on this computer, so workspace set desktop entries were skipped."));
+    }
+    if (sycocaDirty) {
+        const QString sycoca = QStandardPaths::findExecutable(u"kbuildsycoca6"_s);
+        if (!sycoca.isEmpty()) {
+            QProcess::startDetached(sycoca, {});
+        }
+    }
+}
+
 QJsonArray normalizeSnippetsForExport(const QString &rawJson);
 
 QJsonArray extractLegacySnippetsFromLayout(const QJsonObject &layout, bool *foundValid = nullptr)
@@ -1876,7 +2236,7 @@ QString readSettingsFile(const QString &path, QJsonObject *file)
         }
     } else {
         const bool anyKnown = file->contains(u"settings"_s) || file->contains(u"layout"_s) || file->contains(u"shortcuts"_s) || file->contains(u"appPairs"_s)
-            || file->contains(u"quickSettings"_s) || file->contains(u"snippets"_s);
+            || file->contains(u"workspaceSets"_s) || file->contains(u"quickSettings"_s) || file->contains(u"snippets"_s);
         if (!anyKnown) {
             return i18nc("@info reason", "it is not complete");
         }
@@ -1901,6 +2261,12 @@ QString readSettingsFile(const QString &path, QJsonObject *file)
     }
     if (file->contains(u"appPairs"_s)) {
         const QString problem = appPairsProblem(file->value(u"appPairs"_s));
+        if (!problem.isEmpty()) {
+            return problem;
+        }
+    }
+    if (file->contains(u"workspaceSets"_s)) {
+        const QString problem = workspaceSetsProblem(file->value(u"workspaceSets"_s));
         if (!problem.isEmpty()) {
             return problem;
         }
@@ -2306,6 +2672,12 @@ bool PlasmaFusionKcm::exportSettings(const QString &location)
                        s_appPairsMax));
         return false;
     }
+    QString workspaceSetsError;
+    const QJsonArray workspaceSets = exportWorkspaceSetsSection(&workspaceSetsError);
+    if (!workspaceSetsError.isEmpty()) {
+        addError(i18nc("@info %1 reason", "The settings were not exported: workspace sets could not be read: %1.", workspaceSetsError));
+        return false;
+    }
     bool shortcutsIncomplete = false;
     QJsonObject root{
         {u"format"_s, s_format},
@@ -2314,6 +2686,7 @@ bool PlasmaFusionKcm::exportSettings(const QString &location)
         {u"layout"_s, layout},
         {u"shortcuts"_s, exportShortcutsSection(&shortcutsIncomplete)},
         {u"appPairs"_s, appPairs},
+        {u"workspaceSets"_s, workspaceSets},
     };
     QJsonObject quickSettings;
     QJsonArray snippets;
@@ -2402,6 +2775,7 @@ void PlasmaFusionKcm::importSettings(const QString &location)
     const bool hasSnippets = file.contains(u"snippets"_s);
     const bool hasShortcuts = file.contains(u"shortcuts"_s);
     const bool hasAppPairs = file.contains(u"appPairs"_s);
+    const bool hasWorkspaceSets = file.contains(u"workspaceSets"_s);
 
     QString importScript;
     if (hasLayout) {
@@ -2445,6 +2819,12 @@ void PlasmaFusionKcm::importSettings(const QString &location)
         pairIdRemap = importAppPairsSection(file.value(u"appPairs"_s).toArray(), &appPairNotes, &appPairsWritten);
         notes << appPairNotes;
     }
+    int workspaceSetsWritten = 0;
+    QStringList workspaceSetNotes;
+    if (hasWorkspaceSets) {
+        importWorkspaceSetsSection(file.value(u"workspaceSets"_s).toArray(), &workspaceSetNotes, &workspaceSetsWritten);
+        notes << workspaceSetNotes;
+    }
 
     // 3. Panels (when layout is present).
     QString qsBackupPath;
@@ -2467,6 +2847,10 @@ void PlasmaFusionKcm::importSettings(const QString &location)
             parts << i18ncp("@info", "1 app pair was written.", "%1 app pairs were written.", appPairsWritten);
         }
         parts << appPairNotes;
+        if (workspaceSetsWritten > 0) {
+            parts << i18ncp("@info", "1 workspace set was written.", "%1 workspace sets were written.", workspaceSetsWritten);
+        }
+        parts << workspaceSetNotes;
         if (!qsBackupPath.isEmpty()) {
             parts << i18nc("@info %1 file path", "A backup of local Quick Settings state and snippets was kept at %1.", qsBackupPath);
         }

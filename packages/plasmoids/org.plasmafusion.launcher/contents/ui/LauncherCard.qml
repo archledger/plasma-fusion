@@ -118,7 +118,8 @@ FocusScope {
     }
     readonly property var commandMatches: searching
         ? Commands.matchCommands(
-            search.text, searchScope, launcher ? launcher.parsedQuickKeys : [], actionText.localizedMap)
+            search.text, searchScope, launcher ? launcher.parsedQuickKeys : [],
+            actionText.localizedMap, launcher ? launcher.workspaceSets : [])
         : []
     // Enter was pressed before the first search results arrived: launch the top one when they do.
     property bool launchWhenReady: false

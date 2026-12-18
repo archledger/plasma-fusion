@@ -1,0 +1,1185 @@
+#!/usr/bin/python3
+# SPDX-FileCopyrightText: 2026 Wisbendji Fimerlus <archledger236@gmail.com>
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""Manage and launch Plasma Fusion Named Workspace Sets (3+ apps).
+
+    plasma-fusion-workspace-set list [--json]
+    plasma-fusion-workspace-set show <id> [--json]
+    plasma-fusion-workspace-set save <name> [--id <slug>] [--app <spec>]... [--desktop-entry]
+    plasma-fusion-workspace-set open <id> [--reuse | --new]
+    plasma-fusion-workspace-set remove <id>
+
+Stores named multi-app layouts in `${XDG_CONFIG_HOME:-~/.config}/plasmafusion-workspacesets.json`
+with atomic mode-0600 writes and coordinates window capture and placement with KWin's
+`plasmafusion-placement` script via `${XDG_CONFIG_HOME:-~/.config}/plasmafusion-workspacesets-ipc.ini`.
+"""
+
+from __future__ import annotations
+
+import argparse
+from dataclasses import dataclass
+import errno
+import json
+import math
+import os
+from pathlib import Path
+import re
+import secrets
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+
+STORE_VERSION = 1
+MAX_STORE_BYTES = 1024 * 1024  # 1 MiB
+MAX_IPC_BYTES = 256 * 1024  # 256 KiB
+MAX_SETS = 32
+MIN_APPS = 1
+MAX_APPS = 12
+MIN_DESKTOP = 1
+MAX_DESKTOP = 25
+MAX_NAME_LEN = 80
+MAX_SCREEN_LEN = 64
+PLAN_TTL_MS = 20000
+CAPTURE_TIMEOUT_S = 3.0
+APPLY_ACK_TIMEOUT_S = 1.0
+POLL_INTERVAL_S = 0.03
+
+SET_ID_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
+DESKTOP_ID_RE = re.compile(r"^[A-Za-z0-9._-]+\.desktop$")
+CONTROL_AND_BIDI_RE = re.compile(r"[\x00-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]")
+DROP_FIELD_CODES = frozenset("fFuUdDnNvm")
+EXEC_QUOTE_ESCAPES = frozenset('"`$\\')
+MAX_SUBDIR_DEPTH = 8
+
+THIRD = round(1.0 / 3.0, 6)
+TWO_THIRDS = round(2.0 / 3.0, 6)
+
+SLOT_PRESETS: dict[str, tuple[float, float, float, float]] = {
+    "left": (0.0, 0.0, 0.5, 1.0),
+    "right": (0.5, 0.0, 0.5, 1.0),
+    "top": (0.0, 0.0, 1.0, 0.5),
+    "bottom": (0.0, 0.5, 1.0, 0.5),
+    "top-left": (0.0, 0.0, 0.5, 0.5),
+    "top-right": (0.5, 0.0, 0.5, 0.5),
+    "bottom-left": (0.0, 0.5, 0.5, 0.5),
+    "bottom-right": (0.5, 0.5, 0.5, 0.5),
+    "left-third": (0.0, 0.0, THIRD, 1.0),
+    "center-third": (THIRD, 0.0, THIRD, 1.0),
+    "right-third": (TWO_THIRDS, 0.0, THIRD, 1.0),
+    "left-two-thirds": (0.0, 0.0, TWO_THIRDS, 1.0),
+    "right-two-thirds": (THIRD, 0.0, TWO_THIRDS, 1.0),
+    "full": (0.0, 0.0, 1.0, 1.0),
+}
+
+ALLOWED_SET_KEYS = frozenset({"id", "name", "desktopEntry", "apps"})
+ALLOWED_APP_KEYS = frozenset({"desktopId", "desktop", "screen", "x", "y", "width", "height"})
+
+SHORTCUT_APPLY = "Plasma Fusion: Apply Workspace Set"
+SHORTCUT_CAPTURE = "Plasma Fusion: Capture Workspace Set"
+
+
+# ---------- Environment & Paths ----------
+
+def xdg_config_home(env: dict[str, str] | None = None) -> Path:
+    env_map = os.environ if env is None else env
+    raw = env_map.get("XDG_CONFIG_HOME", "").strip()
+    if raw and os.path.isabs(raw):
+        return Path(raw)
+    home = env_map.get("HOME") or str(Path.home())
+    return Path(home) / ".config"
+
+
+def xdg_data_home(env: dict[str, str] | None = None) -> Path:
+    env_map = os.environ if env is None else env
+    raw = env_map.get("XDG_DATA_HOME", "").strip()
+    if raw and os.path.isabs(raw):
+        return Path(raw)
+    home = env_map.get("HOME") or str(Path.home())
+    return Path(home) / ".local" / "share"
+
+
+def store_path(env: dict[str, str] | None = None) -> Path:
+    return xdg_config_home(env) / "plasmafusion-workspacesets.json"
+
+
+def ipc_path(env: dict[str, str] | None = None) -> Path:
+    return xdg_config_home(env) / "plasmafusion-workspacesets-ipc.ini"
+
+
+def desktop_entry_path(set_id: str, env: dict[str, str] | None = None) -> Path:
+    return xdg_data_home(env) / "applications" / f"org.plasmafusion.workspaceset-{set_id}.desktop"
+
+
+# ---------- Validation & Sanitization ----------
+
+def is_valid_set_id(value: object) -> bool:
+    return isinstance(value, str) and SET_ID_RE.fullmatch(value) is not None
+
+
+def is_safe_desktop_id(value: object) -> bool:
+    if not isinstance(value, str) or not value:
+        return False
+    if value.startswith(".") or ".." in value:
+        return False
+    return DESKTOP_ID_RE.fullmatch(value) is not None
+
+
+def strip_control_and_bidi(text: str) -> str:
+    return CONTROL_AND_BIDI_RE.sub("", text)
+
+
+def sanitize_name(raw: object) -> str:
+    if not isinstance(raw, str):
+        raise ValueError("workspace set name must be a string")
+    cleaned = strip_control_and_bidi(raw).strip()
+    if not cleaned:
+        raise ValueError("workspace set name cannot be empty")
+    if len(cleaned) > MAX_NAME_LEN:
+        raise ValueError(f"workspace set name exceeds {MAX_NAME_LEN} characters")
+    return cleaned
+
+
+def sanitize_screen(raw: object) -> str:
+    if raw is None:
+        return ""
+    if not isinstance(raw, str):
+        raise ValueError("screen must be a string")
+    cleaned = strip_control_and_bidi(raw).strip()
+    if len(cleaned) > MAX_SCREEN_LEN:
+        raise ValueError(f"screen name exceeds {MAX_SCREEN_LEN} characters")
+    return cleaned
+
+
+def slugify_name(name: str) -> str:
+    cleaned = sanitize_name(name).lower()
+    slug = re.sub(r"[^a-z0-9._-]+", "-", cleaned)
+    slug = slug.strip("._-")
+    if not slug or not re.match(r"^[a-z0-9]", slug):
+        slug = "set-" + slug.lstrip("._-") if slug else "set"
+    slug = slug[:64].rstrip("._-")
+    if not is_valid_set_id(slug):
+        return "set"
+    return slug
+
+
+def _is_whole_int(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _validate_fraction(value: object, label: str, lo: float, hi: float, inclusive_hi: bool = True) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"{label} must be a finite number")
+    num = float(value)
+    if not math.isfinite(num):
+        raise ValueError(f"{label} must be finite")
+    if num < lo or (num > hi if inclusive_hi else num >= hi):
+        op = "<=" if inclusive_hi else "<"
+        raise ValueError(f"{label} must satisfy {lo} <= {label} {op} {hi}")
+    return num
+
+
+def validate_app_entry(raw: object) -> dict[str, object]:
+    if not isinstance(raw, dict):
+        raise ValueError("app entry must be an object")
+    extra = set(raw.keys()) - ALLOWED_APP_KEYS
+    if extra:
+        raise ValueError(f"app entry has unsupported keys: {', '.join(sorted(extra))}")
+    desktop_id = raw.get("desktopId")
+    if not is_safe_desktop_id(desktop_id):
+        raise ValueError(f"invalid desktopId: {desktop_id!r}")
+    desktop = raw.get("desktop")
+    if not _is_whole_int(desktop) or desktop < MIN_DESKTOP or desktop > MAX_DESKTOP:
+        raise ValueError(f"desktop must be an integer between {MIN_DESKTOP} and {MAX_DESKTOP}")
+    screen = sanitize_screen(raw.get("screen", ""))
+    x = _validate_fraction(raw.get("x"), "x", 0.0, 1.0, inclusive_hi=False)
+    y = _validate_fraction(raw.get("y"), "y", 0.0, 1.0, inclusive_hi=False)
+    width = _validate_fraction(raw.get("width"), "width", 0.05, 1.0, inclusive_hi=True)
+    height = _validate_fraction(raw.get("height"), "height", 0.05, 1.0, inclusive_hi=True)
+    if x + width > 1.001:
+        raise ValueError("x + width must be <= 1.001")
+    if y + height > 1.001:
+        raise ValueError("y + height must be <= 1.001")
+    return {
+        "desktopId": desktop_id,
+        "desktop": int(desktop),
+        "screen": screen,
+        "x": x,
+        "y": y,
+        "width": width,
+        "height": height,
+    }
+
+
+def validate_workspace_set(raw: object) -> dict[str, object]:
+    if not isinstance(raw, dict):
+        raise ValueError("workspace set must be an object")
+    extra = set(raw.keys()) - ALLOWED_SET_KEYS
+    if extra:
+        raise ValueError(f"workspace set has unsupported keys: {', '.join(sorted(extra))}")
+    set_id = raw.get("id")
+    if not is_valid_set_id(set_id):
+        raise ValueError(f"invalid workspace set id: {set_id!r}")
+    name = sanitize_name(raw.get("name"))
+    desktop_entry = raw.get("desktopEntry", False)
+    if not isinstance(desktop_entry, bool):
+        raise ValueError("desktopEntry must be a boolean")
+    raw_apps = raw.get("apps")
+    if not isinstance(raw_apps, list):
+        raise ValueError("apps must be an array")
+    if len(raw_apps) < MIN_APPS or len(raw_apps) > MAX_APPS:
+        raise ValueError(f"apps must contain between {MIN_APPS} and {MAX_APPS} entries")
+    apps = [validate_app_entry(item) for item in raw_apps]
+    return {
+        "id": set_id,
+        "name": name,
+        "desktopEntry": desktop_entry,
+        "apps": apps,
+    }
+
+
+def validate_store(raw: object) -> dict[str, object]:
+    if not isinstance(raw, dict):
+        raise ValueError("workspace sets store must be a JSON object")
+    version = raw.get("version")
+    if not _is_whole_int(version) or version != STORE_VERSION:
+        raise ValueError(f"unsupported store version: {version!r}")
+    raw_sets = raw.get("sets")
+    if not isinstance(raw_sets, list):
+        raise ValueError("store 'sets' must be an array")
+    if len(raw_sets) > MAX_SETS:
+        raise ValueError(f"store exceeds maximum of {MAX_SETS} workspace sets")
+    sets: list[dict[str, object]] = []
+    seen_ids: set[str] = set()
+    for item in raw_sets:
+        validated = validate_workspace_set(item)
+        sid = str(validated["id"])
+        if sid in seen_ids:
+            raise ValueError(f"duplicate workspace set id: {sid!r}")
+        seen_ids.add(sid)
+        sets.append(validated)
+    return {"version": STORE_VERSION, "sets": sets}
+
+
+def parse_app_spec(spec: str) -> dict[str, object]:
+    """Parse `<desktopId>@<slot>[:<desktop>[:<screen>]]` into a validated app entry."""
+    if not isinstance(spec, str) or "@" not in spec:
+        raise ValueError(f"invalid --app spec {spec!r}: expected <desktopId>@<slot>[:<desktop>]")
+    desktop_id, rest = spec.split("@", 1)
+    if not is_safe_desktop_id(desktop_id):
+        raise ValueError(f"invalid desktopId in --app spec: {desktop_id!r}")
+    parts = rest.split(":", 2)
+    slot_part = parts[0].strip()
+    desktop = 1
+    screen = ""
+    if len(parts) >= 2 and parts[1].strip() != "":
+        try:
+            desktop = int(parts[1].strip())
+        except ValueError as exc:
+            raise ValueError(f"invalid desktop number in --app spec: {parts[1]!r}") from exc
+    if len(parts) == 3:
+        screen = sanitize_screen(parts[2])
+
+    if slot_part in SLOT_PRESETS:
+        x, y, width, height = SLOT_PRESETS[slot_part]
+    else:
+        coords = slot_part.split(",")
+        if len(coords) != 4:
+            valid_slots = ", ".join(sorted(SLOT_PRESETS))
+            raise ValueError(f"unknown slot {slot_part!r}; use x,y,w,h or one of: {valid_slots}")
+        try:
+            x, y, width, height = (float(c.strip()) for c in coords)
+        except ValueError as exc:
+            raise ValueError(f"invalid fractional coordinates in --app spec: {slot_part!r}") from exc
+
+    return validate_app_entry({
+        "desktopId": desktop_id,
+        "desktop": desktop,
+        "screen": screen,
+        "x": x,
+        "y": y,
+        "width": width,
+        "height": height,
+    })
+
+
+# ---------- Safe Atomic File I/O ----------
+
+def read_regular_bounded(path: Path, max_bytes: int) -> bytes:
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | getattr(os, "O_CLOEXEC", 0)
+    try:
+        fd = os.open(str(path), flags)
+    except FileNotFoundError:
+        raise
+    except OSError as exc:
+        if exc.errno == errno.ELOOP:
+            raise ValueError(f"refusing symbolic link: {path}") from exc
+        raise ValueError(f"cannot read {path}: {exc.strerror or exc}") from exc
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise ValueError(f"not a regular file: {path}")
+        chunks: list[bytes] = []
+        total = 0
+        limit = max_bytes + 1
+        while total < limit:
+            chunk = os.read(fd, min(65536, limit - total))
+            if not chunk:
+                break
+            chunks.append(chunk)
+            total += len(chunk)
+        if total > max_bytes:
+            raise ValueError(f"file exceeds maximum size of {max_bytes} bytes: {path}")
+        return b"".join(chunks)
+    finally:
+        os.close(fd)
+
+
+def check_target_not_symlink_or_special(path: Path) -> None:
+    try:
+        st = os.lstat(str(path))
+    except FileNotFoundError:
+        return
+    except OSError as exc:
+        raise ValueError(f"cannot stat {path}: {exc.strerror or exc}") from exc
+    if stat.S_ISLNK(st.st_mode):
+        raise ValueError(f"refusing to write through symbolic link: {path}")
+    if not stat.S_ISREG(st.st_mode):
+        raise ValueError(f"target exists and is not a regular file: {path}")
+
+
+def atomic_write_bytes(path: Path, data: bytes, mode: int = 0o600) -> None:
+    check_target_not_symlink_or_special(path)
+    parent = path.parent
+    parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=".plasmafusion-ws.", dir=str(parent))
+    try:
+        os.fchmod(fd, mode)
+        view = memoryview(data)
+        written = 0
+        while written < len(data):
+            n = os.write(fd, view[written:])
+            if n <= 0:
+                raise OSError("short write")
+            written += n
+        os.fsync(fd)
+        os.close(fd)
+        fd = -1
+        check_target_not_symlink_or_special(path)
+        os.replace(tmp_name, str(path))
+    except Exception:
+        if fd >= 0:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
+
+
+def load_store(env: dict[str, str] | None = None) -> dict[str, object]:
+    path = store_path(env)
+    try:
+        raw_bytes = read_regular_bounded(path, MAX_STORE_BYTES)
+    except FileNotFoundError:
+        return {"version": STORE_VERSION, "sets": []}
+    try:
+        parsed = json.loads(raw_bytes.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError) as exc:
+        raise ValueError(f"invalid JSON in {path}: {exc}") from exc
+    return validate_store(parsed)
+
+
+def save_store(store: dict[str, object], env: dict[str, str] | None = None) -> None:
+    validated = validate_store(store)
+    payload = (json.dumps(validated, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
+    if len(payload) > MAX_STORE_BYTES:
+        raise ValueError(f"workspace sets store exceeds maximum size of {MAX_STORE_BYTES} bytes")
+    atomic_write_bytes(store_path(env), payload, mode=0o600)
+
+
+# ---------- QSettings INI IPC Helpers ----------
+
+def encode_qsettings_value(text: str) -> str:
+    """Quote an ASCII string for QSettings::IniFormat so commas are never split into QStringList."""
+    return json.dumps(text, ensure_ascii=True)
+
+
+def decode_qsettings_value(raw: str) -> str:
+    """Decode a scalar or double-quoted value written by QtCore.Settings (QSettings::IniFormat)."""
+    s = raw.strip()
+    if len(s) >= 2 and s[0] == '"' and s[-1] == '"':
+        inner = s[1:-1]
+        out: list[str] = []
+        i = 0
+        n = len(inner)
+        while i < n:
+            ch = inner[i]
+            if ch == "\\" and i + 1 < n:
+                nxt = inner[i + 1]
+                if nxt == '"':
+                    out.append('"')
+                    i += 2
+                    continue
+                if nxt == "\\":
+                    out.append("\\")
+                    i += 2
+                    continue
+                if nxt == "n":
+                    out.append("\n")
+                    i += 2
+                    continue
+                if nxt == "r":
+                    out.append("\r")
+                    i += 2
+                    continue
+                if nxt == "t":
+                    out.append("\t")
+                    i += 2
+                    continue
+                if nxt == "x":
+                    j = i + 2
+                    while j < n and j < i + 6 and inner[j] in "0123456789abcdefABCDEF":
+                        j += 1
+                    if j > i + 2:
+                        out.append(chr(int(inner[i + 2 : j], 16)))
+                        i = j
+                        continue
+            out.append(ch)
+            i += 1
+        return "".join(out)
+    return s
+
+
+def read_ipc_sections(env: dict[str, str] | None = None) -> dict[str, dict[str, str]]:
+    path = ipc_path(env)
+    try:
+        raw_bytes = read_regular_bounded(path, MAX_IPC_BYTES)
+    except FileNotFoundError:
+        return {}
+    sections: dict[str, dict[str, str]] = {}
+    current = ""
+    for raw_line in raw_bytes.decode("utf-8", errors="replace").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or line.startswith(";"):
+            continue
+        if line.startswith("[") and line.endswith("]"):
+            current = line[1:-1].strip()
+            sections.setdefault(current, {})
+            continue
+        if "=" in raw_line and current:
+            k, v = raw_line.split("=", 1)
+            sections.setdefault(current, {})[k.strip()] = v.strip()
+    return sections
+
+
+def write_ipc_section(section_name: str, values: dict[str, str], env: dict[str, str] | None = None) -> None:
+    try:
+        sections = read_ipc_sections(env)
+    except ValueError:
+        # Preserve symlink/non-regular refusal; only reset corrupt content if unreadable text.
+        check_target_not_symlink_or_special(ipc_path(env))
+        sections = {}
+    sections[section_name] = dict(values)
+    lines: list[str] = []
+    for sec in sorted(sections):
+        lines.append(f"[{sec}]")
+        for key, val in sections[sec].items():
+            lines.append(f"{key}={val}")
+        lines.append("")
+    atomic_write_bytes(ipc_path(env), ("\n".join(lines)).encode("utf-8"), mode=0o600)
+
+
+# ---------- D-Bus & Desktop Entry Helpers ----------
+
+def has_session_bus(env: dict[str, str] | None = None) -> bool:
+    env_map = os.environ if env is None else env
+    if env_map.get("DBUS_SESSION_BUS_ADDRESS"):
+        return True
+    rt = env_map.get("XDG_RUNTIME_DIR", "")
+    return bool(rt and os.path.exists(os.path.join(rt, "bus")))
+
+
+def invoke_kwin_shortcut(shortcut_name: str, env: dict[str, str] | None = None) -> bool:
+    env_map = dict(os.environ) if env is None else dict(env)
+    busctl = shutil.which("busctl", path=env_map.get("PATH"))
+    if not busctl or not has_session_bus(env_map):
+        return False
+    try:
+        res = subprocess.run(
+            [
+                busctl,
+                "--user",
+                "call",
+                "org.kde.kglobalaccel",
+                "/component/kwin",
+                "org.kde.kglobalaccel.Component",
+                "invokeShortcut",
+                "s",
+                shortcut_name,
+            ],
+            env=env_map,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+        return res.returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def refresh_sycoca(env: dict[str, str] | None = None) -> None:
+    env_map = dict(os.environ) if env is None else dict(env)
+    sycoca = shutil.which("kbuildsycoca6", path=env_map.get("PATH"))
+    if not sycoca:
+        return
+    try:
+        subprocess.run(
+            [sycoca],
+            env=env_map,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=15,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
+def _helper_realpath_s(env: dict[str, str] | None = None) -> str:
+    env_map = os.environ if env is None else env
+    argv0 = sys.argv[0] if sys.argv else __file__
+    if os.path.sep not in argv0:
+        found = shutil.which(argv0, path=env_map.get("PATH"))
+        if found:
+            argv0 = found
+        else:
+            argv0 = __file__
+    # os.path.abspath normalizes without dereferencing symlinks (equivalent to realpath -s).
+    path = os.path.abspath(argv0)
+    if any(ch in path for ch in ('"', "`", "$", "\\", "%", "\n", "\r")):
+        raise ValueError(f"helper path contains unsafe Exec= characters: {path!r}")
+    return path
+
+
+def write_desktop_entry(ws: dict[str, object], env: dict[str, str] | None = None) -> Path:
+    set_id = str(ws["id"])
+    name = sanitize_name(ws["name"])
+    count = len(ws["apps"]) if isinstance(ws.get("apps"), list) else 0
+    helper_abs = _helper_realpath_s(env)
+    dest = desktop_entry_path(set_id, env)
+    app_word = "app" if count == 1 else "apps"
+    content = (
+        "[Desktop Entry]\n"
+        "Type=Application\n"
+        f"Name={name}\n"
+        f"Comment=Workspace set: opens {count} {app_word} in their saved layout\n"
+        "Icon=preferences-desktop-virtualdesktops\n"
+        f'Exec="{helper_abs}" open {set_id}\n'
+        "StartupNotify=false\n"
+        "NoDisplay=false\n"
+        f"X-PlasmaFusion-WorkspaceSet={set_id}\n"
+    )
+    atomic_write_bytes(dest, content.encode("utf-8"), mode=0o644)
+    refresh_sycoca(env)
+    return dest
+
+
+def remove_desktop_entry(set_id: str, env: dict[str, str] | None = None) -> bool:
+    dest = desktop_entry_path(set_id, env)
+    try:
+        st = os.lstat(str(dest))
+    except FileNotFoundError:
+        return False
+    if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
+        raise ValueError(f"refusing to remove non-regular desktop entry: {dest}")
+    os.unlink(str(dest))
+    refresh_sycoca(env)
+    return True
+
+
+# ---------- Shell-Free .desktop Launch Fallback (modeled on plasma-fusion-gpu-launch) ----------
+
+@dataclass(frozen=True)
+class DesktopEntry:
+    path: Path
+    entry_type: str
+    exec_raw: str
+    name: str
+    icon: str
+    working_dir: str
+    terminal: bool
+    hidden: bool
+
+
+def _xdg_application_dirs(env: dict[str, str]) -> list[Path]:
+    home = Path(env.get("HOME") or str(Path.home()))
+    roots: list[Path] = [xdg_data_home(env)]
+    data_dirs = env.get("XDG_DATA_DIRS", "").strip() or "/usr/local/share:/usr/share"
+    for item in data_dirs.split(":"):
+        item = item.strip()
+        if item:
+            roots.append(Path(item))
+    roots.extend([home / ".local/share/flatpak/exports/share", Path("/var/lib/flatpak/exports/share")])
+    seen: set[str] = set()
+    app_dirs: list[Path] = []
+    for root in roots:
+        cand = root / "applications"
+        key = str(cand)
+        if key not in seen:
+            seen.add(key)
+            app_dirs.append(cand)
+    return app_dirs
+
+
+def _resolve_in_app_dir(app_dir: Path, remaining: str, depth: int = 0) -> Path | None:
+    direct = app_dir / remaining
+    if direct.is_file():
+        return direct
+    if depth >= MAX_SUBDIR_DEPTH or "-" not in remaining:
+        return None
+    start = 0
+    while True:
+        idx = remaining.find("-", start)
+        if idx < 0:
+            break
+        if idx > 0:
+            prefix = remaining[:idx]
+            rest = remaining[idx + 1 :]
+            if prefix not in (".", "..") and rest:
+                sub = app_dir / prefix
+                if sub.is_dir():
+                    hit = _resolve_in_app_dir(sub, rest, depth + 1)
+                    if hit is not None:
+                        return hit
+        start = idx + 1
+    return None
+
+
+def find_desktop_file(app_id: str, env: dict[str, str]) -> Path | None:
+    if not is_safe_desktop_id(app_id):
+        return None
+    for app_dir in _xdg_application_dirs(env):
+        if not app_dir.is_dir():
+            continue
+        hit = _resolve_in_app_dir(app_dir, app_id)
+        if hit is not None:
+            return hit
+    return None
+
+
+def _unescape_desktop_string(value: str) -> str:
+    out: list[str] = []
+    i = 0
+    n = len(value)
+    while i < n:
+        ch = value[i]
+        if ch == "\\" and i + 1 < n:
+            nxt = value[i + 1]
+            mapping = {"s": " ", "n": "\n", "t": "\t", "r": "\r", "\\": "\\"}
+            if nxt in mapping:
+                out.append(mapping[nxt])
+                i += 2
+                continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def parse_desktop_entry(path: Path) -> DesktopEntry:
+    in_desktop_entry = False
+    seen_desktop_entry = False
+    raw_fields: dict[str, str] = {}
+    for raw_line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("[") and line.endswith("]"):
+            group = line[1:-1].strip()
+            if group == "Desktop Entry":
+                in_desktop_entry = True
+                seen_desktop_entry = True
+            else:
+                if in_desktop_entry:
+                    break
+                in_desktop_entry = False
+            continue
+        if not in_desktop_entry or "=" not in raw_line:
+            continue
+        key, val = raw_line.split("=", 1)
+        key = key.strip()
+        if key and key not in raw_fields:
+            raw_fields[key] = val.lstrip()
+    if not seen_desktop_entry:
+        raise ValueError(f"{path}: missing [Desktop Entry] section")
+    return DesktopEntry(
+        path=path,
+        entry_type=_unescape_desktop_string(raw_fields.get("Type", "")).strip(),
+        exec_raw=_unescape_desktop_string(raw_fields.get("Exec", "")).strip(),
+        name=_unescape_desktop_string(raw_fields.get("Name", "")),
+        icon=_unescape_desktop_string(raw_fields.get("Icon", "")).strip(),
+        working_dir=_unescape_desktop_string(raw_fields.get("Path", "")).strip(),
+        terminal=raw_fields.get("Terminal", "").strip().lower() == "true",
+        hidden=raw_fields.get("Hidden", "").strip().lower() == "true",
+    )
+
+
+def _tokenize_exec(exec_line: str) -> list[tuple[str, bool]]:
+    tokens: list[tuple[str, bool]] = []
+    buf: list[str] = []
+    in_token = False
+    was_quoted = False
+    in_quote = False
+    i = 0
+    n = len(exec_line)
+    while i < n:
+        ch = exec_line[i]
+        if in_quote:
+            if ch == '"':
+                in_quote = False
+                i += 1
+                continue
+            if ch == "\\" and i + 1 < n and exec_line[i + 1] in EXEC_QUOTE_ESCAPES:
+                buf.append(exec_line[i + 1])
+                i += 2
+                continue
+            buf.append(ch)
+            i += 1
+            continue
+        if ch in (" ", "\t"):
+            if in_token:
+                tokens.append(("".join(buf), was_quoted))
+                buf = []
+                in_token = False
+                was_quoted = False
+            i += 1
+            continue
+        if ch == '"':
+            in_quote = True
+            in_token = True
+            was_quoted = True
+            i += 1
+            continue
+        if ch == "\\" and i + 1 < n:
+            buf.append(exec_line[i + 1])
+            in_token = True
+            i += 2
+            continue
+        buf.append(ch)
+        in_token = True
+        i += 1
+    if in_quote:
+        raise ValueError("unterminated quote in Exec=")
+    if in_token:
+        tokens.append(("".join(buf), was_quoted))
+    return tokens
+
+
+def _expand_field_codes(token: str, entry: DesktopEntry) -> list[str]:
+    if token == "%i":
+        return ["--icon", entry.icon] if entry.icon else []
+    if len(token) == 2 and token[0] == "%" and token[1] in DROP_FIELD_CODES:
+        return []
+    if token == "%c":
+        return [entry.name] if entry.name else []
+    if token == "%k":
+        return [str(entry.path)]
+    out: list[str] = []
+    i = 0
+    n = len(token)
+    while i < n:
+        ch = token[i]
+        if ch == "%" and i + 1 < n:
+            code = token[i + 1]
+            if code == "%":
+                out.append("%")
+                i += 2
+                continue
+            if code == "c":
+                out.append(entry.name)
+                i += 2
+                continue
+            if code == "k":
+                out.append(str(entry.path))
+                i += 2
+                continue
+            if code in DROP_FIELD_CODES or code == "i":
+                i += 2
+                continue
+        out.append(ch)
+        i += 1
+    return ["".join(out)]
+
+
+def build_exec_argv(entry: DesktopEntry) -> list[str]:
+    if entry.hidden:
+        raise ValueError(f"{entry.path}: desktop entry is hidden")
+    if entry.entry_type != "Application":
+        raise ValueError(f"{entry.path}: unsupported Type={entry.entry_type!r}")
+    if not entry.exec_raw:
+        raise ValueError(f"{entry.path}: missing Exec=")
+    argv: list[str] = []
+    for token, was_quoted in _tokenize_exec(entry.exec_raw):
+        for item in _expand_field_codes(token, entry):
+            if "\x00" in item:
+                raise ValueError(f"{entry.path}: NUL byte in Exec=")
+            if item or was_quoted:
+                argv.append(item)
+    if not argv or not argv[0]:
+        raise ValueError(f"{entry.path}: Exec= resolved to empty command")
+    return argv
+
+
+def _wrap_terminal(argv: list[str], env: dict[str, str]) -> list[str]:
+    path_env = env.get("PATH")
+    candidates: list[tuple[str, list[str]]] = []
+    user_term = env.get("TERMINAL", "").strip()
+    if user_term:
+        candidates.append((user_term, ["-e"]))
+    candidates.extend([("konsole", ["-e"]), ("xdg-terminal-exec", []), ("xterm", ["-e"])])
+    for term, flags in candidates:
+        resolved = shutil.which(term, path=path_env)
+        if resolved:
+            return [resolved, *flags, *argv]
+    return argv
+
+
+def launch_desktop_app(desktop_id: str, env: dict[str, str] | None = None) -> tuple[bool, str]:
+    if not is_safe_desktop_id(desktop_id):
+        return False, f"invalid desktopId: {desktop_id!r}"
+    env_map = dict(os.environ) if env is None else dict(env)
+    path_env = env_map.get("PATH")
+    kstart_bin = shutil.which("kstart", path=path_env)
+    if kstart_bin:
+        service = desktop_id[: -len(".desktop")]
+        try:
+            res = subprocess.run(
+                [kstart_bin, "--application", service],
+                env=env_map,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.PIPE,
+                text=True,
+                timeout=15,
+                check=False,
+            )
+            if res.returncode == 0:
+                return True, ""
+        except (OSError, subprocess.SubprocessError):
+            pass
+
+    desktop_file = find_desktop_file(desktop_id, env_map)
+    if desktop_file is None:
+        return False, f"desktop entry not found: {desktop_id}"
+    try:
+        entry = parse_desktop_entry(desktop_file)
+        argv = build_exec_argv(entry)
+    except (OSError, ValueError) as exc:
+        return False, str(exc)
+    if entry.terminal:
+        argv = _wrap_terminal(argv, env_map)
+    working_dir = entry.working_dir if entry.working_dir and os.path.isdir(entry.working_dir) else None
+    try:
+        subprocess.Popen(
+            argv,
+            cwd=working_dir,
+            env=env_map,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+        return True, ""
+    except OSError as exc:
+        return False, str(exc)
+
+
+# ---------- KWin Capture & Apply Coordination ----------
+
+def capture_from_kwin(env: dict[str, str] | None = None, timeout_s: float = CAPTURE_TIMEOUT_S) -> list[dict[str, object]]:
+    nonce = secrets.token_hex(12)
+    write_ipc_section("Capture", {"RequestNonce": nonce}, env)
+    if not invoke_kwin_shortcut(SHORTCUT_CAPTURE, env):
+        raise ValueError("could not invoke KWin capture shortcut (is KWin running with plasmafusion-placement enabled?)")
+    deadline = time.monotonic() + timeout_s
+    while True:
+        sections = read_ipc_sections(env)
+        cap = sections.get("Capture", {})
+        if cap.get("ResponseNonce", "").strip() == nonce and "Payload" in cap:
+            raw_payload = decode_qsettings_value(cap["Payload"])
+            try:
+                data = json.loads(raw_payload)
+            except ValueError as exc:
+                raise ValueError(f"KWin capture returned invalid JSON: {exc}") from exc
+            raw_apps = data.get("apps") if isinstance(data, dict) else data
+            if not isinstance(raw_apps, list) or len(raw_apps) < MIN_APPS:
+                raise ValueError("KWin capture returned no eligible open windows")
+            if len(raw_apps) > MAX_APPS:
+                raw_apps = raw_apps[:MAX_APPS]
+            return [validate_app_entry(item) for item in raw_apps]
+        if time.monotonic() >= deadline:
+            raise ValueError("timed out waiting for KWin capture response")
+        time.sleep(POLL_INTERVAL_S)
+
+
+def apply_plan_in_kwin(ws: dict[str, object], reuse: bool, env: dict[str, str] | None = None) -> set[int]:
+    nonce = secrets.token_hex(12)
+    expires_at_ms = int(time.time() * 1000) + PLAN_TTL_MS
+    apps = ws["apps"]
+    assert isinstance(apps, list)
+    plan_json = json.dumps(
+        {
+            "nonce": nonce,
+            "id": ws["id"],
+            "expiresAtMs": expires_at_ms,
+            "reuse": reuse,
+            "apps": apps,
+        },
+        separators=(",", ":"),
+        ensure_ascii=True,
+    )
+    write_ipc_section(
+        "Apply",
+        {
+            "Nonce": nonce,
+            "ExpiresAtMs": str(expires_at_ms),
+            "Reuse": "true" if reuse else "false",
+            "Payload": encode_qsettings_value(plan_json),
+        },
+        env,
+    )
+    if not invoke_kwin_shortcut(SHORTCUT_APPLY, env):
+        return set()
+    if not reuse:
+        return set()
+    deadline = time.monotonic() + APPLY_ACK_TIMEOUT_S
+    while True:
+        sections = read_ipc_sections(env)
+        apply_sec = sections.get("Apply", {})
+        if apply_sec.get("AckNonce", "").strip() == nonce:
+            raw_matched = decode_qsettings_value(apply_sec.get("MatchedIndices", "[]"))
+            try:
+                parsed = json.loads(raw_matched)
+            except ValueError:
+                return set()
+            if isinstance(parsed, list):
+                return {idx for idx in parsed if _is_whole_int(idx) and 0 <= idx < len(apps)}
+            return set()
+        if time.monotonic() >= deadline:
+            return set()
+        time.sleep(POLL_INTERVAL_S)
+
+
+# ---------- CLI Subcommands ----------
+
+def cmd_list(args: argparse.Namespace) -> int:
+    try:
+        store = load_store()
+    except ValueError as exc:
+        sys.stderr.write(f"plasma-fusion-workspace-set: {exc}\n")
+        return 1
+    if args.json:
+        sys.stdout.write(json.dumps(store, indent=2, ensure_ascii=False) + "\n")
+        return 0
+    sets = store["sets"]
+    assert isinstance(sets, list)
+    if not sets:
+        sys.stdout.write("No saved workspace sets.\n")
+        return 0
+    for ws in sets:
+        apps = ws["apps"]
+        app_word = "app" if len(apps) == 1 else "apps"
+        sys.stdout.write(f"{ws['id']}\t{ws['name']}\t{len(apps)} {app_word}\n")
+    return 0
+
+
+def cmd_show(args: argparse.Namespace) -> int:
+    if not is_valid_set_id(args.id):
+        sys.stderr.write(f"plasma-fusion-workspace-set: invalid workspace set id: {args.id!r}\n")
+        return 2
+    try:
+        store = load_store()
+    except ValueError as exc:
+        sys.stderr.write(f"plasma-fusion-workspace-set: {exc}\n")
+        return 1
+    sets = store["sets"]
+    assert isinstance(sets, list)
+    found = next((s for s in sets if s["id"] == args.id), None)
+    if found is None:
+        sys.stderr.write(f"plasma-fusion-workspace-set: workspace set not found: {args.id}\n")
+        return 1
+    if args.json:
+        sys.stdout.write(json.dumps(found, indent=2, ensure_ascii=False) + "\n")
+        return 0
+    sys.stdout.write(f"ID: {found['id']}\n")
+    sys.stdout.write(f"Name: {found['name']}\n")
+    sys.stdout.write(f"Desktop entry: {'yes' if found['desktopEntry'] else 'no'}\n")
+    for idx, app in enumerate(found["apps"], start=1):
+        scr = f" screen={app['screen']}" if app["screen"] else ""
+        sys.stdout.write(
+            f"  {idx}. {app['desktopId']} desktop={app['desktop']}{scr} "
+            f"rect=({app['x']:.4g},{app['y']:.4g},{app['width']:.4g},{app['height']:.4g})\n"
+        )
+    return 0
+
+
+def cmd_save(args: argparse.Namespace) -> int:
+    try:
+        name = sanitize_name(args.name)
+        set_id = args.id if args.id is not None else slugify_name(name)
+        if not is_valid_set_id(set_id):
+            raise ValueError(f"invalid workspace set id: {set_id!r}")
+        if args.app:
+            if len(args.app) > MAX_APPS:
+                raise ValueError(f"at most {MAX_APPS} apps allowed per workspace set")
+            apps = [parse_app_spec(spec) for spec in args.app]
+        else:
+            apps = capture_from_kwin()
+        ws = validate_workspace_set({
+            "id": set_id,
+            "name": name,
+            "desktopEntry": bool(args.desktop_entry),
+            "apps": apps,
+        })
+        store = load_store()
+        sets = list(store["sets"])  # type: ignore[arg-type]
+        existing_idx = next((i for i, item in enumerate(sets) if item["id"] == set_id), None)
+        if existing_idx is not None:
+            sets[existing_idx] = ws
+        else:
+            if len(sets) >= MAX_SETS:
+                raise ValueError(f"maximum of {MAX_SETS} workspace sets reached; remove one before adding another")
+            sets.append(ws)
+        save_store({"version": STORE_VERSION, "sets": sets})
+        if args.desktop_entry:
+            write_desktop_entry(ws)
+        else:
+            remove_desktop_entry(set_id)
+    except ValueError as exc:
+        sys.stderr.write(f"plasma-fusion-workspace-set: {exc}\n")
+        return 1
+    sys.stdout.write(f"Saved workspace set '{set_id}' ({len(apps)} {'app' if len(apps) == 1 else 'apps'}).\n")
+    return 0
+
+
+def cmd_open(args: argparse.Namespace) -> int:
+    if not is_valid_set_id(args.id):
+        sys.stderr.write(f"plasma-fusion-workspace-set: invalid workspace set id: {args.id!r}\n")
+        return 2
+    try:
+        store = load_store()
+    except ValueError as exc:
+        sys.stderr.write(f"plasma-fusion-workspace-set: {exc}\n")
+        return 1
+    sets = store["sets"]
+    assert isinstance(sets, list)
+    found = next((s for s in sets if s["id"] == args.id), None)
+    if found is None:
+        sys.stderr.write(f"plasma-fusion-workspace-set: workspace set not found: {args.id}\n")
+        return 1
+
+    reuse = not bool(args.new)
+    try:
+        matched_indices = apply_plan_in_kwin(found, reuse=reuse)
+    except ValueError as exc:
+        sys.stderr.write(f"plasma-fusion-workspace-set: {exc}\n")
+        return 1
+
+    failures: list[str] = []
+    for idx, app in enumerate(found["apps"]):
+        if idx in matched_indices:
+            continue
+        ok, err = launch_desktop_app(str(app["desktopId"]))
+        if not ok:
+            failures.append(f"{app['desktopId']}: {err}")
+    if failures:
+        for msg in failures:
+            sys.stderr.write(f"plasma-fusion-workspace-set: failed to launch {msg}\n")
+        return 1
+    return 0
+
+
+def cmd_remove(args: argparse.Namespace) -> int:
+    if not is_valid_set_id(args.id):
+        sys.stderr.write(f"plasma-fusion-workspace-set: invalid workspace set id: {args.id!r}\n")
+        return 2
+    try:
+        store = load_store()
+        sets = list(store["sets"])  # type: ignore[arg-type]
+        kept = [s for s in sets if s["id"] != args.id]
+        if len(kept) == len(sets):
+            sys.stderr.write(f"plasma-fusion-workspace-set: workspace set not found: {args.id}\n")
+            return 1
+        save_store({"version": STORE_VERSION, "sets": kept})
+        remove_desktop_entry(args.id)
+    except ValueError as exc:
+        sys.stderr.write(f"plasma-fusion-workspace-set: {exc}\n")
+        return 1
+    sys.stdout.write(f"Removed workspace set '{args.id}'.\n")
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="plasma-fusion-workspace-set",
+        description="Manage and open Plasma Fusion Named Workspace Sets (3+ apps).",
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p_list = sub.add_parser("list", help="List saved workspace sets")
+    p_list.add_argument("--json", action="store_true", help="Output store JSON")
+    p_list.set_defaults(func=cmd_list)
+
+    p_show = sub.add_parser("show", help="Show details of a saved workspace set")
+    p_show.add_argument("id", help="Workspace set ID slug")
+    p_show.add_argument("--json", action="store_true", help="Output set JSON")
+    p_show.set_defaults(func=cmd_show)
+
+    p_save = sub.add_parser("save", help="Save a workspace set from --app specs or live KWin windows")
+    p_save.add_argument("name", help="Display name for the workspace set (1..80 chars)")
+    p_save.add_argument("--id", dest="id", default=None, help="Explicit slug ID (auto-slugified from name if omitted)")
+    p_save.add_argument(
+        "--app",
+        action="append",
+        default=[],
+        metavar="SPEC",
+        help="App slot spec: <desktopId>@<slot|x,y,w,h>[:<desktop>[:<screen>]] (repeatable, 1..12)",
+    )
+    p_save.add_argument(
+        "--desktop-entry",
+        action="store_true",
+        help="Also create org.plasmafusion.workspaceset-<id>.desktop in XDG applications",
+    )
+    p_save.set_defaults(func=cmd_save)
+
+    p_open = sub.add_parser("open", help="Open a saved workspace set and position its windows")
+    p_open.add_argument("id", help="Workspace set ID slug")
+    mode = p_open.add_mutually_exclusive_group()
+    mode.add_argument("--reuse", action="store_true", help="Reposition matching running windows first (default)")
+    mode.add_argument("--new", action="store_true", help="Launch fresh instances for all apps in the set")
+    p_open.set_defaults(func=cmd_open)
+
+    p_rm = sub.add_parser("remove", help="Remove a saved workspace set and its optional desktop entry")
+    p_rm.add_argument("id", help="Workspace set ID slug")
+    p_rm.set_defaults(func=cmd_remove)
+
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    return int(args.func(args))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
