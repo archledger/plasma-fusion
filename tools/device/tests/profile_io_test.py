@@ -784,6 +784,25 @@ class OfflineProfileIoTests(unittest.TestCase):
             self.assertEqual(fusion_after_theme.get(("Decoration", "PreviousButtonsOnLeft")), "MS")
             self.assertEqual(fusion_after_theme.get(("Decoration", "PreviousButtonsOnRight")), "HIAX")
 
+            # Simultaneous Global Theme switch + leaving LeftCircles in one online import must
+            # still restore saved MS/HIAX after plasma-apply-lookandfeel resets kwinrc to M/IAX.
+            with (
+                mock.patch.object(
+                    mod.shutil,
+                    "which",
+                    side_effect=lambda name: f"/usr/bin/{name}" if name == "plasma-apply-lookandfeel" else None,
+                ),
+                mock.patch.object(mod.subprocess, "run", side_effect=_fake_lnf_run),
+                mock.patch.object(mod, "run_busctl", return_value=(True, None)),
+                mock.patch.object(mod, "config_write", side_effect=_fake_config_write),
+            ):
+                mod.import_settings_section({"style": 1, "fusionDecoration": True, "buttonStyle": 0}, online=True)
+            kwin_theme_exit = mod.read_kconfig_file("kwinrc")
+            fusion_theme_exit = mod.read_kconfig_file("plasmafusionrc")
+            self.assertEqual(kwin_theme_exit.get((mod.KWIN_DECO_GROUP, "ButtonsOnLeft")), "MS")
+            self.assertEqual(kwin_theme_exit.get((mod.KWIN_DECO_GROUP, "ButtonsOnRight")), "HIAX")
+            self.assertNotIn(("Decoration", "PreviousButtonsOnLeft"), fusion_theme_exit)
+
             # Partial entry (ButtonsOnLeft=XIA succeeded, ButtonsOnRight=_ raised) must keep the
             # original MS/HIAX backup intact across both a retried entry and a direct exit.
             with open(os.path.join(cfg, "kwinrc"), "w", encoding="utf-8") as f:

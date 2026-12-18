@@ -4108,7 +4108,7 @@ def import_settings_section(settings, dry_run=False, online=None):
             config_write("kwinrc", [KWIN_DECO_GROUP], "ButtonsOnLeft", "XIA")
             config_write("kwinrc", [KWIN_DECO_GROUP], "ButtonsOnRight", "_")
         else:
-            if (not cpp_installed) or left_written or partial_left_layout:
+            if (not cpp_installed) or left_written or partial_left_layout or preserve_left_backup:
                 if has_prev:
                     if has_prev_left:
                         config_write("kwinrc", [KWIN_DECO_GROUP], "ButtonsOnLeft", fusion_cfg[("Decoration", "PreviousButtonsOnLeft")])

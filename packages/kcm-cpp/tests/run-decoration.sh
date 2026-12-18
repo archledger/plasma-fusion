@@ -192,6 +192,19 @@ check "Global Theme switch retains PreviousButtonsOnLeft=MS" \
 check "Global Theme switch retains ButtonsOnLeft=XIA" \
   test "$(kget kwinrc org.kde.kdecoration2 ButtonsOnLeft)" = "XIA"
 
+# Switching Light/Dark AND leaving LeftCircles in the same Apply must restore MS/HIAX even though
+# plasma-apply-lookandfeel reset kwinrc to M/IAX before applyDecoration() ran.
+run_kcm theme-and-leave-left "set style 1" "set buttonStyle 0" save
+check "simultaneous theme switch + leaving LeftCircles restores ButtonsOnLeft=MS" \
+  test "$(kget kwinrc org.kde.kdecoration2 ButtonsOnLeft)" = "MS"
+check "simultaneous theme switch + leaving LeftCircles restores ButtonsOnRight=HIAX" \
+  test "$(kget kwinrc org.kde.kdecoration2 ButtonsOnRight)" = "HIAX"
+check "simultaneous theme switch + leaving LeftCircles clears PreviousButtonsOnLeft" \
+  test -z "$(kget plasmafusionrc Decoration PreviousButtonsOnLeft)"
+# Re-enter LeftCircles from MS/HIAX to set up the manual M/IAX reset check below.
+run_kcm theme-reenter-left "set buttonStyle 1" save
+run_kcm theme-to-light-for-manual "set style 0" save
+
 # User manually resets kwinrc to M/IAX while ButtonStyle is still LeftCircles, then switches style:
 # reapplying LeftCircles must invalidate the obsolete MS/HIAX backup so switching away keeps M/IAX.
 printf '[org.kde.kdecoration2]\nlibrary=org.plasmafusion.decoration\ntheme=\nButtonsOnLeft=M\nButtonsOnRight=IAX\n' >"$XDG_CONFIG_HOME/kwinrc"

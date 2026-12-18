@@ -2278,7 +2278,7 @@ bool PlasmaFusionKcm::applyDecoration(int buttonStyle, bool preserveLeftBackup)
             return false;
         }
     } else {
-        if (!m_decorationInstalled || leftLayoutWritten || partialLeftLayout) {
+        if (!m_decorationInstalled || leftLayoutWritten || partialLeftLayout || preserveLeftBackup) {
             if (hasPrevious) {
                 if (hasPrevLeft) {
                     decoration.writeEntry("ButtonsOnLeft", fusionDecoration.readEntry("PreviousButtonsOnLeft", QString()), KConfig::Notify);
