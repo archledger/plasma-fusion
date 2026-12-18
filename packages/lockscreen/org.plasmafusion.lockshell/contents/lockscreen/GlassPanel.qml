@@ -10,11 +10,19 @@ import org.kde.kirigami as Kirigami
 Item {
     id: panel
 
+    // Window's device pixel ratio, matching FusionMetrics (Screen.devicePixelRatio is rounded up
+    // on Wayland fractional scales).
+    readonly property real dpr: {
+        const w = Window.window;
+        const r = w && w.devicePixelRatio > 0 ? w.devicePixelRatio : Screen.devicePixelRatio;
+        return r > 0 ? r : 1;
+    }
+
     property Backdrop backdrop: null
     property real radius: 16
     property color fill: PfStyle.glassFill
     property color borderColor: PfStyle.glassBorder
-    property real borderWidth: 1
+    property real borderWidth: Math.max(1, Math.floor(dpr + 0.25)) / dpr
 
     readonly property Item glassSource: backdrop ? backdrop.glassSource : null
 

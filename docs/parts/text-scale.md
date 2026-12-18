@@ -23,10 +23,16 @@ switcher, the snap flyout, the lock screen), passed down as `metrics`.
 | `family`, `displayFamily` | Manrope and Space Grotesk, resolved once (one `Qt.fontFamilies()` per window) |
 | `touch`, `portrait`, `compactWidth`, `compactHeight`, `wide`, `hit(v, edge)` | modes and breakpoints for the adaptive and tablet work (44/48 px touch targets) |
 
-Three classes of values: design constants (radii, 1 px edges, focus rings, shadows, dots, glyph
-strokes, the clock's large figures, the dock tile) are never scaled; text and everything that holds
-text goes through `font()` / `px()`; screen-driven values come from `area`. FusionMetrics holds
-only bindings (no timers, nothing per frame).
+Three classes of values: design constants (radii, focus rings, shadows, dots, glyph strokes, the
+clock's large figures, the dock tile) are never scaled; 1 px borders, hairline dividers and
+`FusionSpecularRim` crescents use `metrics.hairline` (or the same window-DPR formula in
+standalone shared blocks and controls without a `metrics` property) so 1.25x–1.5x outputs stay one
+device pixel crisp and 1.75x+ use two device pixels; text and everything that holds text goes
+through `font()` / `px()`; screen-driven values come from `area`. Image `sourceSize` bindings
+(ambient wallpaper, quick settings media and notifications, lock screen avatar and media art, drag
+shelf thumbnails, launcher footer avatar) multiply logical item size by `metrics.dpr` (or
+`Window.window.devicePixelRatio`), never Wayland's whole-number `Screen.devicePixelRatio` or
+hardcoded `2x` pixel counts. FusionMetrics holds only bindings (no timers, nothing per frame).
 
 The layout script (`packages/look-and-feel/common/contents/layouts/org.kde.plasma.desktop-layout.js`)
 computes the same text scale at layout time from `kdeglobals [General] font`: top bar

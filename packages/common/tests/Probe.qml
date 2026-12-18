@@ -78,6 +78,24 @@ Window {
         glass: "solid"
     }
 
+    FusionSpecularRim {
+        id: specRim
+        x: 380
+        y: 140
+        width: 80
+        height: 36
+        radius: 10
+    }
+
+    FusionPairTile {
+        id: pairTile
+        x: 380
+        y: 186
+        size: 64
+        leftSource: "firefox"
+        rightSource: "org.kde.konsole"
+    }
+
     property int saved: 0
     function finish(): void {
         const foreign = [];
@@ -86,7 +104,7 @@ Window {
             foreign.push([t.iconName, t.foreign, t.iconItem.width]);
         }
         const out = {
-            dpr: Screen.devicePixelRatio,
+            dpr: m.dpr,
             factorUnit: motion.unit,
             reduced: motion.reduced,
             animate: motion.animate,
@@ -101,6 +119,8 @@ Window {
             metricsTouch: m.touch,
             metricsTablet: m.tablet,
             hairline: m.hairline,
+            rimThickness: specRim.thickness,
+            pairBorderWidth: pairTile.children[0].border.width,
             accent: String(tint.accent),
             accentText: String(tint.accentText),
             fill: String(tint.fill),

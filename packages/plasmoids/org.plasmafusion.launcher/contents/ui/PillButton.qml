@@ -28,7 +28,7 @@ T.AbstractButton {
 
     background: Rectangle {
         radius: height / 2
-        border.width: pill.pal.dark ? 0 : 1
+        border.width: pill.pal.dark ? 0 : pill.metrics.hairline
         border.color: pill.pal.chipBorder
         antialiasing: true
         scale: pill.down ? 0.96 : 1

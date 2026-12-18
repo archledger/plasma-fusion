@@ -181,7 +181,7 @@ ColumnLayout {
     // ---------------------------------------------------------------- Tailscale exit nodes
     Rectangle {
         Layout.fillWidth: true
-        Layout.preferredHeight: 1
+        Layout.preferredHeight: page.metrics.hairline
         visible: nmSection.visible && tailscaleSection.visible
         color: page.pal.overlay(0.08)
     }
@@ -321,7 +321,7 @@ ColumnLayout {
             color: tailscaleHintCard.isOperatorHint
                 ? page.pal.alpha(page.pal.warning, page.pal.dark ? 0.14 : 0.12)
                 : page.pal.alpha(page.pal.danger, page.pal.dark ? 0.14 : 0.12)
-            border.width: 1
+            border.width: page.metrics.hairline
             border.color: tailscaleHintCard.isOperatorHint
                 ? page.pal.alpha(page.pal.warning, page.pal.dark ? 0.30 : 0.28)
                 : page.pal.alpha(page.pal.danger, page.pal.dark ? 0.30 : 0.28)
@@ -375,7 +375,7 @@ ColumnLayout {
     // ---------------------------------------------------------------- footer
     Rectangle {
         Layout.fillWidth: true
-        Layout.preferredHeight: 1
+        Layout.preferredHeight: page.metrics.hairline
         color: page.pal.overlay(0.08)
     }
 

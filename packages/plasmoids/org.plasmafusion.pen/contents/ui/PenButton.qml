@@ -34,7 +34,7 @@ T.AbstractButton {
             radius: width / 2
             color: button.open ? button.tint.soft(0.35)
                                : Qt.rgba(button.ink.r, button.ink.g, button.ink.b, button.down ? 0.16 : button.hovered ? 0.12 : 0.08)
-            border.width: button.open ? 1 : 0
+            border.width: button.open ? button.metrics.hairline : 0
             border.color: Qt.rgba(button.tint.focusRing.r, button.tint.focusRing.g, button.tint.focusRing.b, 0.5)
 
             Rectangle {

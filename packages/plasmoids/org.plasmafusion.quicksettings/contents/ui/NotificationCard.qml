@@ -180,7 +180,7 @@ Rectangle {
     readonly property bool usingDefaultSurface: Qt.colorEqual(surface, pal.cardSurfaceBottom)
     radius: 18
     color: surface
-    border.width: 1
+    border.width: card.metrics.hairline
     border.color: edge
     gradient: Gradient {
         GradientStop {
@@ -476,8 +476,8 @@ Rectangle {
                 readonly property real room: card.width - 2 * column.anchors.margins
                 readonly property real fit: implicitWidth > 0 && implicitHeight > 0
                                             ? Math.min(1, room / implicitWidth, Kirigami.Units.iconSizes.enormous / implicitHeight) : 0
-                sourceSize.width: Math.max(1, Math.ceil(room * Screen.devicePixelRatio))
-                sourceSize.height: Math.ceil(Kirigami.Units.iconSizes.enormous * Screen.devicePixelRatio)
+                sourceSize.width: Math.max(1, Math.ceil(room * card.metrics.dpr))
+                sourceSize.height: Math.ceil(Kirigami.Units.iconSizes.enormous * card.metrics.dpr)
                 Layout.preferredWidth: implicitWidth * fit
                 Layout.preferredHeight: implicitHeight * fit
                 Layout.maximumWidth: implicitWidth * fit

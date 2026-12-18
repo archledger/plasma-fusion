@@ -195,7 +195,7 @@ PlasmaCore.Dialog {
             anchors.fill: parent
             radius: parent.radius
             color: "transparent"
-            border.width: 1
+            border.width: m.hairline
             border.color: preview.pal.tipBorder
             antialiasing: true
         }
@@ -235,7 +235,7 @@ PlasmaCore.Dialog {
                     background: Rectangle {
                         radius: 10
                         color: card.down ? Qt.rgba(1, 1, 1, 0.14) : card.hovered ? Qt.rgba(1, 1, 1, 0.08) : "transparent"
-                        border.width: card.active ? 1 : 0
+                        border.width: card.active ? m.hairline : 0
                         border.color: preview.pal.activeRing
                     }
 

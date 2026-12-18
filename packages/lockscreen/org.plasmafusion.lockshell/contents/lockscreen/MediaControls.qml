@@ -22,6 +22,14 @@ Item {
     // Text scale and pixel grid of the lock screen window (bound by LockScreenUi once loaded;
     // board sizes until then).
     property FusionMetrics metrics: null
+    readonly property real dpr: {
+        if (metrics) {
+            return metrics.dpr;
+        }
+        const w = Window.window;
+        const r = w && w.devicePixelRatio > 0 ? w.devicePixelRatio : Screen.devicePixelRatio;
+        return r > 0 ? r : 1;
+    }
     function px(v: real): real {
         return metrics ? metrics.px(v) : v;
     }
@@ -110,8 +118,8 @@ Item {
                         asynchronous: true
                         fillMode: Image.PreserveAspectCrop
                         source: card.artUrl
-                        sourceSize.width: 44 * Screen.devicePixelRatio
-                        sourceSize.height: 44 * Screen.devicePixelRatio
+                        sourceSize.width: Math.ceil((width > 0 ? width : 44) * media.dpr)
+                        sourceSize.height: Math.ceil((height > 0 ? height : 44) * media.dpr)
                     }
                     Kirigami.ShadowedTexture {
                         anchors.fill: parent

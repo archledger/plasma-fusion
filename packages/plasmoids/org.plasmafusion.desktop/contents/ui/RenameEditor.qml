@@ -46,10 +46,15 @@ PlasmaComponents.ScrollView {
         Kirigami.SpellCheck.enabled: false
 
         background: Rectangle {
+            readonly property real dpr: {
+                const w = Window.window;
+                const r = w && w.devicePixelRatio > 0 ? w.devicePixelRatio : Screen.devicePixelRatio;
+                return r > 0 ? r : 1;
+            }
             color: Kirigami.Theme.backgroundColor
             radius: Kirigami.Units.cornerRadius
             border.color: Kirigami.Theme.highlightColor
-            border.width: 1
+            border.width: Math.max(1, Math.floor(dpr + 0.25)) / dpr
         }
 
         property FolderItemDelegate targetItem: null

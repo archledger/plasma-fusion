@@ -63,8 +63,8 @@ Column {
             source: header.userIcon
             fillMode: Image.PreserveAspectCrop
             asynchronous: true
-            sourceSize.width: 112 * Screen.devicePixelRatio
-            sourceSize.height: 112 * Screen.devicePixelRatio
+            sourceSize.width: Math.ceil(width * header.metrics.dpr)
+            sourceSize.height: Math.ceil(height * header.metrics.dpr)
         }
         Kirigami.ShadowedTexture {
             anchors.centerIn: parent

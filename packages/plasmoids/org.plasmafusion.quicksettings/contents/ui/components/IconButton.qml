@@ -11,6 +11,13 @@ T.AbstractButton {
     id: button
 
     required property FusionPalette pal
+    // Window-DPR hairline, matching FusionMetrics.
+    readonly property real hairline: {
+        const w = Window.window;
+        const r = w && w.devicePixelRatio > 0 ? w.devicePixelRatio : Screen.devicePixelRatio;
+        const d = r > 0 ? r : 1;
+        return Math.max(1, Math.floor(d + 0.25)) / d;
+    }
     property string iconPath: ""
     property string iconFillPath: ""
     property real iconSize: 17
@@ -71,7 +78,7 @@ T.AbstractButton {
             width: bgItem.circleWidth
             height: bgItem.circleHeight
             radius: height / 2
-            border.width: (!button.toggleOn && bgItem.hasSurface) ? 1 : 0
+            border.width: (!button.toggleOn && bgItem.hasSurface) ? button.hairline : 0
             border.color: button.pal.borderSubtle
             gradient: Gradient {
                 GradientStop {

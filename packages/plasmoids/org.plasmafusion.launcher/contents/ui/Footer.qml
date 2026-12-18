@@ -55,7 +55,7 @@ FocusScope {
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.top: parent.top
-        height: 1
+        height: footer.metrics.hairline
         color: footer.pal.footerEdge
     }
 
@@ -159,8 +159,8 @@ FocusScope {
                         source: Image {
                             id: face
                             source: user.faceIconUrl
-                            sourceSize.width: 72
-                            sourceSize.height: 72
+                            sourceSize.width: Math.ceil(36 * footer.metrics.dpr)
+                            sourceSize.height: Math.ceil(36 * footer.metrics.dpr)
                             fillMode: Image.PreserveAspectCrop
                             cache: false
                             visible: false

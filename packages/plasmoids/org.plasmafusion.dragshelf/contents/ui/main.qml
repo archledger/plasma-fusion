@@ -569,7 +569,7 @@ PlasmoidItem {
                 const lift = chipMouse.containsPress ? 0.08 : chipMouse.containsMouse ? 0.04 : 0;
                 return Qt.rgba(root.ink.r, root.ink.g, root.ink.b, baseAlpha + lift);
             }
-            border.width: (root.chipDragHover || pocket.actuallyOpen) ? 1 : 0
+            border.width: (root.chipDragHover || pocket.actuallyOpen) ? m.hairline : 0
             border.color: root.chipDragHover ? accent.accent : Qt.rgba(accent.focusRing.r, accent.focusRing.g, accent.focusRing.b, 0.5)
             scale: chipMouse.containsPress ? 0.95 : 1.0
             Behavior on color {

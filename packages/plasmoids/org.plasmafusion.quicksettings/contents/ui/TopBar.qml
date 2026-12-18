@@ -171,7 +171,7 @@ Item {
             background: Rectangle {
                 radius: 6
                 color: layoutBadge.hovered ? bar.pal.overlay(0.08) : "transparent"
-                border.width: 1
+                border.width: bar.metrics.hairline
                 border.color: bar.pal.overlay(0.18)
                 Behavior on color {
                     enabled: bar.pal.motion.animate
@@ -345,7 +345,7 @@ Item {
                     height: bar.rowHeight
                     radius: height / 2
                     color: bar.popupOpen ? bar.pal.pillOpen : bar.pal.overlay(pill.down ? 0.16 : (pill.hovered ? 0.12 : 0.08))
-                    border.width: bar.popupOpen ? 1 : 0
+                    border.width: bar.popupOpen ? bar.metrics.hairline : 0
                     border.color: bar.pal.pillOpenEdge
                     Behavior on color {
                         enabled: bar.pal.motion.animate

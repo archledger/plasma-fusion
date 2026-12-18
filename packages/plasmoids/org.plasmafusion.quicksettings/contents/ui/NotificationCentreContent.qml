@@ -433,7 +433,7 @@ FocusScope {
                 height: 56
                 radius: 28
                 color: centre.cardSurface
-                border.width: 1
+                border.width: centre.metrics.hairline
                 border.color: centre.cardEdge
                 Accessible.role: Accessible.AlertMessage
                 Accessible.name: i18nc("@info", "Notifications cleared")
@@ -490,7 +490,7 @@ FocusScope {
                            : centre.cardSurface;
                 return pill.down ? Qt.tint(base, centre.pal.dark ? Qt.rgba(1, 1, 1, 0.08) : Qt.rgba(0, 0, 0, 0.06)) : base;
             }
-            border.width: pill.accent ? 0 : 1
+            border.width: pill.accent ? 0 : centre.metrics.hairline
             border.color: centre.cardEdge
         }
     }

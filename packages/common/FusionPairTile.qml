@@ -30,6 +30,14 @@ Item {
         return (0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b) < 0.5;
     }
 
+    // Window's device pixel ratio and 1-device-px hairline, matching FusionMetrics.
+    readonly property real dpr: {
+        const w = Window.window;
+        const r = w && w.devicePixelRatio > 0 ? w.devicePixelRatio : Screen.devicePixelRatio;
+        return r > 0 ? r : 1;
+    }
+    readonly property real hairline: Math.max(1, Math.floor(dpr + 0.25)) / dpr
+
     width: size
     height: size
 
@@ -37,7 +45,7 @@ Item {
         anchors.fill: parent
         radius: Math.round(pair.size * 19 / 72)
         color: pair.dark ? Qt.rgba(1, 1, 1, 0.16) : Qt.rgba(20 / 255, 24 / 255, 39 / 255, 0.10)
-        border.width: 1
+        border.width: pair.hairline
         border.color: pair.dark ? Qt.rgba(1, 1, 1, 0.22) : Qt.rgba(20 / 255, 24 / 255, 39 / 255, 0.12)
     }
     Row {

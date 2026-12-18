@@ -94,6 +94,13 @@ Item {
     property real driftAmount: 0
 
     readonly property string aspect: aspectName(width, height)
+    // Window's device pixel ratio, matching FusionMetrics (Screen.devicePixelRatio is rounded up on
+    // Wayland fractional scales, e.g. 2 instead of 1.5).
+    readonly property real dpr: {
+        const w = Window.window;
+        const r = w && w.devicePixelRatio > 0 ? w.devicePixelRatio : Screen.devicePixelRatio;
+        return r > 0 ? r : 1;
+    }
 
     function aspectName(w, h): string {
         if (w <= 0 || h <= 0) {
@@ -277,8 +284,8 @@ Item {
             source: scene.sceneUrl()
             fillMode: Image.PreserveAspectCrop
             asynchronous: false
-            sourceSize.width: Math.ceil(width * Screen.devicePixelRatio)
-            sourceSize.height: Math.ceil(height * Screen.devicePixelRatio)
+            sourceSize.width: Math.ceil(width * scene.dpr)
+            sourceSize.height: Math.ceil(height * scene.dpr)
         }
         // Separate file, separate compilation unit: if Qt Multimedia is not installed, this Loader
         // fails and the scene stays; the wallpaper does not.
@@ -322,8 +329,8 @@ Item {
             source: scene.picture
             fillMode: Image.PreserveAspectCrop
             asynchronous: false
-            sourceSize.width: Math.ceil(width * Screen.devicePixelRatio)
-            sourceSize.height: Math.ceil(height * Screen.devicePixelRatio)
+            sourceSize.width: Math.ceil(width * scene.dpr)
+            sourceSize.height: Math.ceil(height * scene.dpr)
             onReadyChanged: scene.pictureReady = ready
         }
 

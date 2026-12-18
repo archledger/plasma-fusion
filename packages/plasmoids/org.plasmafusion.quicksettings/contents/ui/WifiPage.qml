@@ -270,7 +270,7 @@ ColumnLayout {
         implicitHeight: portalColumn.implicitHeight + portalColumn.anchors.topMargin + portalColumn.anchors.bottomMargin
         radius: 14
         color: page.pal.alpha(page.pal.warning, page.pal.dark ? 0.14 : 0.12)
-        border.width: 1
+        border.width: page.metrics.hairline
         border.color: page.pal.alpha(page.pal.warning, page.pal.dark ? 0.30 : 0.28)
 
         // Return keyboard focus to Back if the card clears while one of its buttons has focus.
@@ -633,7 +633,7 @@ ColumnLayout {
     // a click connects, or disconnects the active one.
     Rectangle {
         Layout.fillWidth: true
-        Layout.preferredHeight: 1
+        Layout.preferredHeight: page.metrics.hairline
         visible: vpnBox.visible
         color: page.pal.overlay(0.08)
     }
@@ -686,7 +686,7 @@ ColumnLayout {
     // The stock Networks widget's switch: Wi-Fi, mobile data and Bluetooth off, and back on.
     Rectangle {
         Layout.fillWidth: true
-        Layout.preferredHeight: 1
+        Layout.preferredHeight: page.metrics.hairline
         visible: airplaneRow.visible
         color: page.pal.overlay(0.08)
     }
@@ -733,7 +733,7 @@ ColumnLayout {
     // reason when the radio can't run one, and the network name and password to share.
     Rectangle {
         Layout.fillWidth: true
-        Layout.preferredHeight: 1
+        Layout.preferredHeight: page.metrics.hairline
         visible: hotspotBox.visible
         color: page.pal.overlay(0.08)
     }
@@ -873,7 +873,7 @@ ColumnLayout {
     // ---------------------------------------------------------------- footer
     Rectangle {
         Layout.fillWidth: true
-        Layout.preferredHeight: 1
+        Layout.preferredHeight: page.metrics.hairline
         color: page.pal.overlay(0.08)
     }
     GridLayout {

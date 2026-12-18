@@ -68,7 +68,7 @@ T.AbstractButton {
                 radius: parent.radius
                 antialiasing: true
                 color: "transparent"
-                border.width: 1
+                border.width: root.metrics.hairline
                 border.color: root.destructive ? PfStyle.shutDownFill : PfStyle.chipBorder
             }
 
