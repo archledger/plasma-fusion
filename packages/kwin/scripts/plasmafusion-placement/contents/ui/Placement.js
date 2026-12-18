@@ -6,9 +6,35 @@
 // so the node suite (packages/kwin/tests/placement.test.js) drives every rule. main.qml owns the
 // KWin objects and the memory file.
 
-// The identity a window is remembered under: the app's desktop file when it has one (its stable
-// name), else the window class. Lowercased, so `konsole` and `org.kde.konsole` compare.
-function appId(resourceClass, desktopFileName) {
+// Parent Chromium-family browser desktop ids whose XWayland PWAs / --app=URL windows carry
+// WM_CLASS=("crx_<id>", "<Browser>") while desktopFileName is empty or falls back to the parent.
+const CHROMIUM_BROWSER_IDS = {
+    "google-chrome": true,
+    "google-chrome-stable": true,
+    "google-chrome-beta": true,
+    "google-chrome-unstable": true,
+    "google-chrome-canary": true,
+    "com.google.chrome": true,
+    "chromium": true,
+    "chromium-browser": true,
+    "chromium-freeworld": true,
+    "org.chromium.chromium": true,
+    "brave-browser": true,
+    "brave-browser-beta": true,
+    "brave-browser-nightly": true,
+    "com.brave.browser": true,
+    "microsoft-edge": true,
+    "microsoft-edge-stable": true,
+    "microsoft-edge-beta": true,
+    "microsoft-edge-dev": true,
+    "com.microsoft.edge": true,
+    "vivaldi": true,
+    "vivaldi-stable": true,
+    "vivaldi-snapshot": true,
+    "com.vivaldi.vivaldi": true,
+};
+
+function desktopStem(desktopFileName) {
     let id = String(desktopFileName || "");
     if (id !== "") {
         const slash = id.lastIndexOf("/");
@@ -16,19 +42,47 @@ function appId(resourceClass, desktopFileName) {
             id = id.slice(slash + 1);
         }
         id = id.replace(/\.desktop$/, "");
-    } else {
-        id = String(resourceClass || "");
     }
     return id.toLowerCase();
+}
+
+function crxResourceName(resourceName) {
+    const rn = String(resourceName || "").trim().toLowerCase();
+    return rn.startsWith("crx_") && rn.length > 4 ? rn : "";
+}
+
+// The identity a window is remembered under: the app's desktop file when it has one (its stable
+// name), else the window class. Lowercased, so `konsole` and `org.kde.konsole` compare.
+// XWayland Chromium-family PWAs / --app=URL windows set resourceName="crx_<id>" with an empty
+// or parent-browser desktopFileName; resolve those to normalized resourceName so each PWA keeps
+// its own placement slot instead of colliding with the main browser.
+function appId(resourceClass, desktopFileName, resourceName) {
+    const df = desktopStem(desktopFileName);
+    const rn = crxResourceName(resourceName);
+    if (rn !== "" && (df === "" || CHROMIUM_BROWSER_IDS[df] === true)) {
+        return rn;
+    }
+    if (df !== "") {
+        return df;
+    }
+    return String(resourceClass || "").toLowerCase();
 }
 
 // The names IgnoreApps is matched against: the app id and, when it differs, the window class - the
 // setting promises both forms, and an X11 app's class (`LibreOffice`) often differs from its desktop
 // file (`libreoffice-writer`).
-function identities(resourceClass, desktopFileName) {
-    const id = appId(resourceClass, desktopFileName);
+function identities(resourceClass, desktopFileName, resourceName) {
+    const id = appId(resourceClass, desktopFileName, resourceName);
+    const df = desktopStem(desktopFileName);
     const windowClass = appId(resourceClass, "");
-    return windowClass !== "" && windowClass !== id ? [id, windowClass] : [id];
+    const out = [id];
+    if (df !== "" && df !== id) {
+        out.push(df);
+    }
+    if (windowClass !== "" && out.indexOf(windowClass) < 0) {
+        out.push(windowClass);
+    }
+    return out;
 }
 
 // A rectangle the memory may hold: four finite numbers at a sane size. Returns the rounded copy,

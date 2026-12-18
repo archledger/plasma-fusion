@@ -244,7 +244,11 @@ Item {
             return false;
         }
         const now = Date.now();
-        const ids = WorkspaceSets.windowIdentities(String(w.resourceClass || ""), String(w.desktopFileName || ""));
+        const ids = WorkspaceSets.windowIdentities(
+            String(w.resourceClass || ""),
+            String(w.desktopFileName || ""),
+            String(w.resourceName || "")
+        );
         const winKey = String(w.internalId);
         const res = WorkspaceSets.matchAnyPlan(pendingWorkspaceSets, ids, winKey, now);
         pendingWorkspaceSets = res.plans;
@@ -287,7 +291,11 @@ Item {
                     continue;
                 }
                 const winKey = String(w.internalId);
-                const ids = WorkspaceSets.windowIdentities(String(w.resourceClass || ""), String(w.desktopFileName || ""));
+                const ids = WorkspaceSets.windowIdentities(
+                    String(w.resourceClass || ""),
+                    String(w.desktopFileName || ""),
+                    String(w.resourceName || "")
+                );
                 const rule = WorkspaceSets.matchRule(plan, ids, winKey);
                 if (rule) {
                     if (wsApplyRuleToWindow(w, rule, watched[winKey] || null, plan)) {
@@ -758,12 +766,23 @@ Item {
     }
 
     function appIdOf(w) {
-        return Placement.appId(String(w.resourceClass || ""), String(w.desktopFileName || ""));
+        return Placement.appId(
+            String(w.resourceClass || ""),
+            String(w.desktopFileName || ""),
+            String(w.resourceName || "")
+        );
     }
 
     // IgnoreApps is matched against the app id and the window class (Placement.identities).
     function ignoredWindow(w) {
-        return Placement.ignored(Placement.identities(String(w.resourceClass || ""), String(w.desktopFileName || "")), ignoreList());
+        return Placement.ignored(
+            Placement.identities(
+                String(w.resourceClass || ""),
+                String(w.desktopFileName || ""),
+                String(w.resourceName || "")
+            ),
+            ignoreList()
+        );
     }
 
     function screenRects() {

@@ -64,18 +64,58 @@ function dotTail(stem) {
     return idx >= 0 && idx + 1 < stem.length ? stem.slice(idx + 1) : "";
 }
 
-// Builds the deduplicated lowercase identities of a window from its desktopFileName and
-// resourceClass so Firefox, Chromium, Electron, and Flatpak reverse-DNS windows all match.
-function windowIdentities(resourceClass, desktopFileName) {
+const CHROMIUM_BROWSER_IDS = {
+    "google-chrome": true,
+    "google-chrome-stable": true,
+    "google-chrome-beta": true,
+    "google-chrome-unstable": true,
+    "google-chrome-canary": true,
+    "com.google.chrome": true,
+    "chromium": true,
+    "chromium-browser": true,
+    "chromium-freeworld": true,
+    "org.chromium.chromium": true,
+    "brave-browser": true,
+    "brave-browser-beta": true,
+    "brave-browser-nightly": true,
+    "com.brave.browser": true,
+    "microsoft-edge": true,
+    "microsoft-edge-stable": true,
+    "microsoft-edge-beta": true,
+    "microsoft-edge-dev": true,
+    "com.microsoft.edge": true,
+    "vivaldi": true,
+    "vivaldi-stable": true,
+    "vivaldi-snapshot": true,
+    "com.vivaldi.vivaldi": true,
+};
+
+function crxResourceName(raw) {
+    const rn = normalizeIdentity(raw);
+    return rn.startsWith("crx_") && rn.length > 4 ? rn : "";
+}
+
+// Builds the deduplicated lowercase identities of a window from its desktopFileName,
+// resourceClass, and optional resourceName so Firefox, Chromium, Electron, Flatpak reverse-DNS,
+// and XWayland Chromium-family PWAs (crx_<id>) all match without colliding with the main browser.
+function windowIdentities(resourceClass, desktopFileName, resourceName) {
     const out = [];
     const seen = Object.create(null);
     const df = normalizeIdentity(desktopFileName);
     const rc = normalizeIdentity(resourceClass);
+    const rn = crxResourceName(resourceName);
+    if (rn !== "" && (df === "" || CHROMIUM_BROWSER_IDS[df] === true)) {
+        return [rn];
+    }
     if (df !== "" && !seen[df]) {
         seen[df] = true;
         out.push(df);
     }
-    if (rc !== "" && !seen[rc]) {
+    if (rn !== "" && !seen[rn]) {
+        seen[rn] = true;
+        out.push(rn);
+    }
+    if (rc !== "" && !seen[rc] && !(rn !== "" && CHROMIUM_BROWSER_IDS[rc] === true)) {
         seen[rc] = true;
         out.push(rc);
     }
@@ -385,7 +425,11 @@ function slotRect(area, rule) {
 
 function desktopIdForWindow(w) {
     let raw = String(w.desktopFileName || "").trim();
-    if (raw !== "") {
+    const df = normalizeIdentity(raw);
+    const rn = crxResourceName(w.resourceName);
+    if (rn !== "" && (df === "" || CHROMIUM_BROWSER_IDS[df] === true)) {
+        raw = rn;
+    } else if (raw !== "") {
         const slash = raw.lastIndexOf("/");
         if (slash >= 0) {
             raw = raw.slice(slash + 1);
@@ -511,8 +555,13 @@ function captureWindows(windows, areaForWindow, desktopIndexFor, currentActivity
                 || !isOnActivity(w.activities, currentActivity)) {
             continue;
         }
-        const hasDesktopFile = String(w.desktopFileName || "").trim() !== "";
-        const rawClass = String(w.resourceClass || "").replace(CONTROL_AND_BIDI_RE, "").trim();
+        const df = normalizeIdentity(w.desktopFileName);
+        const rn = crxResourceName(w.resourceName);
+        const isCrxFallback = rn !== "" && (df === "" || CHROMIUM_BROWSER_IDS[df] === true);
+        const hasDesktopFile = !isCrxFallback && String(w.desktopFileName || "").trim() !== "";
+        const rawClass = isCrxFallback
+            ? rn
+            : String(w.resourceClass || "").replace(CONTROL_AND_BIDI_RE, "").trim();
         const desktopId = desktopIdForWindow(w);
         if (desktopId === "" && rawClass === "") {
             continue;

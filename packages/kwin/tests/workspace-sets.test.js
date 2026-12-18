@@ -164,6 +164,57 @@ assert.strictEqual(
     "rejects non-string wmClass"
 );
 
+// XWayland Chrome/Vivaldi PWAs (resourceName="crx_<id>", resourceClass="Google-chrome") must
+// match their own PWA rule rather than colliding into the parent browser's slot.
+assert.deepStrictEqual(
+    windowIdentities("Google-chrome", "", "crx_agimnkijcaahngcdmfeangaknmldooml"),
+    ["crx_agimnkijcaahngcdmfeangaknmldooml"]
+);
+assert.deepStrictEqual(
+    windowIdentities("Google-chrome", "/usr/share/applications/google-chrome.desktop", "crx_agimnkijcaahngcdmfeangaknmldooml"),
+    ["crx_agimnkijcaahngcdmfeangaknmldooml"]
+);
+assert.deepStrictEqual(
+    windowIdentities("Vivaldi-stable", "vivaldi-stable", "crx_mpnpojknpmmopombnjdcgaaiekajbnjb"),
+    ["crx_mpnpojknpmmopombnjdcgaaiekajbnjb"]
+);
+assert.deepStrictEqual(
+    windowIdentities("Google-chrome", "chrome-agimnkijcaahngcdmfeangaknmldooml-Default", "crx_agimnkijcaahngcdmfeangaknmldooml"),
+    ["chrome-agimnkijcaahngcdmfeangaknmldooml-default", "crx_agimnkijcaahngcdmfeangaknmldooml"]
+);
+assert.deepStrictEqual(
+    windowIdentities("Google-chrome", "google-chrome", "google-chrome"),
+    ["google-chrome"]
+);
+{
+    const pwaPlan = parsePlan({
+        nonce: "xwayland-pwa",
+        expiresAtMs: 5000000,
+        reuse: true,
+        apps: [
+            { desktopId: "google-chrome.desktop", desktop: 1, screen: "", x: 0, y: 0, width: 0.5, height: 1 },
+            {
+                desktopId: "chrome-agimnkijcaahngcdmfeangaknmldooml-Default.desktop",
+                wmClass: "crx_agimnkijcaahngcdmfeangaknmldooml",
+                desktop: 1, screen: "", x: 0.5, y: 0, width: 0.5, height: 1,
+            },
+        ],
+    });
+    assert.ok(pwaPlan);
+    const hitPwa = matchRule(
+        pwaPlan,
+        windowIdentities("Google-chrome", "google-chrome", "crx_agimnkijcaahngcdmfeangaknmldooml"),
+        "w-pwa"
+    );
+    assert.ok(hitPwa && hitPwa.index === 1, "XWayland Chrome PWA matches its own PWA rule instead of stealing google-chrome");
+    const hitBrowser = matchRule(
+        pwaPlan,
+        windowIdentities("Google-chrome", "google-chrome", "google-chrome"),
+        "w-browser"
+    );
+    assert.ok(hitBrowser && hitBrowser.index === 0, "main Chrome browser matches slot 0");
+}
+
 // ---- 2b. Overlapping plan queue preserves earlier active plans until consumed or expired
 {
     const planA = parsePlan({
@@ -293,6 +344,42 @@ assert.strictEqual(classOnly[0].desktopId, "Code.desktop");
 assert.strictEqual(classOnly[0].resourceClass, "Code");
 assert.strictEqual(classOnly[1].desktopId, "");
 assert.strictEqual(classOnly[1].resourceClass, "Visual Studio Code");
+
+// XWayland Chrome PWA capture keeps its distinct crx_<id> identity instead of collapsing to google-chrome.
+const pwaCaptured = captureWindows(
+    [{
+        deleted: false,
+        normalWindow: true,
+        specialWindow: false,
+        modal: false,
+        skipTaskbar: false,
+        skipSwitcher: false,
+        desktopFileName: "google-chrome",
+        resourceClass: "Google-chrome",
+        resourceName: "crx_agimnkijcaahngcdmfeangaknmldooml",
+        output: { name: "DP-1" },
+        frameGeometry: { x: 0, y: 34, width: 720, height: 866 },
+    }, {
+        deleted: false,
+        normalWindow: true,
+        specialWindow: false,
+        modal: false,
+        skipTaskbar: false,
+        skipSwitcher: false,
+        desktopFileName: "google-chrome",
+        resourceClass: "Google-chrome",
+        resourceName: "google-chrome",
+        output: { name: "DP-1" },
+        frameGeometry: { x: 720, y: 34, width: 720, height: 866 },
+    }],
+    () => workArea,
+    () => 1
+);
+assert.strictEqual(pwaCaptured.length, 2);
+assert.strictEqual(pwaCaptured[0].desktopId, "crx_agimnkijcaahngcdmfeangaknmldooml.desktop");
+assert.strictEqual(pwaCaptured[0].resourceClass, "crx_agimnkijcaahngcdmfeangaknmldooml");
+assert.strictEqual(pwaCaptured[1].desktopId, "google-chrome.desktop");
+assert.strictEqual(pwaCaptured[1].resourceClass, undefined);
 
 // Capped at 12 captured windows.
 const manyWindows = Array.from({ length: 16 }, (_, i) => ({
