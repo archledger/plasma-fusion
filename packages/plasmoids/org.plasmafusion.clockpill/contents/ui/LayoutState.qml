@@ -290,7 +290,7 @@ Item {
     // and anything that names no mode are ignored (T36).
     function choose(mode: string): void {
         if (mode !== "floating" && (d.frozen?.desktopLayouts
-                ? mode !== "master-stack" && mode !== "dwindle" : mode !== "tiled")) {
+                ? mode !== "master-stack" && mode !== "dwindle" && mode !== "columns" : mode !== "tiled")) {
             return;
         }
         if (d.action === "open") {
@@ -513,7 +513,7 @@ Item {
         }
         if (frame.desktopLayout !== undefined && (!frame.capable || frame.view === null
                 || (frame.desktopLayout !== "floating" && frame.desktopLayout !== "master-stack"
-                    && frame.desktopLayout !== "dwindle"))) {
+                    && frame.desktopLayout !== "dwindle" && frame.desktopLayout !== "columns"))) {
             return null;
         }
         return frame;

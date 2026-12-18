@@ -14,6 +14,7 @@ import QtQuick.Shapes
 //   floating     overlapping offset window panes
 //   master-stack left master column with two right stack cells
 //   dwindle      master/stack split with an extra bottom-right vertical subdivision
+//   columns      three equal vertical columns across the workspace
 //   tiled        two-column split for legacy or temporary tiling sessions
 Item {
     id: glyph
@@ -24,6 +25,7 @@ Item {
 
     readonly property string path: mode === "master-stack" ? "M4 5h16v14H4zM12 5v14M12 12h8"
         : mode === "dwindle" ? "M4 5h16v14H4zM12 5v14M12 12h8M16 12v7"
+        : mode === "columns" ? "M4 5h16v14H4zM9 5v14M15 5v14"
         : mode === "tiled" ? "M4 5h16v14H4zM12 5v14"
         : "M4 9h11v10H4zM9 9V5h11v10h-5"
 

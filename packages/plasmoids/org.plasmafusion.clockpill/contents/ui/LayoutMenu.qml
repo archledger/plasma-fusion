@@ -77,7 +77,7 @@ FocusScope {
     readonly property color hoverFill: Qt.rgba(textColor.r, textColor.g, textColor.b, 0.07)
 
     // The rows in order, for the keys that move between them.
-    readonly property var rowItems: desktopLayouts ? [floatingRow, masterStackRow, dwindleRow] : [floatingRow, tiledRow]
+    readonly property var rowItems: desktopLayouts ? [floatingRow, masterStackRow, dwindleRow, columnsRow] : [floatingRow, tiledRow]
     readonly property var navigationKeys: [Qt.Key_Up, Qt.Key_Down, Qt.Key_Home, Qt.Key_End, Qt.Key_Tab, Qt.Key_Backtab]
     readonly property var choosingKeys: [Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space, Qt.Key_Select]
 
@@ -195,6 +195,12 @@ FocusScope {
             mode: "dwindle"
             visible: menu.desktopLayouts
             text: i18nc("@item:inmenu workspace layout with a recursively split stack", "Dwindle")
+        }
+        MenuRow {
+            id: columnsRow
+            mode: "columns"
+            visible: menu.desktopLayouts
+            text: i18nc("@item:inmenu workspace layout with equal vertical columns", "Columns")
         }
     }
 

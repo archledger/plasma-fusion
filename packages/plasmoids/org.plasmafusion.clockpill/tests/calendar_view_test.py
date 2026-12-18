@@ -316,10 +316,12 @@ TILED_GLYPH = "M4 5h16v14H4zM12 5v14"
 FLOATING_GLYPH = "M4 9h11v10H4zM9 9V5h11v10h-5"
 MASTER_STACK_GLYPH = "M4 5h16v14H4zM12 5v14M12 12h8"
 DWINDLE_GLYPH = "M4 5h16v14H4zM12 5v14M12 12h8M16 12v7"
+COLUMNS_GLYPH = "M4 5h16v14H4zM9 5v14M15 5v14"
 TILED_TIP = "Windows on this workspace are tiled automatically"
 TRANSIENT_TILED_TIP = "Temporary tiling is arranging this workspace's windows"
 MASTER_STACK_TIP = "Windows on this workspace tile in a master column and stack"
 DWINDLE_TIP = "Windows on this workspace tile in a recursive split"
+COLUMNS_TIP = "Windows on this workspace tile in equal vertical columns"
 FLOATING_TIP = "Windows on this workspace float freely"
 control_checks, control_failures = 0, 0
 fixtures = []
@@ -948,12 +950,12 @@ OUTCOME_TEXTS = {
     "Interrupted, try again": [("interrupted", "tiled", False), ("interrupted", "floating", True)],
     "Couldn't tile this workspace": [("tree-refused", "tiled", True), ("admission-refused", "tiled", False),
                                      ("unavailable", "tiled", True), ("admission-refused", "master-stack", True),
-                                     ("admission-refused", "dwindle", False)],
+                                     ("admission-refused", "dwindle", False), ("admission-refused", "columns", False)],
     "Some windows don't fit this layout": [("windows-do-not-fit", "master-stack", True), ("windows-do-not-fit", "dwindle", False),
-                                           ("windows-do-not-fit", "", True), ("known-unfit-target", "tiled", True),
-                                           ("known-unfit-target", "tiled", False)],
+                                           ("windows-do-not-fit", "columns", True), ("windows-do-not-fit", "", True),
+                                           ("known-unfit-target", "tiled", True), ("known-unfit-target", "tiled", False)],
     "Windows are still moving; try again": [("layout-busy", "master-stack", True), ("layout-busy", "dwindle", False),
-                                            ("layout-busy", "floating", True)],
+                                            ("layout-busy", "columns", True), ("layout-busy", "floating", True)],
     "Couldn't restore window positions": [("restore-refused", "floating", True), ("restore-refused", "floating", False)],
     "Cancelled": [("cancelled", "tiled", True), ("cancelled", "floating", False)],
     "No answer yet": [("unconfirmed", "", True), ("unconfirmed", "tiled", True)],
@@ -971,7 +973,8 @@ for text, cases in OUTCOME_TEXTS.items():
 # layout-busy distinguishes active temporary tiling (transientTiled=true) from unsettled windows (false).
 if icontrol is not None:
     icontrol.setProperty("transientTiled", True)
-transient_busy_cases = [("layout-busy", "master-stack", True), ("layout-busy", "dwindle", False), ("layout-busy", "floating", True)]
+transient_busy_cases = [("layout-busy", "master-stack", True), ("layout-busy", "dwindle", False),
+                        ("layout-busy", "columns", True), ("layout-busy", "floating", True)]
 transient_busy_wrong = [(c, outcome_text(*c)) for c in transient_busy_cases if outcome_text(*c) != "Turn off temporary tiling first"]
 expect(icontrol is not None and evaluated(icontrol, "transientTiled") is True and not transient_busy_wrong,
        "outcomeText() with transientTiled=true words layout-busy as 'Turn off temporary tiling first' (wrong: %s)" % (transient_busy_wrong,))
@@ -1407,29 +1410,38 @@ expect(rcheck_at is not None and rlabel_at is not None and rglyph_at is not None
        "right to left, the check sits on the left, the glyph leads on the right, and labels/status keep right")
 QGuiApplication.setLayoutDirection(Qt.LeftToRight)
 named_fixture, named_menu = menu_fixture("master-stack", named=True)
-named_modes = ("floating", "master-stack", "dwindle")
+named_modes = ("floating", "master-stack", "dwindle", "columns")
 named_rows = {mode: child(named_menu, "layoutMenu-" + mode) for mode in named_modes}
 named_glyphs = {mode: child(named_menu, "layoutMenuGlyph-" + mode) for mode in named_modes}
 evaluated(named_menu, "focusConfirmed(true)")
 QTest.qWait(10)
 expect(evaluated(named_menu, "Accessible.name") == "Workspace layout",
        "with desktop layouts, the menu pane is named Workspace layout")
-expect(all(shown(row) for row in named_rows.values()) and focused(named_menu, named_rows) == "master-stack"
+named_ys = [at(named_rows[mode], named_menu).y() for mode in named_modes if named_rows[mode] is not None]
+expect(all(shown(row) for row in named_rows.values()) and len(named_ys) == 4 and named_ys == sorted(named_ys)
+       and focused(named_menu, named_rows) == "master-stack"
        and [mode for mode, row in named_rows.items() if evaluated(row, "Accessible.checked")] == ["master-stack"],
-       "the three desktop choices are visible with only the confirmed choice focused and checked")
+       "the four desktop choices (Floating, Master/Stack, Dwindle, Columns) are visible in order with only the confirmed choice focused and checked")
 named_paths = {mode: prop(g, "path") for mode, g in named_glyphs.items()}
 expect(all(shown(g) for g in named_glyphs.values())
-       and named_paths == {"floating": FLOATING_GLYPH, "master-stack": MASTER_STACK_GLYPH, "dwindle": DWINDLE_GLYPH}
-       and len(set(named_paths.values())) == 3,
+       and named_paths == {"floating": FLOATING_GLYPH, "master-stack": MASTER_STACK_GLYPH,
+                           "dwindle": DWINDLE_GLYPH, "columns": COLUMNS_GLYPH}
+       and len(set(named_paths.values())) == 4,
        "each desktop layout menu row displays its own distinct symbolic glyph (%s)" % named_paths)
+nav_order = []
+for code in (Qt.Key_Down, Qt.Key_Down, Qt.Key_Down, Qt.Key_Down):
+    key(menu_view, code)
+    nav_order.append(focused(named_menu, named_rows))
+expect(nav_order == ["dwindle", "columns", "floating", "master-stack"],
+       "Down moves cleanly through Dwindle -> Columns -> Floating -> Master/Stack (%s)" % nav_order)
 QTest.keyClick(menu_view, Qt.Key_End)
 QTest.keyClick(menu_view, Qt.Key_Return)
-expect(focused(named_menu, named_rows) == "dwindle" and listed(named_fixture, "choices") == ["dwindle"]
+expect(focused(named_menu, named_rows) == "columns" and listed(named_fixture, "choices") == ["columns"]
        and evaluated(named_rows["master-stack"], "Accessible.checked") is True,
-       "End and Enter submit Dwindle without changing the confirmed choice")
+       "End and Enter submit Columns without changing the confirmed choice")
 for mode in named_modes:
     QTest.mouseClick(menu_view, Qt.LeftButton, Qt.NoModifier, centre(named_rows[mode]))
-expect(listed(named_fixture, "choices") == ["dwindle", *named_modes],
+expect(listed(named_fixture, "choices") == ["columns", *named_modes],
        "each desktop layout row submits its own mode on click")
 
 # BE-4 UI honesty in LayoutMenu: when transient tiling is active on a Floating desktop (mode="tiled"
@@ -1456,6 +1468,7 @@ mode_specs = (
     ("floating", "Floating", FLOATING_GLYPH, FLOATING_TIP, "Workspace layout: Floating"),
     ("master-stack", "Master/Stack", MASTER_STACK_GLYPH, MASTER_STACK_TIP, "Workspace layout: Master/Stack"),
     ("dwindle", "Dwindle", DWINDLE_GLYPH, DWINDLE_TIP, "Workspace layout: Dwindle"),
+    ("columns", "Columns", COLUMNS_GLYPH, COLUMNS_TIP, "Workspace layout: Columns"),
     ("tiled", "Tiled", TILED_GLYPH, TRANSIENT_TILED_TIP, "Workspace layout: Tiled"),
 )
 seen_paths, seen_widths = {}, {}
@@ -1471,18 +1484,21 @@ if modes_control is not None:
                and evaluated(modes_control, "Accessible.name") == m_a11y and drawn(modes_control, False, 0),
                f"desktop mode {m_name} renders its own glyph, tight width, tooltip and accessible name "
                f"(text={prop(m_label, 'text')!r}, sub={prop(m_tip, 'subText')!r})")
-    expect(len(set(seen_paths.values())) == 4, "all four modes have distinct symbolic glyphs (%s)" % seen_paths)
-    expect(seen_widths["floating"] < seen_widths["master-stack"] and seen_widths["dwindle"] < seen_widths["master-stack"],
-           f"Floating and Dwindle fit tightly without Master/Stack trailing dead gap ({seen_widths})")
+    expect(len(set(seen_paths.values())) == 5, "all five modes have distinct symbolic glyphs (%s)" % seen_paths)
+    expect(seen_widths["floating"] < seen_widths["master-stack"]
+           and seen_widths["dwindle"] < seen_widths["master-stack"]
+           and seen_widths["columns"] < seen_widths["master-stack"],
+           f"Floating, Dwindle and Columns fit tightly without Master/Stack trailing dead gap ({seen_widths})")
     modes_control.setProperty("level", 1)
     QTest.qWait(10)
     compact_paths = {}
-    for m_name in ("floating", "master-stack", "dwindle"):
+    for m_name in ("floating", "master-stack", "dwindle", "columns"):
         modes_control.setProperty("mode", m_name)
         QTest.qWait(10)
         compact_paths[m_name] = prop(m_glyph, "path")
-    expect(compact_paths == {"floating": FLOATING_GLYPH, "master-stack": MASTER_STACK_GLYPH, "dwindle": DWINDLE_GLYPH},
-           "compact glyph-only mode keeps distinct symbolic glyphs for Floating, Master/Stack and Dwindle")
+    expect(compact_paths == {"floating": FLOATING_GLYPH, "master-stack": MASTER_STACK_GLYPH,
+                             "dwindle": DWINDLE_GLYPH, "columns": COLUMNS_GLYPH},
+           "compact glyph-only mode keeps distinct symbolic glyphs for Floating, Master/Stack, Dwindle and Columns")
 else:
     expect(False, "desktop modes control fixture loads")
 
@@ -1498,7 +1514,7 @@ if named_control is not None:
     glyph = child(named_control, "layoutGlyph")
     sizes = [(named_control.width(), span(glyph, named_control), span(named_label, named_control))]
     labels_fit = measured == long_master and drawn(named_control, True, 0)
-    for mode in ("floating", "dwindle"):
+    for mode in ("floating", "dwindle", "columns"):
         named_control.setProperty("mode", mode)
         QTest.qWait(10)
         sizes.append((named_control.width(), span(glyph, named_control), span(named_label, named_control)))
@@ -1507,8 +1523,8 @@ if named_control is not None:
     QTest.qWait(10)
     accessible_name = evaluated(named_control, "Accessible.name")
     compact = drawn(named_control, True, 1)
-    expect(labels_fit and accessible_name == "Workspace layout: Dwindle" and compact,
-           f"RTL desktop labels fit each active translation tightly without trailing gap and name Dwindle in compact mode "
+    expect(labels_fit and accessible_name == "Workspace layout: Columns" and compact,
+           f"RTL desktop labels fit each active translation tightly without trailing gap and name Columns in compact mode "
            f"(label={measured!r}, sizes={sizes}, fit={labels_fit}, name={accessible_name!r}, compact={compact})")
 else:
     expect(False, "the desktop layout control loads")
@@ -1579,6 +1595,22 @@ main_src = staged_source("main.qml") or ""
 expect("visualParent: layoutMenuAnchor" in main_src and "visualParent: pill" in main_src
        and main_src.count("visualParent: pill") == 1,
        "main.qml keeps calendar popup on pill and anchors layoutMenuPopup to layoutMenuAnchor")
+expect("border.width: root.popupOpen ? m.hairline : 0" in main_src
+       and "border.width: root.popupOpen ? 1 : 0" not in main_src
+       and not re.search(r"^\s*height:\s*1\b", main_src, re.MULTILINE),
+       "main.qml uses m.hairline for pill open border and spacer/hairline heights instead of literal 1 px")
+cal_src = staged_source("CalendarView.qml") or ""
+expect(cal_src.count("implicitHeight: m.hairline") >= 2
+       and not re.search(r"^\s*implicitHeight:\s*1\b", cal_src, re.MULTILINE),
+       "CalendarView.qml uses m.hairline for hairline dividers")
+expect(icontrol is not None and ilook is not None and evaluated(ilook, "border.width") == evaluated(icontrol, "metrics.hairline"),
+       "LayoutControl opener capsule border uses metrics.hairline")
+if icontrol is not None and ilook is not None:
+    evaluated(icontrol, "metrics.screenScale = 1.5")
+    QTest.qWait(10)
+    expect(near(evaluated(ilook, "border.width"), 1.0 / 1.5),
+           f"LayoutControl opener capsule border snaps to 1 device px at 1.5x HiDPI ({evaluated(ilook, 'border.width')})")
+    evaluated(icontrol, "metrics.screenScale = 0")
 anchor_fn = re.search(r"function layoutMenuAnchorRect\([^\n]+\n(?:    [^\n]*\n)+?    \}", main_src)
 if anchor_fn is not None:
     ANCHOR_FIXTURE = "import QtQuick\nQtObject {\n    " + anchor_fn.group(0) + "\n}\n"

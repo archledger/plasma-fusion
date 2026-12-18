@@ -10,7 +10,7 @@ import org.kde.plasma.core as PlasmaCore
 
 // The workspace layout control of the top bar pill: the confirmed layout mode for this bar's view,
 // as the bar's layout state has it (LayoutState.qml, `mode`). It shows only a mode an answer
-// confirmed (Floating, Master/Stack, Dwindle, or Tiled). Unknown - no answer taken yet, or the bar
+// confirmed (Floating, Master/Stack, Dwindle, Columns, or Tiled). Unknown - no answer taken yet, or the bar
 // asking again - and unavailable - the provider cannot tile, or KWin has no such output - show
 // nothing, so nothing that looks as if it worked appears without the placement script's word.
 //
@@ -74,9 +74,9 @@ Item {
     readonly property Motion activeMotion: motion ? motion : defaultMotion
 
     readonly property bool available: tiled || mode === "floating"
-    readonly property bool tiled: mode === "tiled" || mode === "master-stack" || mode === "dwindle"
+    readonly property bool tiled: mode === "tiled" || mode === "master-stack" || mode === "dwindle" || mode === "columns"
     readonly property string modeText: mode === "master-stack" ? masterStackText : mode === "dwindle" ? dwindleText
-        : tiled ? tiledText : floatingText
+        : mode === "columns" ? columnsText : tiled ? tiledText : floatingText
     readonly property real glyphSize: metrics.px(14)
     readonly property real gap: metrics.px(6)
     // Fit the active label tightly rather than reserving the widest mode's width, avoiding blank
@@ -109,6 +109,7 @@ Item {
                                                   "Floating")
     readonly property string masterStackText: i18nc("@info workspace layout with a master column and vertical stack", "Master/Stack")
     readonly property string dwindleText: i18nc("@info workspace layout with a recursively split stack", "Dwindle")
+    readonly property string columnsText: i18nc("@info workspace layout with equal vertical columns", "Columns")
     readonly property string changedText: i18nc("@info:status layout control, the workspace changed under the choice",
                                                  "The workspace changed")
     readonly property string genericText: i18nc("@info:status layout control, a choice failed", "Couldn't change the layout")
@@ -165,7 +166,7 @@ Item {
     // a prepare with no choice queued, and `inMenu` words an unconfirmed outcome for the open
     // menu, where a new choice still prepares again, or for the pill.
     function outcomeText(reason: string, mode: string, inMenu: bool): string {
-        const tiledChoice = mode === "tiled" || mode === "master-stack" || mode === "dwindle";
+        const tiledChoice = mode === "tiled" || mode === "master-stack" || mode === "dwindle" || mode === "columns";
         switch (reason) {
         case "":
             return "";
@@ -282,7 +283,7 @@ Item {
         radius: height / 2
         antialiasing: true
         color: control.accent ? control.accent.soft(0.35) : "transparent"
-        border.width: 1
+        border.width: control.metrics.hairline
         border.color: control.accent ? Qt.rgba(control.accent.focusRing.r, control.accent.focusRing.g, control.accent.focusRing.b, 0.5)
                                      : "transparent"
     }
@@ -301,6 +302,8 @@ Item {
                    ? i18nc("@info:tooltip layout control", "Windows on this workspace tile in a master column and stack")
                : control.mode === "dwindle"
                    ? i18nc("@info:tooltip layout control", "Windows on this workspace tile in a recursive split")
+               : control.mode === "columns"
+                   ? i18nc("@info:tooltip layout control", "Windows on this workspace tile in equal vertical columns")
                : control.tiled
                    ? (control.desktopLayouts || control.transientTiled
                        ? i18nc("@info:tooltip layout control", "Temporary tiling is arranging this workspace's windows")

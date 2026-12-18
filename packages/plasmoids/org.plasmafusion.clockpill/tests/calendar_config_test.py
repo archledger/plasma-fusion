@@ -191,8 +191,8 @@ box = find(page, "Show the dynamic tiling control") if page is not None else Non
 check(box is not None and box.property("checked") is False, "General: the dynamic tiling control's checkbox shows the saved choice")
 tip_text, tip_undef = (QQmlExpression(qmlContext(box), box, "QQC2.ToolTip.text").evaluate()
                        if box is not None and qmlContext(box) is not None else ("", True))
-check(not tip_undef and "Floating, Master/Stack, or Dwindle" in str(tip_text) and "Floating or Tiled" not in str(tip_text),
-      "General: the layout control tooltip names all three workspace layouts (%r)" % (tip_text,))
+check(not tip_undef and "Floating, Master/Stack, Dwindle, or Columns" in str(tip_text) and "Floating or Tiled" not in str(tip_text),
+      "General: the layout control tooltip names all four workspace layouts (%r)" % (tip_text,))
 if box is not None:
     box.setProperty("checked", True)
     config.setProperty("layoutResponse", ANSWER[1])
