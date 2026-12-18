@@ -148,6 +148,7 @@ private Q_SLOTS:
     void testMenuColumnAlignmentLongLabelAndShortcut();
     void testHiddenPopupDoesNotCreateShadowDuringGlassChange();
     void testCustomToolTipFrameAndWidgetHandling();
+    void testMenuSectionAndShortcutMutedText();
     void testRuntimeStyleSwitchRestoresPopupAndViewportState();
 };
 
@@ -982,6 +983,84 @@ void PopupBlurShadowTest::testCustomToolTipFrameAndWidgetHandling()
     QVERIFY(!plainTip.testAttribute(Qt::WA_TranslucentBackground));
     QCOMPARE(plainTip.grab().toImage().pixelColor(80, 24).alpha(), 255);
     plainTip.hide();
+}
+
+void PopupBlurShadowTest::testMenuSectionAndShortcutMutedText()
+{
+    setGlassConfig(QStringLiteral("Solid"));
+    auto *pfStyle = qobject_cast<PlasmaFusion::Style *>(QApplication::style());
+    QVERIFY(pfStyle != nullptr);
+    QTRY_COMPARE_WITH_TIMEOUT(pfStyle->property("glassTier").toInt(), int(PlasmaFusion::StyleConfig::GlassTier::Solid), 3000);
+
+    const struct Case {
+        const char *file;
+        bool dark;
+    } cases[] = {
+        {"PlasmaFusionDark.colors", true},
+        {"PlasmaFusionLight.colors", false},
+    };
+
+    auto peakTextLuminance = [](const QImage &img, const QRect &rect, bool dark) {
+        int extreme = dark ? 0 : 255;
+        const QRect clipped = rect.intersected(img.rect());
+        for (int y = clipped.top(); y <= clipped.bottom(); ++y) {
+            for (int x = clipped.left(); x <= clipped.right(); ++x) {
+                const int lum = qGray(img.pixelColor(x, y).rgb());
+                extreme = dark ? std::max(extreme, lum) : std::min(extreme, lum);
+            }
+        }
+        return extreme;
+    };
+
+    for (const auto &c : cases) {
+        const QPalette pal = loadSchemePalette(QString::fromLatin1(c.file));
+        QStyleOption opt;
+        opt.palette = pal;
+        const PlasmaFusion::PopupTokens pt = PlasmaFusion::PopupHelper::resolveTokens(&opt, nullptr, pfStyle->config(), false);
+        QVERIFY2(pt.mutedText != pt.text, c.file);
+        QVERIFY2(PlasmaFusion::StyleConfig::contrastRatio(pt.mutedText, pt.opaqueBg) >= 4.5, c.file);
+
+        // Render menu section header and unselected item with shortcut on opaque menu bg.
+        QImage secImg(220, 32, QImage::Format_ARGB32_Premultiplied);
+        secImg.fill(pt.opaqueBg);
+        {
+            QPainter p(&secImg);
+            QStyleOptionMenuItem secOpt;
+            secOpt.palette = pal;
+            secOpt.rect = QRect(0, 0, 220, 32);
+            secOpt.state = QStyle::State_Enabled;
+            secOpt.menuItemType = QStyleOptionMenuItem::Separator;
+            secOpt.text = QStringLiteral("MMMMMM");
+            pfStyle->drawControl(QStyle::CE_MenuItem, &secOpt, &p, nullptr);
+        }
+
+        QImage itemImg(260, 32, QImage::Format_ARGB32_Premultiplied);
+        itemImg.fill(pt.opaqueBg);
+        {
+            QPainter p(&itemImg);
+            QStyleOptionMenuItem itemOpt;
+            itemOpt.palette = pal;
+            itemOpt.rect = QRect(0, 0, 260, 32);
+            itemOpt.state = QStyle::State_Enabled;
+            itemOpt.menuItemType = QStyleOptionMenuItem::Normal;
+            itemOpt.text = QStringLiteral("MMMM\tMMMM");
+            pfStyle->drawControl(QStyle::CE_MenuItem, &itemOpt, &p, nullptr);
+        }
+
+        const int labelPeak = peakTextLuminance(itemImg, QRect(0, 0, 110, 32), c.dark);
+        const int shortcutPeak = peakTextLuminance(itemImg, QRect(140, 0, 110, 32), c.dark);
+        const int sectionPeak = peakTextLuminance(secImg, QRect(0, 0, 140, 32), c.dark);
+        if (c.dark) {
+            QVERIFY2(shortcutPeak < labelPeak - 15, qPrintable(QStringLiteral("%1: label=%2 sc=%3").arg(c.file).arg(labelPeak).arg(shortcutPeak)));
+            QVERIFY2(sectionPeak < labelPeak - 15, qPrintable(QStringLiteral("%1: label=%2 sec=%3").arg(c.file).arg(labelPeak).arg(sectionPeak)));
+        } else {
+            QVERIFY2(shortcutPeak > labelPeak + 15, qPrintable(QStringLiteral("%1: label=%2 sc=%3").arg(c.file).arg(labelPeak).arg(shortcutPeak)));
+            QVERIFY2(sectionPeak > labelPeak + 15, qPrintable(QStringLiteral("%1: label=%2 sec=%3").arg(c.file).arg(labelPeak).arg(sectionPeak)));
+        }
+    }
+
+    setGlassConfig(QString());
+    QTRY_COMPARE_WITH_TIMEOUT(pfStyle->property("glassTier").toInt(), int(PlasmaFusion::StyleConfig::GlassTier::Full), 3000);
 }
 
 void PopupBlurShadowTest::testRuntimeStyleSwitchRestoresPopupAndViewportState()

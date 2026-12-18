@@ -101,6 +101,7 @@ private Q_SLOTS:
     void testPushButtonAndLineEdit10pxCornersDarkAndLight();
     void testFocusHaloOutside2pxGapAndBoundedCells();
     void testAllSculptedPrimitivesAndFallback();
+    void testMutedTextSecondaryHierarchy();
     void testReviewRegressionCases();
     void testTransitionRegistryAndMidAnimationDelete();
     void testKirigamiQqc2DesktopStyleRendersThroughPlasmaFusion();
@@ -509,6 +510,93 @@ void ControlsRenderTest::testAllSculptedPrimitivesAndFallback()
         QVERIFY(colorsNear(fallbackBtn.pixelColor(2, 2), QColor(23, 28, 51)));
         QVERIFY(isAccentBlueDominant(fallbackBtn.pixelColor(12, 12)));
     }
+}
+
+void ControlsRenderTest::testMutedTextSecondaryHierarchy()
+{
+    const struct SchemeCase {
+        const char *file;
+        QColor expectedText;
+        QColor expectedMuted;
+        bool dark;
+    } cases[] = {
+        {"PlasmaFusionDark.colors", QColor(232, 235, 244), QColor(163, 171, 194), true},
+        {"PlasmaFusionLight.colors", QColor(20, 24, 39), QColor(77, 84, 106), false},
+        {"PlasmaFusionHighContrast.colors", QColor(255, 255, 255), QColor(214, 218, 230), true},
+    };
+
+    auto peakTextLuminance = [](const QImage &img, const QRect &rect, bool dark) {
+        int extreme = dark ? 0 : 255;
+        const QRect clipped = rect.intersected(img.rect());
+        for (int y = clipped.top(); y <= clipped.bottom(); ++y) {
+            for (int x = clipped.left(); x <= clipped.right(); ++x) {
+                const int lum = qGray(img.pixelColor(x, y).rgb());
+                extreme = dark ? std::max(extreme, lum) : std::min(extreme, lum);
+            }
+        }
+        return extreme;
+    };
+
+    for (const auto &c : cases) {
+        const QPalette pal = loadSchemePalette(QString::fromLatin1(c.file));
+        QStyleOption opt;
+        opt.palette = pal;
+        const PlasmaFusion::ControlTokens tokens = PlasmaFusion::resolveControlTokens(&opt, nullptr);
+        QCOMPARE(tokens.text, c.expectedText);
+        QCOMPARE(tokens.mutedText, c.expectedMuted);
+        QVERIFY2(tokens.mutedText != tokens.text, c.file);
+        QVERIFY2(PlasmaFusion::StyleConfig::contrastRatio(tokens.mutedText, tokens.windowBg) >= 4.5, c.file);
+
+        // Unselected tab label must render visibly muted relative to selected tab label.
+        QTabBar tabs;
+        tabs.setPalette(pal);
+        tabs.addTab(QStringLiteral("MMMM"));
+        tabs.addTab(QStringLiteral("MMMM"));
+        tabs.setCurrentIndex(0);
+        tabs.resize(220, 36);
+        const QImage tabImg = renderWidgetOnBackground(&tabs, tokens.windowBg);
+        const QRect selRect = tabs.tabRect(0).adjusted(2, 2, -2, -6);
+        const QRect unselRect = tabs.tabRect(1).adjusted(2, 2, -2, -6);
+        const int selPeak = peakTextLuminance(tabImg, selRect, c.dark);
+        const int unselPeak = peakTextLuminance(tabImg, unselRect, c.dark);
+        if (c.dark) {
+            QVERIFY2(unselPeak < selPeak - 15, qPrintable(QStringLiteral("%1: sel=%2 unsel=%3").arg(c.file).arg(selPeak).arg(unselPeak)));
+        } else {
+            QVERIFY2(unselPeak > selPeak + 15, qPrintable(QStringLiteral("%1: sel=%2 unsel=%3").arg(c.file).arg(selPeak).arg(unselPeak)));
+        }
+
+        // Progress bar text must render in mutedText rather than full foreground brightness.
+        QProgressBar bar;
+        bar.setPalette(pal);
+        bar.setRange(0, 100);
+        bar.setValue(50);
+        bar.setTextVisible(true);
+        bar.resize(200, 24);
+        const QImage barImg = renderWidgetOnBackground(&bar, tokens.windowBg);
+        const QRect labelArea(140, 0, 60, 24);
+        const int barPeak = peakTextLuminance(barImg, labelArea, c.dark);
+        const int expectedMutedGray = qGray(c.expectedMuted.rgb());
+        const int expectedFullGray = qGray(c.expectedText.rgb());
+        QVERIFY2(std::abs(barPeak - expectedMutedGray) < std::abs(barPeak - expectedFullGray),
+                 qPrintable(QStringLiteral("%1: barPeak=%2 muted=%3 full=%4").arg(c.file).arg(barPeak).arg(expectedMutedGray).arg(expectedFullGray)));
+    }
+
+    // Custom app palette whose Inactive WindowText and PlaceholderText both equal Active WindowText
+    // must still fall back to a contrast-safe muted secondary color distinct from full text.
+    QPalette customPal;
+    customPal.setColor(QPalette::All, QPalette::Window, QColor(36, 24, 52));
+    customPal.setColor(QPalette::All, QPalette::Base, QColor(42, 28, 60));
+    customPal.setColor(QPalette::All, QPalette::Button, QColor(54, 38, 76));
+    customPal.setColor(QPalette::All, QPalette::WindowText, QColor(244, 238, 252));
+    customPal.setColor(QPalette::All, QPalette::Text, QColor(244, 238, 252));
+    customPal.setColor(QPalette::All, QPalette::PlaceholderText, QColor(244, 238, 252));
+    customPal.setColor(QPalette::All, QPalette::Highlight, QColor(142, 92, 224));
+    QStyleOption customOpt;
+    customOpt.palette = customPal;
+    const PlasmaFusion::ControlTokens customTokens = PlasmaFusion::resolveControlTokens(&customOpt, nullptr);
+    QVERIFY(customTokens.mutedText != customTokens.text);
+    QCOMPARE(customTokens.mutedText.alpha(), 255);
+    QVERIFY(PlasmaFusion::StyleConfig::contrastRatio(customTokens.mutedText, customTokens.windowBg) >= 4.5);
 }
 
 void ControlsRenderTest::testReviewRegressionCases()

@@ -683,7 +683,6 @@ ControlTokens resolveControlTokens(const QStyleOption *option, const StyleConfig
     t.baseBg = validColor(pal.color(QPalette::Active, QPalette::Base), fallbackBase);
     t.buttonBg = validColor(pal.color(QPalette::Active, QPalette::Button), fallbackButton);
     t.text = validColor(pal.color(QPalette::Active, QPalette::WindowText), fallbackText);
-    t.mutedText = validColor(pal.color(QPalette::Inactive, QPalette::WindowText), t.dark ? QColor(163, 171, 194) : QColor(77, 84, 106));
     t.disabledText = validColor(pal.color(QPalette::Disabled, QPalette::ButtonText), t.dark ? QColor(111, 120, 146) : QColor(154, 160, 178));
 
     t.accent = validColor(pal.color(QPalette::Active, QPalette::Highlight), s_defaultSapphire);
@@ -700,6 +699,27 @@ ControlTokens resolveControlTokens(const QStyleOption *option, const StyleConfig
     SchemeTokens fallbackScheme;
     const SchemeTokens &scheme = resolveSchemeTokens(config, fallbackScheme);
     const bool schemeMatches = schemeMatchesOptionPalette(pal, scheme);
+
+    QColor mutedCandidate;
+    if (schemeMatches && scheme.windowActive.inactiveText.isValid()) {
+        mutedCandidate = scheme.windowActive.inactiveText;
+    } else {
+        const QColor placeholder = pal.color(QPalette::Active, QPalette::PlaceholderText);
+        if (placeholder.isValid() && placeholder.alpha() > 0) {
+            const QColor composited = placeholder.alpha() < 255
+                ? mixColors(t.windowBg, QColor(placeholder.red(), placeholder.green(), placeholder.blue()), placeholder.alphaF())
+                : placeholder;
+            if (composited.rgb() != t.text.rgb()) {
+                mutedCandidate = composited;
+            }
+        }
+        if (!mutedCandidate.isValid()) {
+            mutedCandidate = mixColors(t.windowBg, t.text, t.highContrast ? 0.84 : 0.70);
+        }
+    }
+    mutedCandidate.setAlpha(255);
+    t.mutedText = ensureContrast(mutedCandidate, t.windowBg, 4.5, t.dark);
+
     if (schemeMatches) {
         const QColor kFocus = scheme.buttonActive.focusDecoration;
         const QColor kHover = scheme.buttonActive.hoverDecoration;
