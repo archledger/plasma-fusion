@@ -3432,6 +3432,124 @@ check "d10: decoration-ok fails with empty HOME" \
   not env -i HOME="" PATH="$SYSBIN" bash "$ENGINE" decoration-ok
 decoration_build 6.7.5 6.11.2
 
+# ---------- (g) GTK 3 / GTK 4 plasma-fusion.css import under another Global Theme ----------
+# g1: switching to Breeze or "My previous desktop" comments out @import 'plasma-fusion.css';
+# while keeping colors.css and custom user rules byte-for-byte intact; switching back restores it.
+make_home "$BASE/g1"
+S=$H/.local/state/plasma-fusion/gate
+mkdir -p "$H/.config/gtk-3.0" "$H/.config/gtk-4.0"
+cat >"$H/.config/gtk-3.0/gtk.css" <<'EOF'
+@import 'colors.css';
+@import 'plasma-fusion.css';
+/* User customization */
+window { margin: 2px; }
+EOF
+cat >"$H/.config/gtk-4.0/gtk.css" <<'EOF'
+@import 'colors.css';
+@import "plasma-fusion.css";
+button.custom { padding: 4px; }
+EOF
+cp "$H/.config/gtk-3.0/gtk.css" "$BASE/g1.gtk3.orig"
+cp "$H/.config/gtk-4.0/gtk.css" "$BASE/g1.gtk4.orig"
+gate deploy >/dev/null 2>&1
+check "g1: Fusion deploy keeps gtk-3.0/gtk.css untouched" cmp -s "$H/.config/gtk-3.0/gtk.css" "$BASE/g1.gtk3.orig"
+check "g1: Fusion deploy keeps gtk-4.0/gtk.css untouched" cmp -s "$H/.config/gtk-4.0/gtk.css" "$BASE/g1.gtk4.orig"
+kw kdeglobals KDE LookAndFeelPackage org.kde.breeze.desktop
+gate check >"$BASE/g1.check"
+check "g1: dry check reports gtk-3.0/gtk.css change" grep -qF "would disable plasma-fusion.css import in $H/.config/gtk-3.0/gtk.css" "$BASE/g1.check"
+check "g1: dry check reports gtk-4.0/gtk.css change" grep -qF "would disable plasma-fusion.css import in $H/.config/gtk-4.0/gtk.css" "$BASE/g1.check"
+check "g1: dry check does not edit gtk-3.0/gtk.css" cmp -s "$H/.config/gtk-3.0/gtk.css" "$BASE/g1.gtk3.orig"
+check "g1: dry check leaves no hold" [ ! -e "$S/off" ]
+gate login
+check "g1: Breeze comments out gtk-3.0 plasma-fusion.css import" grep -qxF "/* plasma-fusion-gate: @import 'plasma-fusion.css'; */" "$H/.config/gtk-3.0/gtk.css"
+check "g1: Breeze removes active gtk-3.0 plasma-fusion.css import" not grep -qxF "@import 'plasma-fusion.css';" "$H/.config/gtk-3.0/gtk.css"
+check "g1: Breeze keeps gtk-3.0 colors.css import" grep -qxF "@import 'colors.css';" "$H/.config/gtk-3.0/gtk.css"
+check "g1: Breeze keeps gtk-3.0 custom user rule" grep -qxF "window { margin: 2px; }" "$H/.config/gtk-3.0/gtk.css"
+check "g1: Breeze comments out double-quoted gtk-4.0 import" grep -qxF '/* plasma-fusion-gate: @import "plasma-fusion.css"; */' "$H/.config/gtk-4.0/gtk.css"
+check "g1: Breeze keeps gtk-4.0 custom user rule" grep -qxF "button.custom { padding: 4px; }" "$H/.config/gtk-4.0/gtk.css"
+check "g1: status lists gtkcss as held" grep -q '^held=.*gtkcss' "$S/status"
+check "g1: no notification for theme switch" [ ! -e "$S/notify" ]
+gate login
+check "g1: repeated login under Breeze keeps gtk-3.0 held" grep -qxF "/* plasma-fusion-gate: @import 'plasma-fusion.css'; */" "$H/.config/gtk-3.0/gtk.css"
+kw kdeglobals KDE LookAndFeelPackage org.plasmafusion.dark.desktop
+gate login
+check "g1: back to Fusion restores gtk-3.0/gtk.css byte-for-byte" cmp -s "$H/.config/gtk-3.0/gtk.css" "$BASE/g1.gtk3.orig"
+check "g1: back to Fusion restores gtk-4.0/gtk.css byte-for-byte" cmp -s "$H/.config/gtk-4.0/gtk.css" "$BASE/g1.gtk4.orig"
+check "g1: gtkcss hold cleared after restore" bash -c '! grep -q "^gtkcss" "$1" 2>/dev/null' _ "$S/off"
+kw kdeglobals KDE LookAndFeelPackage org.plasmafusion.previous.desktop
+gate login
+check "g1: previous desktop theme disables gtk-3.0 import" grep -qxF "/* plasma-fusion-gate: @import 'plasma-fusion.css'; */" "$H/.config/gtk-3.0/gtk.css"
+kw kdeglobals KDE LookAndFeelPackage org.plasmafusion.light.desktop
+gate deploy >/dev/null 2>&1
+check "g1: deploy on Fusion Light restores gtk-3.0/gtk.css" cmp -s "$H/.config/gtk-3.0/gtk.css" "$BASE/g1.gtk3.orig"
+check "g1: deploy on Fusion Light restores gtk-4.0/gtk.css" cmp -s "$H/.config/gtk-4.0/gtk.css" "$BASE/g1.gtk4.orig"
+
+# g2: user manually re-enables plasma-fusion.css under Breeze -> respected (kept), restored cleanly on Fusion.
+make_home "$BASE/g2"
+S=$H/.local/state/plasma-fusion/gate
+mkdir -p "$H/.config/gtk-3.0" "$H/.config/gtk-4.0"
+printf "@import 'colors.css';\n@import 'plasma-fusion.css';\n" >"$H/.config/gtk-3.0/gtk.css"
+printf "@import 'colors.css';\n@import 'plasma-fusion.css';\n" >"$H/.config/gtk-4.0/gtk.css"
+gate deploy >/dev/null 2>&1
+kw kdeglobals KDE LookAndFeelPackage org.kde.breeze.desktop
+gate login
+printf "@import 'colors.css';\n@import 'plasma-fusion.css';\n" >"$H/.config/gtk-3.0/gtk.css"
+gate login
+gate login
+check "g2: user re-enabled gtk-3.0 import stays active under Breeze" grep -qxF "@import 'plasma-fusion.css';" "$H/.config/gtk-3.0/gtk.css"
+check "g2: kept record recorded for gtkcss" grep -q '^gtkcss	theme	kept' "$S/off"
+kw kdeglobals KDE LookAndFeelPackage org.plasmafusion.dark.desktop
+gate login
+check "g2: back to Fusion keeps gtk-3.0 active" grep -qxF "@import 'plasma-fusion.css';" "$H/.config/gtk-3.0/gtk.css"
+check "g2: back to Fusion restores gtk-4.0 import" grep -qxF "@import 'plasma-fusion.css';" "$H/.config/gtk-4.0/gtk.css"
+check "g2: all gtkcss records cleared" bash -c '! grep -q "^gtkcss" "$1" 2>/dev/null' _ "$S/off"
+
+# g3: user removes gate marker or deletes gtk-4.0/gtk.css while away -> left untouched on switch back.
+make_home "$BASE/g3"
+S=$H/.local/state/plasma-fusion/gate
+mkdir -p "$H/.config/gtk-3.0" "$H/.config/gtk-4.0"
+printf "@import 'colors.css';\n@import 'plasma-fusion.css';\n" >"$H/.config/gtk-3.0/gtk.css"
+printf "@import 'plasma-fusion.css';\n" >"$H/.config/gtk-4.0/gtk.css"
+gate deploy >/dev/null 2>&1
+kw kdeglobals KDE LookAndFeelPackage org.kde.breeze.desktop
+gate login
+printf "@import 'colors.css';\n/* my own theme */\n" >"$H/.config/gtk-3.0/gtk.css"
+rm -f "$H/.config/gtk-4.0/gtk.css"
+kw kdeglobals KDE LookAndFeelPackage org.plasmafusion.dark.desktop
+gate login
+check "g3: edited gtk-3.0/gtk.css left untouched without re-adding import" not grep -q "plasma-fusion.css" "$H/.config/gtk-3.0/gtk.css"
+check "g3: deleted gtk-4.0/gtk.css not recreated" [ ! -e "$H/.config/gtk-4.0/gtk.css" ]
+check "g3: gtkcss hold cleared" bash -c '! grep -q "^gtkcss" "$1" 2>/dev/null' _ "$S/off"
+
+# g4: url('plasma-fusion.css') syntax + failed write retries cleanly on next login.
+make_home "$BASE/g4"
+S=$H/.local/state/plasma-fusion/gate
+mkdir -p "$H/.config/gtk-3.0"
+printf "@import url('plasma-fusion.css');\n" >"$H/.config/gtk-3.0/gtk.css"
+cp "$H/.config/gtk-3.0/gtk.css" "$BASE/g4.orig"
+gate deploy >/dev/null 2>&1
+kw kdeglobals KDE LookAndFeelPackage org.kde.breeze.desktop
+mkdir "$H/.config/gtk-3.0/gtk.css.pf-gate.tmp"
+gate login
+check "g4: failed gtkcss edit marks pending" grep -qxF '# pending=gtkcss' "$S/off"
+check "g4: failed edit leaves original untouched" cmp -s "$H/.config/gtk-3.0/gtk.css" "$BASE/g4.orig"
+rmdir "$H/.config/gtk-3.0/gtk.css.pf-gate.tmp"
+gate login
+check "g4: retry disables url() import" grep -qxF "/* plasma-fusion-gate: @import url('plasma-fusion.css'); */" "$H/.config/gtk-3.0/gtk.css"
+check "g4: retry clears pending" not grep -qxF '# pending=gtkcss' "$S/off"
+kw kdeglobals KDE LookAndFeelPackage org.plasmafusion.dark.desktop
+gate login
+check "g4: url() import restored byte-for-byte" cmp -s "$H/.config/gtk-3.0/gtk.css" "$BASE/g4.orig"
+
+# g5: tampered gtkcss record pointing outside gtk-{3,4}.0/gtk.css is rejected.
+make_home "$BASE/g5"
+S=$H/.local/state/plasma-fusion/gate
+gate deploy >/dev/null 2>&1
+printf "/* plasma-fusion-gate: @import 'plasma-fusion.css'; */\n" >"$H/.config/evil.css"
+printf 'gtkcss\ttheme\tgtkcss\tevil.css\t-\t-\t=active\t=commented\t-\n' >"$S/off"
+gate login
+check "g5: tampered gtkcss path is never edited" grep -qxF "/* plasma-fusion-gate: @import 'plasma-fusion.css'; */" "$H/.config/evil.css"
+
 t=${EPOCHREALTIME/[.,]/}
 gate login
 echo "timing (first login after an rpm transaction, cache rebuilt): $(((${EPOCHREALTIME/[.,]/} - t) / 1000)) ms"

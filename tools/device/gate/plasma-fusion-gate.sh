@@ -49,7 +49,9 @@
 #    on-screen keyboard policy's kwinrc [Wayland] InputMethod value (so Fedora's default keyboard
 #    returns) and the plasma-fusion-powerfx and plasma-fusion-pen-garage user services (their
 #    graphical-session.target.wants links; startplasma reloads systemd after this check, so they do
-#    not start at this login) and the Plasma Fusion desktop (Folder View instead) are switched off,
+#    not start at this login), the Plasma Fusion GTK 3/4 stylesheet import (@import
+#    'plasma-fusion.css'; in ~/.config/gtk-{3,4}.0/gtk.css, commented out in place while keeping
+#    any user rules intact) and the Plasma Fusion desktop (Folder View instead) are switched off,
 #    once: a part the user turns on again is left on. A
 #    Plasma Fusion theme turns them back on at the next login.
 # 3. A missing decoration plugin or desktop package. While the compiled decoration is named (by the
@@ -116,7 +118,8 @@ KWIN_SWITCHER=thumbnail_grid
 DESKTOP=org.plasmafusion.desktop
 FOLDER=org.kde.plasma.folder
 APPLETSRC=plasma-org.kde.plasma.desktop-appletsrc
-PARTS=(lockscreen decoration style navigation desktop snap attach placement workspaces scratchpad presentation outline switcher tablet inputmethod powerfx pengarage)
+PARTS=(lockscreen decoration style navigation desktop snap attach placement workspaces scratchpad presentation outline switcher tablet inputmethod powerfx pengarage gtkcss)
+GTKCSS_FILES=(gtk-3.0/gtk.css gtk-4.0/gtk.css)
 # The on-screen keyboard values the Fusion keyboard policy writes (quick settings, fusion-config.sh):
 # empty (keyboard off in laptop posture) and plasma-keyboard's desktop file in a system data
 # directory (/usr/share/applications on Fedora). Any other input method is the user's.
@@ -458,12 +461,13 @@ ini_edit() { # FILE OPS... (each "group<TAB>key<TAB>state")
 # One line per change: part reason kind file group key before written before-effective (tab
 # separated, "-" for none; states are "=value" or "-"). kind "key" is a config key, "dropin" the
 # lock-screen drop-in, "link" a user service's wants link (file: its path below ~/.config, before:
-# its target), "kept" marks a part the user turned on again.
+# its target), "gtkcss" a commented-out plasma-fusion.css import in gtk-{3,4}.0/gtk.css, "kept"
+# marks a part the user turned on again.
 RECS=() RESTORING=()
 declare -A RETRY=() PENDING=()
 RECS_CHANGED=0 SAVED_PENDING='' NAV_UNWRITTEN=0
 valid_part() {
-  case $1 in lockscreen | decoration | style | navigation | desktop | snap | attach | placement | workspaces | scratchpad | presentation | outline | switcher | tablet | inputmethod | powerfx | pengarage) return 0 ;; esac
+  case $1 in lockscreen | decoration | style | navigation | desktop | snap | attach | placement | workspaces | scratchpad | presentation | outline | switcher | tablet | inputmethod | powerfx | pengarage | gtkcss) return 0 ;; esac
   return 1
 }
 read_pending() {
@@ -495,8 +499,9 @@ load_recs() {
       '#'* | '') continue ;;
     esac
     IFS=$'\t' read -r -a f <<<"$line"
-    if [ ${#f[@]} -eq 9 ] && valid_part "${f[0]}" && [[ ${f[2]} =~ ^(key|dropin|link|kept)$ ]] &&
-      { [ "${f[2]}" != link ] || [ "${f[3]}" = "$WANTS_REL/${UNIT[${f[0]}]-}" ]; }; then
+    if [ ${#f[@]} -eq 9 ] && valid_part "${f[0]}" && [[ ${f[2]} =~ ^(key|dropin|link|gtkcss|kept)$ ]] &&
+      { [ "${f[2]}" != link ] || [ "${f[3]}" = "$WANTS_REL/${UNIT[${f[0]}]-}" ]; } &&
+      { [ "${f[2]}" != gtkcss ] || [ "${f[3]}" = gtk-3.0/gtk.css ] || [ "${f[3]}" = gtk-4.0/gtk.css ]; }; then
       RECS+=("$line")
     else
       bad=$((bad + 1))
@@ -541,6 +546,15 @@ rec_has_key() { # PART FILE GROUP KEY
     [[ $r == "$1"$'\t'* ]] || continue
     IFS=$'\t' read -r -a f <<<"$r"
     [ "${f[2]}" = key ] && [ "${f[3]}" = "$2" ] && [ "${f[4]}" = "$3" ] && [ "${f[5]}" = "$4" ] && return 0
+  done
+  return 1
+}
+rec_has_file() { # PART KIND FILE
+  local r f
+  for r in "${RECS[@]}"; do
+    [[ $r == "$1"$'\t'* ]] || continue
+    IFS=$'\t' read -r -a f <<<"$r"
+    [ "${f[2]}" = "$2" ] && [ "${f[3]}" = "$3" ] && return 0
   done
   return 1
 }
@@ -1043,6 +1057,44 @@ osk_policy_value() { # VALUE
   done
   return 1
 }
+# Check whether a GTK gtk.css file has an active or gate-commented import of plasma-fusion.css.
+# Regular readable files only (refuses FIFOs and directories).
+gtkcss_match() { # FILE active|held
+  local css=$1 mode=$2
+  [ -f "$css" ] && [ -r "$css" ] || return 1
+  LC_ALL=C awk -v mode="$mode" '
+  {
+    line = $0; sub(/\r$/, "", line)
+    if (mode == "active" && line ~ /^[ \t]*@import[ \t]+(url\([ \t]*)?["\047]plasma-fusion\.css["\047]([ \t]*\))?[ \t]*;[ \t]*$/) { found = 1; exit 0 }
+    if (mode == "held" && line ~ /^[ \t]*\/\* plasma-fusion-gate: @import[ \t]+(url\([ \t]*)?["\047]plasma-fusion\.css["\047]([ \t]*\))?[ \t]*; \*\/[ \t]*$/) { found = 1; exit 0 }
+  }
+  END { exit(found ? 0 : 1) }' "$css" 2>/dev/null
+}
+# Comment out (off) or restore (on) only the plasma-fusion.css @import line, keeping every other
+# line (colors.css import, custom user CSS rules, comments) byte-for-byte intact.
+gtkcss_edit() { # FILE off|on
+  local css=$1 mode=$2
+  [ -L "$css" ] && css=$(readlink -f "$css")
+  [ -f "$css" ] && [ -r "$css" ] || return 1
+  LC_ALL=C awk -v mode="$mode" '
+  {
+    cr = ""; line = $0
+    if (sub(/\r$/, "", line)) cr = "\r"
+    if (mode == "off" && line ~ /^[ \t]*@import[ \t]+(url\([ \t]*)?["\047]plasma-fusion\.css["\047]([ \t]*\))?[ \t]*;[ \t]*$/) {
+      trimmed = line; sub(/^[ \t]+/, "", trimmed); sub(/[ \t]+$/, "", trimmed)
+      printf "/* plasma-fusion-gate: %s */%s\n", trimmed, cr
+    } else if (mode == "on" && line ~ /^[ \t]*\/\* plasma-fusion-gate: @import[ \t]+(url\([ \t]*)?["\047]plasma-fusion\.css["\047]([ \t]*\))?[ \t]*; \*\/[ \t]*$/) {
+      restored = line
+      sub(/^[ \t]*\/\* plasma-fusion-gate: /, "", restored)
+      sub(/ \*\/[ \t]*$/, "", restored)
+      printf "%s%s\n", restored, cr
+    } else {
+      printf "%s%s\n", line, cr
+    }
+  }' "$css" >"$css.pf-gate.tmp" 2>/dev/null || { rm -f "$css.pf-gate.tmp" 2>/dev/null; return 1; }
+  chmod --reference="$css" "$css.pf-gate.tmp" 2>/dev/null
+  mv -f "$css.pf-gate.tmp" "$css"
+}
 
 part_on() {
   local g
@@ -1075,6 +1127,7 @@ part_on() {
     # Fedora's default).
     inputmethod) ustate kwinrc Wayland InputMethod && { [ "$REPLY" = = ] || osk_policy_value "${REPLY#=}"; } ;;
     powerfx | pengarage) [ -L "$CONFIG/$WANTS_REL/${UNIT[$1]}" ] || [ -e "$CONFIG/$WANTS_REL/${UNIT[$1]}" ] ;;
+    gtkcss) gtkcss_match "$CONFIG/gtk-3.0/gtk.css" active || gtkcss_match "$CONFIG/gtk-4.0/gtk.css" active ;;
     *) return 1 ;;
   esac
 }
@@ -1213,6 +1266,15 @@ off_link() { # PART REASON
 }
 off_powerfx() { off_link powerfx "$1"; }
 off_pengarage() { off_link pengarage "$1"; }
+off_gtkcss() {
+  local rel
+  for rel in "${GTKCSS_FILES[@]}"; do
+    gtkcss_match "$CONFIG/$rel" active || continue
+    rec_has_file gtkcss gtkcss "$rel" || rec_add gtkcss "$1" gtkcss "$rel" - - =active =commented -
+    FILEOPS+=("gtkcss-off:$rel")
+  done
+  DID+=("GTK CSS: Plasma Fusion import disabled")
+}
 off_snap() { set_rec snap "$1" kwinrc Plugins plasmafusion-snapEnabled -; DID+=("KWin script plasmafusion-snap off"); }
 off_attach() { set_rec attach "$1" kwinrc Plugins plasmafusion-attachEnabled -; DID+=("KWin script plasmafusion-attach off"); }
 off_placement() { set_rec placement "$1" kwinrc Plugins plasmafusion-placementEnabled -; DID+=("KWin script plasmafusion-placement off"); }
@@ -1343,15 +1405,36 @@ restore_link() { # PART
   FILEOPS+=("link-forget:$1")
   RESTORING+=("$1")
 }
+restore_gtkcss() {
+  local r f rel
+  for r in "${RECS[@]}"; do
+    IFS=$'\t' read -r -a f <<<"$r"
+    [ "${f[0]}" = gtkcss ] && [ "${f[2]}" = gtkcss ] || continue
+    rel=${f[3]}
+    if [ ! -f "$CONFIG/$rel" ]; then
+      say "  gtkcss: $CONFIG/$rel is gone; left as it is"
+    elif gtkcss_match "$CONFIG/$rel" active; then
+      say "  gtkcss: $CONFIG/$rel already imports plasma-fusion.css"
+    elif gtkcss_match "$CONFIG/$rel" held; then
+      FILEOPS+=("gtkcss-on:$rel")
+    else
+      say "  gtkcss: $CONFIG/$rel changed since it was switched; left as it is"
+    fi
+  done
+  RESTORING+=(gtkcss)
+}
 restore_part() {
   local n=${#WRITES[@]} nops=${#FILEOPS[@]}
   case $1 in
     lockscreen) restore_lockscreen ;;
     decoration | style) restore_keys "$1" relaxed ;;
     powerfx | pengarage) restore_link "$1" ;;
+    gtkcss) restore_gtkcss ;;
     *) restore_keys "$1" ;;
   esac
-  if [ ${#WRITES[@]} -gt "$n" ] || { [[ $1 =~ ^(lockscreen|powerfx|pengarage)$ ]] && [ ${#FILEOPS[@]} -gt $((nops + 1)) ]; }; then
+  if [ ${#WRITES[@]} -gt "$n" ] ||
+    { [[ $1 =~ ^(lockscreen|powerfx|pengarage)$ ]] && [ ${#FILEOPS[@]} -gt $((nops + 1)) ]; } ||
+    { [ "$1" = gtkcss ] && [ ${#FILEOPS[@]} -gt "$nops" ]; }; then
     DID+=("$1 back on")
   else
     DID+=("$1 record cleared")
@@ -1394,7 +1477,7 @@ prepare_reload() {
   return 1
 }
 do_fileops() {
-  local op p lnk saved
+  local op p lnk saved rel
   for op in "${FILEOPS[@]}"; do
     case $op in
       dropin-off)
@@ -1462,6 +1545,29 @@ do_fileops() {
             ;;
           link-forget:*)
             [ "$DRY" = 1 ] || [ "${RETRY[$p]:-0}" = 1 ] || { [ ! -L "$saved" ] && [ ! -e "$saved" ]; } || rm -f "$saved"
+            ;;
+        esac
+        ;;
+      gtkcss-off:* | gtkcss-on:*)
+        rel=${op#*:}
+        case $op in
+          gtkcss-off:*)
+            if [ "$DRY" = 1 ]; then say "  would disable plasma-fusion.css import in $CONFIG/$rel"; continue; fi
+            if gtkcss_edit "$CONFIG/$rel" off; then
+              say "  disabled plasma-fusion.css import in $CONFIG/$rel"
+            else
+              say "  error: could not edit $CONFIG/$rel"
+              RETRY[gtkcss]=1
+            fi
+            ;;
+          gtkcss-on:*)
+            if [ "$DRY" = 1 ]; then say "  would restore plasma-fusion.css import in $CONFIG/$rel"; continue; fi
+            if gtkcss_edit "$CONFIG/$rel" on; then
+              say "  restored plasma-fusion.css import in $CONFIG/$rel"
+            else
+              say "  error: could not restore $CONFIG/$rel"
+              RETRY[gtkcss]=1
+            fi
             ;;
         esac
         ;;

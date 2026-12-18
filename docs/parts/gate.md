@@ -127,6 +127,7 @@ Switching off (recorded first in `gate/off`, then written):
 | desktop | each such containment's `plugin` becomes `org.kde.plasma.folder` (stock Folder View reads the same keys: icons, cards, wallpaper stay); the notification says "Folder View instead of the tablet home screen". A missing package does the same without a notification, and the record stays while it is missing |
 | inputmethod | the user key removed, so Fedora's default keyboard (`/usr/share/kde-settings/kde-profile/default/xdg/kwinrc`) returns; another input method the user chose is never touched |
 | powerfx, pengarage | the wants link moved to `gate/saved/` (record kind `link`, checked against the one allowed path); the service does not start at this login because startplasma reloads the systemd user manager after the check. It comes back only while the unit file is still installed |
+| gtkcss | active `@import 'plasma-fusion.css';` lines (single-quoted, double-quoted, or `url(...)`) in `~/.config/gtk-3.0/gtk.css` and `~/.config/gtk-4.0/gtk.css` commented out in place as `/* plasma-fusion-gate: … */` (record kind `gtkcss`, allowlisted to those two paths), leaving `colors.css` and custom user CSS rules untouched; uncommented byte-for-byte on return to a Plasma Fusion Global Theme unless the user manually re-enabled or removed the line (`tests/gate-unit.sh` cases `g1`–`g5`) |
 
 Added by DEVICE-1 (2026-09-30); see `device.md`. Tests: `tests/gate-unit.sh` cases `t`, `t3`, `t4`, `t5`.
 
