@@ -78,11 +78,13 @@ once instead. Space Grotesk is not a KDE font role: QML sets it where the boards
 splash greeting, lock clock, big headings).
 
 Weights and synthetic bold. Because `tools/build.d/10-foundation.sh` installs static per-weight
-files (`fonts/manrope/static/*.ttf` and `fonts/spacegrotesk/static/*.ttf`, including a static
-`SpaceGrotesk-SemiBold.ttf` for weight 600), standard `font.weight` values (`Font.DemiBold`,
-`Font.Bold`, `Font.ExtraBold`, or numeric CSS weights) resolve directly to the exact static face.
-Do not use `font.variableAxes` on the shipped static files (static fonts ignore variation axes and
-fall back to Regular; see [polish.md](polish.md), "Heavy or light bold text").
+files (`fonts/manrope/static/*.ttf` covering weights 200–800, `Font.ExtraLight` through
+`Font.ExtraBold`, and `fonts/spacegrotesk/static/*.ttf` covering weights 300–700, `Font.Light`
+through `Font.Bold`, including a static `SpaceGrotesk-SemiBold.ttf` for weight 600), standard
+`font.weight` values within each family's shipped range resolve directly to the exact static face
+(Space Grotesk ships up to 700 Bold and has no 800 ExtraBold face). Do not use `font.variableAxes`
+on the shipped static files (static fonts ignore variation axes and fall back to Regular; see
+[polish.md](polish.md), "Heavy or light bold text").
 
 Historically, when the variable `*[wght].ttf` files were installed directly, Space Grotesk 2.000
 lacked a 600 SemiBold instance and Qt 6.11.2 applied synthetic emboldening on top of named

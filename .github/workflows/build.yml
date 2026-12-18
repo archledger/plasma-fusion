@@ -277,6 +277,12 @@ jobs:
       - name: Nix full-profile record (default and overridden kwinTag, output path)
         run: python3 packaging/nix/test_full_profile.py
 
+      - name: Cross-toolkit packaging dependencies and reference-kit contrast
+        run: |
+          set -euo pipefail
+          python3 packaging/tests/test_toolkit_deps.py
+          python3 packages/color-schemes/tests/check-kits.py
+
       - name: Every Plasma Fusion directory the packages create is owned (none left after removal)
         run: python3 packaging/check-owned-dirs.py
 
