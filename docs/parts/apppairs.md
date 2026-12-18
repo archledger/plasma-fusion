@@ -231,8 +231,8 @@ dock-pinned pairs stay completely untouched and continue to run through `plasma-
     (`NoDisplay=false`, never colliding with `org.plasmafusion.pair-*`) and refreshes KSycoca.
   - `plasma-fusion workspace-sets open <id> [--reuse | --new]` — arm the KWin placement plan
     (`--reuse` default repositions matching running windows 1-to-1 and only launches unmatched apps;
-    `--new` launches fresh instances for all apps via `kstart --application` with a shell-free local
-    `.desktop` `Exec=` fallback, never `shell=True`).
+    `--new` launches all apps without repositioning existing windows via `kstart --application` with
+    a shell-free local `.desktop` `Exec=` fallback, never `shell=True`).
   - `plasma-fusion workspace-sets remove <id>` — remove the set from the JSON store and delete any
     generated `org.plasmafusion.workspaceset-<id>.desktop` entry.
 
@@ -240,13 +240,16 @@ dock-pinned pairs stay completely untouched and continue to run through `plasma-
 
 - **KWin script (`packages/kwin/scripts/plasmafusion-placement`):** `WorkspaceSets.js` (pure JS,
   Node-tested) and `main.qml` register two sequence-less KWin actions (`Plasma Fusion: Apply
-  Workspace Set` and `Plasma Fusion: Capture Workspace Set`) and exchange plans/captures through
-  `${XDG_CONFIG_HOME:-~/.config}/plasmafusion-workspacesets-ipc.ini` via `QtCore.Settings`.
+  Workspace Set` and `Plasma Fusion: Capture Workspace Set`) and exchange plans and captures through
+  separate `${XDG_CONFIG_HOME:-~/.config}/plasmafusion-workspacesets-apply.ini` and
+  `plasmafusion-workspacesets-capture.ini` files via `QtCore.Settings`.
 - On apply, `plasmafusion-placement` ensures target virtual desktops (`1..25`), resolves target
-  outputs by monitor name (falling back to the active screen), repositions matching running windows
-  in `--reuse` mode, and watches newly mapped windows within the plan's TTL (`20 s`). Matched
-  windows receive `settleSkip` / `quietUntil` guards (so workspace-set slots do not clobber normal
-  per-app placement memory) plus a one-shot late Wayland configure guard.
+  outputs by monitor name (falling back to the active screen when a saved monitor is unavailable),
+  repositions matching running windows in `--reuse` mode, and queues unmatched rules within each
+  plan's TTL (`20 s`) so overlapping opens do not discard earlier pending plans. Matched windows
+  receive `wsPlaced` / `settleSkip` / `quietUntil` guards (keeping workspace-set slots out of normal
+  per-app placement memory until manually moved or resized), automatic-tiling exclusion on the target
+  desktop, and a one-shot late Wayland configure guard.
 - **Scope limit for non-Qt Wayland apps:** KWin positions windows (such as Firefox, Chromium,
   Electron, or Flatpak applications) onto their saved virtual desktops, monitors, and fractional
   slot rectangles via KWin window placement rules as they map. Wayland does not provide universal
@@ -269,7 +272,7 @@ dock-pinned pairs stay completely untouched and continue to run through `plasma-
 ### Workspace Sets tests
 
 - `packages/workspacesets/tests/workspace_sets_test.py` (build `83-workspacesets.sh` & CI `build`):
-  11 tests covering slug/name/`desktopId` validation, all 14 slot presets + explicit fractions,
+  12 tests covering slug/name/`desktopId` validation, all 14 slot presets + explicit fractions,
   QSettings INI roundtrip, `save`/`list`/`show`/`remove` + optional `.desktop` entry while leaving
   `org.plasmafusion.pair-*` untouched, symlink/size/count limits, KWin capture IPC, `--reuse` vs
   `--new` launch + shell-free `.desktop` `Exec=` fallback, and `--help` / unknown-flag guards.

@@ -21,6 +21,9 @@ const {
     parsePlan,
     isExpired,
     hasRemaining,
+    prunePlans,
+    enqueuePlan,
+    matchAnyPlan,
     windowIdentities,
     matchRule,
     slotRect,
@@ -118,6 +121,43 @@ assert.ok(mChrome && mChrome.index === 0, "Chromium matches via resourceClass");
 const mCode = matchRule(electronPlan, windowIdentities("Code", ""), "w-code");
 assert.ok(mCode && mCode.index === 1, "VSCode/Electron matches via resourceClass");
 
+// ---- 2b. Overlapping plan queue preserves earlier active plans until consumed or expired
+{
+    const planA = parsePlan({
+        nonce: "nonce-a",
+        expiresAtMs: 5000,
+        reuse: true,
+        apps: [{ desktopId: "org.kde.konsole.desktop", desktop: 1, screen: "", x: 0, y: 0, width: 0.5, height: 1 }],
+    });
+    const planB = parsePlan({
+        nonce: "nonce-b",
+        expiresAtMs: 6000,
+        reuse: true,
+        apps: [{ desktopId: "org.kde.kate.desktop", desktop: 2, screen: "", x: 0.5, y: 0, width: 0.5, height: 1 }],
+    });
+    let queue = [];
+    queue = enqueuePlan(queue, planA, 1000);
+    queue = enqueuePlan(queue, planB, 1100);
+    assert.strictEqual(queue.length, 2, "overlapping plan B preserves pending plan A");
+    assert.strictEqual(enqueuePlan(queue, planB, 1100).length, 2, "duplicate nonce ignored");
+
+    const hitA = matchAnyPlan(queue, windowIdentities("konsole", "org.kde.konsole"), "w-a", 2000);
+    assert.ok(hitA.rule && hitA.plan.nonce === "nonce-a", "plan A still matches after plan B queued");
+    assert.strictEqual(hitA.plans.length, 1, "exhausted plan A pruned while plan B stays queued");
+    assert.strictEqual(hitA.plans[0].nonce, "nonce-b");
+
+    const hitB = matchAnyPlan(hitA.plans, windowIdentities("kate", "org.kde.kate"), "w-b", 2100);
+    assert.ok(hitB.rule && hitB.plan.nonce === "nonce-b", "plan B matches its own window");
+    assert.strictEqual(hitB.plans.length, 0, "queue empty once all rules consumed");
+
+    assert.strictEqual(prunePlans([parsePlan({
+        nonce: "expired",
+        expiresAtMs: 1000,
+        reuse: true,
+        apps: [{ desktopId: "org.kde.kate.desktop", desktop: 1, screen: "", x: 0, y: 0, width: 1, height: 1 }],
+    })], 1500).length, 0, "expired plans pruned cleanly");
+}
+
 // ---- 3. slotRect clamped strictly inside area
 const area = { x: 1920, y: 34, width: 1440, height: 866 };
 assert.deepStrictEqual(
@@ -168,6 +208,7 @@ assert.deepStrictEqual(captured[1], {
 });
 assert.deepStrictEqual(captured[2], {
     desktopId: "firefox.desktop",
+    resourceClass: "firefox",
     desktop: 2,
     screen: "HDMI-A-1",
     x: 0.5,
@@ -175,6 +216,40 @@ assert.deepStrictEqual(captured[2], {
     width: 0.5,
     height: 0.5,
 });
+
+// Window without desktopFileName preserves raw resourceClass for installed .desktop resolution.
+const classOnly = captureWindows(
+    [{
+        deleted: false,
+        normalWindow: true,
+        specialWindow: false,
+        modal: false,
+        skipTaskbar: false,
+        skipSwitcher: false,
+        desktopFileName: "",
+        resourceClass: "Code",
+        output: { name: "DP-1" },
+        frameGeometry: { x: 0, y: 34, width: 720, height: 866 },
+    }, {
+        deleted: false,
+        normalWindow: true,
+        specialWindow: false,
+        modal: false,
+        skipTaskbar: false,
+        skipSwitcher: false,
+        desktopFileName: "",
+        resourceClass: "Visual Studio Code",
+        output: { name: "DP-1" },
+        frameGeometry: { x: 720, y: 34, width: 720, height: 866 },
+    }],
+    () => workArea,
+    () => 1
+);
+assert.strictEqual(classOnly.length, 2);
+assert.strictEqual(classOnly[0].desktopId, "Code.desktop");
+assert.strictEqual(classOnly[0].resourceClass, "Code");
+assert.strictEqual(classOnly[1].desktopId, "");
+assert.strictEqual(classOnly[1].resourceClass, "Visual Studio Code");
 
 // Capped at 12 captured windows.
 const manyWindows = Array.from({ length: 16 }, (_, i) => ({

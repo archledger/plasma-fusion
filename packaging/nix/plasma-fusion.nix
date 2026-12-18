@@ -106,6 +106,7 @@ rec {
         --suffix PATH : ${sw}/bin
       # Named Workspace Sets helper (docs/parts/apppairs.md): busctl for KWin IPC, kstart/kbuildsycoca6 from profile.
       wrapProgram $out/libexec/plasma-fusion/plasma-fusion-workspace-set \
+        --set PF_WORKSPACE_SET_BIN ${sw}/libexec/plasma-fusion/plasma-fusion-workspace-set \
         --prefix PATH : ${lib.makeBinPath [ pkgs.systemd ]} \
         --suffix PATH : ${sw}/bin
     '';

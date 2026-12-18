@@ -184,7 +184,8 @@ class WorkspaceSetCliIntegrationTest(unittest.TestCase):
             "DBUS_SESSION_BUS_ADDRESS": "unix:path=/tmp/fake-bus",
         }
         self.store_path = self.config_home / "plasmafusion-workspacesets.json"
-        self.ipc_path = self.config_home / "plasmafusion-workspacesets-ipc.ini"
+        self.apply_ipc_path = self.config_home / "plasmafusion-workspacesets-apply.ini"
+        self.capture_ipc_path = self.config_home / "plasmafusion-workspacesets-capture.ini"
 
     def run_cli(self, *args: str, env_override: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
         env = dict(self.env)
@@ -212,7 +213,9 @@ class WorkspaceSetCliIntegrationTest(unittest.TestCase):
             ("--help", "--bogus"),
             ("--bogus", "--help"),
             ("list", "--help", "--bogus"),
+            ("list", "--he", "--bogus"),
             ("list", "--bogus"),
+            ("save", "Abbrev", "--de"),
             ("show", "coding", "--bogus"),
             ("open", "coding", "--bogus"),
             ("remove", "coding", "--bogus"),
@@ -230,7 +233,7 @@ class WorkspaceSetCliIntegrationTest(unittest.TestCase):
         sycoca_log = self.root / "sycoca.log"
         make_executable(
             self.bin_dir / "kbuildsycoca6",
-            f"#!/usr/bin/python3\nfrom pathlib import Path\nwith Path({str(sycoca_log)!r}).open('a') as f: f.write('ran\\n')\n",
+            f"#!{sys.executable}\nfrom pathlib import Path\nwith Path({str(sycoca_log)!r}).open('a') as f: f.write('ran\\n')\n",
         )
         # Existing App Pair must never be touched.
         apps_dir = self.data_home / "applications"
@@ -326,15 +329,24 @@ class WorkspaceSetCliIntegrationTest(unittest.TestCase):
 
     def test_save_capture_via_kwin_ipc(self) -> None:
         bus_log = self.root / "busctl.log"
+        # Installed desktop entries for resolving captured resourceClass fallback (Code -> code.desktop).
+        apps_dir = self.data_home / "applications"
+        apps_dir.mkdir(parents=True, exist_ok=True)
+        (apps_dir / "code.desktop").write_text(
+            "[Desktop Entry]\nType=Application\nName=VS Code\nStartupWMClass=Visual Studio Code\nExec=/usr/bin/true\n",
+            encoding="utf-8",
+        )
+        # Pre-populate apply IPC file to verify capture uses its own file and never overwrites apply state.
+        self.apply_ipc_path.write_text("[Apply]\nAckNonce=keep-me\n", encoding="utf-8")
         # Fake busctl simulates KWin reading [Capture] RequestNonce and writing ResponseNonce + Payload.
         make_executable(
             self.bin_dir / "busctl",
-            f"""#!/usr/bin/python3
+            f"""#!{sys.executable}
 import json, sys
 from pathlib import Path
 
 Path({str(bus_log)!r}).write_text(json.dumps(sys.argv[1:]), encoding="utf-8")
-ini = Path({str(self.ipc_path)!r})
+ini = Path({str(self.capture_ipc_path)!r})
 nonce = ""
 for line in ini.read_text(encoding="utf-8").splitlines():
     if line.startswith("RequestNonce="):
@@ -342,8 +354,8 @@ for line in ini.read_text(encoding="utf-8").splitlines():
 payload = json.dumps({{
     "apps": [
         {{"desktopId": "org.kde.konsole.desktop", "desktop": 1, "screen": "DP-1", "x": 0.0, "y": 0.0, "width": 0.5, "height": 1.0}},
-        {{"desktopId": "org.kde.kate.desktop", "desktop": 1, "screen": "DP-1", "x": 0.5, "y": 0.0, "width": 0.5, "height": 0.5}},
-        {{"desktopId": "org.mozilla.firefox.desktop", "desktop": 1, "screen": "DP-1", "x": 0.5, "y": 0.5, "width": 0.5, "height": 0.5}},
+        {{"desktopId": "Code.desktop", "resourceClass": "Code", "desktop": 1, "screen": "DP-1", "x": 0.5, "y": 0.0, "width": 0.5, "height": 0.5}},
+        {{"desktopId": "", "resourceClass": "Visual Studio Code", "desktop": 1, "screen": "DP-1", "x": 0.5, "y": 0.5, "width": 0.5, "height": 0.5}},
     ]
 }}, separators=(",", ":"))
 escaped = json.dumps(payload)
@@ -371,6 +383,9 @@ ini.write_text(
         shown = json.loads(self.run_cli("show", "captured-trio", "--json").stdout)
         self.assertEqual(len(shown["apps"]), 3)
         self.assertEqual(shown["apps"][0]["screen"], "DP-1")
+        self.assertEqual(shown["apps"][1]["desktopId"], "code.desktop")
+        self.assertEqual(shown["apps"][2]["desktopId"], "code.desktop")
+        self.assertIn("AckNonce=keep-me", self.apply_ipc_path.read_text(encoding="utf-8"))
 
     def test_open_reuse_and_new_modes_with_kstart_and_exec_fallback(self) -> None:
         res = self.run_cli(
@@ -390,7 +405,7 @@ ini.write_text(
         kstart_log = self.root / "kstart.log"
         make_executable(
             self.bin_dir / "kstart",
-            "#!/usr/bin/python3\n"
+            f"#!{sys.executable}\n"
             "import json, sys\n"
             "from pathlib import Path\n"
             f"with Path({str(kstart_log)!r}).open('a', encoding='utf-8') as f:\n"
@@ -399,11 +414,11 @@ ini.write_text(
         # Fake busctl simulates KWin matching app 0 when Reuse=true.
         make_executable(
             self.bin_dir / "busctl",
-            f"""#!/usr/bin/python3
+            f"""#!{sys.executable}
 import json
 from pathlib import Path
 
-ini = Path({str(self.ipc_path)!r})
+ini = Path({str(self.apply_ipc_path)!r})
 lines = ini.read_text(encoding="utf-8").splitlines()
 vals = {{}}
 for line in lines:
@@ -420,34 +435,45 @@ ini.write_text("\\n".join(lines) + "\\n", encoding="utf-8")
         # Default (--reuse): app 0 matched by KWin, only apps 1 and 2 launched via kstart.
         res_reuse = self.run_cli("open", "trio")
         self.assertEqual(res_reuse.returncode, 0, res_reuse.stderr)
+        self.assertEqual(res_reuse.stderr, "")
         launches = [json.loads(ln) for ln in kstart_log.read_text(encoding="utf-8").splitlines()]
         self.assertEqual(launches, [["--application", "org.kde.kate"], ["--application", "org.kde.dolphin"]])
-        ipc_text = self.ipc_path.read_text(encoding="utf-8")
+        ipc_text = self.apply_ipc_path.read_text(encoding="utf-8")
         self.assertIn("[Apply]", ipc_text)
         self.assertIn("Reuse=true", ipc_text)
 
-        # --new: Reuse=false, all 3 apps launched.
+        # --new: Reuse=false, confirmed ack stays quiet on stderr and launches all 3 apps.
         kstart_log.unlink()
         res_new = self.run_cli("open", "trio", "--new")
         self.assertEqual(res_new.returncode, 0, res_new.stderr)
+        self.assertEqual(res_new.stderr, "")
         launches_new = [json.loads(ln) for ln in kstart_log.read_text(encoding="utf-8").splitlines()]
         self.assertEqual(
             launches_new,
             [["--application", "org.kde.konsole"], ["--application", "org.kde.kate"], ["--application", "org.kde.dolphin"]],
         )
-        self.assertIn("Reuse=false", self.ipc_path.read_text(encoding="utf-8"))
+        self.assertIn("Reuse=false", self.apply_ipc_path.read_text(encoding="utf-8"))
 
-        # Fallback without kstart: shell-free .desktop Exec= launch.
+        # Unconfirmed placement (busctl unavailable) warns clearly on stderr while still launching apps.
+        kstart_log.unlink()
+        res_unconfirmed = self.run_cli("open", "trio", "--new", env_override={"DBUS_SESSION_BUS_ADDRESS": ""})
+        self.assertEqual(res_unconfirmed.returncode, 0)
+        self.assertIn("did not acknowledge placement plan", res_unconfirmed.stderr)
+        self.assertEqual(len(kstart_log.read_text(encoding="utf-8").splitlines()), 3)
+
+        # Fallback without kstart: shell-free .desktop Exec= launch (PATH restricted to self.bin_dir).
         (self.bin_dir / "kstart").unlink()
         fallback_out = self.root / "fallback.log"
         probe_bin = self.bin_dir / "probe-app"
         make_executable(
             probe_bin,
-            "#!/usr/bin/python3\n"
-            "import json, sys\n"
+            f"#!{sys.executable}\n"
+            "import json, os, sys\n"
             "from pathlib import Path\n"
-            f"with Path({str(fallback_out)!r}).open('a', encoding='utf-8') as f:\n"
-            "    f.write(json.dumps(sys.argv[1:]) + '\\n')\n",
+            f"out = Path({str(fallback_out)!r})\n"
+            "tmp = out.with_suffix('.tmp')\n"
+            "tmp.write_text(json.dumps(sys.argv[1:]) + '\\n', encoding='utf-8')\n"
+            "os.replace(tmp, out)\n",
         )
         apps_dir = self.data_home / "applications"
         apps_dir.mkdir(parents=True, exist_ok=True)
@@ -456,13 +482,18 @@ ini.write_text("\\n".join(lines) + "\\n", encoding="utf-8")
             encoding="utf-8",
         )
         self.assertEqual(self.run_cli("save", "Fallback", "--id", "fallback", "--app", "org.example.probe.desktop@full").returncode, 0)
-        res_fb = self.run_cli("open", "fallback", "--new", env_override={"PATH": f"{self.bin_dir}:/bin"})
+        res_fb = self.run_cli("open", "fallback", "--new", env_override={"PATH": str(self.bin_dir)})
         self.assertEqual(res_fb.returncode, 0, res_fb.stderr)
         deadline = time.monotonic() + 3.0
-        while not fallback_out.exists() and time.monotonic() < deadline:
+        raw_fb = ""
+        while time.monotonic() < deadline:
+            if fallback_out.exists():
+                raw_fb = fallback_out.read_text(encoding="utf-8")
+                if "\n" in raw_fb:
+                    break
             time.sleep(0.05)
-        self.assertTrue(fallback_out.exists(), "fallback .desktop Exec= launcher did not run")
-        args_seen = json.loads(fallback_out.read_text(encoding="utf-8").splitlines()[0])
+        self.assertTrue("\n" in raw_fb, "fallback .desktop Exec= launcher did not write complete record")
+        args_seen = json.loads(raw_fb.splitlines()[0])
         self.assertEqual(args_seen, ["--tag", "$(touch /tmp/nope)", "--name", "Probe App"])
 
     def test_auto_slug_plain_output_and_symlink_ipc_refusal(self) -> None:
@@ -476,15 +507,83 @@ ini.write_text("\\n".join(lines) + "\\n", encoding="utf-8")
         self.assertEqual(res_show.returncode, 0, res_show.stderr)
         self.assertIn("Name: Morning Routine!", res_show.stdout)
 
-        # Symlink IPC file must be refused on open.
+        # Symlink apply IPC file must be refused on open.
         decoy = self.root / "decoy.ini"
         decoy.write_text("", encoding="utf-8")
-        if self.ipc_path.exists():
-            self.ipc_path.unlink()
-        self.ipc_path.symlink_to(decoy)
+        if self.apply_ipc_path.exists():
+            self.apply_ipc_path.unlink()
+        self.apply_ipc_path.symlink_to(decoy)
         res_open = self.run_cli("open", "morning-routine", "--new")
         self.assertNotEqual(res_open.returncode, 0)
         self.assertIn("symbolic link", res_open.stderr)
+
+    def test_desktop_entry_name_escaping_override_bin_and_recoverable_failures(self) -> None:
+        apps_dir = self.data_home / "applications"
+        apps_dir.mkdir(parents=True, exist_ok=True)
+        de_path = apps_dir / "org.plasmafusion.workspaceset-esc-set.desktop"
+
+        # 1. Literal \t in Name= is escaped as \\t and PF_WORKSPACE_SET_BIN overrides Exec= path.
+        stable_bin = "/run/current-system/sw/libexec/plasma-fusion/plasma-fusion-workspace-set"
+        res_ok = self.run_cli(
+            "save",
+            r"Dev\tLab",
+            "--id",
+            "esc-set",
+            "--app",
+            "org.kde.konsole.desktop@left",
+            "--desktop-entry",
+            env_override={"PF_WORKSPACE_SET_BIN": stable_bin},
+        )
+        self.assertEqual(res_ok.returncode, 0, res_ok.stderr)
+        de_text = de_path.read_text(encoding="utf-8")
+        self.assertIn("Name=Dev\\\\tLab\n", de_text)
+        self.assertIn(f'Exec="{stable_bin}" open esc-set\n', de_text)
+        parsed = load_helper().parse_desktop_entry(de_path)
+        self.assertEqual(parsed.name, r"Dev\tLab")
+
+        # Relative or unsafe PF_WORKSPACE_SET_BIN is refused without updating store.
+        res_bad_bin = self.run_cli(
+            "save",
+            "Bad Bin",
+            "--id",
+            "bad-bin",
+            "--app",
+            "org.kde.konsole.desktop@left",
+            "--desktop-entry",
+            env_override={"PF_WORKSPACE_SET_BIN": "relative/helper"},
+        )
+        self.assertNotEqual(res_bad_bin.returncode, 0)
+        self.assertFalse(any(s["id"] == "bad-bin" for s in json.loads(self.run_cli("list", "--json").stdout)["sets"]))
+
+        # 2. Symlink at desktop entry path prevents save --desktop-entry from recording desktopEntry: true.
+        decoy = self.root / "decoy.desktop"
+        decoy.write_text("decoy\n", encoding="utf-8")
+        bad_de = apps_dir / "org.plasmafusion.workspaceset-sym-set.desktop"
+        bad_de.symlink_to(decoy)
+        res_sym_save = self.run_cli(
+            "save",
+            "Sym Set",
+            "--id",
+            "sym-set",
+            "--app",
+            "org.kde.konsole.desktop@left",
+            "--desktop-entry",
+        )
+        self.assertNotEqual(res_sym_save.returncode, 0)
+        self.assertFalse(any(s["id"] == "sym-set" for s in json.loads(self.run_cli("list", "--json").stdout)["sets"]))
+        bad_de.unlink()
+
+        # 3. Failed desktop entry unlink during remove keeps set in store so retry succeeds cleanly.
+        de_path.unlink()
+        de_path.symlink_to(decoy)
+        res_sym_rm = self.run_cli("remove", "esc-set")
+        self.assertNotEqual(res_sym_rm.returncode, 0)
+        self.assertTrue(any(s["id"] == "esc-set" for s in json.loads(self.run_cli("list", "--json").stdout)["sets"]))
+        # Once the bogus symlink is gone, removing with an already-absent launcher succeeds cleanly.
+        de_path.unlink()
+        res_retry_rm = self.run_cli("remove", "esc-set")
+        self.assertEqual(res_retry_rm.returncode, 0, res_retry_rm.stderr)
+        self.assertFalse(any(s["id"] == "esc-set" for s in json.loads(self.run_cli("list", "--json").stdout)["sets"]))
 
 
 if __name__ == "__main__":

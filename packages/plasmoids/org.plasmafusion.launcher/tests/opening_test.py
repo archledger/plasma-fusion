@@ -47,12 +47,14 @@ Item {
     property string searchText: ""
     property double lastClosed: 0
     property int framesDrawn: 0
+    property int wsRefreshes: 0
     property string opened: ""
     property var modes: []
     property bool synchronousCard: false
     property bool synchronousSheet: false
     function placeWindows(area) {}
     function screenArea() { return ({x: 0, y: 0, width: 1440, height: 900}); }
+    function refreshWorkspaceSets() { wsRefreshes += 1; }
     QtObject { id: motion; property int popupIn: 1; property int popupOut: 1 }
     Item { id: backdrop; visible: false; property rect area; property color dimColor }
     Item {
@@ -95,6 +97,7 @@ Item {
         if (name.includes("owned")) expanded = true;
         else if (name.endsWith("expanded")) { expanded = true; expanded = false; }
         else if (name === "card-prewarm") prepareCard();
+        else if (name === "sheet-swipe") beginReveal();
         else open("search", "old");
         if (name.includes("replace")) open("search", "new");
         else if (name === "sheet-direct-close" || name === "sheet-owned-direct") closeSheet();
@@ -110,7 +113,7 @@ Item {
         if (name === "sheet-switch") readyCard();
         const result = {card: launcherWindow.visible, sheet: sheetWindow.visible,
                         opened: opened, modes: modes, warmed: launcherWindow.cardWanted,
-                        sheetWarmed: sheetWindow.sheetWanted};
+                        sheetWarmed: sheetWindow.sheetWanted, wsRefreshes: wsRefreshes};
         if (name.includes("owned")) {
             result.cancelledExpanded = expanded;
             expanded = true;
@@ -135,6 +138,7 @@ cases = {"card-close": False, "output-close": False, "output-error": False,
          "sheet-close": False, "sheet-posture": False, "card-posture": False,
          "output-posture": False, "card-replace": True, "output-replace": True,
          "sheet-replace": True, "card-open": True, "output-open": True, "sheet-open": True,
+         "sheet-swipe": True,
          "card-expanded": False, "output-expanded": False, "sheet-expanded": False,
          "sheet-direct-close": False, "output-replace-error": True, "card-switch": True,
          "sheet-switch": True, "card-prewarm": False, "card-immediate": True, "sheet-immediate": True,
@@ -172,8 +176,10 @@ Item {
         result = json.loads(QMetaObject.invokeMethod(root, "exercise", Qt.DirectConnection,
                                                     Q_RETURN_ARG(str), Q_ARG(str, name)))
         shown = result["card"] or result["sheet"]
-        expected_argument = "new" if "replace" in name or name.endswith("switch") else "old"
+        expected_argument = "" if name == "sheet-swipe" else ("new" if "replace" in name or name.endswith("switch") else "old")
         passed = shown == should_open and (not should_open or result["opened"] == expected_argument)
+        if name in ("card-open", "sheet-open", "sheet-swipe", "sheet-immediate"):
+            passed &= result["wsRefreshes"] == 1
         if should_open:
             expected_sheet = (name.startswith("sheet") and not name.endswith("switch")) or name == "card-switch"
             passed &= result["sheet"] == expected_sheet and result["card"] != expected_sheet

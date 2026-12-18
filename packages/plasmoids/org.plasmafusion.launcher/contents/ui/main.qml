@@ -492,7 +492,6 @@ PlasmoidItem {
 
     // Opens on the active screen (M18): with several screens KWin names it first.
     function open(mode, argument) {
-        refreshWorkspaceSets();
         if (tablet) {
             openSheet(mode, argument, true);
             return;
@@ -528,6 +527,7 @@ PlasmoidItem {
         openOn(mode, argument, "");
     }
     function openOn(mode, argument, output) {
+        refreshWorkspaceSets();
         let area = null;
         const own = root.screenGeometry;
         // qmllint disable missing-property
@@ -597,6 +597,7 @@ PlasmoidItem {
             sheetWindow.sheetWanted = true;
             return;
         }
+        refreshWorkspaceSets();
         const s = screenArea();
         sheetWindow.area = Qt.rect(s.x, s.y, s.width, s.height);
         sheetWindow.topBar = Math.max(0, root.availableScreenRect.y);
@@ -1088,7 +1089,14 @@ PlasmoidItem {
         } else if (kind === "workspace-set") {
             const wsCmd = Commands.workspaceSetCommand(value);
             if (wsCmd.length > 0) {
-                runExec(wsCmd, null);
+                runExec(wsCmd, code => {
+                    if (code !== 0) {
+                        root.showOsd(
+                            "dialog-error",
+                            i18nc("@info:osd workspace set open failed", "Could not open workspace set")
+                        );
+                    }
+                });
             }
         }
     }

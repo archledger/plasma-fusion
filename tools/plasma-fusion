@@ -24,7 +24,7 @@
 #   plasma-fusion tiling-shortcuts [status|check <vim|arrows>|apply <vim|arrows>|clear]
 #                                    manage zero-collision shortcut presets for dynamic tiling
 #   plasma-fusion workspace-sets <list|show|save|open|remove> [OPTIONS]
-#                                    manage and launch Named Workspace Sets (3+ apps)
+#                                    manage and launch Named Workspace Sets (1–12 apps)
 #   plasma-fusion wallpaper-video fit FILE [--width W --height H]
 #                                    fit a video to this screen's pixels and frame rate, into the cache
 #   plasma-fusion drop-user-copy     move a per-user copy in ~/.local that hides the package aside

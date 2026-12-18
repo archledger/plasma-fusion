@@ -1,7 +1,7 @@
 #!/usr/bin/python3
 # SPDX-FileCopyrightText: 2026 Wisbendji Fimerlus <archledger236@gmail.com>
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Manage and launch Plasma Fusion Named Workspace Sets (3+ apps).
+"""Manage and launch Plasma Fusion Named Workspace Sets (1–12 apps).
 
     plasma-fusion-workspace-set list [--json]
     plasma-fusion-workspace-set show <id> [--json]
@@ -11,14 +11,17 @@
 
 Stores named multi-app layouts in `${XDG_CONFIG_HOME:-~/.config}/plasmafusion-workspacesets.json`
 with atomic mode-0600 writes and coordinates window capture and placement with KWin's
-`plasmafusion-placement` script via `${XDG_CONFIG_HOME:-~/.config}/plasmafusion-workspacesets-ipc.ini`.
+`plasmafusion-placement` script via separate `${XDG_CONFIG_HOME:-~/.config}/plasmafusion-workspacesets-apply.ini`
+and `plasmafusion-workspacesets-capture.ini` files.
 """
 
 from __future__ import annotations
 
 import argparse
+from contextlib import contextmanager
 from dataclasses import dataclass
 import errno
+import fcntl
 import json
 import math
 import os
@@ -31,6 +34,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from typing import Iterator
 
 STORE_VERSION = 1
 MAX_STORE_BYTES = 1024 * 1024  # 1 MiB
@@ -53,6 +57,8 @@ CONTROL_AND_BIDI_RE = re.compile(r"[\x00-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\
 DROP_FIELD_CODES = frozenset("fFuUdDnNvm")
 EXEC_QUOTE_ESCAPES = frozenset('"`$\\')
 MAX_SUBDIR_DEPTH = 8
+MAX_DESKTOP_SCAN_FILES = 2048
+MAX_DESKTOP_ENTRY_BYTES = 256 * 1024
 
 THIRD = round(1.0 / 3.0, 6)
 TWO_THIRDS = round(2.0 / 3.0, 6)
@@ -105,8 +111,20 @@ def store_path(env: dict[str, str] | None = None) -> Path:
     return xdg_config_home(env) / "plasmafusion-workspacesets.json"
 
 
-def ipc_path(env: dict[str, str] | None = None) -> Path:
-    return xdg_config_home(env) / "plasmafusion-workspacesets-ipc.ini"
+def apply_ipc_path(env: dict[str, str] | None = None) -> Path:
+    return xdg_config_home(env) / "plasmafusion-workspacesets-apply.ini"
+
+
+def capture_ipc_path(env: dict[str, str] | None = None) -> Path:
+    return xdg_config_home(env) / "plasmafusion-workspacesets-capture.ini"
+
+
+def apply_ipc_lock_path(env: dict[str, str] | None = None) -> Path:
+    return xdg_config_home(env) / "plasmafusion-workspacesets-apply.lock"
+
+
+def capture_ipc_lock_path(env: dict[str, str] | None = None) -> Path:
+    return xdg_config_home(env) / "plasmafusion-workspacesets-capture.lock"
 
 
 def desktop_entry_path(set_id: str, env: dict[str, str] | None = None) -> Path:
@@ -456,8 +474,7 @@ def decode_qsettings_value(raw: str) -> str:
     return s
 
 
-def read_ipc_sections(env: dict[str, str] | None = None) -> dict[str, dict[str, str]]:
-    path = ipc_path(env)
+def read_ipc_sections(path: Path) -> dict[str, dict[str, str]]:
     try:
         raw_bytes = read_regular_bounded(path, MAX_IPC_BYTES)
     except FileNotFoundError:
@@ -478,21 +495,37 @@ def read_ipc_sections(env: dict[str, str] | None = None) -> dict[str, dict[str, 
     return sections
 
 
-def write_ipc_section(section_name: str, values: dict[str, str], env: dict[str, str] | None = None) -> None:
+def write_ipc_section(path: Path, section_name: str, values: dict[str, str]) -> None:
+    check_target_not_symlink_or_special(path)
+    lines = [f"[{section_name}]"]
+    for key, val in values.items():
+        lines.append(f"{key}={val}")
+    lines.append("")
+    atomic_write_bytes(path, ("\n".join(lines)).encode("utf-8"), mode=0o600)
+
+
+@contextmanager
+def _ipc_lock(lock_path: Path) -> Iterator[None]:
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    check_target_not_symlink_or_special(lock_path)
+    flags = os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_CLOEXEC
     try:
-        sections = read_ipc_sections(env)
-    except ValueError:
-        # Preserve symlink/non-regular refusal; only reset corrupt content if unreadable text.
-        check_target_not_symlink_or_special(ipc_path(env))
-        sections = {}
-    sections[section_name] = dict(values)
-    lines: list[str] = []
-    for sec in sorted(sections):
-        lines.append(f"[{sec}]")
-        for key, val in sections[sec].items():
-            lines.append(f"{key}={val}")
-        lines.append("")
-    atomic_write_bytes(ipc_path(env), ("\n".join(lines)).encode("utf-8"), mode=0o600)
+        fd = os.open(str(lock_path), flags, 0o600)
+    except OSError as exc:
+        if exc.errno == errno.ELOOP:
+            raise ValueError(f"refusing symbolic link: {lock_path}") from exc
+        raise ValueError(f"cannot open IPC lock {lock_path}: {exc}") from exc
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise ValueError(f"refusing non-regular IPC lock: {lock_path}")
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+    finally:
+        os.close(fd)
 
 
 # ---------- D-Bus & Desktop Entry Helpers ----------
@@ -557,6 +590,13 @@ def refresh_sycoca(env: dict[str, str] | None = None) -> None:
 
 def _helper_realpath_s(env: dict[str, str] | None = None) -> str:
     env_map = os.environ if env is None else env
+    override = env_map.get("PF_WORKSPACE_SET_BIN", "").strip()
+    if override:
+        if not os.path.isabs(override):
+            raise ValueError(f"PF_WORKSPACE_SET_BIN must be an absolute path: {override!r}")
+        if any(ch in override for ch in ('"', "`", "$", "\\", "%", "\n", "\r")):
+            raise ValueError(f"PF_WORKSPACE_SET_BIN contains unsafe Exec= characters: {override!r}")
+        return override
     argv0 = sys.argv[0] if sys.argv else __file__
     if os.path.sep not in argv0:
         found = shutil.which(argv0, path=env_map.get("PATH"))
@@ -571,9 +611,14 @@ def _helper_realpath_s(env: dict[str, str] | None = None) -> str:
     return path
 
 
+def _escape_desktop_string(value: str) -> str:
+    # Desktop Entry Spec 1.2: escape literal backslashes so sequences like \t or \n stay literal.
+    return value.replace("\\", "\\\\")
+
+
 def write_desktop_entry(ws: dict[str, object], env: dict[str, str] | None = None) -> Path:
     set_id = str(ws["id"])
-    name = sanitize_name(ws["name"])
+    name = _escape_desktop_string(sanitize_name(ws["name"]))
     count = len(ws["apps"]) if isinstance(ws.get("apps"), list) else 0
     helper_abs = _helper_realpath_s(env)
     dest = desktop_entry_path(set_id, env)
@@ -903,35 +948,159 @@ def launch_desktop_app(desktop_id: str, env: dict[str, str] | None = None) -> tu
         return False, str(exc)
 
 
+def _read_startup_wm_class_and_hidden(path: Path) -> tuple[str, bool]:
+    try:
+        raw_bytes = read_regular_bounded(path, MAX_DESKTOP_ENTRY_BYTES)
+    except (OSError, ValueError):
+        return "", True
+    in_entry = False
+    wm_class = ""
+    hidden = False
+    for raw_line in raw_bytes.decode("utf-8", errors="replace").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("[") and line.endswith("]"):
+            group = line[1:-1].strip()
+            if group == "Desktop Entry":
+                in_entry = True
+            elif in_entry:
+                break
+            continue
+        if not in_entry or "=" not in raw_line:
+            continue
+        key, val = raw_line.split("=", 1)
+        key = key.strip()
+        if key == "StartupWMClass" and not wm_class:
+            wm_class = _unescape_desktop_string(val.lstrip()).strip()
+        elif key == "Hidden" and val.strip().lower() == "true":
+            hidden = True
+    return wm_class, hidden
+
+
+def resolve_captured_desktop_id(raw_desktop_id: str, raw_resource_class: str, env: dict[str, str]) -> str:
+    """Resolve a captured window identity (desktopFileName or resourceClass) to an installed .desktop ID."""
+    cand_id = raw_desktop_id.strip()
+    if is_safe_desktop_id(cand_id) and find_desktop_file(cand_id, env) is not None:
+        return cand_id
+
+    tokens: list[str] = []
+    seen_tokens: set[str] = set()
+    for raw in (raw_resource_class, cand_id):
+        val = raw.strip()
+        if not val:
+            continue
+        if val.lower().endswith(".desktop"):
+            val = val[: -len(".desktop")]
+        low = val.lower()
+        if low and low not in seen_tokens:
+            seen_tokens.add(low)
+            tokens.append(low)
+    if not tokens:
+        return cand_id if is_safe_desktop_id(cand_id) else ""
+
+    exact_ci_hit = ""
+    wmclass_hit = ""
+    tail_hit = ""
+    seen_ids: set[str] = set()
+    scanned = 0
+    for app_dir in _xdg_application_dirs(env):
+        if not app_dir.is_dir() or scanned >= MAX_DESKTOP_SCAN_FILES:
+            continue
+        for dirpath, dirnames, filenames in os.walk(app_dir, topdown=True, followlinks=False):
+            rel_dir = os.path.relpath(dirpath, app_dir)
+            depth = 0 if rel_dir == "." else rel_dir.count(os.sep) + 1
+            if depth >= MAX_SUBDIR_DEPTH:
+                dirnames[:] = []
+            else:
+                dirnames.sort()
+            filenames.sort()
+            for fname in filenames:
+                if not fname.endswith(".desktop"):
+                    continue
+                scanned += 1
+                if scanned > MAX_DESKTOP_SCAN_FILES:
+                    break
+                desktop_id = fname if rel_dir == "." else f"{rel_dir.replace(os.sep, '-')}-{fname}"
+                if desktop_id in seen_ids or not is_safe_desktop_id(desktop_id):
+                    continue
+                seen_ids.add(desktop_id)
+                stem = desktop_id[: -len(".desktop")].lower()
+                tail = stem.rsplit(".", 1)[-1] if "." in stem else ""
+                fpath = Path(dirpath) / fname
+                if not exact_ci_hit and stem in seen_tokens:
+                    _, hidden = _read_startup_wm_class_and_hidden(fpath)
+                    if not hidden:
+                        exact_ci_hit = desktop_id
+                        return exact_ci_hit
+                if not wmclass_hit:
+                    wm_class, hidden = _read_startup_wm_class_and_hidden(fpath)
+                    if not hidden and wm_class and wm_class.lower() in seen_tokens:
+                        wmclass_hit = desktop_id
+                if not tail_hit and tail and tail in seen_tokens:
+                    _, hidden = _read_startup_wm_class_and_hidden(fpath)
+                    if not hidden:
+                        tail_hit = desktop_id
+            if scanned >= MAX_DESKTOP_SCAN_FILES:
+                break
+
+    if exact_ci_hit:
+        return exact_ci_hit
+    if wmclass_hit:
+        return wmclass_hit
+    if tail_hit:
+        return tail_hit
+    return cand_id if is_safe_desktop_id(cand_id) else ""
+
+
 # ---------- KWin Capture & Apply Coordination ----------
 
 def capture_from_kwin(env: dict[str, str] | None = None, timeout_s: float = CAPTURE_TIMEOUT_S) -> list[dict[str, object]]:
+    env_map = dict(os.environ) if env is None else dict(env)
+    cap_path = capture_ipc_path(env_map)
     nonce = secrets.token_hex(12)
-    write_ipc_section("Capture", {"RequestNonce": nonce}, env)
-    if not invoke_kwin_shortcut(SHORTCUT_CAPTURE, env):
-        raise ValueError("could not invoke KWin capture shortcut (is KWin running with plasmafusion-placement enabled?)")
-    deadline = time.monotonic() + timeout_s
-    while True:
-        sections = read_ipc_sections(env)
-        cap = sections.get("Capture", {})
-        if cap.get("ResponseNonce", "").strip() == nonce and "Payload" in cap:
-            raw_payload = decode_qsettings_value(cap["Payload"])
-            try:
-                data = json.loads(raw_payload)
-            except ValueError as exc:
-                raise ValueError(f"KWin capture returned invalid JSON: {exc}") from exc
-            raw_apps = data.get("apps") if isinstance(data, dict) else data
-            if not isinstance(raw_apps, list) or len(raw_apps) < MIN_APPS:
-                raise ValueError("KWin capture returned no eligible open windows")
-            if len(raw_apps) > MAX_APPS:
-                raw_apps = raw_apps[:MAX_APPS]
-            return [validate_app_entry(item) for item in raw_apps]
-        if time.monotonic() >= deadline:
-            raise ValueError("timed out waiting for KWin capture response")
-        time.sleep(POLL_INTERVAL_S)
+    with _ipc_lock(capture_ipc_lock_path(env_map)):
+        write_ipc_section(cap_path, "Capture", {"RequestNonce": nonce})
+        if not invoke_kwin_shortcut(SHORTCUT_CAPTURE, env_map):
+            raise ValueError("could not invoke KWin capture shortcut (is KWin running with plasmafusion-placement enabled?)")
+        deadline = time.monotonic() + timeout_s
+        while True:
+            sections = read_ipc_sections(cap_path)
+            cap = sections.get("Capture", {})
+            if cap.get("ResponseNonce", "").strip() == nonce and "Payload" in cap:
+                raw_payload = decode_qsettings_value(cap["Payload"])
+                try:
+                    data = json.loads(raw_payload)
+                except ValueError as exc:
+                    raise ValueError(f"KWin capture returned invalid JSON: {exc}") from exc
+                raw_apps = data.get("apps") if isinstance(data, dict) else data
+                if not isinstance(raw_apps, list) or len(raw_apps) < MIN_APPS:
+                    raise ValueError("KWin capture returned no eligible open windows")
+                if len(raw_apps) > MAX_APPS:
+                    raw_apps = raw_apps[:MAX_APPS]
+                resolved_entries: list[dict[str, object]] = []
+                for item in raw_apps:
+                    if not isinstance(item, dict):
+                        raise ValueError("app entry must be an object")
+                    raw_id = str(item.get("desktopId", "") or "")
+                    raw_cls = str(item.get("resourceClass", "") or "")
+                    resolved_id = resolve_captured_desktop_id(raw_id, raw_cls, env_map)
+                    if not resolved_id:
+                        continue
+                    cleaned = {k: v for k, v in item.items() if k != "resourceClass"}
+                    cleaned["desktopId"] = resolved_id
+                    resolved_entries.append(validate_app_entry(cleaned))
+                if len(resolved_entries) < MIN_APPS:
+                    raise ValueError("KWin capture returned no eligible open windows with resolvable desktop IDs")
+                return resolved_entries
+            if time.monotonic() >= deadline:
+                raise ValueError("timed out waiting for KWin capture response")
+            time.sleep(POLL_INTERVAL_S)
 
 
-def apply_plan_in_kwin(ws: dict[str, object], reuse: bool, env: dict[str, str] | None = None) -> set[int]:
+def apply_plan_in_kwin(ws: dict[str, object], reuse: bool, env: dict[str, str] | None = None) -> tuple[set[int], bool]:
+    env_map = dict(os.environ) if env is None else dict(env)
+    app_ipc = apply_ipc_path(env_map)
     nonce = secrets.token_hex(12)
     expires_at_ms = int(time.time() * 1000) + PLAN_TTL_MS
     apps = ws["apps"]
@@ -947,36 +1116,38 @@ def apply_plan_in_kwin(ws: dict[str, object], reuse: bool, env: dict[str, str] |
         separators=(",", ":"),
         ensure_ascii=True,
     )
-    write_ipc_section(
-        "Apply",
-        {
-            "Nonce": nonce,
-            "ExpiresAtMs": str(expires_at_ms),
-            "Reuse": "true" if reuse else "false",
-            "Payload": encode_qsettings_value(plan_json),
-        },
-        env,
-    )
-    if not invoke_kwin_shortcut(SHORTCUT_APPLY, env):
-        return set()
-    if not reuse:
-        return set()
-    deadline = time.monotonic() + APPLY_ACK_TIMEOUT_S
-    while True:
-        sections = read_ipc_sections(env)
-        apply_sec = sections.get("Apply", {})
-        if apply_sec.get("AckNonce", "").strip() == nonce:
-            raw_matched = decode_qsettings_value(apply_sec.get("MatchedIndices", "[]"))
-            try:
-                parsed = json.loads(raw_matched)
-            except ValueError:
-                return set()
-            if isinstance(parsed, list):
-                return {idx for idx in parsed if _is_whole_int(idx) and 0 <= idx < len(apps)}
-            return set()
-        if time.monotonic() >= deadline:
-            return set()
-        time.sleep(POLL_INTERVAL_S)
+    with _ipc_lock(apply_ipc_lock_path(env_map)):
+        write_ipc_section(
+            app_ipc,
+            "Apply",
+            {
+                "Nonce": nonce,
+                "ExpiresAtMs": str(expires_at_ms),
+                "Reuse": "true" if reuse else "false",
+                "Payload": encode_qsettings_value(plan_json),
+            },
+        )
+        if not invoke_kwin_shortcut(SHORTCUT_APPLY, env_map):
+            return set(), False
+        deadline = time.monotonic() + APPLY_ACK_TIMEOUT_S
+        while True:
+            sections = read_ipc_sections(app_ipc)
+            apply_sec = sections.get("Apply", {})
+            if apply_sec.get("AckNonce", "").strip() == nonce:
+                if not reuse:
+                    return set(), True
+                raw_matched = decode_qsettings_value(apply_sec.get("MatchedIndices", "[]"))
+                try:
+                    parsed = json.loads(raw_matched)
+                except ValueError:
+                    return set(), True
+                if isinstance(parsed, list):
+                    matched = {idx for idx in parsed if _is_whole_int(idx) and 0 <= idx < len(apps)}
+                    return matched, True
+                return set(), True
+            if time.monotonic() >= deadline:
+                return set(), False
+            time.sleep(POLL_INTERVAL_S)
 
 
 # ---------- CLI Subcommands ----------
@@ -1059,12 +1230,24 @@ def cmd_save(args: argparse.Namespace) -> int:
             if len(sets) >= MAX_SETS:
                 raise ValueError(f"maximum of {MAX_SETS} workspace sets reached; remove one before adding another")
             sets.append(ws)
-        save_store({"version": STORE_VERSION, "sets": sets})
+        # Update or remove the optional desktop entry before committing the store so a
+        # launcher write/unlink failure never leaves the store out of sync.
+        de_dest = desktop_entry_path(set_id)
+        had_de_before = de_dest.exists() or de_dest.is_symlink()
         if args.desktop_entry:
             write_desktop_entry(ws)
         else:
             remove_desktop_entry(set_id)
-    except ValueError as exc:
+        try:
+            save_store({"version": STORE_VERSION, "sets": sets})
+        except (OSError, ValueError):
+            if args.desktop_entry and not had_de_before:
+                try:
+                    remove_desktop_entry(set_id)
+                except (OSError, ValueError):
+                    pass
+            raise
+    except (OSError, ValueError) as exc:
         sys.stderr.write(f"plasma-fusion-workspace-set: {exc}\n")
         return 1
     sys.stdout.write(f"Saved workspace set '{set_id}' ({len(apps)} {'app' if len(apps) == 1 else 'apps'}).\n")
@@ -1089,10 +1272,16 @@ def cmd_open(args: argparse.Namespace) -> int:
 
     reuse = not bool(args.new)
     try:
-        matched_indices = apply_plan_in_kwin(found, reuse=reuse)
+        matched_indices, placement_confirmed = apply_plan_in_kwin(found, reuse=reuse)
     except ValueError as exc:
         sys.stderr.write(f"plasma-fusion-workspace-set: {exc}\n")
         return 1
+
+    if not placement_confirmed:
+        sys.stderr.write(
+            "plasma-fusion-workspace-set: warning: KWin did not acknowledge placement plan; "
+            "launching apps without confirmed layout\n"
+        )
 
     failures: list[str] = []
     for idx, app in enumerate(found["apps"]):
@@ -1119,9 +1308,11 @@ def cmd_remove(args: argparse.Namespace) -> int:
         if len(kept) == len(sets):
             sys.stderr.write(f"plasma-fusion-workspace-set: workspace set not found: {args.id}\n")
             return 1
-        save_store({"version": STORE_VERSION, "sets": kept})
+        # Remove the optional desktop entry first so a failed unlink keeps the set in the store
+        # for clean retry after permissions or target issues are resolved.
         remove_desktop_entry(args.id)
-    except ValueError as exc:
+        save_store({"version": STORE_VERSION, "sets": kept})
+    except (OSError, ValueError) as exc:
         sys.stderr.write(f"plasma-fusion-workspace-set: {exc}\n")
         return 1
     sys.stdout.write(f"Removed workspace set '{args.id}'.\n")
@@ -1133,20 +1324,25 @@ def build_parser() -> argparse.ArgumentParser:
     prog = raw_prog if raw_prog else "plasma-fusion-workspace-set"
     parser = argparse.ArgumentParser(
         prog=prog,
-        description="Manage and open Plasma Fusion Named Workspace Sets (3+ apps).",
+        description="Manage and open Plasma Fusion Named Workspace Sets (1–12 apps).",
+        allow_abbrev=False,
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
-    p_list = sub.add_parser("list", help="List saved workspace sets")
+    p_list = sub.add_parser("list", help="List saved workspace sets", allow_abbrev=False)
     p_list.add_argument("--json", action="store_true", help="Output store JSON")
     p_list.set_defaults(func=cmd_list)
 
-    p_show = sub.add_parser("show", help="Show details of a saved workspace set")
+    p_show = sub.add_parser("show", help="Show details of a saved workspace set", allow_abbrev=False)
     p_show.add_argument("id", help="Workspace set ID slug")
     p_show.add_argument("--json", action="store_true", help="Output set JSON")
     p_show.set_defaults(func=cmd_show)
 
-    p_save = sub.add_parser("save", help="Save a workspace set from --app specs or live KWin windows")
+    p_save = sub.add_parser(
+        "save",
+        help="Save a workspace set from --app specs or live KWin windows",
+        allow_abbrev=False,
+    )
     p_save.add_argument("name", help="Display name for the workspace set (1..80 chars)")
     p_save.add_argument("--id", dest="id", default=None, help="Explicit slug ID (auto-slugified from name if omitted)")
     p_save.add_argument(
@@ -1163,14 +1359,18 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_save.set_defaults(func=cmd_save)
 
-    p_open = sub.add_parser("open", help="Open a saved workspace set and position its windows")
+    p_open = sub.add_parser("open", help="Open a saved workspace set and position its windows", allow_abbrev=False)
     p_open.add_argument("id", help="Workspace set ID slug")
     mode = p_open.add_mutually_exclusive_group()
     mode.add_argument("--reuse", action="store_true", help="Reposition matching running windows first (default)")
-    mode.add_argument("--new", action="store_true", help="Launch fresh instances for all apps in the set")
+    mode.add_argument("--new", action="store_true", help="Launch all apps without repositioning existing windows")
     p_open.set_defaults(func=cmd_open)
 
-    p_rm = sub.add_parser("remove", help="Remove a saved workspace set and its optional desktop entry")
+    p_rm = sub.add_parser(
+        "remove",
+        help="Remove a saved workspace set and its optional desktop entry",
+        allow_abbrev=False,
+    )
     p_rm.add_argument("id", help="Workspace set ID slug")
     p_rm.set_defaults(func=cmd_remove)
 

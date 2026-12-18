@@ -8,6 +8,7 @@
 // drives every rule in Node.
 
 const MAX_APPS = 12;
+const MAX_PENDING_PLANS = 8;
 const MIN_DESKTOP = 1;
 const MAX_DESKTOP = 25;
 const MAX_SCREEN_LEN = 64;
@@ -196,6 +197,58 @@ function hasRemaining(plan) {
     return false;
 }
 
+// Removes expired or exhausted plans from a pending queue.
+function prunePlans(plans, nowMs) {
+    if (!Array.isArray(plans) || plans.length === 0) {
+        return [];
+    }
+    const out = [];
+    for (let i = 0; i < plans.length; ++i) {
+        const p = plans[i];
+        if (p && !isExpired(p, nowMs) && hasRemaining(p)) {
+            out.push(p);
+        }
+    }
+    return out;
+}
+
+// Appends a validated plan to the bounded pending queue without discarding still-active
+// plans from overlapping opens (deduplicating by nonce).
+function enqueuePlan(plans, plan, nowMs) {
+    const active = prunePlans(plans, nowMs);
+    if (!plan || isExpired(plan, nowMs) || !hasRemaining(plan)) {
+        return active;
+    }
+    for (let i = 0; i < active.length; ++i) {
+        if (active[i].nonce === plan.nonce) {
+            return active;
+        }
+    }
+    active.push(plan);
+    while (active.length > MAX_PENDING_PLANS) {
+        active.shift();
+    }
+    return active;
+}
+
+// Matches a newly mapped window against the oldest active plan that has a compatible
+// unconsumed rule, returning { rule, plan, plans }.
+function matchAnyPlan(plans, identities, internalId, nowMs) {
+    const active = prunePlans(plans, nowMs);
+    for (let i = 0; i < active.length; ++i) {
+        const plan = active[i];
+        const rule = matchRule(plan, identities, internalId);
+        if (rule) {
+            return {
+                rule: rule,
+                plan: plan,
+                plans: prunePlans(active, nowMs),
+            };
+        }
+    }
+    return { rule: null, plan: null, plans: active };
+}
+
 // Consumes one unconsumed rule matching `identities` (checking exact desktop stem / resourceClass
 // first, then dot-tail fallback for reverse-DNS vs short names like org.mozilla.firefox / firefox).
 // Never matches the same window internalId twice.
@@ -355,8 +408,10 @@ function captureWindows(windows, areaForWindow, desktopIndexFor) {
                 || w.transient || w.skipTaskbar || w.skipSwitcher) {
             continue;
         }
+        const hasDesktopFile = String(w.desktopFileName || "").trim() !== "";
+        const rawClass = String(w.resourceClass || "").replace(CONTROL_AND_BIDI_RE, "").trim();
         const desktopId = desktopIdForWindow(w);
-        if (desktopId === "") {
+        if (desktopId === "" && rawClass === "") {
             continue;
         }
         const g = w.frameGeometry;
@@ -389,7 +444,7 @@ function captureWindows(windows, areaForWindow, desktopIndexFor) {
         const rawScreen = w.screen !== undefined ? String(w.screen)
             : (w.output && w.output.name !== undefined ? String(w.output.name) : "");
         const screen = sanitizeScreen(rawScreen);
-        out.push({
+        const item = {
             desktopId: desktopId,
             desktop: desk,
             screen: screen === null ? "" : screen,
@@ -397,7 +452,11 @@ function captureWindows(windows, areaForWindow, desktopIndexFor) {
             y: fy,
             width: fw,
             height: fh,
-        });
+        };
+        if (!hasDesktopFile && rawClass !== "") {
+            item.resourceClass = rawClass;
+        }
+        out.push(item);
     }
     return out;
 }

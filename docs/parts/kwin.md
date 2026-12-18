@@ -551,9 +551,11 @@ No timer runs while the desktop is idle.
 `plasmafusion-placement` also handles **Named Workspace Sets** (`WorkspaceSets.js`, tested by
 `packages/kwin/tests/workspace-sets.test.js`), registering sequence-less `Plasma Fusion: Apply
 Workspace Set` and `Plasma Fusion: Capture Workspace Set` actions and reading/writing
-`${XDG_CONFIG_HOME:-~/.config}/plasmafusion-workspacesets-ipc.ini` via `QtCore.Settings` to
-capture live windows or position 1–12 apps across virtual desktops and monitors with `settleSkip` /
-`quietUntil` and one-shot late Wayland configure guards ([`apppairs.md`](apppairs.md#named-workspace-sets-3-apps)).
+`${XDG_CONFIG_HOME:-~/.config}/plasmafusion-workspacesets-apply.ini` and
+`plasmafusion-workspacesets-capture.ini` via `QtCore.Settings` to
+capture live windows or position 1–12 apps across virtual desktops and monitors with `wsPlaced` /
+`settleSkip` / `quietUntil`, automatic-tiling exclusion, and one-shot late Wayland configure guards
+([`apppairs.md`](apppairs.md#named-workspace-sets-3-apps)).
 
 ### Dynamic workspaces
 

@@ -1698,6 +1698,8 @@ void importWorkspaceSetsSection(const QJsonArray &setsIn, QStringList *notes, in
             }
             const int appCount = obj.value(u"apps"_s).toArray().size();
             const QString appWord = appCount == 1 ? u"app"_s : u"apps"_s;
+            QString escapedName = name;
+            escapedName.replace(u'\\', u"\\\\"_s);
             const QString content =
                 u"[Desktop Entry]\n"
                 "Type=Application\n"
@@ -1707,7 +1709,7 @@ void importWorkspaceSetsSection(const QJsonArray &setsIn, QStringList *notes, in
                 "Exec=\"%4\" open %5\n"
                 "StartupNotify=false\n"
                 "NoDisplay=false\n"
-                "X-PlasmaFusion-WorkspaceSet=%5\n"_s.arg(name, QString::number(appCount), appWord, helper, id);
+                "X-PlasmaFusion-WorkspaceSet=%5\n"_s.arg(escapedName, QString::number(appCount), appWord, helper, id);
             QSaveFile deOut(dest);
             if (deOut.open(QIODevice::WriteOnly) && deOut.write(content.toUtf8()) >= 0 && checkWritableTarget(dest).isEmpty() && deOut.commit()) {
                 sycocaDirty = true;

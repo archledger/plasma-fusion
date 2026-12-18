@@ -2159,10 +2159,11 @@ def import_workspace_sets(sets_in, dry_run=False):
             os.makedirs(apps_dir, exist_ok=True)
             count = len(item["apps"])
             app_word = "app" if count == 1 else "apps"
+            escaped_name = item["name"].replace("\\", "\\\\")
             content = (
                 "[Desktop Entry]\n"
                 "Type=Application\n"
-                f"Name={item['name']}\n"
+                f"Name={escaped_name}\n"
                 f"Comment=Workspace set: opens {count} {app_word} in their saved layout\n"
                 "Icon=preferences-desktop-virtualdesktops\n"
                 f'Exec="{os.path.abspath(helper)}" open {item["id"]}\n'

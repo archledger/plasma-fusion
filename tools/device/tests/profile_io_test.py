@@ -2786,6 +2786,13 @@ class WorkspaceSetsPortabilityTest(unittest.TestCase):
             self.assertIn(f'Exec="{self.helper}" open coding\n', de_text)
             self.assertTrue(os.path.isfile(pair_file), "App Pair file untouched")
 
+            # Literal backslash sequences in Name= are escaped per Desktop Entry Spec 1.2.
+            esc_set = dict(src_set, id="esc-coding", name=r"Dev\tLab")
+            self.mod.import_workspace_sets([esc_set], dry_run=False)
+            esc_desktop = os.path.join(apps_dir, "org.plasmafusion.workspaceset-esc-coding.desktop")
+            with open(esc_desktop, encoding="utf-8") as f:
+                self.assertIn("Name=Dev\\\\tLab\n", f.read())
+
             # Symlink store refused on export and import.
             os.unlink(store)
             decoy = os.path.join(self.tmp, "decoy.json")

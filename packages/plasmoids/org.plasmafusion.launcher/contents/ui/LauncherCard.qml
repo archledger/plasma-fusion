@@ -1043,7 +1043,13 @@ FocusScope {
                 if (!activeFocus && commandCount === 0) {
                     currentIndex = count > 0 ? 0 : -1;
                 }
-                if (card.launchWhenReady && count > 0) {
+                if (card.launchWhenReady && totalCount > 0) {
+                    card.launchWhenReady = false;
+                    launchCurrent();
+                }
+            }
+            onCommandCountChanged: {
+                if (card.launchWhenReady && totalCount > 0) {
                     card.launchWhenReady = false;
                     launchCurrent();
                 }
