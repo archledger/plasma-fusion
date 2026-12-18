@@ -21,8 +21,8 @@ holds the map and the values to give app authors.
 | Toolkit | How it gets themed | Follows dark | Follows accent | What Plasma Fusion does |
 |---|---|---|---|---|
 | Qt 6 / QML (KDE apps) | Qt platform theme, [`PlasmaFusion` style](style-cpp.md) (`widgetStyle=PlasmaFusion`, Breeze fallback), colour schemes, the decoration | yes | yes | native: the Global Themes, colour schemes, fonts, `packages/style-cpp`, and `org.plasmafusion.decoration` |
-| GTK 3 | `breeze-gtk` + `kde-gtk-config` (System Settings > Application Style > GTK) | yes, once configured (some builds need the gtk settings service restarted) | no (GTK 3 has no accent API) | `fusion-config.sh` writes the GTK colours and `packages/gtk/gtk-3.0/plasma-fusion.css` (`10 px` sculpted buttons/entries, `#3271DF -> #2864CC` / `#D3424A -> #BA3038` stops, `14 px` dual-shadow menus/pop-overs, `2 px` offset focus rings, and `100 ms`/`150 ms` `cubic-bezier(0.22, 1, 0.36, 1)` transitions honoring `gtk-enable-animations`) |
-| GTK 4 / libadwaita | the portal keys; `Adw.StyleManager` (PREFER/FORCE light/dark) | yes, by default | app-dependent; the portal `accent-color` is the standard route | the Global Theme keeps the portal keys correct and `fusion-config.sh` installs `packages/gtk/gtk-4.0/plasma-fusion.css` (libadwaita palette/CSS variables plus matching `10 px` sculpted controls, vertical shading, `14 px` floating pop-overs, `2 px solid` focus rings, and `100 ms`/`150 ms` `cubic-bezier(0.22, 1, 0.36, 1)` transitions) |
+| GTK 3 | `breeze-gtk` + `kde-gtk-config` (System Settings > Application Style > GTK) | yes, once configured (some builds need the gtk settings service restarted) | yes (via `@theme_selected_bg_color_breeze` from `kde-gtk-config`'s `colors.css`) | `fusion-config.sh` installs `packages/gtk/gtk-3.0/plasma-fusion.css` (`14 px` floating CSD window frame and dual-layer shadow, `10 px` sculpted buttons/entries, dynamic accent primary stops and WCAG AAA `#ac1e26 -> #96171f` destructive stops, `14 px` dual-shadow menus/pop-overs, `2 px` offset focus rings, and `100 ms`/`150 ms` `cubic-bezier(0.22, 1, 0.36, 1)` transitions honoring `gtk-enable-animations`) while `kde-gtk-config` writes `colors.css` |
+| GTK 4 / libadwaita | the portal keys; `Adw.StyleManager` (PREFER/FORCE light/dark) | yes, by default | yes (`@theme_selected_bg_color_breeze` + portal `accent-color`) | the Global Theme keeps the portal keys correct and `fusion-config.sh` installs `packages/gtk/gtk-4.0/plasma-fusion.css` (libadwaita `--window-radius: 14px`, structural shade/semantic variables, layered Light-mode surface tiers, subtle circular `windowcontrols` hover/active polish, dynamic accent and WCAG AAA destructive `10 px` sculpted controls, `14 px` floating pop-overs, `2 px solid` focus rings, and `100 ms`/`150 ms` `cubic-bezier(0.22, 1, 0.36, 1)` transitions) |
 | Electron | Chromium's native theme: GTK settings and the portal (Chromium 114+); `nativeTheme.themeSource`; app CSS for the rest | yes when the app uses `nativeTheme` (apps reading `prefers-color-scheme` directly misbehave) | no (app CSS) | the values below for app authors |
 | Tauri | WebKitGTK webview + app CSS | unreliable: upstream issue 9427 (`tauri://theme-changed` always light on Linux) | no | the values below; track the upstream fix |
 | Flutter (GTK embedder) | GTK embedder for the shell, app-rendered Material for the content | only where the app maps `platformBrightness` | no | `flutter_fusion.dart` |
@@ -103,13 +103,24 @@ rather than forcing a frame.
 [foundation.md](foundation.md)) align GTK 3 (`breeze-gtk`) and GTK 4 / libadwaita controls with
 [`packages/style-cpp/`](style-cpp.md):
 
-- **Sculpted controls and stops:** `10 px` corners on buttons, entries, dropdowns, and spin buttons
-  (keeping `.circular`, `.pill`, `.flat`, `.osd`, `.linked` inner seams and Breeze `border-style`
-  rules, flat `headerbar` buttons, `windowcontrols button`, `menubutton` variants, `spinbutton`
-  step buttons, and `button:link`/`.link` intact), vertical gradient shading with `1 px` top inner
-  specular highlight (`inset 0 1px 0`) and contact shadows on secondary, Sapphire primary
-  (`#3271DF -> #2864CC`), and destructive (`#D3424A -> #BA3038`) buttons plus checked switch
-  tracks, and `inset 0 1px 3px` depression when pressed.
+- **Sculpted controls and dynamic accents:** `10 px` corners on buttons, entries, dropdowns, and spin
+  buttons (keeping `.circular`, `.pill`, `.flat`, `.osd`, `.linked` inner seams and Breeze
+  `border-style` rules, flat `headerbar` buttons, `windowcontrols button`, `menubutton` variants,
+  `spinbutton` step buttons, and `button:link`/`.link` intact), vertical gradient shading on
+  secondary and WCAG AAA destructive (`#ac1e26 -> #96171f` on `#ffffff`) buttons, contrast-preserving
+  dynamic accent fills (`@theme_selected_bg_color_breeze` with `@theme_selected_fg_color_breeze`,
+  foreground-aware `mix(...)` borders, and top/bottom inset bevel rims so both light-text and
+  near-threshold dark-text custom accents keep full WCAG AA/AAA contrast across rest, hover, active,
+  and checked states) on `suggested-action` buttons and checked switch tracks, and `inset 0 1px 3px`
+  depression when pressed.
+- **CSD window frames and Light surface tiers:** GTK 3 floating `window.csd > decoration` (excluding
+  `.maximized`, `.tiled*`, `.fullscreen`, `.solid-csd`, `.popup`, `.tooltip`) and top `headerbar.titlebar`
+  corners use `14 px` radius with Fusion's dual ambient+contact shadow (also picked up by Chrome's
+  `"Use GTK"` `WindowFrameProviderGtk`). GTK 4 / libadwaita sets `--window-radius: 14px`, structural
+  shade and semantic status custom properties, subtle circular hover/active washes on
+  `windowcontrols > button.{close,maximize,minimize}`, and `mix(@theme_bg_color_breeze, @theme_header_background_breeze, ...)`
+  surface tiers so Light mode separates window, sidebar, card, and pop-over layers cleanly instead of
+  flattening `#ffffff` on `#ffffff`.
 - **Pop-overs and menus:** `14 px` rounded containers (`8 px` menu items and tooltips) with top
   specular rims and dual ambient (`0 18px 44px`) plus contact (`0 3px 10px`) shadow elevation.
 - **Focus rings and transitions:** `2 px solid` focus rings with `outline-offset: 2px`, plus

@@ -1149,6 +1149,67 @@ assert notif_loader.property("item").property("count") == 2, "ready DND toggle r
 assert ka_loader.property("item").property("count") == 2, "ready KeepAwake toggle runs immediately"
 assert a11y_item.property("count") == 2, "ready Grayscale toggle runs immediately"
 assert osk_item.property("count") == 2, "ready OSK toggle runs immediately"
+
+# Dark style toggle must reset any stale GTK portal high-contrast key in both the paired
+# DarkModeControl branch and the unpaired plasma-apply-lookandfeel fallback branch.
+disp_loader = backend.findChild(QObject, "displayLoader")
+exec_loader = backend.findChild(QObject, "execLoader")
+assert disp_loader is not None and exec_loader is not None
+disp_loader.setProperty("source", "")
+exec_loader.setProperty("source", "")
+QTest.qWait(20)
+exec_stub = QQmlComponent(engine)
+exec_stub.setData(
+    b"import QtQuick\\nQtObject {{ property var commands: []; property int nextExitCode: 0; "
+    b"function run(cmd, cb) {{ var a = commands.slice(); a.push(cmd); commands = a; "
+    b"if (typeof cb === 'function') cb(nextExitCode, ''); }} }}",
+    QUrl(),
+)
+disp_stub = QQmlComponent(engine)
+disp_stub.setData(
+    b"import QtQuick\\nQtObject {{ property string currentTheme: 'Plasma Fusion Dark'; "
+    b"property string otherTheme: 'Plasma Fusion Light'; "
+    b"property bool darkModeFromPairing: true; property var calls: []; "
+    b"function setDarkMode(on) {{ var a = calls.slice(); a.push(on); calls = a; }} }}",
+    QUrl(),
+)
+exec_loader.setProperty("sourceComponent", exec_stub)
+disp_loader.setProperty("sourceComponent", disp_stub)
+for _ in range(40):
+    QTest.qWait(25)
+    if exec_loader.property("item") is not None and disp_loader.property("item") is not None:
+        break
+exec_item = exec_loader.property("item")
+disp_item = disp_loader.property("item")
+assert exec_item is not None and disp_item is not None
+pal_dark, _ = QQmlExpression(bctx, backend, "backend.pal.dark").evaluate()
+disp_item.setProperty("darkModeFromPairing", bool(pal_dark))
+exec_item.setProperty("nextExitCode", 0)
+a11y_item.setProperty("highContrastActive", True)
+QQmlExpression(bctx, backend, "backend.darkStyle.toggle()").evaluate()
+cmds1 = exec_item.property("commands")
+cmds1 = list(cmds1.toVariant() if hasattr(cmds1, "toVariant") else cmds1)
+assert len(cmds1) == 1 and "org.gnome.desktop.a11y.interface high-contrast false" in cmds1[0], (
+    f"paired darkStyle.toggle must clear portal high-contrast, got {{cmds1!r}}"
+)
+assert a11y_item.property("highContrastActive") is False, "paired darkStyle.toggle must clear highContrastActive"
+
+disp_item.setProperty("otherTheme", "Breeze")
+exec_item.setProperty("nextExitCode", 1)
+a11y_item.setProperty("highContrastActive", True)
+QQmlExpression(bctx, backend, "backend.darkStyle.toggle()").evaluate()
+assert a11y_item.property("highContrastActive") is True, (
+    "failed fallback darkStyle.toggle must preserve highContrastActive"
+)
+
+exec_item.setProperty("nextExitCode", 0)
+QQmlExpression(bctx, backend, "backend.darkStyle.toggle()").evaluate()
+cmds2 = exec_item.property("commands")
+cmds2 = list(cmds2.toVariant() if hasattr(cmds2, "toVariant") else cmds2)
+assert len(cmds2) == 3 and "plasma-apply-lookandfeel" in cmds2[2] and "org.gnome.desktop.a11y.interface high-contrast false" in cmds2[2], (
+    f"fallback darkStyle.toggle must clear portal high-contrast, got {{cmds2!r}}"
+)
+assert a11y_item.property("highContrastActive") is False, "fallback darkStyle.toggle must clear highContrastActive on success"
 print("BACKEND_TOGGLES_OK")
 """,
         ],

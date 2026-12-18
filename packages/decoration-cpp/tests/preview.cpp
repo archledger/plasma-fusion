@@ -2898,6 +2898,130 @@ int main(int argc, char **argv)
         }
     }
 
+    // Offscreen SVG/asset export (kde-gtk-config's DummyDecorationBridge::paintButton):
+    // standalone buttons created via the plugin factory are painted directly without hovering
+    // the parent Decoration. Under ShowOnHover, live windows must still hide buttons until
+    // hovered, while standalone factory buttons must paint visible normal, backdrop, hover, and
+    // press-only ("active") states. Under LeftCircles, standalone hover and press-only states
+    // must show the coloured circle and glyph.
+    {
+        auto countVisible = [](const QImage &img) {
+            int visible = 0;
+            for (int y = 0; y < img.height(); ++y) {
+                const auto *line = reinterpret_cast<const QRgb *>(img.constScanLine(y));
+                for (int x = 0; x < img.width(); ++x) {
+                    if (qAlpha(line[x]) > 10) {
+                        ++visible;
+                    }
+                }
+            }
+            return visible;
+        };
+        auto renderStandalone = [&h](Decoration *deco, WindowState *st, MockWindow *mw, DecorationButtonType type, bool active, bool hover, bool press) {
+            std::unique_ptr<DecorationButton> btn(
+                h.factory->create<DecorationButton>(deco, QVariantList{QVariant::fromValue(type), QVariant::fromValue(deco)}));
+            QImage img(50, 50, QImage::Format_ARGB32_Premultiplied);
+            img.fill(Qt::transparent);
+            if (!btn) {
+                return img;
+            }
+            const QRectF geom(0, 0, 50, 50);
+            btn->setGeometry(geom);
+            if (st->active != active) {
+                st->active = active;
+                Q_EMIT mw->w()->activeChanged(active);
+            }
+            if (hover) {
+                QHoverEvent ev(QEvent::HoverEnter, geom.center(), geom.center(), geom.center() - QPointF(1, 1));
+                QCoreApplication::sendEvent(btn.get(), &ev);
+            }
+            if (press) {
+                QMouseEvent ev(QEvent::MouseButtonPress, geom.center(), geom.center(), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+                QCoreApplication::sendEvent(btn.get(), &ev);
+            }
+            QPainter p(&img);
+            btn->paint(&p, geom);
+            return img;
+        };
+
+        {
+            KConfig globals(QStringLiteral("kdeglobals"), KConfig::NoGlobals);
+            KConfigGroup kde(&globals, QStringLiteral("KDE"));
+            kde.writeEntry("AnimationDurationFactor", 1.0);
+            globals.sync();
+        }
+        writeConfig(QStringLiteral("ShowOnHover"), -1, true);
+        wait(5);
+        auto soh = h.create(base(1));
+        if (soh.deco) {
+            // Live Decoration::paint() still hides buttons away from the pointer in laptop mode.
+            const QImage titleImg = h.paintTitle(soh.deco, 1);
+            const QPoint closePt = (h.buttonCenter(soh.deco, DecorationButtonType::Close) + QPointF(0, 8)).toPoint();
+            const QColor liveClose = titleImg.pixelColor(closePt);
+            const QColor barColor = titleImg.pixelColor(QPoint(300, 10));
+            h.check(std::abs(liveClose.red() - barColor.red()) <= 3 && std::abs(liveClose.green() - barColor.green()) <= 3
+                        && std::abs(liveClose.blue() - barColor.blue()) <= 3,
+                    QStringLiteral("ShowOnHover live titlebar still hides unhovered buttons (%1 vs bar %2)").arg(liveClose.name(), barColor.name()));
+
+            const QImage closeNorm = renderStandalone(soh.deco, soh.state.get(), soh.window, DecorationButtonType::Close, true, false, false);
+            const QImage minNorm = renderStandalone(soh.deco, soh.state.get(), soh.window, DecorationButtonType::Minimize, true, false, false);
+            const QImage maxNorm = renderStandalone(soh.deco, soh.state.get(), soh.window, DecorationButtonType::Maximize, true, false, false);
+            const QImage closeBackdrop = renderStandalone(soh.deco, soh.state.get(), soh.window, DecorationButtonType::Close, false, false, false);
+            const QImage maxHover = renderStandalone(soh.deco, soh.state.get(), soh.window, DecorationButtonType::Maximize, true, true, false);
+            const QImage maxActive = renderStandalone(soh.deco, soh.state.get(), soh.window, DecorationButtonType::Maximize, true, false, true);
+
+            const QColor closeFill = closeNorm.pixelColor(25, 36);
+            const QColor maxHoverFill = maxHover.pixelColor(25, 36);
+            const QColor maxActiveFill = maxActive.pixelColor(25, 36);
+            const int hoverSum = maxHoverFill.red() + maxHoverFill.green() + maxHoverFill.blue();
+            const int activeSum = maxActiveFill.red() + maxActiveFill.green() + maxActiveFill.blue();
+            h.check(countVisible(closeNorm) > 200 && countVisible(minNorm) > 200 && countVisible(maxNorm) > 200 && countVisible(closeBackdrop) > 200,
+                    QStringLiteral("ShowOnHover offscreen standalone buttons paint visible assets (close=%1 min=%2 max=%3 backdrop=%4)")
+                        .arg(countVisible(closeNorm))
+                        .arg(countVisible(minNorm))
+                        .arg(countVisible(maxNorm))
+                        .arg(countVisible(closeBackdrop)));
+            h.check(closeFill.alpha() > 200 && closeFill.red() > 180 && closeFill.red() > closeFill.blue() + 80,
+                    QStringLiteral("ShowOnHover offscreen close-normal paints red circle (%1)").arg(closeFill.name(QColor::HexArgb)));
+            h.check(maxHoverFill.alpha() > 200 && maxHoverFill.blue() > maxHoverFill.red() + 40,
+                    QStringLiteral("ShowOnHover offscreen maximize-hover paints accent fill (%1)").arg(maxHoverFill.name(QColor::HexArgb)));
+            h.check(maxActiveFill.alpha() > 200 && maxActiveFill.blue() > maxActiveFill.red() + 30 && activeSum < hoverSum - 20,
+                    QStringLiteral("ShowOnHover offscreen maximize-active (press-only) paints darkened accent fill (%1 < hover %2)")
+                        .arg(maxActiveFill.name(QColor::HexArgb), maxHoverFill.name(QColor::HexArgb)));
+            h.destroy(soh);
+        }
+
+        writeConfig(QStringLiteral("LeftCircles"), -1, true);
+        wait(5);
+        auto lc = h.create(base(1));
+        if (lc.deco) {
+            const QImage dotNorm = renderStandalone(lc.deco, lc.state.get(), lc.window, DecorationButtonType::Close, true, false, false);
+            const QImage dotHover = renderStandalone(lc.deco, lc.state.get(), lc.window, DecorationButtonType::Close, true, true, false);
+            const QImage dotActive = renderStandalone(lc.deco, lc.state.get(), lc.window, DecorationButtonType::Close, true, false, true);
+            const QColor dNorm = dotNorm.pixelColor(25, 29);
+            const QColor dHover = dotHover.pixelColor(25, 29);
+            const QColor dActive = dotActive.pixelColor(25, 29);
+            h.check(countVisible(dotNorm) > 80 && std::abs(dNorm.red() - dNorm.blue()) < 60,
+                    QStringLiteral("LeftCircles offscreen close-normal paints neutral dot (%1, px=%2)")
+                        .arg(dNorm.name(QColor::HexArgb))
+                        .arg(countVisible(dotNorm)));
+            h.check(dHover.alpha() > 200 && dHover.red() > 180 && dHover.red() > dHover.blue() + 80,
+                    QStringLiteral("LeftCircles offscreen close-hover paints red circle (%1)").arg(dHover.name(QColor::HexArgb)));
+            h.check(dActive.alpha() > 200 && dActive.red() > 120 && dActive.red() > dActive.blue() + 50 && dActive.red() < dHover.red() - 15,
+                    QStringLiteral("LeftCircles offscreen close-active paints darkened red circle (%1 < hover %2)")
+                        .arg(dActive.name(QColor::HexArgb), dHover.name(QColor::HexArgb)));
+            h.destroy(lc);
+        }
+
+        {
+            KConfig globals(QStringLiteral("kdeglobals"), KConfig::NoGlobals);
+            KConfigGroup kde(&globals, QStringLiteral("KDE"));
+            kde.deleteEntry("AnimationDurationFactor");
+            globals.sync();
+        }
+        wait(5);
+    }
+
     // The shadow on a 200 % screen. KWin 6.7.5 draws a decoration shadow image at one image pixel
     // per logical pixel (Shadow::elementSize, GL_LINEAR nine-patch; no device-pixel-ratio path), so
     // at 200 % it samples the 1x image. Compare that with an exact Gaussian rendered at 2x.

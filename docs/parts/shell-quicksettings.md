@@ -450,8 +450,10 @@ Dark style: when kdeglobals `[KDE] DefaultLightLookAndFeel` / `DefaultDarkLookAn
 Plasma Fusion themes (or the user is on a non-Fusion theme), the tile uses Plasma's own
 `DarkModeControl` (same as the Brightness applet: sets `LookAndFeelPackage` and runs
 `plasma-apply-lookandfeel -a`). When a Plasma Fusion theme is active but not paired, it runs
-`plasma-apply-lookandfeel -a <the other Fusion theme>` if that package is installed. The tile state
-follows the actual colours (dark background = On).
+`plasma-apply-lookandfeel -a <the other Fusion theme>` if that package is installed. Toggling
+Dark style also resets `org.gnome.desktop.a11y.interface high-contrast` to `false` (and clears
+`accessibility.highContrastActive` when loaded) so the XDG portal `contrast` setting does not stay
+stale after leaving High Contrast. The tile state follows the actual colours (dark background = On).
 
 Night light when it is off in KWin: the tile writes `kwinrc [NightColor] Active=true` with
 `plasma-fusion-config-write`, which sends KConfig's change notification (docs/parts/config-write.md).

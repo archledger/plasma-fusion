@@ -628,6 +628,212 @@ class OfflineProfileIoTests(unittest.TestCase):
             self.assertEqual(kwin_hover.get((mod.KWIN_DECO_GROUP, "ButtonsOnLeft")), "M")
             self.assertEqual(kwin_hover.get((mod.KWIN_DECO_GROUP, "ButtonsOnRight")), "IAX")
 
+        # 1b. Compiled decoration installed: LeftCircles MUST still sync ButtonsOnLeft=XIA and
+        #     ButtonsOnRight=_ for kde-gtk-config / CSD browsers, saving and restoring any
+        #     customized non-default order on switch away.
+        with mock.patch.dict(os.environ, env_patch, clear=True), mock.patch.object(mod, "_cpp_decoration_installed", return_value=True):
+            # Standard order -> LeftCircles -> RightGlyphs restores M/IAX.
+            with open(os.path.join(cfg, "kwinrc"), "w", encoding="utf-8") as f:
+                f.write("[org.kde.kdecoration2]\nButtonsOnLeft=M\nButtonsOnRight=IAX\n")
+            with open(os.path.join(cfg, "plasmafusionrc"), "w", encoding="utf-8") as f:
+                f.write("[Decoration]\nButtonStyle=RightGlyphs\n")
+            mod.import_settings_section({"fusionDecoration": True, "buttonStyle": 1}, online=False)
+            kwin_cpp_lc = mod.read_kconfig_file("kwinrc")
+            fusion_cpp_lc = mod.read_kconfig_file("plasmafusionrc")
+            self.assertEqual(kwin_cpp_lc.get((mod.KWIN_DECO_GROUP, "library")), mod.DECORATION_ID)
+            self.assertEqual(kwin_cpp_lc.get((mod.KWIN_DECO_GROUP, "ButtonsOnLeft")), "XIA")
+            self.assertEqual(kwin_cpp_lc.get((mod.KWIN_DECO_GROUP, "ButtonsOnRight")), "_")
+            self.assertNotIn(("Decoration", "PreviousButtonsOnLeft"), fusion_cpp_lc)
+
+            mod.import_settings_section({"fusionDecoration": True, "buttonStyle": 0}, online=False)
+            kwin_cpp_rg = mod.read_kconfig_file("kwinrc")
+            self.assertEqual(kwin_cpp_rg.get((mod.KWIN_DECO_GROUP, "ButtonsOnLeft")), "M")
+            self.assertEqual(kwin_cpp_rg.get((mod.KWIN_DECO_GROUP, "ButtonsOnRight")), "IAX")
+
+            # Custom user order -> LeftCircles saves it -> ShowOnHover restores it.
+            with open(os.path.join(cfg, "kwinrc"), "w", encoding="utf-8") as f:
+                f.write("[org.kde.kdecoration2]\nlibrary=org.plasmafusion.decoration\nButtonsOnLeft=MS\nButtonsOnRight=HIAX\n")
+            mod.import_settings_section({"fusionDecoration": True, "buttonStyle": 1}, online=False)
+            kwin_custom_lc = mod.read_kconfig_file("kwinrc")
+            fusion_custom_lc = mod.read_kconfig_file("plasmafusionrc")
+            self.assertEqual(kwin_custom_lc.get((mod.KWIN_DECO_GROUP, "ButtonsOnLeft")), "XIA")
+            self.assertEqual(kwin_custom_lc.get((mod.KWIN_DECO_GROUP, "ButtonsOnRight")), "_")
+            self.assertEqual(fusion_custom_lc.get(("Decoration", "PreviousButtonsOnLeft")), "MS")
+            self.assertEqual(fusion_custom_lc.get(("Decoration", "PreviousButtonsOnRight")), "HIAX")
+
+            # Partial buttonStyle-only import switching away restores custom order and clears saved keys.
+            mod.import_settings_section({"buttonStyle": 2}, online=False)
+            kwin_custom_back = mod.read_kconfig_file("kwinrc")
+            fusion_custom_back = mod.read_kconfig_file("plasmafusionrc")
+            self.assertEqual(kwin_custom_back.get((mod.KWIN_DECO_GROUP, "ButtonsOnLeft")), "MS")
+            self.assertEqual(kwin_custom_back.get((mod.KWIN_DECO_GROUP, "ButtonsOnRight")), "HIAX")
+            self.assertNotIn(("Decoration", "PreviousButtonsOnLeft"), fusion_custom_back)
+            self.assertNotIn(("Decoration", "PreviousButtonsOnRight"), fusion_custom_back)
+
+            # Switching between non-LeftCircles modes keeps the user's custom order untouched.
+            mod.import_settings_section({"fusionDecoration": True, "buttonStyle": 0}, online=False)
+            kwin_keep_custom = mod.read_kconfig_file("kwinrc")
+            self.assertEqual(kwin_keep_custom.get((mod.KWIN_DECO_GROUP, "ButtonsOnLeft")), "MS")
+            self.assertEqual(kwin_keep_custom.get((mod.KWIN_DECO_GROUP, "ButtonsOnRight")), "HIAX")
+
+            # Partial user override (ButtonsOnLeft=MS, ButtonsOnRight absent/inherited) must not
+            # turn the absent key into an explicit empty ButtonsOnRight= on restoration.
+            with open(os.path.join(cfg, "kwinrc"), "w", encoding="utf-8") as f:
+                f.write("[org.kde.kdecoration2]\nlibrary=org.plasmafusion.decoration\nButtonsOnLeft=MS\n")
+            with open(os.path.join(cfg, "plasmafusionrc"), "w", encoding="utf-8") as f:
+                f.write("[Decoration]\nButtonStyle=RightGlyphs\n")
+            mod.import_settings_section({"fusionDecoration": True, "buttonStyle": 1}, online=False)
+            kwin_partial_lc = mod.read_kconfig_file("kwinrc")
+            fusion_partial_lc = mod.read_kconfig_file("plasmafusionrc")
+            self.assertEqual(kwin_partial_lc.get((mod.KWIN_DECO_GROUP, "ButtonsOnLeft")), "XIA")
+            self.assertEqual(kwin_partial_lc.get((mod.KWIN_DECO_GROUP, "ButtonsOnRight")), "_")
+            self.assertEqual(fusion_partial_lc.get(("Decoration", "PreviousButtonsOnLeft")), "MS")
+            self.assertNotIn(("Decoration", "PreviousButtonsOnRight"), fusion_partial_lc)
+
+            mod.import_settings_section({"fusionDecoration": True, "buttonStyle": 0}, online=False)
+            kwin_partial_back = mod.read_kconfig_file("kwinrc")
+            fusion_partial_back = mod.read_kconfig_file("plasmafusionrc")
+            self.assertEqual(kwin_partial_back.get((mod.KWIN_DECO_GROUP, "ButtonsOnLeft")), "MS")
+            self.assertNotIn((mod.KWIN_DECO_GROUP, "ButtonsOnRight"), kwin_partial_back)
+            self.assertNotIn(("Decoration", "PreviousButtonsOnLeft"), fusion_partial_back)
+            self.assertNotIn(("Decoration", "PreviousButtonsOnRight"), fusion_partial_back)
+
+            # Explicit empty ButtonsOnLeft= with absent ButtonsOnRight preserves both exact states.
+            with open(os.path.join(cfg, "kwinrc"), "w", encoding="utf-8") as f:
+                f.write("[org.kde.kdecoration2]\nlibrary=org.plasmafusion.decoration\nButtonsOnLeft=\n")
+            mod.import_settings_section({"fusionDecoration": True, "buttonStyle": 1}, online=False)
+            mod.import_settings_section({"fusionDecoration": True, "buttonStyle": 0}, online=False)
+            kwin_empty_left = mod.read_kconfig_file("kwinrc")
+            self.assertIn((mod.KWIN_DECO_GROUP, "ButtonsOnLeft"), kwin_empty_left)
+            self.assertEqual(kwin_empty_left[(mod.KWIN_DECO_GROUP, "ButtonsOnLeft")], "")
+            self.assertNotIn((mod.KWIN_DECO_GROUP, "ButtonsOnRight"), kwin_empty_left)
+
+            # Inherited system custom order under default system config dir when XDG_CONFIG_DIRS
+            # is unset or empty must record PreviousButtonsSaved and revert user overrides on exit.
+            sys_xdg = os.path.join(self.tmp, "sys-etc-xdg")
+            os.makedirs(sys_xdg, exist_ok=True)
+            with open(os.path.join(sys_xdg, "kwinrc"), "w", encoding="utf-8") as f:
+                f.write("[org.kde.kdecoration2]\nButtonsOnLeft=MS\nButtonsOnRight=HIAX\n")
+            env_empty_xdg = dict(env_patch)
+            env_empty_xdg.pop("XDG_CONFIG_DIRS", None)
+            with mock.patch.dict(os.environ, env_empty_xdg, clear=True), mock.patch.object(
+                mod, "DEFAULT_SYSTEM_CONFIG_DIRS", sys_xdg
+            ):
+                with open(os.path.join(cfg, "kwinrc"), "w", encoding="utf-8") as f:
+                    f.write("[org.kde.kdecoration2]\nlibrary=org.plasmafusion.decoration\n")
+                with open(os.path.join(cfg, "plasmafusionrc"), "w", encoding="utf-8") as f:
+                    f.write("[Decoration]\nButtonStyle=RightGlyphs\n")
+                mod.import_settings_section({"fusionDecoration": True, "buttonStyle": 1}, online=False)
+                fusion_sys = mod.read_kconfig_file("plasmafusionrc")
+                self.assertEqual(fusion_sys.get(("Decoration", "PreviousButtonsSaved")), "true")
+                self.assertNotIn(("Decoration", "PreviousButtonsOnLeft"), fusion_sys)
+                mod.import_settings_section({"fusionDecoration": True, "buttonStyle": 0}, online=False)
+                kwin_sys_back = mod.read_kconfig_file("kwinrc")
+                self.assertNotIn((mod.KWIN_DECO_GROUP, "ButtonsOnLeft"), kwin_sys_back)
+                self.assertNotIn((mod.KWIN_DECO_GROUP, "ButtonsOnRight"), kwin_sys_back)
+
+            # Manual reset to M/IAX while ButtonStyle=LeftCircles must invalidate stale backup.
+            with open(os.path.join(cfg, "kwinrc"), "w", encoding="utf-8") as f:
+                f.write("[org.kde.kdecoration2]\nlibrary=org.plasmafusion.decoration\nButtonsOnLeft=MS\nButtonsOnRight=HIAX\n")
+            with open(os.path.join(cfg, "plasmafusionrc"), "w", encoding="utf-8") as f:
+                f.write("[Decoration]\nButtonStyle=RightGlyphs\n")
+            mod.import_settings_section({"fusionDecoration": True, "buttonStyle": 1}, online=False)
+            with open(os.path.join(cfg, "kwinrc"), "w", encoding="utf-8") as f:
+                f.write("[org.kde.kdecoration2]\nlibrary=org.plasmafusion.decoration\nButtonsOnLeft=M\nButtonsOnRight=IAX\n")
+            mod.import_settings_section({"fusionDecoration": True, "buttonStyle": 1}, online=False)
+            fusion_after_manual = mod.read_kconfig_file("plasmafusionrc")
+            self.assertNotIn(("Decoration", "PreviousButtonsOnLeft"), fusion_after_manual)
+            mod.import_settings_section({"fusionDecoration": True, "buttonStyle": 0}, online=False)
+            kwin_after_manual = mod.read_kconfig_file("kwinrc")
+            self.assertEqual(kwin_after_manual.get((mod.KWIN_DECO_GROUP, "ButtonsOnLeft")), "M")
+            self.assertEqual(kwin_after_manual.get((mod.KWIN_DECO_GROUP, "ButtonsOnRight")), "IAX")
+
+            # Online Global Theme reset of unchanged XIA/_ preserves saved custom-order backup.
+            with open(os.path.join(cfg, "kdeglobals"), "w", encoding="utf-8") as f:
+                f.write(f"[KDE]\nLookAndFeelPackage={mod.DARK_LNF}\n")
+            with open(os.path.join(cfg, "kwinrc"), "w", encoding="utf-8") as f:
+                f.write("[org.kde.kdecoration2]\nlibrary=org.plasmafusion.decoration\nButtonsOnLeft=MS\nButtonsOnRight=HIAX\n")
+            with open(os.path.join(cfg, "plasmafusionrc"), "w", encoding="utf-8") as f:
+                f.write("[Decoration]\nButtonStyle=RightGlyphs\n")
+            mod.import_settings_section({"fusionDecoration": True, "buttonStyle": 1}, online=False)
+
+            def _fake_lnf_run(cmd, **_kwargs):
+                if cmd and os.path.basename(cmd[0]) == "plasma-apply-lookandfeel":
+                    with open(os.path.join(cfg, "kwinrc"), "w", encoding="utf-8") as kf:
+                        kf.write("[org.kde.kdecoration2]\nlibrary=org.plasmafusion.decoration\nButtonsOnLeft=M\nButtonsOnRight=IAX\n")
+                    with open(os.path.join(cfg, "kdeglobals"), "w", encoding="utf-8") as gf:
+                        gf.write(f"[KDE]\nLookAndFeelPackage={mod.LIGHT_LNF}\n")
+                return subprocess.CompletedProcess(cmd, 0, "", "")
+
+            def _fake_config_write(fn, groups, key, val="", delete=False, val_type=None):
+                del val_type
+                mod._edit_ini_offline(os.path.join(cfg, fn), groups[0], key, val, delete=delete)
+
+            with (
+                mock.patch.object(
+                    mod.shutil,
+                    "which",
+                    side_effect=lambda name: f"/usr/bin/{name}" if name == "plasma-apply-lookandfeel" else None,
+                ),
+                mock.patch.object(mod.subprocess, "run", side_effect=_fake_lnf_run),
+                mock.patch.object(mod, "run_busctl", return_value=(True, None)),
+                mock.patch.object(mod, "config_write", side_effect=_fake_config_write),
+            ):
+                mod.import_settings_section({"style": 0, "fusionDecoration": True, "buttonStyle": 1}, online=True)
+            fusion_after_theme = mod.read_kconfig_file("plasmafusionrc")
+            self.assertEqual(fusion_after_theme.get(("Decoration", "PreviousButtonsOnLeft")), "MS")
+            self.assertEqual(fusion_after_theme.get(("Decoration", "PreviousButtonsOnRight")), "HIAX")
+
+            # Simultaneous Global Theme switch + leaving LeftCircles in one online import must
+            # still restore saved MS/HIAX after plasma-apply-lookandfeel resets kwinrc to M/IAX.
+            with (
+                mock.patch.object(
+                    mod.shutil,
+                    "which",
+                    side_effect=lambda name: f"/usr/bin/{name}" if name == "plasma-apply-lookandfeel" else None,
+                ),
+                mock.patch.object(mod.subprocess, "run", side_effect=_fake_lnf_run),
+                mock.patch.object(mod, "run_busctl", return_value=(True, None)),
+                mock.patch.object(mod, "config_write", side_effect=_fake_config_write),
+            ):
+                mod.import_settings_section({"style": 1, "fusionDecoration": True, "buttonStyle": 0}, online=True)
+            kwin_theme_exit = mod.read_kconfig_file("kwinrc")
+            fusion_theme_exit = mod.read_kconfig_file("plasmafusionrc")
+            self.assertEqual(kwin_theme_exit.get((mod.KWIN_DECO_GROUP, "ButtonsOnLeft")), "MS")
+            self.assertEqual(kwin_theme_exit.get((mod.KWIN_DECO_GROUP, "ButtonsOnRight")), "HIAX")
+            self.assertNotIn(("Decoration", "PreviousButtonsOnLeft"), fusion_theme_exit)
+
+            # Partial entry (ButtonsOnLeft=XIA succeeded, ButtonsOnRight=_ raised) must keep the
+            # original MS/HIAX backup intact across both a retried entry and a direct exit.
+            with open(os.path.join(cfg, "kwinrc"), "w", encoding="utf-8") as f:
+                f.write("[org.kde.kdecoration2]\nlibrary=org.plasmafusion.decoration\nButtonsOnLeft=MS\nButtonsOnRight=HIAX\n")
+            with open(os.path.join(cfg, "plasmafusionrc"), "w", encoding="utf-8") as f:
+                f.write("[Decoration]\nButtonStyle=RightGlyphs\n")
+            real_write = mod.config_write
+
+            def _fail_right_write(filename, groups, key, value="", delete=False, val_type=None):
+                if filename == "kwinrc" and key == "ButtonsOnRight" and value == "_":
+                    raise RuntimeError("simulated kwinrc write failure")
+                return real_write(filename, groups, key, value, delete=delete, val_type=val_type)
+
+            with mock.patch.object(mod, "config_write", side_effect=_fail_right_write):
+                with self.assertRaises(RuntimeError):
+                    mod.import_settings_section({"fusionDecoration": True, "buttonStyle": 1}, online=False)
+            # Retry LeftCircles: backup stays MS/HIAX (not overwritten with partial XIA).
+            mod.import_settings_section({"fusionDecoration": True, "buttonStyle": 1}, online=False)
+            fusion_retried = mod.read_kconfig_file("plasmafusionrc")
+            self.assertEqual(fusion_retried.get(("Decoration", "PreviousButtonsOnLeft")), "MS")
+            self.assertEqual(fusion_retried.get(("Decoration", "PreviousButtonsOnRight")), "HIAX")
+            # Simulate partial entry again, then exit directly to RightGlyphs: restores MS/HIAX.
+            with open(os.path.join(cfg, "kwinrc"), "w", encoding="utf-8") as f:
+                f.write("[org.kde.kdecoration2]\nlibrary=org.plasmafusion.decoration\nButtonsOnLeft=XIA\nButtonsOnRight=HIAX\n")
+            mod.import_settings_section({"fusionDecoration": True, "buttonStyle": 0}, online=False)
+            kwin_partial_exit = mod.read_kconfig_file("kwinrc")
+            fusion_partial_exit = mod.read_kconfig_file("plasmafusionrc")
+            self.assertEqual(kwin_partial_exit.get((mod.KWIN_DECO_GROUP, "ButtonsOnLeft")), "MS")
+            self.assertEqual(kwin_partial_exit.get((mod.KWIN_DECO_GROUP, "ButtonsOnRight")), "HIAX")
+            self.assertNotIn(("Decoration", "PreviousButtonsOnLeft"), fusion_partial_exit)
+
         # 2. hotCorner preserves unrelated Overview screen edges (e.g. 7,3 -> 3 -> 7,3).
         with open(os.path.join(cfg, "kwinrc"), "w", encoding="utf-8") as f:
             f.write("[Effect-overview]\nBorderActivate=7,3\n")

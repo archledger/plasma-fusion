@@ -14,6 +14,7 @@
 #include <QIcon>
 #include <QLocale>
 #include <QMouseEvent>
+#include <QPaintEngine>
 #include <QPainter>
 #include <QPainterPath>
 #include <QTimer>
@@ -93,6 +94,10 @@ Button::Button(DecorationButtonType type, KDecoration3::Decoration *decoration, 
 Button::Button(QObject *parent, const QVariantList &args)
     : Button(args.value(0).value<DecorationButtonType>(), args.value(1).value<KDecoration3::Decoration *>(), parent)
 {
+    // Plugin-factory buttons are instantiated standalone by offscreen exporters (kde-gtk-config's
+    // DummyDecorationBridge) and System Settings' titlebar-button preview, which paint the button
+    // directly without hovering the parent Decoration or laying it out in Decoration::m_left/m_right.
+    m_standalone = true;
 }
 
 Button::~Button() = default;
@@ -152,7 +157,7 @@ void Button::animateTo(QVariantAnimation *animation, qreal current, qreal target
     const int duration = deco ? deco->animationDuration(baseDuration) : baseDuration;
     animation->stop();
     animation->setEasingCurve(Decoration::standardEasing());
-    if (duration <= 0 || qFuzzyCompare(current, target)) {
+    if (m_standalone || duration <= 0 || qFuzzyCompare(current, target)) {
         if (animation == m_hoverAnimation) {
             m_hover = target;
         } else {
@@ -346,7 +351,8 @@ void Button::paintCircle(QPainter *painter) const
     const Decoration *deco = fusionDecoration();
     const Colors &c = deco->colors();
     const Metrics &m = deco->metrics();
-    const qreal opacity = deco->buttonsOpacity();
+    const bool offscreenStandalone = m_standalone || (painter->paintEngine() && painter->paintEngine()->type() == QPaintEngine::SVG);
+    const qreal opacity = offscreenStandalone ? 1.0 : deco->buttonsOpacity();
     if (opacity <= 0.001) {
         return;
     }
@@ -383,15 +389,18 @@ void Button::paintCircle(QPainter *painter) const
         botFill = mix(restInactive, restBot, t);
         glyphColor = mix(c.glyphInactive, close ? QColor(Qt::white) : c.glyphActive, t);
         // Hover (Windows.dc.html:108): vertical accent gradient (close: red), white glyph, 3 px ring.
-        const qreal hot = std::max(m_hover, toggled ? 1.0 : 0.0);
+        // Offscreen exporters (kde-gtk-config) synthesize MouseButtonPress without HoverEnter for
+        // pressed assets, so standalone buttons treat a press as hovered too.
+        const qreal hoverEff = m_standalone ? std::max(m_hover, m_press) : m_hover;
+        const qreal hot = std::max(hoverEff, toggled ? 1.0 : 0.0);
         const QColor hotTop = close ? s_closeTop : c.accentTop;
         const QColor hotBot = close ? s_closeRed : c.accentBottom;
         topFill = mix(topFill, hotTop, hot);
         botFill = mix(botFill, hotBot, hot);
         glyphColor = mix(glyphColor, Qt::white, hot);
-        ring = m_hover;
+        ring = hoverEff;
         // Pressed (and toggled on): darkened 20 % with inner top depression shadow and suppressed glint.
-        const qreal press = std::max(m_press * m_hover, toggled ? 1.0 : 0.0);
+        const qreal press = std::max(m_press * hoverEff, toggled ? 1.0 : 0.0);
         if (press > 0) {
             topFill = darker(topFill, 0.20 * press);
             botFill = darker(botFill, 0.20 * press);
@@ -446,7 +455,9 @@ void Button::paintDot(QPainter *painter) const
     // Tablet mode (TABLET.md 4.9, nothing may depend on hover): the active window shows the hover
     // look all the time, and every window shows the glyphs.
     const bool tablet = deco->isTablet();
-    const qreal group = tablet ? std::max(deco->groupHoverProgress(), t) : deco->groupHoverProgress();
+    const qreal hoverEff = m_standalone ? std::max(m_hover, m_press) : m_hover;
+    const qreal group =
+        tablet ? std::max(deco->groupHoverProgress(), t) : (m_standalone ? std::max(deco->groupHoverProgress(), hoverEff) : deco->groupHoverProgress());
     const bool close = type() == DecorationButtonType::Close;
     QColor topFill = withAlpha(c.dot, c.dotInactiveOpacity + (1 - c.dotInactiveOpacity) * t);
     QColor botFill = topFill;
@@ -459,7 +470,7 @@ void Button::paintDot(QPainter *painter) const
         topFill = mix(topFill, close ? s_closeTop : c.accentTop, group);
         botFill = mix(botFill, close ? s_closeRed : c.accentBottom, group);
         const bool toggled = isCheckable() && isChecked() && type() != DecorationButtonType::Maximize;
-        const qreal press = std::max(m_press * m_hover, toggled ? 1.0 : 0.0);
+        const qreal press = std::max(m_press * hoverEff, toggled ? 1.0 : 0.0);
         if (press > 0) {
             topFill = darker(topFill, 0.20 * press);
             botFill = darker(botFill, 0.20 * press);
