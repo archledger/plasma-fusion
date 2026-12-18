@@ -1121,6 +1121,7 @@ def test_end_to_end(pkg_dir, i18n):
                 ["http://example.com/pic.png"],
                 ["chrome://settings"],
                 ["data:image/png;base64,AAAA"],
+                ["file://server/share/a.txt"],
             ):
                 acc = send_drag_enter(harness, chip_pt, web_urls)
                 QTest.qWait(130)
@@ -1488,6 +1489,35 @@ def test_real_helper_integration(pkg_dir, helper_path, i18n):
                 all(a.get("menuFile") != "dragshelf-e2e.desktop" for a in actions_after)
                 and any(a.get("menuFile") == "dragshelf-all.desktop" for a in actions_after),
                 f"real-helper multi-file MIME intersection drops text-only menu and keeps all/allfiles ({actions_after})",
+            )
+
+            # 3. Mixed drop containing https:// + remote file:// host + valid local file filters
+            #    out unsupported URIs before invoking the real plasma-fusion-dragshelf helper.
+            mixed_file = files_dir / "mixed-ok.txt"
+            mixed_file.write_bytes(b"mixed-drop-payload\n")
+            root.clearAll()
+            check(root.handleChipDragEnter(True) is True, "real-helper: chip accepts drag enter for mixed drop")
+            check(
+                root.handleChipDrop([
+                    "https://example.com/page",
+                    "file://server/share/remote.txt",
+                    mixed_file.as_uri(),
+                ]) is True,
+                "real-helper: mixed drop with https + remote file host + local file is accepted",
+            )
+            wait_for(
+                lambda: len(js_val(root, "stagedItems") or []) == 1
+                and not root.property("actionsLoading")
+                and not root.property("sendTargetsLoading"),
+                "real-helper: mixed drop filters unsupported URIs and stages local file via real helper",
+                seconds=8.0,
+            )
+            staged_mixed = js_val(root, "stagedItems") or []
+            mixed_item = staged_mixed[0] if staged_mixed else {}
+            check(
+                mixed_item.get("path") == str(mixed_file)
+                and "Skipped 2" in str(root.property("statusMessage") or ""),
+                f"real-helper: mixed drop staged local file and reported 2 skipped ({mixed_item}, status={root.property('statusMessage')!r})",
             )
 
             harness.deleteLater()

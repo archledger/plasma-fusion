@@ -188,7 +188,29 @@ function parseJsonReply(exitCode, stdout) {
 }
 
 function isFileUrl(url) {
-    return typeof url === "string" && url.startsWith("file://") && !hasNul(url) && !/[\r\n]/.test(url);
+    if (typeof url !== "string" || hasNul(url) || /[\r\n]/.test(url)) {
+        return false;
+    }
+    if (!/^file:\/\//i.test(url)) {
+        return false;
+    }
+    if (url.indexOf("?") >= 0 || url.indexOf("#") >= 0) {
+        return false;
+    }
+    const rest = url.slice(7);
+    const slashIdx = rest.indexOf("/");
+    if (slashIdx < 0) {
+        return false;
+    }
+    const host = rest.slice(0, slashIdx).toLowerCase();
+    if (host !== "" && host !== "localhost") {
+        return false;
+    }
+    const pathPart = rest.slice(slashIdx);
+    if (/%00/i.test(pathPart)) {
+        return false;
+    }
+    return pathPart.startsWith("/");
 }
 
 function baseName(filePath) {
@@ -424,17 +446,23 @@ function extractDropUris(urlsOrText) {
     return out;
 }
 
-// Returns true when urlsOrText contains at least one valid local file:// URI (rejects pure
-// browser web links, tabs, chrome://, and data: drags at DropArea.onEntered before lighting up
-// the chip or opening the pocket).
-function hasFileUrl(urlsOrText) {
+// Extracts deduplicated valid local file:// URIs (empty host or localhost, no query/fragment).
+function filterFileUris(urlsOrText) {
     const uris = extractDropUris(urlsOrText);
+    const out = [];
     for (let i = 0; i < uris.length; ++i) {
         if (isFileUrl(uris[i])) {
-            return true;
+            out.push(uris[i]);
         }
     }
-    return false;
+    return out;
+}
+
+// Returns true when urlsOrText contains at least one valid local file:// URI (rejects pure
+// browser web links, tabs, chrome://, data:, and remote file://host/ drags at DropArea.onEntered
+// before lighting up the chip or opening the pocket).
+function hasFileUrl(urlsOrText) {
+    return filterFileUris(urlsOrText).length > 0;
 }
 
 function extractPaths(items) {

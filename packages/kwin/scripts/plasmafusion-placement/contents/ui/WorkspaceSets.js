@@ -329,13 +329,14 @@ function matchRule(pending, identities, internalId) {
         return null;
     }
 
-    // Pass 1: exact stem or StartupWMClass alias match against any window identity.
+    // Pass 1a: exact desktop stem match across all rules first so a shared StartupWMClass alias
+    // (e.g. Default vs Profile_1 for the same Chrome PWA) never steals another profile's exact match.
     for (let i = 0; i < pending.rules.length; ++i) {
         const rule = pending.rules[i];
         if (rule.matched) {
             continue;
         }
-        if (seen[rule.stem] || (rule.wmClassStem !== "" && seen[rule.wmClassStem])) {
+        if (seen[rule.stem]) {
             rule.matched = true;
             rule.windowId = winKey;
             if (winKey !== "" && pending.matchedIds) {
@@ -345,8 +346,23 @@ function matchRule(pending, identities, internalId) {
         }
     }
 
-    // Pass 2: dot-tail match (e.g. rule org.mozilla.firefox.desktop vs window identity "firefox",
-    // or rule firefox.desktop vs window identity "org.mozilla.firefox").
+    // Pass 1b: StartupWMClass / CRX alias match when no rule had an exact desktop stem match.
+    for (let i = 0; i < pending.rules.length; ++i) {
+        const rule = pending.rules[i];
+        if (rule.matched) {
+            continue;
+        }
+        if (rule.wmClassStem !== "" && seen[rule.wmClassStem]) {
+            rule.matched = true;
+            rule.windowId = winKey;
+            if (winKey !== "" && pending.matchedIds) {
+                pending.matchedIds[winKey] = true;
+            }
+            return rule;
+        }
+    }
+
+    // Pass 2a: dot-tail match against desktop stems before wmClass aliases.
     for (let i = 0; i < pending.rules.length; ++i) {
         const rule = pending.rules[i];
         if (rule.matched) {
@@ -356,9 +372,32 @@ function matchRule(pending, identities, internalId) {
         for (let j = 0; j < norms.length; ++j) {
             const id = norms[j];
             const idTail = dotTail(id);
-            if ((rule.tail !== "" && rule.tail === id)
-                    || idTail === rule.stem
-                    || (rule.wmClassTail !== "" && rule.wmClassTail === id)
+            if ((rule.tail !== "" && rule.tail === id) || idTail === rule.stem) {
+                hit = true;
+                break;
+            }
+        }
+        if (hit) {
+            rule.matched = true;
+            rule.windowId = winKey;
+            if (winKey !== "" && pending.matchedIds) {
+                pending.matchedIds[winKey] = true;
+            }
+            return rule;
+        }
+    }
+
+    // Pass 2b: dot-tail match against StartupWMClass aliases.
+    for (let i = 0; i < pending.rules.length; ++i) {
+        const rule = pending.rules[i];
+        if (rule.matched) {
+            continue;
+        }
+        let hit = false;
+        for (let j = 0; j < norms.length; ++j) {
+            const id = norms[j];
+            const idTail = dotTail(id);
+            if ((rule.wmClassTail !== "" && rule.wmClassTail === id)
                     || (rule.wmClassStem !== "" && idTail === rule.wmClassStem)) {
                 hit = true;
                 break;

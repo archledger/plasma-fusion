@@ -7,7 +7,7 @@
 # PlasmaFusion/ and PlasmaFusion-Dark/ never change signature() or trigger Inotify (no self-loop).
 # Standard library only.
 # Usage: python3 watch_test.py <path to plasma-fusion-app-icons>
-import importlib.machinery, importlib.util, os, pathlib, select, sys, tempfile
+import importlib.machinery, importlib.util, io, os, pathlib, select, sys, tempfile
 
 
 def run():
@@ -145,6 +145,42 @@ def run():
                 fails.append("in-place overwrite of PWA PNG under hicolor/256x256/apps did not wake Inotify")
         finally:
             os.close(notify.fd)
+
+        # Subsecond overwrite within the same wall-clock second must change wanted() mtime (ns)
+        # AND legacy second-precision records must be treated as stale by refresh().
+        os.utime(png, ns=(1700000000_100_000_000, 1700000000_100_000_000))
+        w1 = tool.wanted()
+        m1 = w1.get(pwa_id, {}).get("mtime")
+        m1_app = w1.get(tool.app_tile_name(pwa_id), {}).get("mtime")
+        if m1 != 1700000000_100_000_000 or m1_app != 1700000000_100_000_000:
+            fails.append(f"wanted() did not record nanosecond mtime: {m1!r}, {m1_app!r}")
+        os.utime(png, ns=(1700000000_600_000_000, 1700000000_600_000_000))
+        w2 = tool.wanted()
+        m2 = w2.get(pwa_id, {}).get("mtime")
+        if m2 != 1700000000_600_000_000 or m2 == m1:
+            fails.append(f"same-second subsecond overwrite did not update wanted() mtime: {m1!r} -> {m2!r}")
+        # Verify refresh(dry=True) marks both subsecond-stale and legacy second-precision records dirty.
+        for theme in tool.THEMES:
+            tool.write_icon(theme, pwa_id, tool.MARK + "<svg/>")
+            tool.write_icon(theme, tool.app_tile_name(pwa_id), tool.MARK + "<svg/>")
+            tool.write_icon(theme, tool.MARKER, tool.MARKER_SVG)
+        tool.save_record({
+            "version": tool.VERSION,
+            "mode": "familiar",
+            "icons": {
+                pwa_id: {"src": str(png), "mtime": 1700000000_100_000_000},
+                tool.app_tile_name(pwa_id): {"src": str(png), "mtime": 1700000000},
+            },
+        })
+        orig_stdout = sys.stdout
+        buf = io.StringIO()
+        try:
+            sys.stdout = buf
+            tool.refresh(force=False, dry=True)
+        finally:
+            sys.stdout = orig_stdout
+        if "would build 2," not in buf.getvalue():
+            fails.append(f"refresh(dry=True) did not rebuild subsecond/legacy mtime records: {buf.getvalue()!r}")
 
         for f in fails:
             print("app-icons watch test:", f, file=sys.stderr)

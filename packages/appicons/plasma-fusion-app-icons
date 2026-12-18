@@ -255,14 +255,14 @@ def wanted():
             continue
         src = find_original(name, bases)
         if src:
-            out[name] = {"src": str(src), "mtime": int(src.stat().st_mtime)}
+            out[name] = {"src": str(src), "mtime": src.stat().st_mtime_ns}
     for did, icon in desktop_entries():
         did = did[:-len(".desktop")] if did.endswith(".desktop") else did   # the shell's app id
         if did in skip or icon in skip or not fits(app_tile_name(did)):
             continue
         src = find_any(icon, bases)
         if src:
-            out[app_tile_name(did)] = {"src": str(src), "mtime": int(src.stat().st_mtime)}
+            out[app_tile_name(did)] = {"src": str(src), "mtime": src.stat().st_mtime_ns}
     return out
 
 

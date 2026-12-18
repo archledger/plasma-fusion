@@ -139,7 +139,7 @@ PlasmoidItem {
             return false;
         }
         const uris = Shelf.extractDropUris(raw);
-        if (uris.length > 0) {
+        if (Shelf.filterFileUris(uris).length > 0) {
             stageUris(uris, cfgOpenOnDrop);
             return true;
         }
@@ -251,8 +251,13 @@ PlasmoidItem {
     }
 
     function stageUris(uris: var, openAfter: bool): void {
-        const clean = Shelf.extractDropUris(uris);
+        const allUris = Shelf.extractDropUris(uris);
+        const clean = Shelf.filterFileUris(allUris);
+        const skippedNonFile = allUris.length - clean.length;
         if (clean.length === 0) {
+            if (allUris.length > 0) {
+                root.setStatus(i18nc("@info:status", "Only local files and folders can be staged."), true);
+            }
             return;
         }
         const batch = clean.length > Shelf.MAX_BATCH_ITEMS
@@ -280,6 +285,7 @@ PlasmoidItem {
             const maxItems = root.cfgMaxItems;
             const merged = Shelf.mergeItems(root.stagedItems, parsed.items, maxItems);
             root.stagedItems = merged.items;
+            const totalSkipped = parsed.skipped.length + skippedNonFile;
             if (merged.cappedCount > 0 || (truncatedDrop > 0 && root.stagedItems.length >= maxItems)) {
                 root.setStatus(
                     i18nc("@info:status %1 max items", "Shelf limit reached (%1 files).", maxItems),
@@ -290,9 +296,9 @@ PlasmoidItem {
                     i18ncp("@info:status", "Omitted 1 item above the drop limit.", "Omitted %1 items above the drop limit.", truncatedDrop),
                     false
                 );
-            } else if (parsed.skipped.length > 0) {
+            } else if (totalSkipped > 0) {
                 root.setStatus(
-                    i18ncp("@info:status", "Skipped 1 unsupported item.", "Skipped %1 unsupported items.", parsed.skipped.length),
+                    i18ncp("@info:status", "Skipped 1 unsupported item.", "Skipped %1 unsupported items.", totalSkipped),
                     false
                 );
             }
