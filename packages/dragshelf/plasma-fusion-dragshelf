@@ -1294,6 +1294,8 @@ def create_zip_archive(
 
     try:
         with zipfile.ZipFile(tmp_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            tmp_stat = os.lstat(tmp_path)
+            tmp_id = (tmp_stat.st_dev, tmp_stat.st_ino)
             for item_path, lst in top_items:
                 is_dir = stat.S_ISDIR(lst.st_mode)
                 top_arc = _unique_top_arcname(os.path.basename(item_path), is_dir, used_top)
@@ -1320,23 +1322,30 @@ def create_zip_archive(
                         if not stat.S_ISDIR(sub_lst.st_mode):
                             raise DragshelfError("unsupported_file_type", f"unsupported entry in zip archive: {sub_path}", 2)
 
-                    if not dirnames and not filenames:
-                        try:
-                            dir_lst = os.lstat(dirpath)
-                        except OSError as exc:
-                            raise DragshelfError("io_error", f"cannot stat {dirpath}: {exc.strerror}", 1) from exc
-                        _add_empty_dir(zf, arc_dir, dir_lst)
-
+                    regular_files: list[tuple[str, str]] = []
                     for fname in filenames:
                         fpath = os.path.join(dirpath, fname)
                         try:
                             flst = os.lstat(fpath)
                         except OSError as exc:
                             raise DragshelfError("io_error", f"cannot stat {fpath}: {exc.strerror}", 1) from exc
+                        # Skip the temporary archive itself if the selected tree contains parent_dir.
+                        if (flst.st_dev, flst.st_ino) == tmp_id:
+                            continue
                         if stat.S_ISLNK(flst.st_mode):
                             raise DragshelfError("symlink_refused", f"refusing symlink in zip archive: {fpath}", 2)
                         if not stat.S_ISREG(flst.st_mode):
                             raise DragshelfError("unsupported_file_type", f"unsupported file type in zip archive: {fpath}", 2)
+                        regular_files.append((fpath, fname))
+
+                    if not dirnames and not regular_files:
+                        try:
+                            dir_lst = os.lstat(dirpath)
+                        except OSError as exc:
+                            raise DragshelfError("io_error", f"cannot stat {dirpath}: {exc.strerror}", 1) from exc
+                        _add_empty_dir(zf, arc_dir, dir_lst)
+
+                    for fpath, fname in regular_files:
                         _add_regular_file(zf, fpath, f"{arc_dir}/{fname}")
 
         os.chmod(tmp_path, 0o644)

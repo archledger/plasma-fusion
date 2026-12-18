@@ -20,7 +20,8 @@ var HELPER_DIRS = [
 
 var DEFAULT_MAX_ITEMS = 32;
 var MIN_MAX_ITEMS = 1;
-var MAX_MAX_ITEMS = 128;
+// Matches plasma-fusion-dragshelf MAX_BATCH_ITEMS so staged items never exceed helper limits.
+var MAX_MAX_ITEMS = 64;
 var POCKET_EDGES = ["left", "right", "center"];
 
 var IMAGE_MIMES = {

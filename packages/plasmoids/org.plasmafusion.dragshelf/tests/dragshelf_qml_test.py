@@ -195,6 +195,7 @@ import json
 import os
 import pathlib
 import sys
+import time
 
 log_path = pathlib.Path(os.environ["PF_DRAGSHELF_TEST_LOG"])
 with log_path.open("a", encoding="utf-8") as f:
@@ -208,6 +209,8 @@ if not argv:
 cmd = argv[0]
 if cmd == "inspect":
     paths = argv[2:] if len(argv) >= 2 and argv[1] == "--" else argv[1:]
+    if any("slow-batch" in raw for raw in paths):
+        time.sleep(0.25)
     items = []
     for raw in paths:
         p = raw[len("file://"):] if raw.startswith("file://") else raw
@@ -377,6 +380,8 @@ Window {
     visible: true
 
     property bool autoClear: false
+    property real shelfMaxHeight: 540
+    property string statusMsg: ""
     property var events: []
     property var items: [
         {
@@ -421,6 +426,8 @@ Window {
         actions: win.actions
         sendTargets: win.sendTargets
         autoClearOnDragOut: win.autoClear
+        maxHeight: win.shelfMaxHeight
+        statusMessage: win.statusMsg
 
         onRevealRequested: urls => win.events = win.events.concat([["reveal", urls]])
         onCopyPathsRequested: paths => win.events = win.events.concat([["copy", paths]])
@@ -487,6 +494,24 @@ Window {
     }
     function resetEvents(): void {
         win.events = [];
+    }
+    function setItemsJson(raw: string): void {
+        win.items = JSON.parse(raw);
+    }
+    function heightBudgetReport(): string {
+        const dragAll = findAll(shelf, i => i.objectName === "dragAllHandle", [])[0];
+        const status = findAll(shelf, i => i.objectName === "shelfStatusBanner", [])[0];
+        const zipBtn = findAll(shelf, i => i.objectName === "createZipButton", [])[0];
+        const zipBottom = zipBtn ? zipBtn.mapToItem(shelf, 0, zipBtn.height).y : -1;
+        return JSON.stringify({
+            itemCount: shelf.itemCount,
+            maxHeight: shelf.maxHeight,
+            shelfImplicitHeight: shelf.implicitHeight,
+            dragAllImplicitHeight: dragAll ? dragAll.implicitHeight : -1,
+            statusVisible: status ? status.visible : false,
+            statusImplicitHeight: status ? status.implicitHeight : -1,
+            zipBottom: zipBottom
+        });
     }
 }
 """
@@ -696,6 +721,33 @@ def test_content(ui_dir, i18n):
         check(kinds == ["reveal", "copy", "zip", "action", "kdeconnect", "localsend", "remove", "clearAll"],
               f"every ShelfContent button emitted its expected signal ({kinds})")
 
+        # Overflowing body + visible status banner must fit within maxHeight without clipping quickActionsRow.
+        many_items = [
+            {
+                "path": f"/tmp/item-{idx:02d}.txt",
+                "url": f"file:///tmp/item-{idx:02d}.txt",
+                "name": f"item-{idx:02d}.txt",
+                "mime": "text/plain",
+                "icon": "text-plain",
+                "size": 1024 + idx,
+                "isDir": False,
+            }
+            for idx in range(16)
+        ]
+        h.setItemsJson(json.dumps(many_items))
+        h.setProperty("shelfMaxHeight", 420)
+        h.setProperty("statusMsg", "Shelf limit reached (64 files). Clear staged items or drop fewer files at once.")
+        QTest.qWait(120)
+        hb = json.loads(h.heightBudgetReport())
+        check(
+            hb["itemCount"] == 16 and hb["dragAllImplicitHeight"] > 0 and hb["statusVisible"] and hb["statusImplicitHeight"] > 0,
+            f"dragAllHandle and statusBanner expose non-zero implicitHeight ({hb})",
+        )
+        check(
+            hb["zipBottom"] > 0 and hb["zipBottom"] <= hb["maxHeight"] + 0.5,
+            f"quickActionsRow fits inside maxHeight without bottom clipping ({hb})",
+        )
+
         h.deleteLater()
         QCoreApplication.sendPostedEvents(h, QEvent.DeferredDelete)
     finally:
@@ -728,6 +780,15 @@ def test_config(pkg_dir, i18n):
     for key in entries:
         check(page.property("cfg_" + key) is not None and page.property("cfg_" + key + "Default") is not None,
               f"ConfigGeneral declares cfg_{key} and cfg_{key}Default")
+    # Confirm maxItems SpinBox upper bound matches helper MAX_BATCH_ITEMS (64).
+    spin = page.findChild(QObject, "maxItemsSpinBox")
+    if spin is None:
+        for child in page.findChildren(QObject):
+            if child.property("from") == 1 and child.property("to") is not None and child.property("value") is not None:
+                spin = child
+                break
+    check(spin is not None and spin.property("to") == 64,
+          f"ConfigGeneral maxItems SpinBox caps at 64 matching helper MAX_BATCH_ITEMS (got {spin.property('to') if spin else None})")
     page.deleteLater()
     QCoreApplication.sendPostedEvents(page, QEvent.DeferredDelete)
 
@@ -767,7 +828,10 @@ def _build_main_harness(pkg_dir, home_dir):
         "pragma Singleton\n"
         "import QtQuick\n"
         "QtObject {\n"
-        "    property var containment: ({ availableScreenRect: Qt.rect(0, 32, 1440, 868) })\n"
+        "    property var containment: ({\n"
+        "        screenGeometry: Qt.rect(0, 0, 1440, 900),\n"
+        "        availableScreenRect: Qt.rect(0, 32, 1440, 868)\n"
+        "    })\n"
         "    property var configuration: ({\n"
         "        maxItems: 32,\n"
         "        autoClearOnDragOut: true,\n"
@@ -800,6 +864,16 @@ def _build_main_harness(pkg_dir, home_dir):
         "    function triggerShortcut(): void { Plasmoid.activated(); }\n"
         "    function chipHeight(): real { return chip ? chip.height : -1; }\n"
         "    function expectedChipHeight(): real { return compactLoader.item ? compactLoader.item.chipHeight : -1; }\n"
+        "    function setScreenGeometry(sx: real, sy: real, sw: real, sh: real, ax: real, ay: real, aw: real, ah: real): void {\n"
+        "        Plasmoid.containment = {\n"
+        "            screenGeometry: Qt.rect(sx, sy, sw, sh),\n"
+        "            availableScreenRect: Qt.rect(ax, ay, aw, ah)\n"
+        "        };\n"
+        "    }\n"
+        "    function availableAreaJson(): string {\n"
+        "        const a = appletItem.availableArea;\n"
+        "        return JSON.stringify({ x: a.x, y: a.y, width: a.width, height: a.height });\n"
+        "    }\n"
         "}\n",
         encoding="utf-8",
     )
@@ -947,6 +1021,46 @@ def test_end_to_end(pkg_dir, i18n):
             root.clearAll()
             check(js_val(root, "stagedItems") == [] and js_val(root, "serviceActions") == [],
                   "Clear All empties staged items and service actions")
+
+            # 11. Concurrent drops preserve pending inspections and merge both batches cleanly.
+            root.stageUris(["file:///tmp/slow-batch-a.txt"], False)
+            root.stageUris(["file:///tmp/fast-batch-b.txt"], False)
+            wait_for(
+                lambda: len(js_val(root, "stagedItems") or []) == 2,
+                "concurrent drops preserve and merge both pending inspect batches",
+                seconds=3.0,
+            )
+            concurrent_paths = sorted(i["path"] for i in (js_val(root, "stagedItems") or []))
+            check(
+                concurrent_paths == ["/tmp/fast-batch-b.txt", "/tmp/slow-batch-a.txt"],
+                f"both concurrent drop batches staged without dropping earlier batch ({concurrent_paths})",
+            )
+
+            # Clear All still cancels an in-flight inspect started before the clear.
+            root.clearAll()
+            root.stageUris(["file:///tmp/slow-batch-cancelled.txt"], False)
+            QTest.qWait(40)
+            root.clearAll()
+            QTest.qWait(350)
+            check(
+                js_val(root, "stagedItems") == [],
+                f"Clear All discards in-flight pre-clear inspect reply ({js_val(root, 'stagedItems')})",
+            )
+
+            # 12. Secondary monitor availableScreenRect is translated into global coordinates via screenGeometry.
+            harness.setScreenGeometry(1920, 100, 2560, 1440, 0, 32, 2560, 1408)
+            QTest.qWait(80)
+            area_global = json.loads(harness.availableAreaJson())
+            check(
+                area_global == {"x": 1920, "y": 132, "width": 2560, "height": 1408},
+                f"availableArea translates containment availableScreenRect into global coordinates ({area_global})",
+            )
+            pocket.open(False)
+            QTest.qWait(100)
+            check(
+                pocket.property("x") >= 1920 and pocket.property("y") >= 132,
+                f"pocket positions on secondary monitor global coordinates (x={pocket.property('x')}, y={pocket.property('y')})",
+            )
 
             harness.deleteLater()
             QCoreApplication.sendPostedEvents(harness, QEvent.DeferredDelete)

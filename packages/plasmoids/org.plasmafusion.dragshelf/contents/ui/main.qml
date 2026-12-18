@@ -36,9 +36,16 @@ PlasmoidItem {
 
     readonly property bool dark: Kirigami.ColorUtils.brightnessForColor(Kirigami.Theme.backgroundColor) === Kirigami.ColorUtils.Dark
     readonly property color ink: Kirigami.Theme.textColor
-    readonly property rect availableArea: Plasmoid.containment
-        ? Plasmoid.containment.availableScreenRect
-        : Qt.rect(0, 0, 1440, 900)
+    readonly property rect availableArea: {
+        if (!Plasmoid.containment) {
+            return Qt.rect(0, 0, 1440, 900);
+        }
+        const avail = Plasmoid.containment.availableScreenRect;
+        const screen = Plasmoid.containment.screenGeometry;
+        const ox = (screen && screen.width > 0) ? screen.x : 0;
+        const oy = (screen && screen.height > 0) ? screen.y : 0;
+        return Qt.rect(ox + avail.x, oy + avail.y, avail.width, avail.height);
+    }
 
     // Null-safe configuration access (with optional override for offscreen tests without a containment).
     property var configOverride: null
@@ -69,7 +76,9 @@ PlasmoidItem {
     property string statusMessage: ""
     property bool statusError: false
 
-    // Generation fences discard stale async replies after Clear All or item mutations.
+    // Generation fences discard stale async replies after Clear All or overlapping refreshes.
+    // inspectGeneration advances only on Clear All so concurrent drops merge instead of
+    // cancelling earlier in-flight inspect batches.
     property int inspectGeneration: 0
     property int metaGeneration: 0
     property int actionGeneration: 0
@@ -239,9 +248,9 @@ PlasmoidItem {
         if (cmd.length === 0) {
             return;
         }
-        const gen = ++inspectGeneration;
+        const clearGen = inspectGeneration;
         exec.run(cmd, (exitCode, stdout) => {
-            if (gen !== root.inspectGeneration) {
+            if (clearGen !== root.inspectGeneration) {
                 return;
             }
             const parsed = Shelf.parseInspectResult(exitCode, stdout);

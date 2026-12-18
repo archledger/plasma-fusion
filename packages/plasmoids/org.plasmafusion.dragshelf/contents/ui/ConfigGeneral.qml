@@ -27,9 +27,10 @@ KCM.SimpleKCM {
             Kirigami.FormData.label: i18nc("@label:spinbox", "Maximum staged items:")
             QQC2.SpinBox {
                 id: maxItems
+                objectName: "maxItemsSpinBox"
                 Accessible.name: i18nc("@label:spinbox", "Maximum staged items")
                 from: 1
-                to: 128
+                to: 64
             }
             QQC2.Label {
                 text: i18nc("@label unit of the spin box", "files")

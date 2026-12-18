@@ -22,7 +22,7 @@ empty or closed.
 | Path | What |
 |---|---|
 | `packages/dragshelf/plasma-fusion-dragshelf` | Local-first helper CLI (`inspect`, `list-actions`, `run-action`, `builtin zip`, `send-targets`, `send-kdeconnect`, `send-localsend`), installed to `<LIBEXECDIR>/plasma-fusion/` |
-| `packages/dragshelf/tests/dragshelf_test.py` | 21-test helper unit and integration suite (URI validation, XDG service menus, shell-free `Exec=` expansion, ZIP hardening, send targets) |
+| `packages/dragshelf/tests/dragshelf_test.py` | 22-test helper unit and integration suite (URI validation, XDG service menus, shell-free `Exec=` expansion, ZIP hardening, send targets) |
 | `packages/plasmoids/org.plasmafusion.dragshelf/metadata.json` | `Plasma/Applet` metadata (`org.plasmafusion.dragshelf`) |
 | `.../contents/ui/main.qml` | Top-bar 22 px DropArea chip, `Plasmoid.activated` shortcut toggle, `hoverActivateTimer`, D-Bus `FileManager1.ShowItems` / Klipper calls, and helper orchestration |
 | `.../contents/ui/ShelfPocket.qml` | Floating `PlasmaCore.Dialog` pocket (`CriticalNotification`, `Floating`, `NoBackground`, no `visualParent`), `focusWanted` flag switching with `fit()`, and KWin 6.8.4 DnD survival |
@@ -130,7 +130,7 @@ plasma-fusion-dragshelf send-localsend [--dry-run] -- <path_or_uri>...
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `maxItems` | `Int` | `32` | Maximum files staged simultaneously (clamped to `1..128`) |
+| `maxItems` | `Int` | `32` | Maximum files staged simultaneously (clamped to `1..64`, matching helper `MAX_BATCH_ITEMS`) |
 | `autoClearOnDragOut` | `Bool` | `false` | Remove dragged items after a non-`IgnoreAction` outgoing drop |
 | `openOnDrop` | `Bool` | `true` | Open the floating pocket automatically when files drop onto the top-bar chip |
 | `pocketEdge` | `String` | `"right"` | Screen edge anchor for the floating pocket (`"right"`, `"left"`, or `"center"`) |
@@ -157,14 +157,14 @@ warnings (helper stderr / watchdog timeouts) are logged.
 
 ## Tests
 
-- `packages/dragshelf/tests/dragshelf_test.py` (CI `build` Arch + Fedora): 21 unit and integration
+- `packages/dragshelf/tests/dragshelf_test.py` (CI `build` Arch + Fedora): 22 unit and integration
   tests covering URI normalization, MIME detection, XDG Service Menu precedence/matching/escaping,
   ZIP bounds and symlink refusal, and `send-targets` / `send-kdeconnect` / `send-localsend`.
 - `packages/plasmoids/org.plasmafusion.dragshelf/tests/shelf.test.js` (node, `76-dragshelf.sh` & CI
   `build`): 16 checks for command builders, JSON reply parsers, RFC 2483 URI lists, state merging,
   pocket positioning, and the KWin DnD state machine.
 - `packages/plasmoids/org.plasmafusion.dragshelf/tests/dragshelf_qml_test.py` (offscreen Qt on a
-  private D-Bus bus, CI `build`): 76 checks covering `Exec.qml` (serial tagging, 12 s watchdog,
+  private D-Bus bus, CI `build`): 83 checks covering `Exec.qml` (serial tagging, 12 s watchdog,
   category-only logging), `ShelfPocket.qml` (CriticalNotification/Floating/NoBackground, edge
   placement, `fit()` recovery, deferred hide, orphaned drop, self-drop), `ShelfContent.qml`
   (`Text.PlainText` markup immunity, `Drag.Automatic` CRLF MIME data, `autoClearOnDragOut`, action

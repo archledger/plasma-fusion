@@ -293,6 +293,13 @@ FocusScope {
         width: content.width
         spacing: content.metrics.px(10)
 
+        // Exact height of non-scrolling siblings + ColumnLayout gaps when items are staged.
+        readonly property real fixedSectionsHeight: headerRow.implicitHeight
+            + (statusBanner.visible ? statusBanner.implicitHeight + mainColumn.spacing : 0)
+            + dragAllHandle.implicitHeight
+            + quickActionsRow.implicitHeight
+            + 3 * mainColumn.spacing
+
         // ---- Header ----
         RowLayout {
             id: headerRow
@@ -363,8 +370,9 @@ FocusScope {
             id: statusBanner
             objectName: "shelfStatusBanner"
             visible: content.statusMessage.length > 0
+            implicitHeight: statusText.implicitHeight + content.metrics.px(12)
             Layout.fillWidth: true
-            Layout.preferredHeight: statusText.implicitHeight + content.metrics.px(12)
+            Layout.preferredHeight: implicitHeight
             radius: 10
             color: content.statusError
                 ? Qt.rgba(content.dangerInk.r, content.dangerInk.g, content.dangerInk.b, 0.16)
@@ -394,8 +402,9 @@ FocusScope {
             id: emptyZone
             objectName: "emptyDropZone"
             visible: !content.hasItems
+            implicitHeight: Math.max(content.metrics.px(116), emptyCol.implicitHeight + content.metrics.px(24))
             Layout.fillWidth: true
-            Layout.preferredHeight: Math.max(content.metrics.px(116), emptyCol.implicitHeight + content.metrics.px(24))
+            Layout.preferredHeight: implicitHeight
             radius: 12
             color: content.dragHovering ? accent.soft(0.18) : content.rowFill
             border.width: content.dragHovering ? 1.5 : 1
@@ -450,8 +459,9 @@ FocusScope {
             id: dragAllHandle
             objectName: "dragAllHandle"
             visible: content.hasItems
+            implicitHeight: content.metrics.px(34)
             Layout.fillWidth: true
-            Layout.preferredHeight: content.metrics.px(34)
+            Layout.preferredHeight: implicitHeight
             radius: height / 2
             color: dragAllArea.containsPress ? accent.soft(0.36)
                  : dragAllArea.containsMouse ? accent.soft(0.28) : accent.soft(0.20)
@@ -530,10 +540,10 @@ FocusScope {
             id: bodyScroller
             visible: content.hasItems
             Layout.fillWidth: true
-            Layout.preferredHeight: Math.min(bodyCol.implicitHeight,
-                Math.max(content.metrics.px(120), content.maxHeight - headerRow.implicitHeight - dragAllHandle.implicitHeight
-                         - quickActionsRow.implicitHeight - (statusBanner.visible ? statusBanner.implicitHeight + content.metrics.px(10) : 0)
-                         - content.metrics.px(44)))
+            Layout.preferredHeight: Math.min(
+                bodyCol.implicitHeight,
+                Math.max(0, content.maxHeight - mainColumn.fixedSectionsHeight)
+            )
             contentWidth: width
             contentHeight: bodyCol.implicitHeight
             clip: true

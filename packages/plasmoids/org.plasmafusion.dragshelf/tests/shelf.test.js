@@ -303,7 +303,8 @@ check(() => {
     assert.strictEqual(formatSize(4096, true), "");
     assert.strictEqual(clampMaxItems(undefined), DEFAULT_MAX_ITEMS);
     assert.strictEqual(clampMaxItems(0), 1);
-    assert.strictEqual(clampMaxItems(999), 128);
+    assert.strictEqual(MAX_MAX_ITEMS, 64);
+    assert.strictEqual(clampMaxItems(999), 64);
     assert.strictEqual(clampMaxItems(16), 16);
     assert.strictEqual(normalizePocketEdge("left"), "left");
     assert.strictEqual(normalizePocketEdge("center"), "center");

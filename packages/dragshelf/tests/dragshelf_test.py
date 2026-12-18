@@ -789,6 +789,33 @@ class BuiltinZipTest(BaseDragshelfTest):
         leftovers = [p.name for p in self.files_dir.iterdir() if p.name.startswith(".plasma-fusion-dragshelf-")]
         self.assertEqual(leftovers, [])
 
+    def test_zip_excludes_temporary_archive_when_parent_directory_is_selected(self) -> None:
+        bundle = self.files_dir / "bundle"
+        (bundle / "sub").mkdir(parents=True)
+        top_file = bundle / "a.txt"
+        top_file.write_text("alpha\n", encoding="utf-8")
+        (bundle / "sub/b.txt").write_text("beta\n", encoding="utf-8")
+        env = self._base_env()
+
+        # First item lives inside `bundle`, so the temp ZIP is created in `bundle` while
+        # `bundle` itself is also walked in the same archive operation.
+        res = run_cli(["builtin", "zip", "--", str(top_file), str(bundle)], env)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        data = parse_ascii_json(res.stdout)
+        self.assertEqual(data["status"], "ok")
+        archive_path = Path(data["archive"]["path"])
+        self.assertEqual(archive_path.parent, bundle)
+        with zipfile.ZipFile(archive_path) as zf:
+            names = sorted(zf.namelist())
+            self.assertFalse(
+                any(".plasma-fusion-dragshelf-" in name for name in names),
+                f"temporary ZIP leaked into archive: {names}",
+            )
+            self.assertEqual(names, ["a.txt", "bundle/a.txt", "bundle/sub/b.txt"])
+
+        leftovers = [p.name for p in bundle.iterdir() if p.name.startswith(".plasma-fusion-dragshelf-")]
+        self.assertEqual(leftovers, [])
+
     def test_refuses_symlinks_and_special_files_without_leaving_temp_files(self) -> None:
         env = self._base_env()
         target = self.root / "secret.txt"
