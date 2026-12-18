@@ -155,16 +155,17 @@ Item {
         return windowMode() === "fullscreen" && screens.length === 1 && internalOutput(screens[0]);
     }
 
-    // Windows whose pre-policy border state can be snapshotted (includes minimized windows, which
-    // may be un-minimized while tablet policy runs, but excludes fullscreen windows where X11
-    // reports noBorder === true regardless of SSD/CSD).
+    // Any maximizable non-fullscreen window whose title bar KWin's global
+    // borderlessMaximizedWindows option can hide (normal windows, resizable dialogs, transients,
+    // modals, skip-taskbar windows, minimized windows). Kept separate from eligible(w), which
+    // governs the tablet geometry policy (auto-maximizing and tiling).
     function trackableBorder(w) {
-        return Snap.alive(w) && w.normalWindow && w.maximizable && !w.fullScreen
-            && !w.skipTaskbar && !w.transient && !w.modal && internalOutput(w.output);
+        return Snap.alive(w) && w.maximizable && !w.fullScreen;
     }
 
     function eligible(w) {
-        return trackableBorder(w) && !w.minimized;
+        return Snap.alive(w) && w.normalWindow && w.maximizable && !w.fullScreen && !w.minimized
+            && !w.skipTaskbar && !w.transient && !w.modal && internalOutput(w.output);
     }
 
     // Whether the window may grow to the work area (placement "Maximizing" asks the same).

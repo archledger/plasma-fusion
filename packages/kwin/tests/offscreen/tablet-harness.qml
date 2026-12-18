@@ -420,6 +420,100 @@ Item {
         expect(ssdBorderless.noBorder === true, "s7: maximized SSD stays borderless when laptopBorderless is true");
         expect(csdBorderless.noBorder === true, "s7: maximized CSD stays borderless when laptopBorderless is true");
 
+        // ---- Scenario 8: Windows excluded from geometry eligible() (dialogs, transients, modals,
+        // skipTaskbar) still have their pre-policy border state tracked so SSD dialogs restore
+        // noBorder === false on leave() while CSD dialogs preserve noBorder === true.
+        resetWorkspace(false);
+        const ssdTransientDialog = {
+            internalId: "s8-ssd-transient",
+            resourceClass: "org.kde.kwrite",
+            resourceName: "kwrite",
+            deleted: false,
+            normalWindow: false,
+            transient: true,
+            modal: false,
+            skipTaskbar: false,
+            maximizable: true,
+            fullScreen: false,
+            minimized: false,
+            output: screenObj,
+            maximizeMode: 3,
+            noBorder: false
+        };
+        const csdTransientDialog = {
+            internalId: "s8-csd-transient",
+            resourceClass: "google-chrome",
+            resourceName: "google-chrome",
+            deleted: false,
+            normalWindow: false,
+            transient: true,
+            modal: false,
+            skipTaskbar: false,
+            maximizable: true,
+            fullScreen: false,
+            minimized: false,
+            output: screenObj,
+            maximizeMode: 3,
+            noBorder: true
+        };
+        const ssdModalDialog = mkWin({
+            internalId: "s8-ssd-modal",
+            resourceClass: "org.kde.dolphin",
+            normalWindow: false,
+            modal: true,
+            csd: false,
+            noBorder: false,
+            maximizeMode: 3
+        });
+        const ssdSkipTaskbar = mkWin({
+            internalId: "s8-ssd-skip",
+            resourceClass: "org.kde.konsole",
+            normalWindow: true,
+            skipTaskbar: true,
+            csd: false,
+            noBorder: false,
+            maximizeMode: 3
+        });
+        KWinStubs.Workspace.windows = [ssdTransientDialog, csdTransientDialog, ssdModalDialog, ssdSkipTaskbar];
+
+        script.enter();
+        expect(ssdTransientDialog.noBorder === true, "s8: maximized SSD transient dialog loses title bar in tablet mode");
+        expect(ssdModalDialog.noBorder === true, "s8: maximized SSD modal dialog loses title bar in tablet mode");
+        expect(ssdSkipTaskbar.noBorder === true, "s8: maximized SSD skipTaskbar window loses title bar in tablet mode");
+        expect(csdTransientDialog.noBorder === true, "s8: maximized CSD transient dialog stays borderless in tablet mode");
+
+        // Also open floating SSD and CSD dialogs while in tablet mode and maximize them manually.
+        const openedSsdDialog = mkWin({
+            internalId: "s8-opened-ssd-dialog",
+            resourceClass: "org.kde.kwrite",
+            normalWindow: false,
+            modal: true,
+            csd: false,
+            noBorder: false,
+            maximizeMode: 0
+        });
+        const openedCsdDialog = mkWin({
+            internalId: "s8-opened-csd-dialog",
+            resourceClass: "google-chrome",
+            normalWindow: false,
+            modal: true,
+            csd: true,
+            noBorder: true,
+            maximizeMode: 0
+        });
+        addWindow(openedSsdDialog);
+        addWindow(openedCsdDialog);
+        openedSsdDialog.setMaximize(true, true);
+        openedCsdDialog.setMaximize(true, true);
+
+        script.leave();
+        expect(ssdTransientDialog.noBorder === false, "s8: maximized SSD transient dialog restores noBorder === false after leave()");
+        expect(ssdModalDialog.noBorder === false, "s8: maximized SSD modal dialog restores noBorder === false after leave()");
+        expect(ssdSkipTaskbar.noBorder === false, "s8: maximized SSD skipTaskbar window restores noBorder === false after leave()");
+        expect(csdTransientDialog.noBorder === true, "s8: maximized CSD transient dialog keeps noBorder === true after leave()");
+        expect(openedSsdDialog.noBorder === false, "s8: SSD dialog opened floating & maximized restores noBorder === false after leave()");
+        expect(openedCsdDialog.noBorder === true, "s8: CSD dialog opened floating & maximized keeps noBorder === true after leave()");
+
         done = true;
     }
 
