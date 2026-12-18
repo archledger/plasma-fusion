@@ -862,6 +862,21 @@ assert.deepStrictEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, -1].filter(admitAgain), [3, 7
     assert.deepStrictEqual(exactFitOk.cells.map(c => c.rect.width), [600, 412, 412]);
     assert.strictEqual(exactFitOk.cells[2].rect.x + exactFitOk.cells[2].rect.width, 1440);
 
+    // Fractional work-area width (e.g. 100.5, gap 0, 60% first column, minWidths [1, 50]):
+    // must not round up the first column to 51 and starve the last column below its 50px minimum.
+    const fracFit = planWorkspaceColumns(["a", "b"], "a", rect(0, 0, 100.5, 100), 0, 0.6,
+        id => id === "a" ? { width: 1, height: 1 } : { width: 50, height: 1 });
+    assert.ok(fracFit && fracFit.cells.length === 2,
+        "fractional available width fits without rounding up past the last column's minimum");
+    assert.deepStrictEqual(fracFit.cells.map(c => c.rect.width), [50, 50.5]);
+    assert.strictEqual(fracFit.cells[1].rect.x + fracFit.cells[1].rect.width, 100.5);
+
+    const frac3 = planWorkspaceColumns(["a", "b", "c"], "", rect(0, 0, 100.8, 100), 0, 0,
+        () => ({ width: 1, height: 1 }));
+    assert.ok(frac3 && frac3.cells.length === 3, "fractional 3-column equal fit leaves fractional remainder on last column");
+    assert.deepStrictEqual(frac3.cells.map(c => c.rect.width), [34, 33, 33.8]);
+    assert.strictEqual(frac3.cells[2].rect.x + frac3.cells[2].rect.width, 100.8);
+
     // Height overflow in multi-column refuses cleanly.
     assert.strictEqual(planWorkspaceColumns(["a", "b"], "a", area, 8, 0,
         id => id === "b" ? { width: 200, height: 867 } : { width: 200, height: 200 }), null,

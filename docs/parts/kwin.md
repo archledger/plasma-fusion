@@ -607,8 +607,8 @@ issues the traps - nothing is taken from it. The rules are in `Workspaces.js`:
   named "Workspace N" for its position (Fusion's word, the `plasmafusion` catalogue).
 - Every other empty workspace is removed, except the one right after the last occupied workspace
   (the empty one to move windows to), the one each screen shows (KWin 6.7's per-screen desktops
-  give every screen its own; `currentDesktopForScreen`), an opted-in Master/Stack or Dwindle
-  desktop, and the first `KeepFirst`. KWin moves a
+  give every screen its own; `currentDesktopForScreen`), an opted-in Master/Stack, Dwindle, or
+  Columns desktop, and the first `KeepFirst`. KWin moves a
   window off a removed desktop rather than losing it, but the script only removes empty ones.
 - `KeepFirst` defaults to "Automatic" (-1): when the script starts it keeps every workspace up to
   the last one whose name is not one of its own "Workspace N" names (`Workspaces.automaticKeep`).
@@ -721,32 +721,46 @@ column at toggle time so pointer hover or focus changes never trigger reflows.
 
 All tiling shortcuts are sequence-less (`sequence: ""`, assigned in System Settings > Keyboard >
 Shortcuts) and route through the unified per-workspace layout engine on `applyWorkspaceLayout`
-backends (falling back to the legacy transient session only on older backends):
+backends. On older backends without `applyWorkspaceLayout`, only the transient-session shortcuts
+(`Tile Workspace`, `Use Master/Stack Layout`, `Use Dwindle Layout`, `Toggle Master Column Width`,
+`Tile Focus Master`, `Tile Focus Next`, `Tile Focus Previous`, and spatial `Tile Focus
+Left/Right/Up/Down`) fall back to the legacy transient tiling session; `Use Columns Layout`,
+`Toggle Tile Zoom`, `Promote Window to Master`, `Toggle Window Floating`, and `Tile Swap
+Left/Right/Up/Down` require `applyWorkspaceLayout`:
 
 - **Layout selection, toggle & OSD:** `Plasma Fusion: Use Master/Stack Layout`, `Plasma Fusion: Use
-  Dwindle Layout`, and `Plasma Fusion: Use Columns Layout` persist the active desktop's layout in
+  Dwindle Layout`, and `Plasma Fusion: Use Columns Layout` (`applyWorkspaceLayout` only) persist the
+  active desktop's layout in
   `plasmafusion-layouts.ini` and publish via `LayoutProvider`. `Plasma Fusion: Tile Workspace`
   toggles the active desktop between its active tiled mode and `floating`, remembering the desktop's
   last tiled mode (`master-stack`, `dwindle`, or `columns`) for re-toggle instead of starting a
   conflicting legacy transient tree. If a legacy transient session is active on that desktop when a
   per-workspace layout transition runs, it is torn down cleanly while preserving its pre-tiling
   floating baselines. Refusal notifications use the symbolic `view-grid` icon name. When
-  `LayoutSwitchOsd` is enabled (default `true`), explicit keyboard-shortcut transitions that succeed
-  and change state (`toggle()`, `selectPolicy()`, and `toggleTileZoom()`) show a brief Plasma OSD
+  `LayoutSwitchOsd` is enabled (default `true`), explicit keyboard-shortcut transitions that settle
+  and change state (`toggle()`, `selectPolicy()`, and `toggleTileZoom()`, including retried
+  transient admission on older backends) show a brief Plasma OSD
   via `DBus.SessionBus.asyncCall` to `/org/kde/osdService` (`showText`); Clock Pill menu clicks,
-  desktop switches, window opens, Workspace Set applies, refusals, no-ops, auto-exits, and recovery
+  desktop switches, window opens, Workspace Set applies, refusals, deferred mismatches or
+  supersessions, no-ops, auto-exits, and recovery
   never trigger the OSD.
-- **Monocle / Tile Zoom:** `Plasma Fusion: Toggle Tile Zoom` temporarily expands the active tiled
+- **Monocle / Tile Zoom:** `Plasma Fusion: Toggle Tile Zoom` (`applyWorkspaceLayout` only)
+  temporarily expands the active tiled
   window to `MaximizeArea` (keeping the Top Bar and Clock Pill visible) with a 1-window
   `applyWorkspaceLayoutDetailed` batch and raises/activates it without altering `view.tree` /
   `view.cells`, minimizing peers, or setting `keepAbove` (single-window views are a no-op, and
-  KWin `maxSize` refusals abort cleanly). `expectedCellRect` feeds `view.zoomedRect` into both
-  `detachManualWorkspaceWindow` and `maybeDetachExternalWorkspaceMove` so zoomed windows are never
-  falsely detached. Zoom stays active across non-member overlays (Launcher, Clock Pill, Scratchpad,
+  KWin `maxSize` refusals abort cleanly). `expectedCellRect` feeds `view.zoomedRect` for the zoomed
+  member and each background peer's last submitted rect (`view.submittedRects`) into both
+  `detachManualWorkspaceWindow` and `maybeDetachExternalWorkspaceMove` so zoomed windows and
+  in-place peer updates are never falsely detached while genuine external snaps on settled
+  background peers still detach cleanly. Zoom stays active across non-member overlays (Launcher,
+  Clock Pill, Scratchpad,
   auto-floated windows) and refits both the underlying cells and zoomed frame on work-area changes
   (`refitWorkspaceLayouts`), while auto-exiting cleanly on re-toggle, tiled peer activation,
   closing the zoomed window or shrinking to one window (closing a peer with `>= 2` windows left
-  updates `view.tree`/`view.cells` in place without submitting over the zoomed window), newcomer
+  updates `view.tree`/`view.cells` in place without submitting over the zoomed window; if unzoom
+  refit later fails, zoom state is preserved until refit succeeds or another layout takes
+  ownership), newcomer
   admission, layout switch, context exclusion, drag/resize/float toggle, or layout mutations.
 - **Drag-to-Swap tiled windows:** Releasing an interactive move drag (`onDragFinished`, before
   baseline deletion and manual detach) checks `tryDragSwapWorkspaceWindow` against
@@ -2398,8 +2412,8 @@ window (`docs/DEFERRED.md`).
 | Plasma Fusion: Tile Workspace | toggle on/off |
 | Plasma Fusion: Use Master/Stack Layout | the session on this view lays out its stack as master/stack (the default) |
 | Plasma Fusion: Use Dwindle Layout | the session on this view lays out its stack as dwindle |
-| Plasma Fusion: Use Columns Layout | switch the active desktop workspace layout to Columns |
-| Plasma Fusion: Toggle Tile Zoom | temporarily expand the active tiled window to `MaximizeArea` without mutating the underlying tile tree |
+| Plasma Fusion: Use Columns Layout | switch the active desktop workspace layout to Columns (requires KWin `applyWorkspaceLayout`; refused on transient-only backends) |
+| Plasma Fusion: Toggle Tile Zoom | temporarily expand the active tiled window to `MaximizeArea` without mutating the underlying tile tree (requires KWin `applyWorkspaceLayout`; no-op on transient-only backends) |
 | Plasma Fusion: Toggle Master Column Width | toggle the admitted master between its starting width and the alternate on this view, or Equal vs anchored Focused-Wide in Columns |
 | Plasma Fusion: Promote Window to Master | swap the focused window with the master in Master/Stack or move the focused column to slot 0 in Columns (registered when KWin provides `applyWorkspaceLayout`; no-op in a transient Master/Stack session without an independent workspace view) |
 | Plasma Fusion: Tile Focus Master | focus the master |

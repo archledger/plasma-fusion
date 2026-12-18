@@ -378,6 +378,124 @@ Item {
         }
     }
 
+    // Transient-only facade (has resizeMasterWidth/createTile/admitTile/restoreWindow, NO applyWorkspaceLayout).
+    QtObject {
+        id: transientOnlyFacade
+        readonly property string grantedToken: "{b2c3d4e5-f6a7-4b8c-9d0e-1f2a3b4c5d6e}"
+        property var entries: ({})
+        property var tracked: ({})
+        property bool treeAlive: false
+        property int nextGeneration: 0
+        property var owned: null
+        property rect masterRect: Qt.rect(0, 34, 720, 866)
+        property var floatings: ({})
+        property int admitBusyCount: 0
+        readonly property var leaf: ({ transient: true })
+
+        signal treeChanged()
+
+        function plain(r) {
+            return { x: r.x, y: r.y, width: r.width, height: r.height };
+        }
+        function registerProvider(item) {
+            return grantedToken;
+        }
+        function trackWindow(w, key) {
+            if (tracked[String(w.internalId)] !== undefined) {
+                return false;
+            }
+            tracked[String(w.internalId)] = key;
+            return true;
+        }
+        function windowBinding(w) {
+            return tracked[String(w.internalId)] || "";
+        }
+        function record(token, rev, w, rect, seq, origin) {
+            const key = tracked[String(w.internalId)];
+            if (key !== undefined) {
+                entries[key] = plain(rect);
+            }
+            return 0;
+        }
+        function snapshot() {
+            return { entries: entries };
+        }
+        function hasTree() {
+            return treeAlive;
+        }
+        function masterWindowRect() {
+            return masterRect;
+        }
+        function floatingFrame(w) {
+            const f = floatings[String(w.internalId)];
+            return f ? Qt.rect(f.x, f.y, f.width, f.height) : Qt.rect(0, 0, 0, 0);
+        }
+        function settleWindow(w, token) {
+            return 1;
+        }
+        function createTile(output, desktop, rect) {
+            nextGeneration += 1;
+            treeAlive = true;
+            return { result: 0, generation: nextGeneration };
+        }
+        function admitTile(gen, w, key, token) {
+            if (admitBusyCount > 0) {
+                admitBusyCount -= 1;
+                return 3; // Busy (admitAgain retries)
+            }
+            floatings[String(w.internalId)] = plain(w.frameGeometry);
+            owned = w;
+            w.tile = leaf;
+            w.requestedGeometry = masterRect;
+            w.frameGeometry = masterRect;
+            return 0;
+        }
+        function releaseTile(gen) {
+            const prev = owned;
+            owned = null;
+            if (prev) {
+                prev.tile = null;
+            }
+            treeAlive = false;
+            treeChanged();
+            return 0;
+        }
+        function restoreWindow(w) {
+            const back = floatings[String(w.internalId)];
+            delete floatings[String(w.internalId)];
+            if (owned === w) {
+                owned = null;
+                w.tile = null;
+            }
+            if (back) {
+                const frame = Qt.rect(back.x, back.y, back.width, back.height);
+                w.requestedGeometry = frame;
+                w.frameGeometry = frame;
+            }
+            KWinStubs.Workspace.activeWindow = w;
+        }
+        function resizeMasterWidth(gen, w, fraction, token) {
+            return { result: 0, target: masterRect };
+        }
+        function placeStackWindow(gen, w, cell, token) {
+            w.requestedGeometry = cell;
+            w.frameGeometry = cell;
+            return 0;
+        }
+        function enableLayoutTransitions(gen, token) {
+            return true;
+        }
+        function restoreLayoutMasterWindow(gen, w, token) {
+            restoreWindow(w);
+            return true;
+        }
+        function restoreLayoutStackWindow(gen, w, frame, token) {
+            w.requestedGeometry = frame;
+            w.frameGeometry = frame;
+            return true;
+        }
+    }
+
     function addWin(id, appId, rect, desktop, output, extra) {
         const ws = KWinStubs.Workspace;
         const props = Object.assign({
@@ -1136,6 +1254,77 @@ Item {
         expect(zmView.zoomedId === "" && wz1.frameGeometry.width === 716 && wz2.frameGeometry.width === 716,
             "P2 Zoom: unzooming after in-place peer close lays out surviving 2 windows 50/50");
 
+        // Review Finding 4: If a peer closes while zoomed leaving needsRefit=true and unzoom refit
+        // fails (surviving tiles do not fit, or KWin returns Busy), zoom state stays preserved and
+        // no unzoom OSD is emitted until refit actually succeeds!
+        const wz3f4 = addWin("p2-zm-3f4", "org.fusion.zm3f4", Qt.rect(320, 420, 420, 300), d1, out1);
+        focusWin(wz1);
+        scTileZoom.activated();
+        expect(zmView.zoomedId === "p2-zm-1", "Finding 4 setup: wz1 zoomed in 3-window view");
+        wz1.minSize = { width: 1000, height: 500 };
+        wz2.minSize = { width: 1000, height: 500 };
+        closeWin(wz3f4);
+        expect(zmView.zoomedId === "p2-zm-1" && zmView.needsRefit === true,
+            "Finding 4: unfit peer close while zoomed keeps zoom active with needsRefit=true");
+        DBusStubs.SessionBus.calls = [];
+        scTileZoom.activated();
+        expect(zmView.zoomedId === "p2-zm-1"
+                && sameRect(zmView.zoomedRect, Qt.rect(0, 34, 1440, 866))
+                && zmView.needsRefit === true
+                && osdCalls().length === 0,
+            "Finding 4: unzoom preserves zoom state and emits 0 OSD when refit cannot fit surviving tiles");
+        wz1.minSize = { width: 1, height: 1 };
+        wz2.minSize = { width: 1, height: 1 };
+        facade.forceNextWorkspaceBusy = true;
+        DBusStubs.SessionBus.calls = [];
+        scTileZoom.activated();
+        expect(zmView.zoomedId === "p2-zm-1"
+                && sameRect(zmView.zoomedRect, Qt.rect(0, 34, 1440, 866))
+                && zmView.needsRefit === true
+                && osdCalls().length === 0,
+            "Finding 4: unzoom preserves zoom state and emits 0 OSD when refit submission returns Busy");
+        DBusStubs.SessionBus.calls = [];
+        scTileZoom.activated();
+        expect(zmView.zoomedId === "" && !zmView.needsRefit
+                && wz1.frameGeometry.width === 716 && wz2.frameGeometry.width === 716
+                && osdCalls().length === 1 && osdCalls()[0].message.arguments[0] === "view-restore"
+                && osdCalls()[0].message.arguments[1] === "Dwindle",
+            "Finding 4: subsequent unzoom refits surviving tiles cleanly and emits unzoom OSD");
+
+        // Review Finding 5: Background peers track their last submitted rect separately from the
+        // in-place plan: benign geometry notifications at the last submitted rect do NOT detach,
+        // while a genuine external snap on a settled background peer DOES detach cleanly!
+        const wz3f5 = addWin("p2-zm-3f5", "org.fusion.zm3f5", Qt.rect(340, 440, 420, 300), d1, out1);
+        const wz2SubmittedBeforeZoom = Qt.rect(wz2.frameGeometry.x, wz2.frameGeometry.y,
+            wz2.frameGeometry.width, wz2.frameGeometry.height);
+        focusWin(wz1);
+        scTileZoom.activated();
+        closeWin(wz3f5); // in-place plan updates wz2 to full height, without re-submitting wz2
+        expect(zmView.zoomedId === "p2-zm-1" && sameRect(wz2.frameGeometry, wz2SubmittedBeforeZoom),
+            "Finding 5 setup: wz2 still sits at its last submitted 3-window rect behind zoomed wz1");
+        wz2.frameGeometryChanged();
+        expect(!!zmView.windows["p2-zm-2"] && zmView.zoomedId === "p2-zm-1",
+            "Finding 5: benign frameGeometryChanged at background peer's last submitted rect does not detach");
+        const bgThird = Qt.rect(0, 34, 475, 866);
+        wz2.requestedGeometry = bgThird;
+        wz2.frameGeometry = bgThird;
+        expect(!zmView.windows["p2-zm-2"] && tilerObj.manualFloats["p2-zm-2"] === "desk-1"
+                && zmView.zoomedId === "" && sameRect(wz1.frameGeometry, Qt.rect(0, 34, 1440, 866)),
+            "Finding 5: external snap on settled background peer detaches it and auto-exits zoom when 1 window remains");
+        focusWin(wz2);
+        scToggleFloat.activated(); // rejoin wz2
+        const wz3f5b = addWin("p2-zm-3f5b", "org.fusion.zm3f5b", Qt.rect(360, 460, 420, 300), d1, out1);
+        focusWin(wz1);
+        scTileZoom.activated();
+        wz3f5b.requestedGeometry = bgThird;
+        wz3f5b.frameGeometry = bgThird;
+        expect(!zmView.windows["p2-zm-3f5b"] && tilerObj.manualFloats["p2-zm-3f5b"] === "desk-1"
+                && zmView.zoomedId === "p2-zm-1" && zmView.cells.length === 2,
+            "Finding 5: external snap on settled background peer with 2+ remaining detaches peer while keeping wz1 zoomed");
+        closeWin(wz3f5b);
+        focusWin(wz1);
+        scTileZoom.activated(); // restore 2-window unzoomed state [wz1, wz2]
+
         // Peer closes shrinking to 1 window (2 -> 1): zoom auto-exits cleanly!
         focusWin(wz1);
         scTileZoom.activated();
@@ -1570,16 +1759,80 @@ Item {
         ws.currentDesktop = d2;
         ws.currentDesktop = d1;
         expect(osdCalls().length === 0, "P2 OSD: desktop switch emits 0 OSD calls");
-        // Mismatch recovery preserves Columns settled state AND emits 0 OSD calls!
+        // Mismatch recovery preserves Columns settled state AND emits 0 OSD calls (Finding 6:
+        // shortcut OSD waits for settlement, so deferred mismatch emits 0 OSD before AND after)!
         const colViewPreMismatch = tilerObj.activeWorkspaceView();
         expect(colViewPreMismatch && colViewPreMismatch.mode === "columns", "P3 Columns mismatch setup");
+        DBusStubs.SessionBus.calls = [];
         facade.deferNextWorkspaceCommit = true;
         scUseDw.activated(); // deferred commit on switch to dwindle
-        DBusStubs.SessionBus.calls = []; // verify recovery itself emits 0 OSD calls
+        expect(osdCalls().length === 0,
+            "Finding 6: deferred layout switch stays silent before KWin settlement");
         facade.workspaceLayoutStatuses[String(facade.deferredWorkspaceRevision)] = 2;
         facade.workspaceLayoutMismatch(facade.deferredWorkspaceRevision, Qt.rect(0, 0, 100, 100));
         expect(script.desktopLayout("desk-1") === "columns" && osdCalls().length === 0,
-            "P3 Columns + P2 OSD: mismatch recovery restores settled Columns layout without OSD");
+            "P3 Columns + Finding 6: deferred mismatch recovery restores settled Columns layout with 0 OSD");
+
+        // Finding 6: Deferred layout switch emits OSD once settled, and superseded pending batch stays silent!
+        DBusStubs.SessionBus.calls = [];
+        facade.deferNextWorkspaceCommit = true;
+        scUseDw.activated();
+        const revSettleDw = facade.deferredWorkspaceRevision;
+        expect(osdCalls().length === 0, "Finding 6: deferred Dwindle switch silent while unsettled");
+        facade.workspaceLayoutStatuses[String(revSettleDw)] = 1;
+        facade.workspaceLayoutSettled(revSettleDw);
+        osds = osdCalls();
+        expect(osds.length === 1 && osds[0].message.arguments[0] === "view-grid"
+                && osds[0].message.arguments[1] === "Dwindle",
+            "Finding 6: deferred Dwindle switch emits OSD after settlement");
+
+        DBusStubs.SessionBus.calls = [];
+        facade.deferNextWorkspaceCommit = true;
+        scUseMs.activated(); // pending Master/Stack
+        const revSupersededMs = facade.deferredWorkspaceRevision;
+        expect(osdCalls().length === 0, "Finding 6: pending Master/Stack silent before supersession");
+        scUseCol.activated(); // synchronous Columns supersedes pending Master/Stack
+        facade.workspaceLayoutStatuses[String(revSupersededMs)] = 3;
+        facade.workspaceLayoutSettled(revSupersededMs); // stale late settled must remain silent
+        osds = osdCalls();
+        expect(osds.length === 1 && osds[0].message.arguments[0] === "view-split-left-right"
+                && osds[0].message.arguments[1] === "Columns",
+            "Finding 6: superseded pending Master/Stack stays silent while winning Columns emits once");
+
+        // Finding 6: Deferred Tile Zoom waits for settlement (silent on mismatch, OSD on settle),
+        // and superseded result 6 on unzoomWorkspaceView is NOT treated as success or announced!
+        focusWin(wcA);
+        DBusStubs.SessionBus.calls = [];
+        facade.deferNextWorkspaceCommit = true;
+        scTileZoom.activated();
+        const revZoomMismatch = facade.deferredWorkspaceRevision;
+        expect(osdCalls().length === 0, "Finding 6: deferred Tile Zoom ON silent before settlement");
+        facade.workspaceLayoutStatuses[String(revZoomMismatch)] = 2;
+        facade.workspaceLayoutMismatch(revZoomMismatch, Qt.rect(0, 0, 100, 100));
+        expect(osdCalls().length === 0 && !tilerObj.activeWorkspaceView().zoomedId,
+            "Finding 6: deferred Tile Zoom mismatch stays silent and clears zoom");
+
+        DBusStubs.SessionBus.calls = [];
+        facade.deferNextWorkspaceCommit = true;
+        scTileZoom.activated();
+        const revZoomSettle = facade.deferredWorkspaceRevision;
+        expect(osdCalls().length === 0, "Finding 6: deferred Tile Zoom ON silent until settled");
+        facade.workspaceLayoutStatuses[String(revZoomSettle)] = 1;
+        facade.workspaceLayoutSettled(revZoomSettle);
+        osds = osdCalls();
+        expect(osds.length === 1 && osds[0].message.arguments[0] === "window-maximize"
+                && osds[0].message.arguments[1] === "Tile Zoom",
+            "Finding 6: deferred Tile Zoom ON emits OSD once settled");
+
+        DBusStubs.SessionBus.calls = [];
+        facade.forceNextSuperseded = true;
+        const unzoomSupersededOk = tilerObj.toggleTileZoom();
+        expect(unzoomSupersededOk === false && osdCalls().length === 0,
+            "Finding 6: superseded result 6 in unzoomWorkspaceView returns false and emits 0 OSD");
+        // Restore settled Columns layout before WorkspaceSet test below.
+        scUseDw.activated();
+        scUseCol.activated();
+
         // WorkspaceSet apply transitions desktop to floating with 0 OSD calls!
         DBusStubs.SessionBus.calls = [];
         script.wsApplyRuleToWindow(wcA, { desktopId: "org.fusion.colA", desktop: 1, screen: "Virtual-1", x: 0, y: 0, width: 0.5, height: 1 }, null, null);
@@ -1729,6 +1982,15 @@ Item {
         let rev4Checked = false;
         let be8AsyncTick = 0;
         let destroyedOldScript = false;
+        let destroyedReloadScript = false;
+        let tScript = null;
+        let tTiler = null;
+        let scTrToggle = null;
+        let wt1 = null;
+        let wt2 = null;
+        let dTrCol = null;
+        let dTrDw = null;
+        let trCancelTick = 0;
         startSteps([
             {
                 name: "BE-8: skipTaskbarChanged re-enrolls unassigned scratchpad window",
@@ -1947,8 +2209,152 @@ Item {
                         "BE-14: reloaded script preserved floating baselines (w8a=" + w8a.frameGeometry + ", w8b=" + w8b.frameGeometry + ")");
                     closeWin(w8a);
                     closeWin(w8b);
+                    script.Component.destruction.connect(() => {
+                        destroyedReloadScript = true;
+                    });
                     script.destroy();
                     script = null;
+                }
+            },
+            {
+                name: "Findings 3 & 7: transient-only backend gates Columns and emits OSD on retried start",
+                until: () => destroyedReloadScript,
+                run: () => {
+                    ws.transientTilingImpl = () => transientOnlyFacade;
+                    KWin.writeConfig("DefaultWorkspaceLayout", "floating");
+                    KWin.writeConfig("LayoutSwitchOsd", true);
+                    tScript = loadPlacementScript();
+                    expect(tScript !== null, "Findings 3 & 7: transient-only placement script loaded");
+                    tTiler = findChildByName(tScript, "tiler");
+                    scTrToggle = shortcutNamed(tScript, "Plasma Fusion: Tile Workspace");
+                    expect(!!tTiler && !tTiler.canPlaceWorkspaceDwindle && tTiler.canResizeWidth,
+                        "Findings 3 & 7 setup: transient-only backend has resizeMasterWidth without applyWorkspaceLayout");
+
+                    // Finding 3a: DefaultWorkspaceLayout="columns" must NOT be inherited on transient-only backend,
+                    // while "dwindle" still works.
+                    KWin.writeConfig("DefaultWorkspaceLayout", "columns");
+                    KWinStubs.Options.configChanged();
+                    dTrCol = fakeDesktop.createObject(harness, { id: "desk-tr-col", name: "TrCol" });
+                    ws.desktops = [d1, d2, dTrCol];
+                    expect(tScript.desktopLayout("desk-tr-col") === "floating",
+                        "Finding 3: transient-only backend does not inherit DefaultWorkspaceLayout=columns");
+
+                    KWin.writeConfig("DefaultWorkspaceLayout", "dwindle");
+                    KWinStubs.Options.configChanged();
+                    dTrDw = fakeDesktop.createObject(harness, { id: "desk-tr-dw", name: "TrDw" });
+                    ws.desktops = [d1, d2, dTrCol, dTrDw];
+                    expect(tScript.desktopLayout("desk-tr-dw") === "dwindle",
+                        "Finding 3: transient-only backend still inherits DefaultWorkspaceLayout=dwindle");
+                    tScript.setDesktopLayout("desk-tr-dw", "floating");
+                    ws.desktops = [d1, d2];
+                    dTrCol._destroyed = true;
+                    dTrDw._destroyed = true;
+                    KWin.writeConfig("DefaultWorkspaceLayout", "floating");
+                    KWinStubs.Options.configChanged();
+
+                    // Finding 3b: desktop-scoped applyMode("columns") is refused with "unavailable" and does NOT
+                    // persist "columns" or fall back to transient Master/Stack, while "master-stack" still succeeds.
+                    ws.currentDesktop = d1;
+                    wt1 = addWin("tr-w1", "org.fusion.tr1", Qt.rect(60, 80, 440, 320), d1, out1);
+                    wt2 = addWin("tr-w2", "org.fusion.tr2", Qt.rect(540, 80, 440, 320), d2, out1);
+                    focusWin(wt1);
+                    let colResult = "";
+                    let colReason = "";
+                    tTiler.applyMode({ desktop: d1, activity: "act-1", output: out1, mode: "columns",
+                                       window: wt1, scope: "desktop" }, (r, why) => {
+                        colResult = r;
+                        colReason = why || "";
+                    });
+                    expect(colResult === "refused" && colReason === "unavailable"
+                            && tScript.desktopLayout("desk-1") === "floating" && !transientOnlyFacade.treeAlive,
+                        "Finding 3: desktop-scoped columns request refused on transient-only backend without fallback");
+
+                    let msResult = "";
+                    tTiler.applyMode({ desktop: d1, activity: "act-1", output: out1, mode: "master-stack",
+                                       window: wt1, scope: "desktop" }, r => { msResult = r; });
+                    expect(msResult === "done" && tScript.desktopLayout("desk-1") === "master-stack",
+                        "Finding 3: desktop-scoped master-stack still works on transient-only backend");
+                    tTiler.applyMode({ desktop: d1, activity: "act-1", output: out1, mode: "floating",
+                                       window: wt1, scope: "desktop" }, () => {});
+                    expect(!transientOnlyFacade.treeAlive && tScript.desktopLayout("desk-1") === "floating",
+                        "Finding 7 setup: returned d1 to floating on transient-only backend");
+
+                    // Finding 7a: transient toggle() hits Busy(3) once -> stays silent -> emits OSD once retry succeeds!
+                    DBusStubs.SessionBus.calls = [];
+                    transientOnlyFacade.admitBusyCount = 1;
+                    focusWin(wt1);
+                    scTrToggle.activated();
+                    expect(!transientOnlyFacade.treeAlive && osdCalls().length === 0,
+                        "Finding 7a: transient toggle stays silent while Busy admission retry is pending");
+                }
+            },
+            {
+                name: "Finding 7a: retried transient start emits OSD on done, then test transfer retry (7b)",
+                until: () => transientOnlyFacade.treeAlive && transientOnlyFacade.owned === wt1,
+                run: () => {
+                    const osds = osdCalls();
+                    expect(osds.length === 1
+                            && osds[0].message.arguments[0] === "view-split-left-right"
+                            && osds[0].message.arguments[1] === "Master/Stack",
+                        "Finding 7a: retried transient toggle emits Master/Stack OSD on done");
+
+                    // Finding 7b: session.active && !same transfer hits Busy(3) once -> stays silent -> emits OSD on retry!
+                    DBusStubs.SessionBus.calls = [];
+                    transientOnlyFacade.admitBusyCount = 1;
+                    ws.currentDesktop = d2;
+                    focusWin(wt2);
+                    scTrToggle.activated();
+                    expect(!transientOnlyFacade.treeAlive && osdCalls().length === 0,
+                        "Finding 7b: transient transfer retry stays silent while Busy retry is pending");
+                }
+            },
+            {
+                name: "Finding 7b: retried transient transfer emits OSD on done, then test cancelled retry (7c)",
+                until: () => transientOnlyFacade.treeAlive && transientOnlyFacade.owned === wt2,
+                run: () => {
+                    const osds = osdCalls();
+                    expect(osds.length === 1
+                            && osds[0].message.arguments[0] === "view-split-left-right"
+                            && osds[0].message.arguments[1] === "Master/Stack",
+                        "Finding 7b: retried transient transfer toggle emits Master/Stack OSD on done");
+
+                    // Untoggle d2, then trigger a retry and cancel it -> must stay silent!
+                    scTrToggle.activated();
+                    expect(!transientOnlyFacade.treeAlive, "Finding 7c setup: untoggled d2 cleanly");
+                    DBusStubs.SessionBus.calls = [];
+                    transientOnlyFacade.admitBusyCount = 10;
+                    scTrToggle.activated();
+                    expect(!!tTiler.pendingStart && osdCalls().length === 0,
+                        "Finding 7c: retry scheduled without premature OSD");
+                    tTiler.cancelPendingStart();
+                    trCancelTick = Date.now();
+                }
+            },
+            {
+                name: "Finding 7c: cancelled retry stays silent, then test exhausted retries (7d)",
+                until: () => Date.now() - trCancelTick >= 150,
+                run: () => {
+                    expect(!transientOnlyFacade.treeAlive && osdCalls().length === 0,
+                        "Finding 7c: cancelled transient retry stays silent");
+                    // Finding 7d: exhausted retries stay silent!
+                    DBusStubs.SessionBus.calls = [];
+                    transientOnlyFacade.admitBusyCount = 20;
+                    scTrToggle.activated();
+                    expect(!!tTiler.pendingStart && osdCalls().length === 0,
+                        "Finding 7d: exhausted-retry test scheduled without premature OSD");
+                }
+            },
+            {
+                name: "Finding 7d: exhausted transient retries emit 0 OSD and clean up",
+                until: () => !tTiler.pendingStart,
+                run: () => {
+                    expect(!transientOnlyFacade.treeAlive && osdCalls().length === 0,
+                        "Finding 7d: exhausted transient retries emit 0 OSD");
+                    transientOnlyFacade.admitBusyCount = 0;
+                    closeWin(wt1);
+                    closeWin(wt2);
+                    tScript.destroy();
+                    tScript = null;
                 }
             }
         ]);

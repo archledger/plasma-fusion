@@ -224,7 +224,9 @@ function planWorkspaceColumns(ids, focusedId, area, gap, focusFraction, minimumF
                 floorSum += fl;
                 fracs.push({ idx: idx, frac: share - fl, order: k });
             }
-            const leftover = Math.round(remaining - floorSum);
+            // Distribute only whole pixels that fit within `remaining` so fractional widths
+            // never round up and steal space reserved for the last column.
+            const leftover = Math.max(0, Math.floor(remaining - floorSum));
             if (leftover > 0) {
                 fracs.sort((a, b) => Math.abs(b.frac - a.frac) > 1e-9 ? b.frac - a.frac : a.order - b.order);
                 for (let k = 0; k < leftover && k < fracs.length; ++k) {
