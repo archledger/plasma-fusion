@@ -210,7 +210,7 @@ install -Dm 0755 tools/plasma-fusion "$DESTDIR$PREFIX/bin/plasma-fusion"
 # Documentation: install the offline handbook and its referenced guides, policies, and signing
 # keys under share/plasma-fusion/docs/ so relative links in INDEX.md, user/*.md, and security/*.md
 # resolve locally without escaping the installed documentation tree.
-mkdir -p "$dest/plasma-fusion/docs"/{parts,user,security,adr,design,po}
+mkdir -p "$dest/plasma-fusion/docs"/{parts,user,security,adr,design,po,assets/screenshots}
 install -m 0644 README.md AGENTS.md CHANGELOG.md CODE_OF_CONDUCT.md CONTRIBUTING.md GOVERNANCE.md \
   SECURITY.md "$dest/plasma-fusion/docs/"
 for f in docs/*.md; do
@@ -223,6 +223,8 @@ install -m 0644 docs/parts/*.md "$dest/plasma-fusion/docs/parts/"
 install -m 0644 docs/security/*.md .github/release-signing-key.asc .github/arch-repo-signing-key.asc \
   "$dest/plasma-fusion/docs/security/"
 install -m 0644 docs/adr/*.md "$dest/plasma-fusion/docs/adr/"
+install -m 0644 docs/assets/*.svg "$dest/plasma-fusion/docs/assets/"
+install -m 0644 docs/assets/screenshots/*.webp "$dest/plasma-fusion/docs/assets/screenshots/"
 install -m 0644 design/README.md "$dest/plasma-fusion/docs/design/"
 install -m 0644 po/README.md "$dest/plasma-fusion/docs/po/"
 # Adjust repo-root relative links in the installed handbook copies so every target resolves offline.

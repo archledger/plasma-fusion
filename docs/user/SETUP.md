@@ -9,6 +9,13 @@ Plasma Fusion installs system packages cleanly and applies desktop settings per
 user account after taking a full backup. You can preview any step with
 `--dry-run` and undo account changes anytime with `plasma-fusion restore`.
 
+<details>
+<summary><strong>Preview: Stock Plasma 6 Breeze vs. Plasma Fusion 0.11.0</strong></summary>
+
+![50/50 split comparing Stock Plasma 6 Breeze on the left with Plasma Fusion 0.11.0 on the right](../assets/screenshots/before-after.webp)
+
+</details>
+
 ## Requirements
 
 - **Architecture:** `x86_64` (`aarch64` builds are available on NixOS).
@@ -200,9 +207,9 @@ On a fresh Fedora 44 terminal install, `install.sh` asks which profile you want
 sh install.sh --full
 ```
 
-Details on pins, updates, and recovery live in
-[`docs/full-profile.md`](../full-profile.md) and
-[`UNINSTALL-AND-RECOVERY.md`](UNINSTALL-AND-RECOVERY.md).
+See [`FULL-PROFILE.md`](FULL-PROFILE.md) for the user overview and trade-offs,
+[`docs/full-profile.md`](../full-profile.md) for packaging pins, and
+[`UNINSTALL-AND-RECOVERY.md`](UNINSTALL-AND-RECOVERY.md) for rollback steps.
 
 ## Optional: login screen & boot splash
 

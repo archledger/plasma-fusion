@@ -6,8 +6,23 @@ SPDX-License-Identifier: CC-BY-SA-4.0
 # First 5 minutes
 
 After logging back in, you are running a standard KDE Plasma 6 desktop arranged
-with Plasma Fusion's panels, widgets, and defaults. Here is what sits on screen
-and where to tweak it.
+with Plasma Fusion's panels, widgets, and built-in tools. Here is a visual tour
+of what sits on screen and where to tweak every setting.
+
+![Plasma Fusion 0.11.0 dark desktop showing Top Bar, Keep Awake Live Chip, Dolphin, Kate, Desktop Cards, and Floating Dock](../assets/screenshots/hero-dark.webp)
+
+*Unedited Fedora 44 · KDE Plasma 6.8.4 Wayland (`v0.11.0`):*
+
+1. **Top Bar & Clock Pill (top):** Active app name (`Kate ≡`), workspace dots,
+   date and time, and status controls.
+2. **Live Chips (top right, beside tray):** Appear only while active (here:
+   `50 min` Keep Awake timer).
+3. **Open apps with Fusion chrome (center):** Dolphin and Kate using compiled
+   `KDecoration3` title bars and the `PlasmaFusion` Qt widget style.
+4. **Desktop Cards (right edge):** Local weather (`London 10°`), Calendar
+   (`Dec 18`), and CPU / Memory (`1.9 / 7.7 GiB`).
+5. **Floating Dock (bottom):** Pinned apps, running indicator dots, Downloads,
+   and Trash.
 
 ## Desktop tour
 
@@ -19,9 +34,9 @@ Menu) on the left, a centered **Clock Pill**, and status controls on the right.
 - **Workspace dots** inside the Clock Pill show active workspaces; click or
   scroll to switch, or press `Meta+1`..`Meta+4`.
 - **Calendar pop-up** opens when you click the date and time.
-- **Dynamic tiling switcher** (full profile only) appears beside the workspace
-  dots so you can switch a workspace between Floating, Master/Stack, and
-  Dwindle.
+- **Dynamic tiling switcher** ([Full Profile](FULL-PROFILE.md) only) appears
+  beside the workspace dots so you can switch a workspace between Floating,
+  Master/Stack, and Dwindle.
 
 ### Live Chips & Dynamic Island
 
@@ -47,11 +62,13 @@ Settings.
 
 ### Centered Launcher (`Meta+Space`)
 
+![Launcher 2.0 searching "dark" with All, Apps, Files, Actions, and Windows scope chips, Toggle Dark Mode action, System Settings, Documents, and Alex Local account footer](../assets/screenshots/launcher-v011.webp)
+
 Press `Meta+Space` (or `Meta`) to open the centered launcher. It combines your
 pinned apps, a **Recent** apps chip, a **Places** chip for folders and drives,
 and **Recent files** beneath the grid. Start typing to search apps, files,
 windows, and built-in offline OS actions; the last search row hands any query
-directly to full KRunner (`Alt+F2`):
+directly to KDE's full command runner (**KRunner**, `Alt+F2`):
 
 - **Search scopes (`Ctrl+1`–`Ctrl+5`):** Filter live search results across
   **All**, **Apps**, **Files**, **Actions**, and **Windows** using the scope
@@ -66,19 +83,22 @@ directly to full KRunner (`Alt+F2`):
   (for example, `cc` -> Clipboard & Snippets) pinned to the top of results.
 - **Contextual result actions:** Right-click any local file or folder to **Copy
   Path** to your clipboard, or right-click an app on hybrid-GPU laptops for
-  **Launch on Dedicated GPU** when Kicker does not already show one.
+  **Launch on Dedicated GPU** when the app menu does not already offer one.
 
 ### Quick Settings (`Meta+A`)
+
+![Wide Quick Settings glass sheet showing Volume and Brightness sliders and 8 full-label tiles: Wi-Fi, Night light, Do not disturb, Power mode, Dark style, Keep awake, Tablet mode, and Accessibility](../assets/screenshots/quicksettings-v011.webp)
 
 Press `Meta+A` or click the top-right status pill (network, active VPN shield
 indicator, audio, and battery) to open Quick Settings.
 
-- **Editable tiles:** Click the pencil icon in the header to drag tiles into a
-  new order, hide tiles you rarely use, or add opt-in tiles such as
-  **Accessibility**, **On-screen keyboard**, and **Tablet mode** (so you can
-  force tablet mode or bring up the on-screen keyboard on demand even on a
-  regular laptop or desktop). Keyboard editing works too (`Ctrl+Arrows`,
-  `Ctrl+Home`/`End`, `Delete`).
+> [!TIP]
+> Click the **pencil icon** in the Quick Settings header to drag tiles into a
+> new order, hide tiles you rarely use, or add opt-in tiles such as
+> **Accessibility**, **On-screen keyboard**, and **Tablet mode** (useful for
+> testing tablet mode on a regular laptop or desktop). Keyboard editing works
+> too (`Ctrl+Arrows`, `Ctrl+Home`/`End`, `Delete`).
+
 - **Daily quick tiles & drawers:** Toggle **Airplane mode** directly from the
   grid; quick-toggle your last **VPN / WireGuard** profile or open the VPN
   drawer to pick a **Tailscale** exit node; inspect active **Bluetooth** audio
@@ -109,59 +129,79 @@ indicator, audio, and battery) to open Quick Settings.
 
 ### Quick Look (`Space` in Dolphin)
 
-Select one or more files in Dolphin and press `Space` to preview them
-instantly—images (including animated formats), PDFs, streaming archive listings
-(`.zip`, `.tar.*`, `.7z`, `.deb`, `.cpio`, `.rar`—without extracting to disk),
-rendered Markdown (press `M` or click **Source** to toggle raw syntax-highlighted
-Markdown), CSV and TSV tables (with auto-detected delimiters and frozen headers),
-syntax-highlighted text and code, audio, video, folder sizes, or thumbnails for
-other files. Use arrow keys to step through selected files, `Ctrl+C` to copy
-text, listings, or tables, `Enter` to open in the default app, and `Space` or
-`Esc` to close. **Quick Look** is also in the Dolphin and desktop right-click
-menus.
+![Quick Look previewing rendered Markdown architecture-notes.md over Dolphin with Rendered and Source toggle buttons and Open with Kate](../assets/screenshots/quicklook-v011.webp)
+
+> [!TIP]
+> Select one or more files in Dolphin and press `Space` for an instant offline
+> preview—or right-click any file in Dolphin or on the desktop and choose
+> **Quick Look**.
+
+- **Supported formats:**
+  - **Rendered Markdown:** GitHub-Flavored Markdown with zero outbound network
+    requests; press `M` or click **Source** to toggle raw syntax-highlighted
+    text.
+  - **CSV & TSV tables:** Auto-detected delimiters with frozen column headers.
+  - **Streaming archive trees:** Browse `.zip`, `.tar.*`, `.7z`, `.deb`,
+    `.cpio`, and `.rar` contents directly without extracting to disk.
+  - **Documents, code & media:** Images (including animated formats), PDFs,
+    syntax-highlighted text and source code, audio, video, folder sizes, and
+    thumbnails for other file types.
+- **Keyboard controls:**
+  - `Left` / `Right` — step through multiple selected files.
+  - `M` — switch between **Rendered** and **Source** on Markdown files.
+  - `Ctrl+C` — copy visible text, archive listings, or table cells.
+  - `Enter` — open the file in its default application.
+  - `Space` or `Esc` — close Quick Look.
 
 ### Clipboard & Snippets (`Meta+V`)
 
-Press `Meta+V` to open the Clipboard sheet with **All**, **Starred**, and
-**Snippets** tabs, word search (ignoring case and accents), and instant
-keyboard navigation:
+![Clipboard and Snippets sheet on the Snippets tab showing Daily standup, DCO sign-off, and Bug report template with tag pills and Alt-hold 1, 2, 3 badges](../assets/screenshots/clipboard-snippets.webp)
 
-- **Snippets tab:** Store reusable text templates with optional titles and
-  tag pills. Click **New** (or **⋯ > Save snippet** on any text history entry)
-  to create or edit a snippet (`Ctrl+Enter` saves). Choosing a snippet expands
+Press `Meta+V` to open the Clipboard sheet with **All**, **Starred**, and
+**Snippets** tabs, word search (ignoring case and accents), and full keyboard
+navigation.
+
+> [!TIP]
+> Hold `Alt` anywhere inside the Clipboard sheet to reveal `1`–`9` badges on
+> the first nine entries of the active tab, then press `Alt+1`–`Alt+9` to copy
+> immediately (bare digits still filter search).
+
+- **Snippets tab:** Store reusable text templates with optional titles and tag
+  pills. Click **+ New** (or **⋯ > Save snippet** on any text history entry) to
+  create or edit a snippet (`Ctrl+Enter` saves). Choosing a snippet expands
   offline local-time tokens (`{{date}}`, `{{time}}`, `{{datetime}}`) and copies
   the result to your clipboard.
 - **Plain-text strip (`Ctrl+Meta+Alt+V`):** Strip rich HTML or formatting from
-  the current clipboard in place without opening the sheet (also available per
+  your current clipboard in place without opening the sheet (also available per
   text row under **⋯ > Plain text**).
-- **Quick-pick (`Alt+1`–`Alt+9`):** Hold `Alt` in the sheet to reveal `1`–`9`
-  badges on the first nine rows of the active tab, and press `Alt+1`–`Alt+9` to
-  pick directly from the list or search box (bare digits still filter search).
 
 ### Copy Text & Capture Overlay (`Meta+Shift+T`)
 
+![Copy Text 4-mode Wayland overlay in Color mode showing Text 1, Pin 2, Color 3, QR 4 strip and 15x15 pixel loupe displaying oklch(56.3% 0.131 150.1)](../assets/screenshots/copytext-overlay.webp)
+
 Press `Meta+Shift+T` (or click the Copy Text button in the top bar, Quick
 Settings header, or `Meta+V` Clipboard sheet) to freeze the screen in Plasma
-Fusion's native capture overlay (`plasma-fusion-copytext`). A top mode strip
-lets you switch modes with `1`–`4` or a click:
+Fusion's native capture overlay (`plasma-fusion-copytext`). Switch modes with
+`1`–`4` or a click on the top mode strip:
 
 - **Text (`1`, default):** Drag a rectangle around on-screen text to run
-  `tesseract` OCR and copy the result straight to Klipper with a **Text copied**
-  notice. Click the language pill in the toolbar to toggle 1–4 installed OCR
-  languages live (persisted to Spectacle's `spectaclerc`).
-- **Pin (`2`):** Drag a box to float that native-pixel region above windows on
-  `LayerTop`. Drag to move, scroll (or `+`/`-`) to zoom (`0.25x`–`4x`),
-  `Shift+scroll` (or the hover button) to adjust opacity (`30%`–`100%`),
-  `Ctrl+C` to copy, `Ctrl+S` to save to `Pictures/Screenshots`, and `Esc` or
-  double-click to close.
+  `tesseract` OCR and copy the result straight to your desktop clipboard
+  (Klipper) with a **Text copied** notice. Click the language pill in the
+  toolbar to toggle 1–4 installed OCR languages live (saved to Spectacle's
+  `spectaclerc`).
+- **Pin (`2`):** Drag a box to float that native-pixel region above regular
+  windows (Wayland top layer / `LayerTop`). Drag to move, scroll (or `+`/`-`)
+  to zoom (`0.25x`–`4x`), `Shift+scroll` (or the hover button) to adjust
+  opacity (`30%`–`100%`), `Ctrl+C` to copy, `Ctrl+S` to save to
+  `Pictures/Screenshots`, and `Esc` or double-click to close.
 - **Color (`3`):** Inspect native pixels through a crisp `15×15` freeze-zoom
   loupe with exact CSS Color 4 **OKLCH**, **HEX**, and **RGB** formatting. Use
   arrow keys to nudge `±1 px` (`Shift+Arrows` `±10 px`), `Tab` to cycle format,
-  and click or `Enter` to copy via Klipper.
+  and click or `Enter` to copy to your clipboard.
 - **QR (`4`):** Drag a box around any QR code or barcode to decode it offline
-  and copy valid UTF-8 text to Klipper. URLs are never auto-opened (the OSD
-  explicitly notes `(URL not opened)`), and binary payloads are reported safely
-  without corrupting the clipboard.
+  and copy valid UTF-8 text to your clipboard. URLs are never auto-opened (the
+  notice explicitly shows `(URL not opened)`), and binary payloads are reported
+  safely without corrupting the clipboard.
 
 If `tesseract` is not installed and the native overlay is unavailable,
 `Meta+Shift+T` opens Spectacle's region capture so you can click **Extract
@@ -177,16 +217,38 @@ keeps WCAG contrast.
 
 ## Where is setting X?
 
-Plasma Fusion uses five clear places for configuration instead of duplicating
-native Plasma screens:
+![Plasma Fusion Settings window on the Backup & Reset tab showing Appearance, Desktop, Windows & Input, Power & Session, and Backup & Reset tabs with Export, Import, Restore my previous desktop, and Reset Fusion layout](../assets/screenshots/kcm-backup-restore.webp)
 
-| Configuration surface | How to open | What lives here |
-|---|---|---|
-| **Plasma Fusion KCM (5 tabs)** | System Settings > Appearance & Style > Plasma Fusion (`systemsettings kcm_plasmafusion`) | **Appearance** (Light/Dark/Sunset, accent, glass, high contrast, motion, app icons); **Desktop** (dock, Quick Settings pop-up width, auto-hide bar/island, meters, global menu, launcher, desktop icons/drag); **Windows & Input** (buttons, snap trigger, dynamic tiling shortcut presets, tablet mode, touchpad gestures); **Power & Session** (lock notifications, 10 % battery saver, indexing); **Backup & Reset** (v2 profile export/import, restore previous look, reset layout) |
-| **Right-click widget dialogs** | Right-click a widget > Configure… | Launcher search sources (files, tools, windows, opt-in browser tabs) and Quick Keys; Quick Settings `popupWidth` (356–560 px) and start page; Clock Pill date format & menu width policy; Pen `showButton`; Weather location & units; System Meters sensors |
-| **KWin Scripts** | System Settings > Window Management > KWin Scripts | Snap Layouts (`Gap`, `FillOtherHalf`, `PairWindows`, `LegacyWidthCycle`), Attached Dialogs, Window Placement Memory (`RememberSize`, `IgnoreApps`), Dynamic Workspaces (opt-in), Tablet `InternalOutputs` |
-| **In-surface controls** | Directly inside pop-ups | Quick Settings pencil-icon tile editor, Wi-Fi/Bluetooth/Audio/Keep Awake/Charge Limit pages, Pen menu gear settings, Top-bar tiling menu, Alt+Tab workspace tabs |
-| **CLI (`plasma-fusion`)** | Terminal in Plasma session | `setup`, `update`, `status`, `gate`, `restore`, `export`, `import`, `tiling-shortcuts`, `wallpaper-video fit`, `drop-user-copy`; root-only `greeter-apply.sh` & `plymouth-install.sh` |
+Plasma Fusion organizes configuration cleanly instead of duplicating native
+Plasma screens. Open the main settings module via **System Settings >
+Appearance & Style > Plasma Fusion** (or run `systemsettings kcm_plasmafusion`):
 
-Next: master keyboard workflows in [`SHORTCUTS.md`](SHORTCUTS.md), or configure
-a 2-in-1 / stylus in [`CONVERTIBLE-AND-PEN.md`](CONVERTIBLE-AND-PEN.md).
+| Settings tab / surface | How to open | What lives here |
+|:--|:--|:--|
+| **Plasma Fusion > Appearance** | System Settings > Appearance & Style > Plasma Fusion | Light/Dark/Sunset mode, accent color, glass transparency, high contrast, motion, app icons |
+| **Plasma Fusion > Desktop** | System Settings > Appearance & Style > Plasma Fusion | Dock size/edge/multi-screen, Quick Settings width, auto-hide bar & Dynamic Island, meters, global menu, launcher, desktop icons/drag |
+| **Plasma Fusion > Windows & Input** | System Settings > Appearance & Style > Plasma Fusion | Window buttons, Snap Layouts trigger, dynamic tiling shortcut presets, tablet mode, touchpad gestures |
+| **Plasma Fusion > Power & Session** | System Settings > Appearance & Style > Plasma Fusion | Lock-screen notifications, 10 % battery saver, file indexing |
+| **Plasma Fusion > Backup & Reset** | System Settings > Appearance & Style > Plasma Fusion | v2 profile export/import, **Restore my previous desktop**, **Reset Fusion layout** |
+| **Right-click widget dialogs** | Right-click a widget > Configure… | Launcher search sources & Quick Keys; Quick Settings `popupWidth` (`356–560 px`) & start page; Clock Pill date format; Pen `showButton`; Weather city & units; System Meters sensors |
+| **Window scripts (KWin Scripts)** | System Settings > Window Management > KWin Scripts | Snap Layouts (`Gap`, `FillOtherHalf`, `PairWindows`, `LegacyWidthCycle`), Attached Dialogs, Placement Memory (`RememberSize`, `IgnoreApps`), Dynamic Workspaces (opt-in), Tablet `InternalOutputs` |
+| **In-surface controls** | Directly inside pop-ups | Quick Settings pencil-icon tile editor, Wi-Fi/Bluetooth/Audio/Keep Awake/Charge Limit pages, Pen menu gear settings, Top-bar tiling menu, `Alt+Tab` workspace tabs |
+| **CLI (`plasma-fusion`)** | Terminal inside Plasma session | `setup`, `update`, `status`, `gate`, `restore`, `export`, `import`, `tiling-shortcuts`, `wallpaper-video fit`, `drop-user-copy`; root-only `greeter-apply.sh` & `plymouth-install.sh` |
+
+### Power CLI examples
+
+Export or transfer your setup (settings, layout, shortcuts, App Pairs, Quick
+Settings tiles, and Snippets), apply guided dynamic-tiling keys, or launch
+Quick Look directly from a terminal:
+
+```sh
+plasma-fusion export ~/Documents/fusion-profile.json
+plasma-fusion import --dry-run ~/Documents/fusion-profile.json
+plasma-fusion tiling-shortcuts check vim
+plasma-fusion tiling-shortcuts apply vim
+plasma-fusion-quicklook notes.md metrics.csv archive.tar.gz
+```
+
+Next: master keyboard workflows in [`SHORTCUTS.md`](SHORTCUTS.md), compare
+Stock vs. Full in [`FULL-PROFILE.md`](FULL-PROFILE.md), or configure a 2-in-1 /
+stylus in [`CONVERTIBLE-AND-PEN.md`](CONVERTIBLE-AND-PEN.md).
