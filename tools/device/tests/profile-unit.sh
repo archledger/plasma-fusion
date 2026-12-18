@@ -64,6 +64,7 @@ printf '[Windows]\nwindows={"v":1,"apps":{}}\n' >"$A/.config/plasmafusion-placem
 in_home "$A" bash "$RESTORE" "$snap_a" --dry-run >"$BASE/restore-a.txt" 2>&1
 check "a: the restore unloads the running script first" grep -qx 'would: unload the KWin script plasmafusion-placement' "$BASE/restore-a.txt"
 check "a: ...and the dynamic workspaces" grep -qx 'would: unload the KWin script plasmafusion-workspaces' "$BASE/restore-a.txt"
+check "a: ...and the scratchpad" grep -qx 'would: unload the KWin script plasmafusion-scratchpad' "$BASE/restore-a.txt"
 # The snapshot enables the dynamic workspaces: the closing reconfigure must not load them in this
 # session, so the key is off while KWin reads the restored kwinrc, and the snapshot's file comes
 # back after it (the last kwinrc copy of the restore).
@@ -87,6 +88,8 @@ mkdir -p "$B/.local/share/kwin/scripts/plasmafusion-placement/contents/ui"
 printf '{}\n' >"$B/.local/share/kwin/scripts/plasmafusion-placement/metadata.json"
 mkdir -p "$B/.local/share/kwin/scripts/plasmafusion-workspaces/contents/ui"
 printf '{}\n' >"$B/.local/share/kwin/scripts/plasmafusion-workspaces/metadata.json"
+mkdir -p "$B/.local/share/kwin/scripts/plasmafusion-scratchpad/contents/ui"
+printf '{}\n' >"$B/.local/share/kwin/scripts/plasmafusion-scratchpad/metadata.json"
 printf '[Windows]\nwindows=%s\n' "$memory" >"$B/.config/plasmafusion-placementrc"
 in_home "$B" bash "$RESTORE" "$snap_b" --dry-run >"$BASE/restore-b.txt" 2>&1
 check "b: the restore unloads the running script first" grep -qx 'would: unload the KWin script plasmafusion-placement' "$BASE/restore-b.txt"
@@ -94,6 +97,8 @@ check "b: the memory file is removed" grep -qx 'would: rm -rf -- .config/plasmaf
 check "b: the script package is removed" grep -qx 'would: rm -rf -- .local/share/kwin/scripts/plasmafusion-placement' "$BASE/restore-b.txt"
 check "b: the dynamic workspaces are unloaded first" grep -qx 'would: unload the KWin script plasmafusion-workspaces' "$BASE/restore-b.txt"
 check "b: the dynamic workspaces package is removed" grep -qx 'would: rm -rf -- .local/share/kwin/scripts/plasmafusion-workspaces' "$BASE/restore-b.txt"
+check "b: the scratchpad is unloaded first" grep -qx 'would: unload the KWin script plasmafusion-scratchpad' "$BASE/restore-b.txt"
+check "b: the scratchpad package is removed" grep -qx 'would: rm -rf -- .local/share/kwin/scripts/plasmafusion-scratchpad' "$BASE/restore-b.txt"
 check "b: a snapshot without them holds nothing" bash -c '! grep -q "plasmafusion-workspacesEnabled" "$1"' _ "$BASE/restore-b.txt"
 check "b: the dry run changed nothing" test -s "$B/.config/plasmafusion-placementrc"
 

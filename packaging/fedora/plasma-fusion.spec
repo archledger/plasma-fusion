@@ -525,7 +525,7 @@ for p in plasma/look-and-feel/org.plasmafusion.dark.desktop plasma/look-and-feel
          plasma/layout-templates/org.plasmafusion.panel.topbar plasma/layout-templates/org.plasmafusion.panel.dock \
          kwin/tabbox/org.plasmafusion.switcher kwin/scripts/plasmafusion-snap kwin/scripts/plasmafusion-attach \
          kwin/scripts/plasmafusion-tablet kwin/scripts/plasmafusion-placement \
-         kwin/scripts/plasmafusion-workspaces; do
+         kwin/scripts/plasmafusion-workspaces kwin/scripts/plasmafusion-scratchpad; do
   test -s "%{buildroot}%{_datadir}/$p/metadata.json"
 done
 for t in PlasmaFusion PlasmaFusion-Dark PlasmaFusion-cursors PlasmaFusion-Light-cursors; do
@@ -654,6 +654,7 @@ grep -qx 'Exec=%{_libexecdir}/plasma-fusion/plasma-fusion-copytext-overlay' \
 %{_datadir}/kwin/scripts/plasmafusion-tablet/
 %{_datadir}/kwin/scripts/plasmafusion-placement/
 %{_datadir}/kwin/scripts/plasmafusion-workspaces/
+%{_datadir}/kwin/scripts/plasmafusion-scratchpad/
 # Konsole colour schemes and profile, Kate/KWrite colour themes
 %dir %{_datadir}/konsole
 %{_datadir}/konsole/PlasmaFusionDark.colorscheme

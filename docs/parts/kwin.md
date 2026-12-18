@@ -1,4 +1,4 @@
-# KWin packages: window switcher, snap layouts, attached dialogs, window placement memory, dynamic workspaces, snap-zone outline
+# KWin packages: window switcher, snap layouts, attached dialogs, window placement memory, dynamic workspaces, drop-down scratchpad, snap-zone outline
 
 Status: built, checked offline and in private virtual sessions on the ThinkPad (dark and light,
 1440x900); reviewed and fixed (see "Review" at the end). KWIN-2 (2026-09-30) changed the switcher's
@@ -16,6 +16,7 @@ they differ. Last edited 2026-11-22.
 | `plasmafusion-attach` | KWin/Script (JavaScript) | modal dialogs placed centred on their window, just under its title bar, and moving with it (Windows board, "Dialogs · Attached to the parent window") |
 | `plasmafusion-placement` | KWin/Script (declarative) | window placement memory: each app's window is remembered where and as big as it was left and given back on the next open (bug 15329, the most-duplicated open Plasma wish); a spot on a screen that is gone is left to KWin's placement |
 | `plasmafusion-workspaces` | KWin/Script (declarative) | dynamic workspaces, **off until the user turns them on** (System Settings > Window Management > KWin Scripts): workspaces come and go as windows need them, as in GNOME - always one empty workspace at the end, an empty one removed once nothing shows it (bug 446448) |
+| `plasmafusion-scratchpad` | KWin/Script (declarative) | drop-down or centered overlay scratchpad slot (one assigned window toggled on demand over any desktop) plus a paired Always-on-Top sticky-floating toggle for any normal window, with three unbound KWin shortcuts |
 
 No compiled code. Everything uses the KWin 6.7.5 QML/JS script API (verified against the v6.7.5
 sources) plus `org.kde.plasma.core` (Dialog), Kirigami (theme colours, icons) and QtQuick.Effects.
@@ -51,7 +52,11 @@ sources) plus `org.kde.plasma.core` (Dialog), Kirigami (theme colours, icons) an
 | `.../contents/ui/main.qml` | the script: reads the desktops and windows, carries out a pass, watches the windows' desktop moves |
 | `.../contents/ui/Workspaces.js` | the pure rules (which windows hold a workspace and whether a closed one held it, the plan, the timing, the numbered names); node-tested |
 | `.../contents/config/main.xml`, `contents/ui/config.ui` | `KeepFirst` (System Settings > Window Management > KWin Scripts) |
-| `tools/build.d/80-kwin.sh` | checks metadata ids/structures and XML, copies the five packages into the stage, runs the placement rules', snap groups', snap cycle's, `Panels.js`'s, touchpad gestures', dynamic workspaces' and attached dialogs' node suites when node is installed, generates `ensureTopBars.js`, compiles the preview shader with `qsb` when it is installed (else the committed `.qsb` file is used) |
+| `packages/kwin/scripts/plasmafusion-scratchpad/metadata.json` | KPackage metadata (KWin/Script, declarativescript, config KCM) |
+| `.../contents/ui/main.qml` | the script: three unbound `ShortcutHandler` actions, scratchpad slot lifecycle, sticky-floating toggle, live config reload on `Options.configChanged`, safe unload restoration |
+| `.../contents/ui/Scratchpad.js` | the pure rules (`alive()`, eligibility, target geometry for top drop-down or centered overlay, state transitions); node-tested |
+| `.../contents/config/main.xml`, `contents/ui/config.ui` | `WidthPercent`, `HeightPercent`, `Position`, `AutoHideOnBlur` (flat keys in `kwinrc [Script-plasmafusion-scratchpad]`) |
+| `tools/build.d/80-kwin.sh` | checks metadata ids/structures and XML, copies the six packages into the stage, runs the placement rules', tiling, dwindle, snap groups', snap cycle's, `Panels.js`'s, touchpad gestures', dynamic workspaces', scratchpad's and attached dialogs' node suites when node is installed, generates `ensureTopBars.js`, compiles the preview shader with `qsb` when it is installed (else the committed `.qsb` file is used) |
 | `packages/kwin/tests/` | test tooling only, not installed (see Verification) |
 
 ## Build and install
@@ -90,6 +95,7 @@ HighlightWindows=false
 plasmafusion-snapEnabled=true
 plasmafusion-attachEnabled=true
 plasmafusion-placementEnabled=true  # window placement memory
+plasmafusion-scratchpadEnabled=true # drop-down scratchpad and sticky-floating toggle
 plasmafusion-workspacesEnabled=true # dynamic workspaces: off by default, the setup never sets it
 sheetEnabled=true          # stock "sheet" effect: modal dialogs unfold from the parent's top edge
                            # (dialogparent, on by default, dims the parent: keep it)
@@ -104,10 +110,10 @@ other keys cannot come from a Global Theme and belong in `tools/device/fusion-co
 To undo: delete the keys (or set `plasmafusion-*Enabled=false`, `sheetEnabled=false`, remove
 `[Outline] QmlPath`) and reconfigure. Loaded scripts can be stopped at once with
 `qdbus6 org.kde.KWin /Scripting org.kde.kwin.Scripting.unloadScript plasmafusion-snap` (same for
-`plasmafusion-attach`, `plasmafusion-placement` and `plasmafusion-workspaces`); `isScriptLoaded <id>` checks them.
+`plasmafusion-attach`, `plasmafusion-placement`, `plasmafusion-workspaces` and `plasmafusion-scratchpad`); `isScriptLoaded <id>` checks them.
 
 An upgraded **declarative** script (`plasmafusion-snap`, `plasmafusion-placement`,
-`plasmafusion-workspaces`, and `plasmafusion-tablet` of [kwin-tablet.md](kwin-tablet.md)) is **not**
+`plasmafusion-workspaces`, `plasmafusion-scratchpad`, and `plasmafusion-tablet` of [kwin-tablet.md](kwin-tablet.md)) is **not**
 picked up by a KWin that already loaded it: KWin runs every declarative script in one shared QML
 engine, whose component cache keeps the version compiled at load, so a package update or a config-default change (for example `plasmafusion-workspaces`'
 `KeepFirst`) only takes effect at the next login, even after `reconfigure` or after unloading and
@@ -145,6 +151,10 @@ Script settings (System Settings > KWin Scripts > configure, or kwinrc):
 | `[Script-plasmafusion-placement] RememberSize` | true | give the remembered size back too (false: only the position, with the size the window opens with) |
 | `[Script-plasmafusion-placement] IgnoreApps` | (empty) | app ids or window classes the memory leaves alone (comma-separated; `konsole` matches `org.kde.konsole`; a window matches by its app id or its class) |
 | `[Script-plasmafusion-workspaces] KeepFirst` | -1 | the first N workspaces always stay, even when empty (0-24; 0 keeps none, as GNOME). The default -1, "Automatic", keeps the workspaces there when the script starts, up to the last one not named by the script, so turning it on keeps the setup's empty Media and Chat; applied at the next reconfigure |
+| `[Script-plasmafusion-scratchpad] WidthPercent` | 72 | scratchpad width as a percentage of the current screen's work area (`30`–`95`), reloaded live via `Options.configChanged` |
+| `[Script-plasmafusion-scratchpad] HeightPercent` | 62 | scratchpad height as a percentage of the current screen's work area (`25`–`95`), reloaded live via `Options.configChanged` |
+| `[Script-plasmafusion-scratchpad] Position` | `top` | overlay placement: `top` (drop down from the work area's top edge) or `center` (centered on the work area) |
+| `[Script-plasmafusion-scratchpad] AutoHideOnBlur` | `false` | automatically hide the shown scratchpad when focus moves to another window |
 
 ## Behaviour
 
@@ -448,8 +458,10 @@ and a restore in flight together, answered one by one, show the maximized frame 
 and the script's requested mode already say restored, so that frame is recorded until the restore's
 commit records the floating one again; a close in between keeps it. A
 window KWin holds in place - a window rule that forces its position (KWin's `moveable` is false
-then), or moving switched off - is left to KWin entirely: assigning `frameGeometry` goes straight to
-`Window::moveResize` and would bypass the rule. A forced or fixed size keeps the window's own size
+then), or moving switched off - or one hidden from the taskbar or switcher (`skipTaskbar` or
+`skipSwitcher`, such as a tucked scratchpad or invisible helper window) is left to KWin entirely:
+assigning `frameGeometry` goes straight to `Window::moveResize` and would bypass the rule or
+overwrite normal app placement memory. A forced or fixed size keeps the window's own size
 on a restore. One second after an open the geometry the window settled at is recorded (the restored
 spot unless the app moved itself again), every later floating change updates it, and so does the
 close: KWin marks a closing window deleted before `windowRemoved`, and the script reads its frame
@@ -596,6 +608,48 @@ puts files back and keeps it from loading again until the next login, because KW
 Known limits: a workspace that holds another activity's window stays; a window whose session data
 names a workspace that was removed (empty) comes back on the shown one, as in GNOME; with several
 rows the workspaces are added and removed in KWin's linear order and the grid reflows.
+
+### Drop-down scratchpad and sticky floating (`plasmafusion-scratchpad`)
+
+A declarative KWin script providing a drop-down (or centered) scratchpad overlay slot and a paired
+Always-on-Top sticky-floating toggle without forcing any default keybindings:
+
+- **Three unbound KWin shortcuts** (assigned in System Settings > Keyboard > Shortcuts, and included
+  in the managed shortcut allowlist of `kcm_plasmafusion` and `plasma-fusion export` / `import`):
+  - `Plasma Fusion: Toggle Scratchpad` — shows or hides the assigned scratchpad window on the active
+    screen's current work area (with `keepAbove`, `onAllDesktops`, `skipTaskbar`, `skipSwitcher`
+    managed cleanly while assigned).
+  - `Plasma Fusion: Assign Window to Scratchpad` — assigns the active eligible normal window as the
+    scratchpad (or unassigns it if it is already the scratchpad, restoring its saved window flags and
+    desktops).
+  - `Plasma Fusion: Toggle Sticky Floating Window` — toggles `keepAbove` + `onAllDesktops` together
+    on any other eligible normal window (untiling it first if tiled and restoring its saved desktop
+    list when toggled off).
+- **Flat configuration & live reload**: reads `WidthPercent` (default `72`), `HeightPercent`
+  (default `62`), `Position` (`top` or `center`, default `top`), and `AutoHideOnBlur` (default
+  `false`) from flat keys in `kwinrc [Script-plasmafusion-scratchpad]` (`contents/config/main.xml` +
+  `contents/ui/config.ui`), reloaded live on `Options.configChanged`.
+- **Lifecycle safety**: stores only desktop UUID and output-name strings (never raw KWin handles)
+  across events, routes every liveness check through `Scratchpad.alive()`, cleans up closed windows
+  from both scratchpad and sticky-floating state, and restores any assigned scratchpad safely during
+  `Component.onDestruction` without touching `KWin.readConfig`.
+- **Integration with `plasmafusion-placement`**:
+  - `Tiling.eligibleForMaster(w)` (and `eligibleForStack(w)`) and `Tiling.eligibleDormant(w)` require
+    `!w.keepAbove`, so Always-on-Top, sticky-floating, and scratchpad windows stay floating and are
+    never pulled into tiled layouts.
+  - Watched windows and active tiler members connect `keepAboveChanged` to the workspace context and
+    member-leave rechecks (`workspaceWindowContextChanged` and `workspaceLeft`), detaching a tiled
+    window cleanly and reflowing survivors when pinned Always on Top.
+  - `Placement.eligible(state)` excludes `skipTaskbar` and `skipSwitcher` windows (passed from
+    `stateOf(w, entry)` in `main.qml`) so scratchpad windows never overwrite normal app placement
+    memory.
+  - Dwindle overflow vacancy checks (`overflowWorkspaceWindow`) require
+    `Tiling.userWindow(other) && !other.onAllDesktops && !other.keepAbove`, so sticky-floating,
+    pinned, and scratchpad windows never make an empty virtual desktop look occupied.
+- **Verification**: `node packages/kwin/tests/scratchpad.test.js` (run by `tools/build.d/80-kwin.sh`),
+  `QT_QPA_PLATFORM=offscreen python3 packages/kwin/tests/offscreen/scratchpad_test.py` (CI `build`),
+  plus the placement/tiling unit and offscreen lifecycle suites (`placement.test.js`,
+  `tiling.test.js`, `dwindle.test.js`, `tiling_lifecycle_test.py`).
 
 ## Independent workspace layouts
 
