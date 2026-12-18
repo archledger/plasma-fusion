@@ -112,6 +112,7 @@ private Q_SLOTS:
     void testScrollBarArrowlessFullSpanAndHitTest();
     void testTextEditAndPlainTextEditRoundedFrameAndFocusHalo();
     void testQqc2QuickItemFocusRectHaloAndClipSafety();
+    void testColorSchemeChangeRepaintsVisibleWidgets();
     void testReviewRegressionCases();
     void testTransitionRegistryAndMidAnimationDelete();
     void testKirigamiQqc2DesktopStyleRendersThroughPlasmaFusion();
@@ -832,6 +833,47 @@ void ControlsRenderTest::testScrollBarArrowlessFullSpanAndHitTest()
             QCOMPARE(addPage.bottom(), 119);
             QCOMPARE(st->hitTestComplexControl(QStyle::CC_ScrollBar, &midOpt, QPoint(6, 1), &sb), QStyle::SC_ScrollBarSubPage);
             QCOMPARE(st->hitTestComplexControl(QStyle::CC_ScrollBar, &midOpt, QPoint(6, 118), &sb), QStyle::SC_ScrollBarAddPage);
+
+            // QScrollBar::initStyleOption() leaves subControls == SC_None during mouse hit-testing.
+            QStyleOptionSlider initOpt = midOpt;
+            initOpt.subControls = QStyle::SC_None;
+            QCOMPARE(st->hitTestComplexControl(QStyle::CC_ScrollBar, &initOpt, midSlider.center(), &sb), QStyle::SC_ScrollBarSlider);
+            QCOMPARE(st->hitTestComplexControl(QStyle::CC_ScrollBar, &initOpt, QPoint(6, 1), &sb), QStyle::SC_ScrollBarSubPage);
+            QCOMPARE(st->hitTestComplexControl(QStyle::CC_ScrollBar, &initOpt, QPoint(6, 118), &sb), QStyle::SC_ScrollBarAddPage);
+        }
+
+        // Real QScrollBar mouse interaction: page-step clicks and thumb drag must work with default initStyleOption().
+        {
+            QScrollBar liveSb(Qt::Vertical);
+            liveSb.setStyle(st);
+            liveSb.setRange(0, 100);
+            liveSb.setPageStep(25);
+            liveSb.setValue(0);
+            liveSb.resize(12, 120);
+            liveSb.show();
+            QApplication::processEvents();
+
+            // Click near bottom of track (add-page region, outside thumb) -> value advances by pageStep.
+            QTest::mouseClick(&liveSb, Qt::LeftButton, Qt::NoModifier, QPoint(6, 110));
+            QApplication::processEvents();
+            QVERIFY2(liveSb.value() > 0, qPrintable(QStringLiteral("Expected add-page click to advance value, got %1").arg(liveSb.value())));
+
+            // Click near top of track (sub-page region) -> value decreases back toward 0.
+            liveSb.setValue(80);
+            QApplication::processEvents();
+            QTest::mouseClick(&liveSb, Qt::LeftButton, Qt::NoModifier, QPoint(6, 4));
+            QApplication::processEvents();
+            QVERIFY2(liveSb.value() < 80, qPrintable(QStringLiteral("Expected sub-page click to decrease value, got %1").arg(liveSb.value())));
+
+            // Press on thumb at top (value=0) and drag downward -> value increases continuously.
+            liveSb.setValue(0);
+            QApplication::processEvents();
+            QTest::mousePress(&liveSb, Qt::LeftButton, Qt::NoModifier, QPoint(6, 10));
+            QTest::mouseMove(&liveSb, QPoint(6, 70));
+            QTest::mouseRelease(&liveSb, Qt::LeftButton, Qt::NoModifier, QPoint(6, 70));
+            QApplication::processEvents();
+            QVERIFY2(liveSb.value() >= 40, qPrintable(QStringLiteral("Expected thumb drag to move value >= 40, got %1").arg(liveSb.value())));
+            liveSb.hide();
         }
 
         // Horizontal scrollbar (LTR and RTL)
@@ -1050,6 +1092,109 @@ void ControlsRenderTest::testQqc2QuickItemFocusRectHaloAndClipSafety()
         QVERIFY2(sawFocusBlue, "Focused QQC2 Controls.Button must render an unclipped accent focus ring");
         QApplication::setPalette(savedPalette);
     }
+}
+
+void ControlsRenderTest::testColorSchemeChangeRepaintsVisibleWidgets()
+{
+    const KSharedConfig::Ptr globalsRc = KSharedConfig::openConfig(QStringLiteral("kdeglobals"));
+    const QString darkPath = QStringLiteral(PF_COLOR_SCHEMES_DIR "/PlasmaFusionDark.colors");
+    const KSharedConfig::Ptr darkCfg = KSharedConfig::openConfig(darkPath, KConfig::SimpleConfig);
+
+    const QStringList groups = {
+        QStringLiteral("ColorEffects:Disabled"),
+        QStringLiteral("ColorEffects:Inactive"),
+        QStringLiteral("Colors:Button"),
+        QStringLiteral("Colors:Header"),
+        QStringLiteral("Colors:Selection"),
+        QStringLiteral("Colors:View"),
+        QStringLiteral("Colors:Window"),
+        QStringLiteral("General"),
+        QStringLiteral("WM"),
+    };
+    for (const QString &groupName : groups) {
+        globalsRc->deleteGroup(groupName, KConfig::Notify);
+        const KConfigGroup src(darkCfg, groupName);
+        KConfigGroup dst(globalsRc, groupName);
+        const QMap<QString, QString> entries = src.entryMap();
+        for (auto it = entries.cbegin(); it != entries.cend(); ++it) {
+            dst.writeEntry(it.key(), it.value(), KConfig::Notify);
+        }
+    }
+    const KConfigGroup srcHdrInactive = KConfigGroup(darkCfg, QStringLiteral("Colors:Header")).group(QStringLiteral("Inactive"));
+    KConfigGroup dstHdrInactive = KConfigGroup(globalsRc, QStringLiteral("Colors:Header")).group(QStringLiteral("Inactive"));
+    const QMap<QString, QString> inactiveEntries = srcHdrInactive.entryMap();
+    for (auto it = inactiveEntries.cbegin(); it != inactiveEntries.cend(); ++it) {
+        dstHdrInactive.writeEntry(it.key(), it.value(), KConfig::Notify);
+    }
+    globalsRc->sync();
+
+    const QPalette darkPal = KColorScheme::createApplicationPalette(globalsRc);
+
+    QMdiArea mdi;
+    mdi.setPalette(darkPal);
+    mdi.resize(300, 180);
+    QMdiSubWindow *sub = mdi.addSubWindow(new QWidget());
+    sub->setPalette(darkPal);
+    sub->setWindowTitle(QStringLiteral("Header Live Update"));
+    sub->resize(240, 120);
+    mdi.show();
+    sub->show();
+    mdi.setActiveSubWindow(sub);
+
+    QWidget hiddenWidget;
+    hiddenWidget.setPalette(darkPal);
+    hiddenWidget.resize(120, 40);
+
+    // Wait for initial kdeglobals notification and settle initial show paints before counting.
+    QTest::qWait(80);
+    QApplication::processEvents();
+
+    struct PaintCounter : public QObject {
+        int count = 0;
+        bool eventFilter(QObject *, QEvent *ev) override
+        {
+            if (ev->type() == QEvent::Paint) {
+                ++count;
+            }
+            return false;
+        }
+    };
+
+    PaintCounter visibleCounter;
+    PaintCounter hiddenCounter;
+    sub->installEventFilter(&visibleCounter);
+    hiddenWidget.installEventFilter(&hiddenCounter);
+
+    // Change only [Colors:Header] BackgroundNormal without firing ApplicationPaletteChange:
+    // Style must repaint already-visible widgets using cached scheme tokens while leaving hidden widgets alone.
+    const QColor updatedHeader(74, 46, 108);
+    KConfigGroup headerGroup(globalsRc, QStringLiteral("Colors:Header"));
+    headerGroup.writeEntry("BackgroundNormal", QStringLiteral("74,46,108"), KConfig::Notify);
+    QVERIFY(globalsRc->sync());
+
+    QTRY_VERIFY_WITH_TIMEOUT(visibleCounter.count >= 1, 3000);
+    QCOMPARE(hiddenCounter.count, 0);
+
+    const QImage updatedImg = renderWidgetOnBackground(sub, QColor(27, 32, 49));
+    bool sawUpdatedHeader = false;
+    for (int y = 4; y < 22 && y < updatedImg.height() && !sawUpdatedHeader; ++y) {
+        for (int x = 10; x < updatedImg.width() - 10; ++x) {
+            if (colorsNear(updatedImg.pixelColor(x, y), updatedHeader, 2)) {
+                sawUpdatedHeader = true;
+                break;
+            }
+        }
+    }
+    QVERIFY2(sawUpdatedHeader, "Visible QMdiSubWindow must repaint with updated [Colors:Header] BackgroundNormal");
+
+    sub->removeEventFilter(&visibleCounter);
+    hiddenWidget.removeEventFilter(&hiddenCounter);
+    mdi.hide();
+
+    for (const QString &groupName : groups) {
+        globalsRc->deleteGroup(groupName, KConfig::Notify);
+    }
+    globalsRc->sync();
 }
 
 void ControlsRenderTest::testReviewRegressionCases()

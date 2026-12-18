@@ -71,6 +71,7 @@ private:
     QWidget *focusTargetForWidget(QWidget *widget) const;
     void updateFocusFrame(QWidget *target, bool focused);
     bool widgetHasFocusFrame(const QWidget *widget) const;
+    void repaintVisibleWidgets() const;
 
     QString m_baseStyleName;
     StyleConfig *m_config = nullptr;

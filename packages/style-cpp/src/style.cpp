@@ -120,6 +120,7 @@ Style::Style(BaseSelection selection)
     }
     connect(m_config, &StyleConfig::glassChanged, this, &Style::glassTierChanged);
     connect(m_config, &StyleConfig::animationFactorChanged, this, &Style::animationFactorChanged);
+    connect(m_config, &StyleConfig::colorSchemeChanged, this, &Style::repaintVisibleWidgets);
 }
 
 Style::~Style()
@@ -447,8 +448,10 @@ QRect Style::subControlRect(ComplexControl cc, const QStyleOptionComplex *opt, S
 QStyle::SubControl Style::hitTestComplexControl(ComplexControl cc, const QStyleOptionComplex *opt, const QPoint &pt, const QWidget *widget) const
 {
     if (cc == CC_ScrollBar && opt) {
+        // Match QCommonStyle: hit-test scrollbar geometry directly without checking opt->subControls,
+        // because QScrollBar::initStyleOption() sets subControls to SC_None during mouse input.
         for (const SubControl sc : {SC_ScrollBarSlider, SC_ScrollBarSubPage, SC_ScrollBarAddPage, SC_ScrollBarGroove}) {
-            if (opt->subControls.testFlag(sc) && subControlRect(cc, opt, sc, widget).contains(pt)) {
+            if (subControlRect(cc, opt, sc, widget).contains(pt)) {
                 return sc;
             }
         }
@@ -538,6 +541,23 @@ void Style::updateFocusFrame(QWidget *target, bool focused)
 bool Style::widgetHasFocusFrame(const QWidget *widget) const
 {
     return widget && m_focusFrame && m_focusFrame->widget() == widget && m_focusFrame->isVisible();
+}
+
+void Style::repaintVisibleWidgets() const
+{
+    if (!qobject_cast<QApplication *>(QCoreApplication::instance())) {
+        return;
+    }
+    const bool isAppStyle = (QApplication::style() == this);
+    const QWidgetList widgets = QApplication::allWidgets();
+    for (QWidget *widget : widgets) {
+        if (!widget || !widget->isVisible()) {
+            continue;
+        }
+        if (isAppStyle || widget->style() == this || (m_focusFrame && widget == m_focusFrame.data())) {
+            widget->update();
+        }
+    }
 }
 
 } // namespace PlasmaFusion
