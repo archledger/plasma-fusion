@@ -7,8 +7,6 @@
 #include "animations.h"
 #include "popup.h"
 
-#include <KColorScheme>
-
 #include <QAbstractButton>
 #include <QAbstractItemView>
 #include <QAbstractSpinBox>
@@ -60,12 +58,21 @@ QColor darkenColor(const QColor &c, qreal amount)
     return QColor::fromRgbF(rgb.redF() * factor, rgb.greenF() * factor, rgb.blueF() * factor, rgb.alphaF());
 }
 
-bool schemeMatchesOptionPalette(const QPalette &palette)
+bool schemeMatchesOptionPalette(const QPalette &palette, const SchemeTokens &scheme)
 {
-    const KColorScheme btnScheme(QPalette::Active, KColorScheme::Button);
-    const KColorScheme selScheme(QPalette::Active, KColorScheme::Selection);
-    return btnScheme.background(KColorScheme::NormalBackground).color().rgb() == palette.color(QPalette::Active, QPalette::Button).rgb()
-        && selScheme.background(KColorScheme::NormalBackground).color().rgb() == palette.color(QPalette::Active, QPalette::Highlight).rgb();
+    return scheme.windowActive.background.isValid() && scheme.buttonActive.background.isValid() && scheme.selectionActive.background.isValid()
+        && scheme.windowActive.background.rgb() == palette.color(QPalette::Active, QPalette::Window).rgb()
+        && scheme.buttonActive.background.rgb() == palette.color(QPalette::Active, QPalette::Button).rgb()
+        && scheme.selectionActive.background.rgb() == palette.color(QPalette::Active, QPalette::Highlight).rgb();
+}
+
+const SchemeTokens &resolveSchemeTokens(const StyleConfig *config, SchemeTokens &fallbackStorage)
+{
+    if (config) {
+        return config->schemeTokens();
+    }
+    fallbackStorage = StyleConfig::readSchemeTokens(KSharedConfig::Ptr());
+    return fallbackStorage;
 }
 
 QPainterPath roundedPathSelective(const QRectF &r, qreal radius, bool tl, bool tr, bool br, bool bl)
@@ -645,7 +652,7 @@ void drawChevron(QPainter *painter, const QRectF &box, qreal size, int direction
     painter->restore();
 }
 
-ControlTokens resolveControlTokens(const QStyleOption *option, const StyleConfig *, const QWidget *widget)
+ControlTokens resolveControlTokens(const QStyleOption *option, const StyleConfig *config, const QWidget *widget)
 {
     ControlTokens t;
     QPalette pal = option ? option->palette : QPalette();
@@ -690,11 +697,12 @@ ControlTokens resolveControlTokens(const QStyleOption *option, const StyleConfig
 
     t.primaryStops = StyleConfig::accentGradientStops(t.accent, t.accentText, 4.5);
 
-    const bool schemeMatches = schemeMatchesOptionPalette(pal);
+    SchemeTokens fallbackScheme;
+    const SchemeTokens &scheme = resolveSchemeTokens(config, fallbackScheme);
+    const bool schemeMatches = schemeMatchesOptionPalette(pal, scheme);
     if (schemeMatches) {
-        const KColorScheme btnScheme(QPalette::Active, KColorScheme::Button);
-        const QColor kFocus = btnScheme.decoration(KColorScheme::FocusColor).color();
-        const QColor kHover = btnScheme.decoration(KColorScheme::HoverColor).color();
+        const QColor kFocus = scheme.buttonActive.focusDecoration;
+        const QColor kHover = scheme.buttonActive.hoverDecoration;
         t.focusColor = kFocus.isValid() ? kFocus : t.accent;
         t.hoverAccent = kHover.isValid() ? kHover : t.accent;
     } else {

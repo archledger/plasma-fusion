@@ -21,6 +21,33 @@ struct AccentGradient {
     QColor bottom;
 };
 
+struct ColorSetTokens {
+    QColor background;
+    QColor backgroundAlternate;
+    QColor foreground;
+    QColor inactiveText;
+    QColor focusDecoration;
+    QColor hoverDecoration;
+
+    bool operator==(const ColorSetTokens &) const = default;
+};
+
+struct SchemeTokens {
+    ColorSetTokens windowActive;
+    ColorSetTokens windowInactive;
+    ColorSetTokens viewActive;
+    ColorSetTokens viewInactive;
+    ColorSetTokens buttonActive;
+    ColorSetTokens buttonInactive;
+    ColorSetTokens selectionActive;
+    ColorSetTokens selectionInactive;
+    ColorSetTokens headerActive;
+    ColorSetTokens headerInactive;
+    bool hasHeaderSet = false;
+
+    bool operator==(const SchemeTokens &) const = default;
+};
+
 // Live configuration and palette/contrast helpers for the Plasma Fusion widget style.
 class StyleConfig : public QObject
 {
@@ -44,8 +71,10 @@ public:
     qreal animationFactor() const;
     bool reducedMotion() const;
     int scaledDuration(int baseMs) const;
+    const SchemeTokens &schemeTokens() const;
 
     static GlassTier parseGlass(const QString &value);
+    static SchemeTokens readSchemeTokens(const KSharedConfig::Ptr &config);
     static bool isDarkOption(const QStyleOption *option);
     static qreal relativeLuminance(const QColor &color);
     static qreal contrastRatio(const QColor &a, const QColor &b);
@@ -57,10 +86,16 @@ public Q_SLOTS:
 Q_SIGNALS:
     void glassChanged(PlasmaFusion::StyleConfig::GlassTier glass);
     void animationFactorChanged(qreal factor);
+    void colorSchemeChanged();
+
+protected:
+    bool eventFilter(QObject *watched, QEvent *event) override;
 
 private:
     GlassTier readGlass() const;
     qreal readAnimationFactor() const;
+    KSharedConfig::Ptr activeSchemeConfig() const;
+    void refreshSchemeTokens(bool reparseConfig);
 
     KSharedConfig::Ptr m_fusionConfig;
     KSharedConfig::Ptr m_globalsConfig;
@@ -68,6 +103,7 @@ private:
     KConfigWatcher::Ptr m_globalsWatcher;
     GlassTier m_glass = GlassTier::Full;
     qreal m_animationFactor = 1.0;
+    SchemeTokens m_schemeTokens;
 };
 
 } // namespace PlasmaFusion

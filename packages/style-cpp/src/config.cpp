@@ -4,9 +4,12 @@
 */
 #include "config.h"
 
+#include <KColorScheme>
 #include <KConfigGroup>
 
 #include <QCoreApplication>
+#include <QDynamicPropertyChangeEvent>
+#include <QEvent>
 #include <QGuiApplication>
 #include <QPalette>
 #include <QStyleOption>
@@ -78,6 +81,37 @@ QColor clampCeilingLightness(float h, float s, float safeL, float targetL, const
     }
     return binarySearchLightness(h, s, safeL, targetL, fg, minContrast, 16);
 }
+
+ColorSetTokens readColorSet(QPalette::ColorGroup group, KColorScheme::ColorSet set, const KSharedConfig::Ptr &cfg)
+{
+    const KColorScheme scheme(group, set, cfg);
+    ColorSetTokens tokens;
+    tokens.background = scheme.background(KColorScheme::NormalBackground).color();
+    tokens.backgroundAlternate = scheme.background(KColorScheme::AlternateBackground).color();
+    tokens.foreground = scheme.foreground(KColorScheme::NormalText).color();
+    tokens.inactiveText = scheme.foreground(KColorScheme::InactiveText).color();
+    tokens.focusDecoration = scheme.decoration(KColorScheme::FocusColor).color();
+    tokens.hoverDecoration = scheme.decoration(KColorScheme::HoverColor).color();
+    return tokens;
+}
+
+bool isColorSchemeConfigGroup(const KConfigGroup &group, const QByteArrayList &names)
+{
+    KConfigGroup top = group;
+    while (top.parent().isValid() && top.parent().name() != QLatin1String("<default>")) {
+        top = top.parent();
+    }
+    const QString topName = top.name();
+    if (topName.startsWith(QLatin1String("Colors:")) || topName.startsWith(QLatin1String("ColorEffects:")) || topName == QLatin1String("WM")) {
+        return true;
+    }
+    if (topName == QLatin1String("General")) {
+        return names.isEmpty() || names.contains(QByteArrayLiteral("ColorScheme")) || names.contains(QByteArrayLiteral("ColorSchemeHash"))
+            || names.contains(QByteArrayLiteral("AccentColor")) || names.contains(QByteArrayLiteral("accentColorFromWallpaper"))
+            || names.contains(QByteArrayLiteral("TintFactor"));
+    }
+    return false;
+}
 } // namespace
 
 StyleConfig::StyleConfig(QObject *parent)
@@ -89,6 +123,11 @@ StyleConfig::StyleConfig(QObject *parent)
 {
     m_glass = readGlass();
     m_animationFactor = readAnimationFactor();
+    m_schemeTokens = readSchemeTokens(activeSchemeConfig());
+
+    if (QCoreApplication *app = QCoreApplication::instance()) {
+        app->installEventFilter(this);
+    }
 
     connect(m_fusionWatcher.data(), &KConfigWatcher::configChanged, this, [this](const KConfigGroup &group, const QByteArrayList &names) {
         if (group.name() != QLatin1String("Effects")) {
@@ -105,21 +144,62 @@ StyleConfig::StyleConfig(QObject *parent)
     });
 
     connect(m_globalsWatcher.data(), &KConfigWatcher::configChanged, this, [this](const KConfigGroup &group, const QByteArrayList &names) {
-        if (group.name() != QLatin1String("KDE")) {
-            return;
+        if (group.name() == QLatin1String("KDE")) {
+            if (names.isEmpty() || names.contains(QByteArrayLiteral("AnimationDurationFactor"))) {
+                const qreal next = qBound(0.0, group.readEntry("AnimationDurationFactor", 1.0), 10.0);
+                if (qAbs(next - m_animationFactor) > 1e-6) {
+                    m_animationFactor = next;
+                    Q_EMIT animationFactorChanged(m_animationFactor);
+                }
+            }
         }
-        if (!names.isEmpty() && !names.contains(QByteArrayLiteral("AnimationDurationFactor"))) {
-            return;
-        }
-        const qreal next = qBound(0.0, group.readEntry("AnimationDurationFactor", 1.0), 10.0);
-        if (qAbs(next - m_animationFactor) > 1e-6) {
-            m_animationFactor = next;
-            Q_EMIT animationFactorChanged(m_animationFactor);
+        if (isColorSchemeConfigGroup(group, names)) {
+            refreshSchemeTokens(false);
         }
     });
 }
 
-StyleConfig::~StyleConfig() = default;
+StyleConfig::~StyleConfig()
+{
+    if (QCoreApplication *app = QCoreApplication::instance()) {
+        app->removeEventFilter(this);
+    }
+}
+
+const SchemeTokens &StyleConfig::schemeTokens() const
+{
+    return m_schemeTokens;
+}
+
+SchemeTokens StyleConfig::readSchemeTokens(const KSharedConfig::Ptr &config)
+{
+    const KSharedConfig::Ptr cfg = config ? config : KSharedConfig::openConfig(QStringLiteral("kdeglobals"));
+    SchemeTokens tokens;
+    tokens.windowActive = readColorSet(QPalette::Active, KColorScheme::Window, cfg);
+    tokens.windowInactive = readColorSet(QPalette::Inactive, KColorScheme::Window, cfg);
+    tokens.viewActive = readColorSet(QPalette::Active, KColorScheme::View, cfg);
+    tokens.viewInactive = readColorSet(QPalette::Inactive, KColorScheme::View, cfg);
+    tokens.buttonActive = readColorSet(QPalette::Active, KColorScheme::Button, cfg);
+    tokens.buttonInactive = readColorSet(QPalette::Inactive, KColorScheme::Button, cfg);
+    tokens.selectionActive = readColorSet(QPalette::Active, KColorScheme::Selection, cfg);
+    tokens.selectionInactive = readColorSet(QPalette::Inactive, KColorScheme::Selection, cfg);
+
+    tokens.hasHeaderSet = KColorScheme::isColorSetSupported(cfg, KColorScheme::Header);
+    if (tokens.hasHeaderSet) {
+        tokens.headerActive = readColorSet(QPalette::Active, KColorScheme::Header, cfg);
+        tokens.headerInactive = readColorSet(QPalette::Inactive, KColorScheme::Header, cfg);
+    } else {
+        const KConfigGroup wm(cfg, QStringLiteral("WM"));
+        if (wm.hasKey("activeBackground")) {
+            tokens.hasHeaderSet = true;
+            tokens.headerActive.background = wm.readEntry("activeBackground", QColor());
+            tokens.headerActive.foreground = wm.readEntry("activeForeground", QColor());
+            tokens.headerInactive.background = wm.readEntry("inactiveBackground", tokens.headerActive.background);
+            tokens.headerInactive.foreground = wm.readEntry("inactiveForeground", tokens.headerActive.foreground);
+        }
+    }
+    return tokens;
+}
 
 StyleConfig::GlassTier StyleConfig::glass() const
 {
@@ -252,6 +332,47 @@ void StyleConfig::reload()
     if (qAbs(nextFactor - m_animationFactor) > 1e-6) {
         m_animationFactor = nextFactor;
         Q_EMIT animationFactorChanged(m_animationFactor);
+    }
+
+    refreshSchemeTokens(false);
+}
+
+bool StyleConfig::eventFilter(QObject *watched, QEvent *event)
+{
+    if (watched == QCoreApplication::instance() && event) {
+        if (event->type() == QEvent::ApplicationPaletteChange) {
+            refreshSchemeTokens(true);
+        } else if (event->type() == QEvent::DynamicPropertyChange) {
+            const auto *propEvent = static_cast<QDynamicPropertyChangeEvent *>(event);
+            if (propEvent->propertyName() == QByteArrayLiteral("KDE_COLOR_SCHEME_PATH")) {
+                refreshSchemeTokens(true);
+            }
+        }
+    }
+    return QObject::eventFilter(watched, event);
+}
+
+KSharedConfig::Ptr StyleConfig::activeSchemeConfig() const
+{
+    if (const QCoreApplication *app = QCoreApplication::instance()) {
+        const QString appSchemePath = app->property("KDE_COLOR_SCHEME_PATH").toString();
+        if (!appSchemePath.isEmpty()) {
+            return KSharedConfig::openConfig(appSchemePath, KConfig::SimpleConfig);
+        }
+    }
+    return m_globalsConfig;
+}
+
+void StyleConfig::refreshSchemeTokens(bool reparseConfig)
+{
+    const KSharedConfig::Ptr cfg = activeSchemeConfig();
+    if (reparseConfig && cfg) {
+        cfg->reparseConfiguration();
+    }
+    const SchemeTokens next = readSchemeTokens(cfg);
+    if (next != m_schemeTokens) {
+        m_schemeTokens = next;
+        Q_EMIT colorSchemeChanged();
     }
 }
 
