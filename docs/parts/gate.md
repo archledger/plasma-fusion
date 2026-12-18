@@ -1,11 +1,11 @@
 # Login check (update safety) and switching back
 
-Status: built and tested on the ThinkPad in private sessions (gt-a, gt-ld) and against throw-away
-HOME trees, then reviewed and fixed (see Review); not installed in the real session (pending
-deployment). Last edited 2026-09-30.
-
-Covers ADAPTIVE.md fixes 9 and 10, GAPS.md G14 and G15, test matrix M27 (the adaptive record of
-2026-09-30, the maintainer's records).
+Status: **shipped on all six distribution channels** (Fedora Copr, Arch AUR and `[plasma-fusion-full]`,
+Ubuntu PPA, Debian testing, KDE neon, and NixOS) and verified across the six-distro release VM
+matrix for `v0.11.0`. Covers the lock screen, `decoration-cpp` (`#305`, exact `kdecoration` + `qt`),
+`style-cpp` (exact `qt` + minimum `kf`), `navigation-cpp` (exact `kwin`), desktop containment, and
+tested Plasma series (`packaging/tested-plasma.txt`). Historical initial build and review notes
+from 2026-09-30 are preserved in the log below.
 
 ## What it is
 
@@ -540,7 +540,14 @@ wrote them: `systemd/user/plasma-plasmashell.service.d/20-plasma-fusion-notifica
 `systemd/user/plasma-fusion-notifications-watch@.service`. Then run
 `systemctl --user daemon-reload`. Both orders were run in a Fedora 44 VM on 2026-11-28.
 
-## Verification (2026-09-30)
+## Historical build and review log (2026-09-30)
+
+The subsections below preserve the original pre-deployment build verification, adversarial review,
+and follow-up checklist from 2026-09-30 (covering ADAPTIVE.md fixes 9–10, GAPS.md G14–G15, and
+test matrix M27). All packaging and deployment items listed under "Needs from other parts" have
+since shipped; see the current status and multi-distro sections above and below.
+
+### Verification (2026-09-30)
 
 All on the ThinkPad unless noted; evidence in the gate build run of 2026-09-30 (the maintainer's
 records).
@@ -598,7 +605,7 @@ drop-in's effect on `plasma-kwin_wayland.service` and startplasma's reload are v
 source, not in a real login), the notify unit under a real systemd login (its command was run by
 hand in the session), a real Plasma update.
 
-## Review (2026-09-30)
+### Review (2026-09-30)
 
 An adversarial review re-ran every test, read the code line by line and checked the claims
 against the 6.7.5 sources. Evidence: the `review-*` files of the gate build run of 2026-09-30 (the
@@ -654,7 +661,7 @@ Still open (not fixed):
 - The dry run with `--install` shows the lock-screen hash of the package installed before the
   copy, not of the build.
 
-## Needs from other parts
+### Needs from other parts (2026-09-30, historical)
 
 - Lock screen (packages/lockscreen): `LockScreenUi.qml` imports `org.kde.plasma.private.sessions`,
   `org.kde.plasma.private.keyboardindicator`, `org.kde.plasma.workspace.keyboardlayout`,

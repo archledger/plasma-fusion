@@ -64,15 +64,19 @@ files: icon themes ([`parts/icons.md`](parts/icons.md)), cursor themes
 | Global Themes (dark, light), desktop layout script, splash, layout templates | `packages/look-and-feel` | Plasma's Global Theme machinery, plasmashell | [`lookandfeel.md`](parts/lookandfeel.md) |
 | Shell widgets (plasmoids): top bar, live chips, quick settings, launcher, dock, desktop cards, pen menu, desktop and tablet home screen | `packages/plasmoids/org.plasmafusion.*` | plasmashell | [`shell-topbar.md`](parts/shell-topbar.md), [`shell-livechips.md`](parts/shell-livechips.md), [`shell-quicksettings.md`](parts/shell-quicksettings.md), [`shell-launcher.md`](parts/shell-launcher.md), [`shell-dock.md`](parts/shell-dock.md), [`desktop-cards.md`](parts/desktop-cards.md), [`pen.md`](parts/pen.md), [`desktop.md`](parts/desktop.md) |
 | Shared QML blocks (text scale, motion, tablet posture, glass, accent, icon tile, shadow, app-open zoom) | `packages/common` | copied into each package by `tools/build-lib/shared-qml.sh` | [`shared-blocks.md`](parts/shared-blocks.md), [`text-scale.md`](parts/text-scale.md) |
-| KWin window switcher, snap layouts, attached dialogs, snap outline, tablet window policy | `packages/kwin` | KWin | [`kwin.md`](parts/kwin.md), [`kwin-tablet.md`](parts/kwin-tablet.md) |
+| KWin window switcher, snap layouts, attached dialogs, placement memory, opt-in dynamic workspaces, snap outline, tablet window policy | `packages/kwin` | KWin | [`kwin.md`](parts/kwin.md), [`kwin-tablet.md`](parts/kwin-tablet.md) |
 | Lock screen shell | `packages/lockscreen` | kscreenlocker's greeter | [`lockscreen.md`](parts/lockscreen.md) |
+| SDDM login theme | `packages/sddm-theme` | SDDM (`sddm` greeter user, opt-in via `greeter-apply.sh`) | [`sddm.md`](parts/sddm.md) |
 | Boot splash script | `packages/plymouth` | Plymouth (in the initramfs) | [`plymouth.md`](parts/plymouth.md) |
 | Power tiers service | `packages/powerfx` | systemd user manager | [`powerfx.md`](parts/powerfx.md) |
 | Familiar app icons service | `packages/appicons` | systemd user manager | [`app-icons.md`](parts/app-icons.md) |
-| Charge-limit helper and polkit action | `packages/power/charge-limit` | pkexec, from quick settings | [`charge-limit.md`](parts/charge-limit.md) |
+| Charge-limit helper, polkit action & boot/resume persistence | `packages/power/charge-limit` | pkexec (from quick settings), static systemd unit/udev rule, `system-sleep` hook | [`charge-limit.md`](parts/charge-limit.md) |
 | On-screen keyboard keys, per-app fixes | `packages/keyboard`, `packages/compat` | fusion-config.sh, the apps | [`keyboard.md`](parts/keyboard.md), [`compat.md`](parts/compat.md) |
 | Saved app pairs helper | `packages/apppairs` | the app switcher, the home screen | [`apppairs.md`](parts/apppairs.md) |
 | Settings writer (a setting the running session follows, and its change notification) | `packages/config-write` | quick settings, the pen menu, the dock, the power tiers, the setup tools | [`config-write.md`](parts/config-write.md) |
+| Copy Text OCR Bash helper | `packages/copytext` | `plasma-fusion-copytext-overlay`, top bar, quick settings, clipboard sheet | [`copytext-cpp.md`](parts/copytext-cpp.md) |
+| Captive-portal sign-in resolver | `packages/portal-login` | Quick Settings Wi-Fi **Sign in** action (click-initiated only) | [`portal-login.md`](parts/portal-login.md) |
+| Discrete-GPU `.desktop` launcher & plain-text clipboard reader | `packages/gpu-launch`, `packages/clipboard-plain` | Launcher context menu; Quick Settings `Ctrl+Meta+Alt+V` | [`shell-launcher.md`](parts/shell-launcher.md), [`shell-quicksettings.md`](parts/shell-quicksettings.md) |
 
 ### Compiled parts
 
@@ -84,12 +88,12 @@ every channel (`decoration-cpp`, `style-cpp`, `kcm-cpp`, `navigation-cpp`, `quic
 
 | Part | Loaded by | Bound to | Page |
 |---|---|---|---|
-| `packages/decoration-cpp`: KDecoration3 window decoration "Plasma Fusion" | KWin | KDecoration3 6.7+ | [`decoration-cpp.md`](parts/decoration-cpp.md) |
+| `packages/decoration-cpp`: KDecoration3 window decoration "Plasma Fusion" | KWin | KDecoration3 & Qt 6 exact (`built-against/decoration`, `#305`) | [`decoration-cpp.md`](parts/decoration-cpp.md) |
 | `packages/style-cpp`: QProxyStyle Qt Widgets / QQC2 style "PlasmaFusion" | Qt Widgets apps, Kirigami (`qqc2-desktop-style`) | Qt 6 exact, KF6 Config (`built-against/style`) | [`style-cpp.md`](parts/style-cpp.md) |
 | `packages/kcm-cpp`: settings module `kcm_plasmafusion` | System Settings | KDE Frameworks | [`kcm-cpp.md`](parts/kcm-cpp.md) |
 | `packages/navigation-cpp`: tablet gestures, a KWin effect derived from Plasma Mobile's task switcher | KWin | KWin's internal library, exact version | [`navigation-cpp.md`](parts/navigation-cpp.md) |
-| `packages/quicklook-cpp`: Quick Look, `plasma-fusion-quicklook` (a program; its service menu) | Dolphin (Space, context menu), the desktop's context menu | KDE Frameworks | [`quicklook-cpp.md`](parts/quicklook-cpp.md) |
-| `packages/copytext-cpp`: copy text's selection overlay, `plasma-fusion-copytext-overlay` (a program on the session bus; KWin's screenshot permission) | the session bus, started on the first copy text (`plasma-fusion-copytext`) | KDE Frameworks, LayerShellQt | [`copytext-cpp.md`](parts/copytext-cpp.md) |
+| `packages/quicklook-cpp`: Quick Look, `plasma-fusion-quicklook` (a program; its service menu) | Dolphin (Space, context menu), the desktop's context menu | KDE Frameworks, `libarchive` | [`quicklook-cpp.md`](parts/quicklook-cpp.md) |
+| `packages/copytext-cpp`: capture overlay, `plasma-fusion-copytext-overlay` (OCR, Pin-to-Screen on `LayerTop`, OKLCH color picker, QR/barcode decoder; KWin's screenshot permission) | the session bus, started on demand (`plasma-fusion-copytext` / `Meta+Shift+T`) | KDE Frameworks, LayerShellQt, ZXing (optional) | [`copytext-cpp.md`](parts/copytext-cpp.md) |
 | `packages/notifications-cpp`: Plasma's notification applet with banner keyboard triage; optional Fedora RPM | an individually admitted `plasma-plasmashell.service` launch; stock otherwise | both recorded Plasma Workspace versions, verified plugin load, and a Fusion theme | [`notifications-cpp.md`](parts/notifications-cpp.md) |
 
 The navigation effect stays idle when the running KWin is not the one it was built against
@@ -184,7 +188,8 @@ and writes only below `$STAGE` (default `stage/home`), in the paths the naming t
 | `~/.local/libexec/plasma-fusion/` | per-user copies of the helper programs | `fusion-config.sh --install` |
 | `~/.local/state/plasma-fusion/` | backups (`backup-<time>/`), the login check's state and log (`gate/`, `gate.log`), `config-changes`, the app icons record and backup | `fusion-config.sh`, the login check, the app icons service |
 | `~/.local/state/plasma-fusion/fieldlog/` | the field log's events, saved crash reports and daily digests (only where it is installed) | `plasma-fusion-fieldlog` |
-| `/usr/share/`, `/usr/libexec/plasma-fusion/`, `/usr/share/polkit-1/actions/` | the system package | the RPM |
+| `/usr/share/`, `/usr/libexec/plasma-fusion/` (`/usr/lib/plasma-fusion/` on Arch, Nix store on NixOS), `/usr/share/polkit-1/actions/`, `/usr/lib/systemd/{system,system-sleep}/`, `/usr/lib/udev/rules.d/` | the system packages across all six channels (RPM, Arch, Debian/Ubuntu/neon, NixOS) | the distribution package manager / NixOS rebuild |
+| `/var/lib/plasma-fusion/charge-limit.conf` | persisted hardware battery charge limit (single-line `END=<50..99>`) | `plasma-fusion-charge-limit` |
 | `/usr/share/plymouth/themes/plasma-fusion/`, `/var/lib/plasma-fusion/plymouth/` | installed boot splash, its saved previous theme and settings | `plymouth-install.sh` |
 | `/var/lib/plasmalogin/.config/`, `/etc/plasmalogin.conf`, `/var/lib/plasma-fusion/greeter-backup-<time>/` | greeter styling and its backup | `greeter-apply.sh` |
 | `/sys/class/power_supply/BAT*/charge_control_*_threshold` | the battery's charge limit (kernel, not a file of Plasma Fusion) | the charge-limit helper |

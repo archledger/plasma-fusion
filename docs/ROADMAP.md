@@ -47,10 +47,10 @@ Fedora 44 and Arch Linux ([`full-profile.md`](full-profile.md)). Every capabilit
 integer `plasmaFusion<Capability>Version` property and keeps a tested stock Plasma fallback per
 [ADR 0001](adr/0001-two-profile-distribution.md).
 
-1. **Dynamic tiling polish (first).** Finish the documented `0.10.0` dynamic tiling limits
-   ([`DEFERRED.md`](DEFERRED.md)) before adding new layouts: persisted and incremental master
-   column width, custom dwindle split ratios, tile swap and rejoin actions, and multi-monitor
-   disconnect stability.
+1. **Dynamic tiling polish (first).** Finish the documented dynamic tiling limits
+   ([`DEFERRED.md`](DEFERRED.md); introduced in 0.10.0, with guided shortcut presets shipped in
+   0.11.0) before adding new layouts: persisted and incremental master column width, custom
+   dwindle split ratios, tile swap and rejoin actions, and multi-monitor disconnect stability.
 2. **Compositor-native `Scrolling` tiling layout.** Add a horizontal scrollable strip layout
    (`Scrolling`) alongside `Floating`, `Master/Stack`, and `Dwindle`
    ([`parts/kwin.md`](parts/kwin.md)). Heterogeneous window tabbing stays deferred until
@@ -144,10 +144,10 @@ Wanted, but put off for the reason given. They may come back later.
   collide with it.
 - **Three-finger trackpad drag:** upstream-first in KWin and libinput rather than a local evdev
   proxy daemon or compositor-only patch.
-- **Per-virtual-desktop wallpapers:** deferred behind the daily ergonomics work planned for 0.11.0
-  and 0.12.0.
+- **Per-virtual-desktop wallpapers:** deferred behind the daily ergonomics shipped in 0.11.0 and
+  the Wayland shell work planned for 0.12.0.
 - **Heterogeneous window tabbing:** deferred on the full-profile `archledger/kwin` fork until the
-  0.10.0 dynamic tiling polish and compositor-native `Scrolling` layout are mature.
+  dynamic tiling polish and compositor-native `Scrolling` layout are mature.
 
 ## Not planned
 

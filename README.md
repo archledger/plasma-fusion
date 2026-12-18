@@ -9,7 +9,7 @@
 ### A focused KDE Plasma 6 desktop — dark, light, and tablet posture
 
 Ideas from macOS, GNOME, and Windows 11 built on Plasma's Global Theme and
-Wayland stack, with atomic account backups, one-command rollback, and a
+Wayland stack, with automatic pre-install backups, one-command rollback, and a
 pre-login Safe Mode check across Plasma and Qt upgrades.
 
 [![build](https://github.com/archledger/plasma-fusion/actions/workflows/build.yml/badge.svg)](https://github.com/archledger/plasma-fusion/actions/workflows/build.yml)
@@ -124,30 +124,50 @@ boards pictured in <a href="design/README.md"><code>design/README.md</code></a>
 Install from your distribution's native channel, then apply Plasma Fusion to
 your account inside your Plasma session and **log out and back in once**:
 
+**Fedora 44 & 45 (Copr):**
+
 ```sh
-# Fedora 44 & 45 (Copr)
 sudo dnf copr enable archledger/plasma-fusion
 sudo dnf install plasma-fusion plasma-fusion-decoration \
   plasma-fusion-settings plasma-fusion-navigation \
   plasma-fusion-quicklook plasma-fusion-copytext plasma-fusion-style
 plasma-fusion setup
+```
 
-# Arch Linux (AUR; use yay, paru, or makepkg)
+**Arch Linux (AUR; use `yay`, `paru`, or `makepkg`):**
+
+```sh
 yay -S --needed plasma-fusion plasma-fusion-decoration \
   plasma-fusion-settings plasma-fusion-navigation \
   plasma-fusion-quicklook plasma-fusion-copytext plasma-fusion-style
 plasma-fusion setup
+```
 
-# Ubuntu / Kubuntu 26.10 (PPA)
+**Ubuntu / Kubuntu 26.10 (PPA):**
+
+```sh
 sudo add-apt-repository ppa:archledger/plasma-fusion
 sudo apt-get update
 sudo apt-get install plasma-fusion plasma-fusion-decoration \
   plasma-fusion-settings plasma-fusion-navigation \
   plasma-fusion-quicklook plasma-fusion-copytext plasma-fusion-style
 plasma-fusion setup
+```
 
-# Debian testing / KDE neon (verify SHA256SUMS.asc first; see VERIFY.md)
-sudo apt-get install ./plasma-fusion*.deb
+**Debian testing / unstable** *(verify `SHA256SUMS.asc` and download into
+`$WORK` first — GitHub rewrites `~testing1` to `.testing1`; see
+[`VERIFY.md`](docs/security/VERIFY.md)):*
+
+```sh
+sudo apt-get install "$WORK"/plasma-fusion*testing1*.deb
+plasma-fusion setup
+```
+
+**KDE neon** *(verify `SHA256SUMS.asc` and download into `$WORK` first — GitHub
+rewrites `~neon1` to `.neon1`; see [`VERIFY.md`](docs/security/VERIFY.md)):*
+
+```sh
+sudo apt-get install "$WORK"/plasma-fusion*neon1*.deb
 plasma-fusion setup
 ```
 
@@ -194,9 +214,9 @@ isolated GPG keyring, inspect the script, and preview the plan before running:
     [ "$(printf '%s\n' "$line" | grep -c .)" = 1 ]
     printf '%s\n' "$line" | sha256sum -c -
   )
-  less "$work/install.sh"
+  less "$work/install.sh"       # press q when done inspecting
   sh "$work/install.sh" --dry-run
-  sh "$work/install.sh"
+  # sh "$work/install.sh"       # uncomment once satisfied
 )
 ```
 

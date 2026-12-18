@@ -15,6 +15,9 @@ Checks (zero external dependencies; Python 3 standard library only):
                       .github/labeler.yml
   code-width          fenced code-block line longer than 80 characters in
                       docs/user/*.md (and README.md with --check-readme-width)
+  qml-exec-count      QML plasma5support executable caller count in
+                      docs/security/AUDIT-GUIDE.md or docs/SECURITY-ASSURANCE.md
+                      diverges from packages/**/*.qml (excluding tests/)
 
 Exit codes: 0 on pass, 1 on findings, 2 on usage error.
 """
@@ -120,6 +123,44 @@ MD_LINK_RE = re.compile(r"!?\[[^\]]*\]\(([^)\n]+)\)")
 MD_REF_RE = re.compile(r"^[ \t]{0,3}\[([^\]]+)\]:[ \t]*<?([^>\s]+)>?", re.MULTILINE)
 HTML_LINK_RE = re.compile(r"""<(?:a|img)\b[^>]*?\b(?:href|src)=["']([^"']+)["']""", re.IGNORECASE)
 SCHEME_RE = re.compile(r"^(?:#|[a-zA-Z][a-zA-Z0-9+.-]*:)")
+
+QML_EXEC_DOCS = (
+    "docs/security/AUDIT-GUIDE.md",
+    "docs/SECURITY-ASSURANCE.md",
+)
+QML_TOKEN_RE = re.compile(
+    r"""("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`)|//[^\n]*|/\*.*?\*/""",
+    re.DOTALL,
+)
+QML_EXEC_ENGINE_RE = re.compile(r"""\bengine\s*:\s*["']executable["']""")
+COUNT_WORDS = {
+    "zero": 0,
+    "one": 1,
+    "two": 2,
+    "three": 3,
+    "four": 4,
+    "five": 5,
+    "six": 6,
+    "seven": 7,
+    "eight": 8,
+    "nine": 9,
+    "ten": 10,
+    "eleven": 11,
+    "twelve": 12,
+    "thirteen": 13,
+    "fourteen": 14,
+    "fifteen": 15,
+    "sixteen": 16,
+    "seventeen": 17,
+    "eighteen": 18,
+    "nineteen": 19,
+    "twenty": 20,
+}
+_COUNT_TOKEN = r"(?:\d+|" + "|".join(COUNT_WORDS) + r")"
+QML_EXEC_COUNT_RE = re.compile(
+    rf"\b(?P<count>{_COUNT_TOKEN})\s+QML\s+files?\b|\bFor each of the\s+(?P<checklist>{_COUNT_TOKEN})\s+files?\b",
+    re.IGNORECASE,
+)
 
 
 def list_files(root: Path) -> list[str]:
@@ -416,6 +457,76 @@ def check_code_width(root: Path, files: list[str], check_readme: bool) -> list[t
     return findings
 
 
+def _parse_count_token(token: str) -> int:
+    low = token.lower()
+    return COUNT_WORDS[low] if low in COUNT_WORDS else int(low)
+
+
+def _strip_qml_comments(text: str) -> str:
+    """Replace QML // and /* */ comments with spaces while preserving string literals."""
+    return QML_TOKEN_RE.sub(lambda m: m.group(1) if m.group(1) is not None else " ", text)
+
+
+def count_qml_exec_callers(root: Path, files: list[str]) -> int:
+    """Count production .qml files under packages/ using plasma5support executable data source."""
+    count = 0
+    for rel in files:
+        if not rel.startswith("packages/") or not rel.endswith(".qml"):
+            continue
+        if "tests" in Path(rel).parts:
+            continue
+        try:
+            text = (root / rel).read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        code = _strip_qml_comments(text)
+        if "plasma5support" in code and QML_EXEC_ENGINE_RE.search(code):
+            count += 1
+    return count
+
+
+def check_qml_exec_count(root: Path, files: list[str]) -> list[tuple[str, int, str, str]]:
+    """Verify AUDIT-GUIDE.md and SECURITY-ASSURANCE.md report the exact QML executable caller count."""
+    if not (root / "packages").is_dir():
+        return []
+    present_docs = [rel for rel in QML_EXEC_DOCS if (root / rel).is_file()]
+    if not present_docs:
+        return []
+    actual = count_qml_exec_callers(root, files)
+    findings: list[tuple[str, int, str, str]] = []
+    for rel in present_docs:
+        try:
+            raw = (root / rel).read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        prose = strip_markdown_non_prose(raw)
+        matched = False
+        for m in QML_EXEC_COUNT_RE.finditer(prose):
+            matched = True
+            token = m.group("count") or m.group("checklist")
+            reported = _parse_count_token(token)
+            if reported != actual:
+                lineno = prose.count("\n", 0, m.start()) + 1
+                findings.append(
+                    (
+                        rel,
+                        lineno,
+                        "qml-exec-count",
+                        f"reports {reported} QML plasma5support executable callers, found {actual} under packages/",
+                    )
+                )
+        if not matched and actual > 0:
+            findings.append(
+                (
+                    rel,
+                    1,
+                    "qml-exec-count",
+                    f"missing QML plasma5support executable caller count (found {actual} under packages/)",
+                )
+            )
+    return findings
+
+
 def parse_args(argv: list[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         prog="docs-lint.py",
@@ -455,6 +566,7 @@ def main(argv: list[str]) -> int:
     findings.extend(check_markdown_links(root, files))
     findings.extend(check_labeler_coverage(root))
     findings.extend(check_code_width(root, files, check_readme=args.check_readme_width))
+    findings.extend(check_qml_exec_count(root, files))
 
     findings.sort(key=lambda item: (item[0], item[1], item[2], item[3]))
     for rel, lineno, rule, message in findings:

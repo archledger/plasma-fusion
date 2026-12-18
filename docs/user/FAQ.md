@@ -33,6 +33,17 @@ style, Folder View desktop, and disabling `plasma-fusion-navigation`—so you
 never hit a broken login or locked screen. A single notification explains what
 changed and whether to run `plasma-fusion update` or wait for a rebuilt package.
 
+### Per-distro Plasma / Qt / KWin upgrade survival matrix
+
+| Channel | On Plasma bugfix update (tested series) | On KDecoration / Qt / KWin ABI update | How you return from Safe Mode |
+|---|---|---|---|
+| **Fedora 44 / 45 (Copr)** | Safe Mode activates once; run `plasma-fusion update` | Held compiled part (`-decoration`, `-style`, or `-navigation`) falls back until Copr rebuild arrives | `sudo dnf upgrade` (when rebuilt), then `plasma-fusion update` |
+| **Arch Linux (AUR, stock)** | Safe Mode activates once; pacman hook prints any needed rebuild | Held compiled part falls back; AUR hook names the split package to rebuild | `yay -S --rebuild plasma-fusion-<part>`, then `plasma-fusion update` |
+| **Arch Linux (`[plasma-fusion-full]`)** | Pinned series holds Plasma group; `sudo pacman -Syu` moves the whole set | Wait for a matching set in `[plasma-fusion-full]` (answer **no** if `pacman` asks to remove `plasma-fusion-full`) | `sudo pacman -Syu` once published, then `plasma-fusion update` |
+| **Ubuntu / Kubuntu 26.10 (PPA)** | Safe Mode activates once; run `plasma-fusion update` | Held compiled part falls back until a matching PPA build is published | `sudo apt-get upgrade` (when rebuilt), then `plasma-fusion update` |
+| **Debian testing / KDE neon (`.deb`)** | Safe Mode activates once; run `plasma-fusion update` | Held compiled part falls back until a release `.deb` built for that Qt/KWin/KDecoration ships | Install the verified release `.deb` set, then `plasma-fusion update` |
+| **NixOS (unstable flake)** | `nixos-rebuild switch` compiles all parts against your system's `kdePackages` | No ABI drift within a generation (rebuilt together at `nixos-rebuild`); Safe Mode still checks the new Plasma versions | `plasma-fusion update` after `nixos-rebuild switch` |
+
 ## Why is there a KWin fork, and do I need it?
 
 Most users do **not** need it and should stay on the **Stock** profile.
@@ -44,18 +55,45 @@ Master/Stack and Dwindle dynamic tiling, native offscreen opacity for the
 tablet swipe navigation effect, and reliable hidden window thumbnails.
 
 The trade-off is honest: KWin security fixes arrive on the fork's integration
-cadence, which can lag distribution updates by days. See
-[`docs/full-profile.md`](../full-profile.md).
+cadence, which can lag distribution updates by days. On Arch Linux, the
+`[plasma-fusion-full]` repository is placed **above `[core]` and `[extra]`** in
+`/etc/pacman.conf` so `kwin-fusion` wins replacement transactions; review that
+trust trade-off in
+[`SECURITY-ASSURANCE.md`](../SECURITY-ASSURANCE.md#313-stock-vs-full-profile-trust-comparison-and-archledgerkwin)
+and [`docs/full-profile.md`](../full-profile.md).
+
+## What runs as root on the Stock profile?
+
+Almost all of Plasma Fusion runs as your normal user account. Installing the
+packages runs no install scriptlets, ships no setuid binaries, and starts no
+persistent system daemons. On the **Stock** profile, root privilege is limited
+to:
+
+- **Battery Charge Limit (`plasma-fusion-charge-limit`):** a 271-line helper
+  invoked via `pkexec` (`org.plasmafusion.charge-limit`) plus a static
+  udev-triggered oneshot boot unit and 11-line `system-sleep` hook that persist
+  a configured `50–99%` hardware threshold. By design, the **active local
+  session** applies thresholds without a password prompt (`allow_active=yes`),
+  while inactive and remote sessions are denied (`allow_inactive=no`,
+  `allow_any=no`). On shared or hardened machines, add the 3-line polkit rule
+  in [`AUDIT-GUIDE.md`](../security/AUDIT-GUIDE.md#requiring-authentication-for-charge-limit)
+  to require an admin password prompt.
+- **Optional root-only visuals (never run automatically):** `greeter-apply.sh`
+  (login screen) and `plymouth-install.sh` (boot splash) run only if you invoke
+  them explicitly with `sudo`.
 
 ## What network calls does Plasma Fusion make?
 
-Zero background traffic and zero telemetry. Plasma Fusion opens no background
-connections and binds no listening sockets. Only two explicit user actions make
-network requests:
+Zero telemetry, zero listening sockets, and zero network traffic by default.
+Only three user-opted features make network requests:
 
-1. **Weather card:** stays silent until you click **Set location** and choose a
-   city, then uses Plasma's own weather engine.
-2. **Captive Portal Sign in:** runs `plasma-fusion-portal-login` only when you
+1. **Installer (`scripts/install.sh`):** only when you explicitly run it to
+   fetch verified release assets or configure distribution repositories.
+2. **Weather card:** stays silent until you click **Set location** and choose a
+   city; after setup, it refreshes automatically in the background on a timer
+   (`>= 10 min`, configurable) through Plasma's own weather engine until you
+   clear the location or remove the widget.
+3. **Captive Portal Sign in:** runs `plasma-fusion-portal-login` only when you
    explicitly click **Sign in** on a portal-flagged Wi-Fi network (never when
    opening or viewing Quick Settings).
 

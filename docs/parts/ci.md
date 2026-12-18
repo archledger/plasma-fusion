@@ -349,6 +349,9 @@ clean, `1` on findings, `2` on usage errors):
   `.github/labeler.yml`.
 - `code-width`: limits fenced code-block lines in `docs/user/*.md` and (with `--check-readme-width`,
   enabled in CI) `README.md` to at most 80 characters.
+- `qml-exec-count`: verifies that the `plasma5support` `executable` QML caller count reported in
+  `docs/security/AUDIT-GUIDE.md` and `docs/SECURITY-ASSURANCE.md` matches the actual number of
+  production `.qml` files under `packages/` (excluding `tests/`) referencing that data engine.
 
 Run it locally with `python3 tools/checks/docs-lint.py --check-readme-width` (`--root DIR` checks
 an alternate tree). Its fixture and installed-handbook self-test suite lives in

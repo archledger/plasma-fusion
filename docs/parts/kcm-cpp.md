@@ -1,12 +1,10 @@
 # Settings module: `kcm_plasmafusion` (System Settings > Appearance & Style > Plasma Fusion)
 
-Status: `plasma-fusion-settings-1.0.0-4` (work package KCM-1 of the one-pass plan): the Appearance
-page of 1.0.0-3 plus the Plasma Fusion switches that have no page of their own (snap layouts,
-glass, high contrast, reduce motion, dock size, top bar, desktop icons, file drag, battery, tablet)
-and two actions (restore the previous desktop, reset the Plasma Fusion layout). Built as the x86_64
-RPM in the Fedora 44 build container on the ThinkPad and checked in private virtual sessions on the
-ThinkPad (see "Verification, 1.0.0-4"). Not installed (installed at DEPLOY-1). 1.0.0-3
-(reviewed) is installed in the real session since 2026-09-30 01:19Z. Last edited 2026-09-30.
+Status: **shipped on all six distribution channels** as `plasma-fusion-settings` (`v0.11.0`,
+five-tab section navigation, configurable Quick Settings popup width, v2 JSON profile
+export/import, and guided dynamic-tiling shortcut presets; tested under ASan/UBSan including
+`kcmctl-fuzz`). Historical KCM-1 (2026-09-30, `1.0.0-3` / `1.0.0-4`) build and verification notes
+are kept below.
 
 ## What it is
 

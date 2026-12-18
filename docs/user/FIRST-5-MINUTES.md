@@ -100,9 +100,12 @@ indicator, audio, and battery) to open Quick Settings.
   reads live charge/discharge wattage (`W`), battery health (`%`), and cycle
   count from UPower only while the pop-up is open (zero background polling) and
   displays them in the header and tooltips. **Charge Limit** sets hardware
-  start/stop charge thresholds (prompts via polkit) and persists them across
-  reboots and suspend/resume automatically while stepping aside whenever TLP
-  manages thresholds.
+  start/stop charge thresholds (active local sessions apply via polkit without
+  a password prompt; inactive/remote sessions are denied—to require an admin
+  password prompt, add the 3-line polkit override in
+  [`AUDIT-GUIDE.md`](../security/AUDIT-GUIDE.md#requiring-authentication-for-charge-limit))
+  and persists them across reboots and suspend/resume automatically while
+  stepping aside whenever TLP manages thresholds.
 
 ### Quick Look (`Space` in Dolphin)
 
