@@ -826,5 +826,13 @@ has "28 nix: Qt 6 mismatch is reported" \
   "  note: the decoration part was built against Qt 6.11.2, the installed Qt is 6.12.0: update or rebuild that package"
 rm -rf "$T/nixsw"
 
+# 29. the compiled launcherentry part's built-against record
+nobuilt
+run absent 6.8.3
+has "29 without built-against/launcherentry status reports launcherentry as not installed" "  launcherentry: not installed"
+built launcherentry qt=6.11.3
+run absent 6.8.3
+has "29 launcherentry build record is reported" "  launcherentry: installed, built against qt=6.11.3"
+
 echo "status-unit: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

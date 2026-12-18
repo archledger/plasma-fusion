@@ -185,13 +185,14 @@ if [ "$lane" != nix ]; then
   installed=$(vm ssh "$name" "$PF_PACKAGES") || { log "FAIL: could not list the installed packages"; exit 1; }
   missing=''
   for p in plasma-fusion plasma-fusion-decoration plasma-fusion-settings plasma-fusion-navigation \
-           plasma-fusion-quicklook plasma-fusion-copytext plasma-fusion-style; do
+           plasma-fusion-quicklook plasma-fusion-copytext plasma-fusion-style \
+           plasma-fusion-launcherentry; do
     grep -qx "$p" <<<"$installed" || missing+=" $p"
   done
   [ -z "$missing" ] || { log "FAIL: not installed:$missing"; exit 1; }
   ! grep -qx plasma-fusion-notifications <<<"$installed" ||
     { log "FAIL: the optional plasma-fusion-notifications was installed"; exit 1; }
-  log "packages: the installer's seven"
+  log "packages: the installer's eight"
 fi
 # The PlasmaFusion widget style is in force after the login where its package is installed
 # (a mismatched Qt record keeps Breeze, docs/parts/gate.md).

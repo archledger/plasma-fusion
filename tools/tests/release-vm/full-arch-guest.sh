@@ -247,6 +247,7 @@ cmd_snapshot() {
     plasma-fusion-quicklook
     plasma-fusion-copytext
     plasma-fusion-style
+    plasma-fusion-launcherentry
     plasma-fusion-full
   )
 
@@ -338,6 +339,7 @@ SET_NAMES = (
     "plasma-fusion-quicklook",
     "plasma-fusion-copytext",
     "plasma-fusion-style",
+    "plasma-fusion-launcherentry",
     "plasma-fusion-full",
 )
 

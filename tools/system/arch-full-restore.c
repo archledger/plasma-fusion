@@ -31,7 +31,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-#define PF_SEVEN_COUNT 7
+#define PF_SEVEN_COUNT 8
 #define PF_MAX_REPOS 64
 #define PF_MAX_DEPS 4096
 #define PF_MAX_REMOVES 16
@@ -110,6 +110,7 @@ static const char *const PF_SEVEN_PKGS[PF_SEVEN_COUNT] = {
     "plasma-fusion-quicklook",
     "plasma-fusion-copytext",
     "plasma-fusion-style",
+    "plasma-fusion-launcherentry",
 };
 
 static void pf_set_err(char *err, size_t errcap, const char *fmt, ...)
@@ -2037,7 +2038,7 @@ static void pf_dump_local_state(alpm_handle_t *handle)
     }
 
     fprintf(stderr, "Actual local package database state:\n");
-    const char *names[10] = {
+    const char *names[11] = {
         "kwin",
         "kwin-fusion",
         "plasma-fusion-full",
@@ -2048,8 +2049,9 @@ static void pf_dump_local_state(alpm_handle_t *handle)
         "plasma-fusion-quicklook",
         "plasma-fusion-copytext",
         "plasma-fusion-style",
+        "plasma-fusion-launcherentry",
     };
-    for (size_t i = 0; i < 10; ++i) {
+    for (size_t i = 0; i < 11; ++i) {
         alpm_pkg_t *p = alpm_db_get_pkg(localdb, names[i]);
         fprintf(stderr, "  %-28s %s\n", names[i], p != NULL ? alpm_pkg_get_version(p) : "(absent)");
     }

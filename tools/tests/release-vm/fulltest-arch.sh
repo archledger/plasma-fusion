@@ -635,6 +635,7 @@ SEVEN = (
     "plasma-fusion-quicklook",
     "plasma-fusion-copytext",
     "plasma-fusion-style",
+    "plasma-fusion-launcherentry",
 )
 pkgs_path, xdata_path = sys.argv[1:3]
 versions = {}
@@ -665,7 +666,7 @@ for name in SEVEN:
 PY
   ) || rc=$?
   if [ "$rc" = 0 ]; then
-    log "  ok   all 7 plasma-fusion packages are stock (pkgrel <= 99, no set= %XDATA%)"
+    log "  ok   all 8 plasma-fusion packages are stock (pkgrel <= 99, no set= %XDATA%)"
   else
     log "  FAIL stock seven packages ($snap_dir): $err"
     bad=1

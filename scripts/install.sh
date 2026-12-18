@@ -65,7 +65,7 @@ PF_FULL_ARCH_REPO='@PF_FULL_ARCH_REPO@'
 
 REPO=archledger/plasma-fusion
 PKGS="plasma-fusion plasma-fusion-decoration plasma-fusion-settings plasma-fusion-navigation"
-PKGS="$PKGS plasma-fusion-quicklook plasma-fusion-copytext plasma-fusion-style"
+PKGS="$PKGS plasma-fusion-quicklook plasma-fusion-copytext plasma-fusion-style plasma-fusion-launcherentry"
 # The KWin set the fork replaces (the full profile's metapackage requires and the lock pins).
 FULL_KWIN_PKGS="kwin kwin-common kwin-libs"
 # The release signing key (it also signs the git tags), pinned: the release's SHA256SUMS must carry
@@ -1447,7 +1447,7 @@ pkg	$_pname	$_pver	$_f"
   for _pn in $PKGS; do
     in_list "$_pn" "$_vs_seen" || die "missing staged stock package '$_pn'."
   done
-  [ "$_vs_count" = 7 ] || die "expected 7 staged stock packages, found $_vs_count."
+  [ "$_vs_count" = 8 ] || die "expected 8 staged stock packages, found $_vs_count."
 
   _nav_rec=$(arch_pkg_cat "$_vs_nav_pkg" usr/share/plasma-fusion/built-against/navigation) ||
     die "staged plasma-fusion-navigation lacks usr/share/plasma-fusion/built-against/navigation."
@@ -2136,7 +2136,7 @@ arch_handle_pending_record() { # MODE: restore | uninstall
 
   if [ "$_hp_cnt" -eq 0 ] && [ -z "$_dbg" ]; then
     : # Clean uninstalled state awaiting cleanup.
-  elif [ "$_hp_cnt" -eq 7 ]; then
+  elif [ "$_hp_cnt" -eq 8 ]; then
     if [ "$_hp_kwin_q" = kwin ] && [ -n "$_hp_kwin_full" ]; then
       _hp_kwin_up=$(upstream_of "${_hp_kwin_full#kwin }")
       _nav_path=$TEST_ROOT/usr/share/plasma-fusion/built-against/navigation
@@ -2151,7 +2151,7 @@ arch_handle_pending_record() { # MODE: restore | uninstall
       fi
     fi
   else
-    _hp_bad="${_hp_bad:+$_hp_bad; }only $_hp_cnt of 7 plasma-fusion packages are installed${_dbg:+ (plasma-fusion-debug $_dbg present)}"
+    _hp_bad="${_hp_bad:+$_hp_bad; }only $_hp_cnt of 8 plasma-fusion packages are installed${_dbg:+ (plasma-fusion-debug $_dbg present)}"
   fi
 
   if [ -n "$_hp_bad" ]; then
@@ -2166,7 +2166,7 @@ arch_handle_pending_record() { # MODE: restore | uninstall
     exit 1
   fi
 
-  if [ "$_hp_mode" = uninstall ] && [ "$_hp_cnt" -eq 7 ]; then
+  if [ "$_hp_mode" = uninstall ] && [ "$_hp_cnt" -eq 8 ]; then
     refuse "pending Arch full-profile cleanup from an earlier restore was found (stock kwin and the seven Plasma Fusion packages are installed). Run 'install.sh --full-restore' to finish cleanup first, then re-run 'install.sh uninstall'."
   fi
 

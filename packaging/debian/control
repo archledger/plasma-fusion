@@ -74,8 +74,8 @@ Depends: ${misc:Depends},
          systemd,
          librsvg2-bin | python3-pyside6.qtsvg
 Recommends: plasma-fusion-decoration, plasma-fusion-settings, plasma-fusion-quicklook, plasma-fusion-copytext,
-            plasma-fusion-style, libnotify-bin, powerdevil, plasma-nm, plasma-pa, bluedevil, tesseract-ocr,
-            qml6-module-qtmultimedia, ffmpeg
+            plasma-fusion-style, plasma-fusion-launcherentry, libnotify-bin, powerdevil, plasma-nm, plasma-pa,
+            bluedevil, tesseract-ocr, qml6-module-qtmultimedia, ffmpeg
 Suggests: plasma-fusion-navigation, xournalpp, kate, konsole, python3-pyside6.qtsvg
 Description: Plasma Fusion desktop for KDE Plasma 6 (themes, widgets, icons, fonts)
  Plasma Fusion is a desktop for KDE Plasma 6 in a dark and a light variant:
@@ -156,3 +156,14 @@ Description: Plasma Fusion widget style plugin for Qt 6 applications
  contrast-clamped accent shading, smooth transitions, translucent 14 px floating
  menus and popups with Gaussian shadows and live Glass blur, and 8 px tooltips
  for Qt Widgets and Kirigami/Qt Quick Controls 2 applications.
+
+Package: plasma-fusion-launcherentry
+Architecture: any
+Depends: ${shlibs:Depends}, ${misc:Depends}, plasma-fusion (>= ${source:Upstream-Version})
+Description: Plasma Fusion Unity LauncherEntry QML module for the dock
+ A minimal Qt 6 QML module (org.plasmafusion.launcherentry) that listens on the
+ session D-Bus for com.canonical.Unity.LauncherEntry.Update signals from any
+ sender and object path, providing live download progress rings for Chromium
+ browsers and unread badge counts for Electron apps and PWAs on the Plasma
+ Fusion dock. Without this package the dock loads without errors and keeps KIO
+ transfer progress.

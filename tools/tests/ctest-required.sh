@@ -19,6 +19,7 @@ case $(basename "$part") in
   quicklook-cpp) required=(quicklook-model quicklook-fuzz quicklook-viewers) ;;
   copytext-cpp) required=(copytext-core copytext-overlay copytext-capture copytext-flow copytext-features) ;;
   style-cpp) required=(style-plugin controls-render popup-blur-shadow) ;;
+  launcherentry-cpp) required=(launcherentry-unit launcherentry-dbus) ;;
   notifications-cpp) required=(notifications-plugin notifications-plugin-check-cli notifications-plugin-dir-guard
     notifications-triage-rules notifications-triage-version notifications-triage-shortcut) ;;
   *) required=() ;;

@@ -21,8 +21,8 @@ pinned KWin mechanics, see [`full-profile.md`](full-profile.md) and
 
 ## Binary package matrix across all 6 channels
 
-Plasma Fusion splits into **7 core packages** on every channel — 1 shared package (`plasma-fusion`)
-plus 6 compiled C++ packages — plus an optional **8th package** (`plasma-fusion-notifications`) on
+Plasma Fusion splits into **8 core packages** on every channel — 1 shared package (`plasma-fusion`)
+plus 7 compiled C++ packages — plus an optional **9th package** (`plasma-fusion-notifications`) on
 Fedora 44+ and an opt-in **full-profile metapackage + KWin fork** on Fedora 44 and Arch Linux.
 
 | Package | Arch | Fedora Copr (`plasma-fusion.spec`) | Arch AUR (`PKGBUILD`) / Full Repo | Ubuntu 26.10 PPA | Debian testing `.deb` | KDE neon `.deb` | NixOS (`flake.nix`) |
@@ -34,6 +34,7 @@ Fedora 44+ and an opt-in **full-profile metapackage + KWin fork** on Fedora 44 a
 | `plasma-fusion-quicklook` | `x86_64` *(+ `aarch64` Nix)* | Yes | Yes | Yes | Yes | Yes | Yes |
 | `plasma-fusion-copytext` | `x86_64` *(+ `aarch64` Nix)* | Yes | Yes | Yes | Yes | Yes | Yes |
 | `plasma-fusion-style` | `x86_64` *(+ `aarch64` Nix)* | Yes | Yes | Yes | Yes | Yes | Yes |
+| `plasma-fusion-launcherentry` | `x86_64` *(+ `aarch64` Nix)* | Yes | Yes | Yes | Yes | Yes | Yes |
 | `plasma-fusion-notifications` *(optional)* | `x86_64` | **Fedora 44+ only** (`%bcond notifications`) | No | No | No | No | No |
 | `plasma-fusion-full` + KWin fork *(opt-in)* | `x86_64` / meta | **Live** (`archledger/plasma-fusion-full`, `--with full`, pins `kwin` `.pfN`) | **Live** (`[plasma-fusion-full]` repo, `kwin-fusion`, not AUR) | Scaffolding (`control-fusion`, not shipped) | Scaffolding (`control-fusion`, not shipped) | Scaffolding (`control-fusion`, not shipped) | Scaffolding (`kwin-fusion.nix`, `plasma-fusion-full.nix`, not shipped) |
 
@@ -86,7 +87,7 @@ Minimum platform requirement across all channels: **KDE Plasma >= 6.7**, **Qt 6*
 | **Build (shared + generators + i18n)** | `bash`, `coreutils`, `findutils`, `gettext`, `qt6-linguist`, `python3`, `python3-numpy`, `python3-pillow`, `python3-pyside6`, `breeze-icon-theme >= 6.30` | `git`, `python`, `python-pillow`, `python-numpy`, `pyside6`, `qt6-shadertools`, `qt6-tools`, `gettext`, `librsvg`, `libxml2`, `desktop-file-utils` | `debhelper-compat (= 13)`, `gettext`, `qt6-l10n-tools`, `python3`, `python3-pil`, `python3-numpy`, `python3-pyside6.*`, `qml6-module-qt{core,quick}`, `librsvg2-bin`, `libxml2-utils`, `desktop-file-utils`, `qt6-shader-baker`, `breeze-icon-theme` | `python3` (`pillow`, `numpy`, `pyside6`), `gettext`, `librsvg`, `qtshadertools`, `qttools`, `qtdeclarative`, `libxml2`, `desktop-file-utils`, `makeWrapper` |
 | **Build (C++ toolchain + KDE/Qt dev)** | `cmake >= 3.22`, `extra-cmake-modules`, `gcc-c++`, `ninja-build`, `kf6-rpm-macros`, `qt6-rpm-macros`, `cmake(KWin) >= 6.7`, `cmake(KDecoration3) >= 6.7`, `cmake(PlasmaActivities)`, `cmake(Qt6*)`, `cmake(KF6*)`, `cmake(LayerShellQt)`, `cmake(ZXing)`, `pkgconfig(epoxy/libarchive/libdrm/vulkan/wayland-client)` *(+ `cmake(Plasma)`, `cmake(PlasmaQuick)`, `cmake(PlasmaWaylandProtocols)`, `cmake(LibNotificationManager)`, `kf6-kitemmodels-devel` for `-notifications`)* | `cmake`, `ninja`, `extra-cmake-modules`, `qt6-base`, `qt6-declarative`, `kwin`, `kdecoration`, `plasma-activities`, `kcoreaddons`, `kconfig`, `kconfigwidgets`, `kglobalaccel`, `ki18n`, `kwindowsystem`, `kpackage`, `kcolorscheme`, `kcmutils`, `kio`, `kdbusaddons`, `kservice`, `libarchive`, `vulkan-headers`, `libepoxy`, `libdrm`, `layer-shell-qt`, `zxing-cpp` | `cmake`, `ninja-build`, `g++`, `extra-cmake-modules`, `pkgconf`, `qt6-base-dev`, `qt6-base-private-dev`, `qt6-declarative-dev`, `qt6-declarative-private-dev`, `kwin-dev (>= 4:6.7)`, `libkdecorations3-dev (>= 4:6.7)`, `libplasmaactivities-dev \| plasma-activities-dev`, `libkf6*-dev`, `liblayershellqtinterface-dev`, `libarchive-dev`, `libepoxy-dev`, `libdrm-dev`, `libvulkan-dev`, `libzxing-dev` | `cmake`, `ninja`, `pkg-config`, `kdePackages.extra-cmake-modules`, `kdePackages.*`, `libarchive`, `libepoxy`, `libdrm`, `vulkan-headers`, `zxing-cpp` |
 | **Runtime (Required)** | `plasma-workspace`, `plasma-desktop`, `libplasma`, `kwin`, `aurorae`, `plasma5support` (`>= 6.7`), `breeze-icon-theme >= 6.30`, `fonts-filesystem`, `kde-filesystem`, `qt6-qtdeclarative`, `python3`, `python3-pillow`, `polkit`, `/usr/bin/{kreadconfig6,kwriteconfig6,busctl,gdbus,setpriv}`, `(librsvg2-tools or python3-pyside6)` | `plasma-workspace`, `plasma-desktop`, `libplasma`, `kwin`, `aurorae`, `plasma5support`, `kscreenlocker`, `breeze-icons>=6.30`, `kconfig`, `kdbusaddons`, `systemd`, `polkit`, `util-linux`, `bash`, `python`, `python-pillow`, `fontconfig`, `glib2`, `qt6-declarative` | `plasma-workspace (>= 4:6.7)`, `plasma-desktop (>= 4:6.7)`, `kwin-wayland (>= 4:6.7)`, `${layershell:Depends}`, `breeze-icon-theme`, `libkf6config-bin`, `libglib2.0-bin`, `pkexec`, `python3`, `python3-pil`, `qml6-module-qtcore`, `systemd`, `librsvg2-bin \| python3-pyside6.qtsvg` | Wrapped store `python3` (`pillow`), `glib.bin`, `systemd`, `kconfig`, `coreutils`, `util-linux`, `gnused`, `librsvg`, `gnugrep` (module checks Plasma `>= 6.7`) |
-| **Runtime (Recommended / Optional)** | Rec: `-decoration`, `-settings`, `-quicklook`, `-copytext`, `-style`, `tesseract`, `qt6-qtmultimedia`, `/usr/bin/{ffmpeg,ffprobe}`; Sug: `-navigation`, `python3-pyside6`, `kate`, `marknote`, `konsole`, `plasma-login-manager`, `xournalpp` | Opt: all 6 compiled parts, `qt6-multimedia`, `ffmpeg`, `pyside6`, `librsvg`, `plasma-keyboard`, `xournalpp`, `kate`, `marknote`, `konsole`, `libnotify`, `tesseract`, `plasma-nm`, `plasma-pa`, `bluedevil`, `powerdevil`, `kdeconnect` | Rec: `-decoration`, `-settings`, `-quicklook`, `-copytext`, `-style`, `libnotify-bin`, `powerdevil`, `plasma-nm`, `plasma-pa`, `bluedevil`, `tesseract-ocr`, `qml6-module-qtmultimedia`, `ffmpeg`; Sug: `-navigation`, `xournalpp`, `kate`, `konsole`, `python3-pyside6.qtsvg` | `programs.plasma-fusion.compiledParts` (default `true`), `.plymouth`, `.sddm` |
+| **Runtime (Recommended / Optional)** | Rec: `-decoration`, `-settings`, `-quicklook`, `-copytext`, `-style`, `-launcherentry`, `tesseract`, `qt6-qtmultimedia`, `/usr/bin/{ffmpeg,ffprobe}`; Sug: `-navigation`, `python3-pyside6`, `kate`, `marknote`, `konsole`, `plasma-login-manager`, `xournalpp` | Opt: all 7 compiled parts, `qt6-multimedia`, `ffmpeg`, `pyside6`, `librsvg`, `plasma-keyboard`, `xournalpp`, `kate`, `marknote`, `konsole`, `libnotify`, `tesseract`, `plasma-nm`, `plasma-pa`, `bluedevil`, `powerdevil`, `kdeconnect` | Rec: `-decoration`, `-settings`, `-quicklook`, `-copytext`, `-style`, `-launcherentry`, `libnotify-bin`, `powerdevil`, `plasma-nm`, `plasma-pa`, `bluedevil`, `tesseract-ocr`, `qml6-module-qtmultimedia`, `ffmpeg`; Sug: `-navigation`, `xournalpp`, `kate`, `konsole`, `python3-pyside6.qtsvg` | `programs.plasma-fusion.compiledParts` (default `true`), `.plymouth`, `.sddm` |
 
 ### Compiled subpackage runtime dependencies
 
@@ -103,6 +104,7 @@ parts unless upgraded together).
 | `plasma-fusion-quicklook` | `Qt6Declarative` (`Controls`, `Layouts`, `Window`), `Qt6Base` (`Concurrent`, `Network`), `libarchive`, `Kirigami`, `qqc2-desktop-style`, `Qt6Multimedia`, `Qt6Pdf` (`qt6-webengine` on Arch/Nix), `KF6SyntaxHighlighting`, `KF6KIO`, `KF6DBusAddons`, `KF6Service`, `KF6WindowSystem` *(Rec: `kio-extras`, `kimageformats`, `qt6-imageformats`, `qt6-svg`, `dolphin`)* |
 | `plasma-fusion-copytext` | `LayerShellQt`, `Qt6Declarative` (`QtQuick`, `QtQuick.Shapes`, `QtQuick.Window`), `KF6Config`, `KF6I18n`, `ZXing` (`zxing-cpp`; optional at build time with `zbarimg` runtime fallback), `tesseract` (`tesseract-ocr` on Debian) |
 | `plasma-fusion-style` | `Breeze` Qt 6 style (`plasma-breeze-qt6` / `breeze` / `kde-style-breeze` / `kdePackages.breeze`), `KF6Config`, `KF6ColorScheme`, `KF6WindowSystem`, `Qt6Base` |
+| `plasma-fusion-launcherentry` | `Qt6Base` (`Core`, `DBus`), `Qt6Declarative` (`Qml`) — zero KF6, Plasma, or KWin private library dependencies |
 | `plasma-fusion-notifications` *(Fedora 44+)* | `plasma-workspace` (exact runtime gate), `/usr/bin/flock`, `/usr/bin/gdbus`, `/usr/bin/rpm` |
 
 ## ABI and login-gate compatibility contract
@@ -120,7 +122,7 @@ under `/usr/share/plasma-fusion/built-against/`.
 | **`plasma-fusion-navigation`** (`navigation-cpp`) | `built-against/navigation`<br>(`kwin=`, `qt=`) | **Exact upstream KWin version match** (including patch), read strictly from system data dirs (never `~/.local/share`), plus runtime KWin version & offscreen-opacity check in `fusionnavigation.cpp` | Login gate keeps the effect disabled; even if loaded, the plugin stays idle on version mismatch or stock KWin without offscreen opacity (`parts/navigation-cpp.md`). |
 | **`plasma-fusion-notifications`** (`notifications-cpp`, Fedora 44+) | `built-against/notifications`<br>(`source-plasma-workspace=`, `plasma-workspace=`, `qt=`) | **Exact `plasma-workspace` match against BOTH `source-plasma-workspace` and `plasma-workspace`**, plus vendor unit SHA-256 check, `plasma-fusion-notifications-check` load probe, and `pidfd`/`SIGUSR2` watcher | `plasma-fusion-notifications-select` omits the private `QT_PLUGIN_PATH` so `plasmashell` runs KDE's stock notification applet; a QML crash records `qml-blocked` and restarts on stock (`parts/notifications-cpp.md`). |
 | **`plasma-fusion-decoration`** (`decoration-cpp`) | `built-against/decoration`<br>(`kdecoration=`, `qt=`) | **Exact upstream KDecoration match AND exact upstream Qt match** (Debian/Ubuntu `+dfsg`/`+ds`/`+repack` suffixes stripped on Qt; `+really` and multi-version lists rejected; read strictly from system `XDG_DATA_DIRS`, never `~/.local/share`; never compared against `kwin`, #194) | `plasma-fusion-gate.sh` falls back to the Plasma Fusion Aurorae theme (or Breeze if Aurorae is missing) across logins and `deploy` (`plasma-fusion update`), queues channel-aware recovery advice, and restores `org.plasmafusion.decoration` once rebuilt (`parts/gate.md`, `parts/decoration-cpp.md`); `plasma-fusion status` also notes KDecoration or Qt mismatches. |
-| **`-settings`, `-quicklook`, `-copytext`** | `built-against/{settings,quicklook,copytext}` (`kf=`, `qt=`) | Standard KF6 / Qt6 binary compatibility (recorded for diagnostics) | Reported by `plasma-fusion status`; no hard pre-login block. |
+| **`-settings`, `-quicklook`, `-copytext`, `-launcherentry`** | `built-against/{settings,quicklook,copytext,launcherentry}` (`kf=`, `qt=`; `launcherentry` records `qt=` only) | Standard KF6 / Qt6 public binary compatibility (recorded for diagnostics; dock degrades silently if `-launcherentry` is absent) | Reported by `plasma-fusion status`; no hard pre-login block. |
 
 ## Canonical SPDX licensing table
 
@@ -137,6 +139,7 @@ applicable license text:
 | `plasma-fusion-quicklook` | `GPL-2.0-or-later` | `LICENSES/GPL-2.0-or-later.txt` |
 | `plasma-fusion-copytext` | `GPL-2.0-or-later` | `LICENSES/GPL-2.0-or-later.txt` |
 | `plasma-fusion-style` | `GPL-2.0-or-later` | `LICENSES/GPL-2.0-or-later.txt` |
+| `plasma-fusion-launcherentry` | `GPL-2.0-or-later` | `LICENSES/GPL-2.0-or-later.txt` |
 | `plasma-fusion-notifications` *(Fedora 44+)* | `GPL-3.0-only AND GPL-2.0-or-later AND LGPL-2.0-or-later AND LGPL-2.1-or-later AND CC-BY-SA-4.0` | Upstream `plasma-workspace` notification applet sources + Plasma Fusion gate/docs |
 | `plasma-fusion-full` *(opt-in)* | `GPL-2.0-or-later` | Metapackage + `share/plasma-fusion/full-profile` |
 | Repository-only files | `CC-BY-4.0` (`CODE_OF_CONDUCT.md`), `MIT` (`.clang-format`), `GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL` (`packaging/patches/plasma-workspace/*.patch`) | Documented in `REUSE.toml` and `packaging/debian/copyright`; not installed into runtime packages |
@@ -159,7 +162,7 @@ packaging/build-deb.sh --tarball build/source/plasma-fusion-0.11.0.tar.gz --targ
 # 4. Build Arch Linux split packages from the AUR PKGBUILD (on Arch / archlinux:base)
 (cd packaging/arch && makepkg -s)
 
-# 5. Evaluate and build all 7 NixOS packages (on a Nix system)
+# 5. Evaluate and build all 8 NixOS packages (on a Nix system)
 nix flake check
 
 # 6. Metadata, directory-ownership, full-profile spec, and REUSE checks

@@ -22,7 +22,7 @@ done
 # notification cards' file preview (the stock Notifications applet's module, registered in
 # plasmashell; a plain image or icon otherwise): reported, not an error.
 inprocess=" org.kde.kwin org.kde.kwin.private.effects org.kde.kscreenlocker "
-loaded='/org\.plasmafusion\.quicksettings/contents/ui/services/|/org\.plasmafusion\.lockshell/contents/lockscreen/NetworkIndicator\.qml$|/org\.plasmafusion\.dock/contents/ui/AudioStreams\.qml$|/org\.plasmafusion\.quicksettings/contents/ui/AudioDeviceMenu\.qml$|/org\.plasmafusion\.quicksettings/contents/ui/ClipboardQrView\.qml$|/org\.plasmafusion\.quicksettings/contents/ui/NotificationPreview\.qml$|/org\.plasmafusion\.livechips/contents/ui/sources/(Microphone|Camera|PhoneBattery)\.qml$'
+loaded='/org\.plasmafusion\.quicksettings/contents/ui/services/|/org\.plasmafusion\.lockshell/contents/lockscreen/NetworkIndicator\.qml$|/org\.plasmafusion\.dock/contents/ui/AudioStreams\.qml$|/org\.plasmafusion\.dock/contents/ui/LauncherEntries\.qml$|/org\.plasmafusion\.quicksettings/contents/ui/AudioDeviceMenu\.qml$|/org\.plasmafusion\.quicksettings/contents/ui/ClipboardQrView\.qml$|/org\.plasmafusion\.quicksettings/contents/ui/NotificationPreview\.qml$|/org\.plasmafusion\.livechips/contents/ui/sources/(Microphone|Camera|PhoneBattery)\.qml$'
 files=$(find /usr/share/plasma/plasmoids/org.plasmafusion.* /usr/share/plasma/shells/org.plasmafusion.* \
   /usr/share/plasma/look-and-feel/org.plasmafusion.* /usr/share/kwin/tabbox/org.plasmafusion.* \
   /usr/share/kwin/scripts/plasmafusion-* /usr/share/kwin/effects/plasmafusion_* \

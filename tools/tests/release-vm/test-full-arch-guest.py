@@ -34,6 +34,7 @@ SEVEN = (
     "plasma-fusion-quicklook",
     "plasma-fusion-copytext",
     "plasma-fusion-style",
+    "plasma-fusion-launcherentry",
 )
 SET_NAMES = ("kwin-fusion", *SEVEN, "plasma-fusion-full")
 QT_MODULES = (
@@ -169,6 +170,9 @@ def _build_standin_pacman(
             f"plasma-fusion={pf_ver}", f"qt6-declarative={qt}", f"qt6-base={qt}"
         ],
         "plasma-fusion-style": [f"plasma-fusion={pf_ver}", "breeze", f"qt6-base={qt}"],
+        "plasma-fusion-launcherentry": [
+            f"plasma-fusion={pf_ver}", f"qt6-declarative={qt}", f"qt6-base={qt}"
+        ],
     }
     full_deps = [f"kwin-fusion={kwin_ver}", *(f"{n}={pf_ver}" for n in SEVEN)]
     for name in PLASMA_HELD_DEPENDS:
@@ -1019,13 +1023,15 @@ class FullArchGuestTest(unittest.TestCase):
                         "plasma-fusion-quicklook": [],
                         "plasma-fusion-settings": [],
                         "plasma-fusion-style": [],
+                        "plasma-fusion-launcherentry": [],
                     },
                 },
                 "built_against": built_against,
                 "records": {
                     part: {"kwin": "6.8.4"}
                     for part in (
-                        "decoration", "settings", "navigation", "quicklook", "copytext", "style"
+                        "decoration", "settings", "navigation", "quicklook", "copytext", "style",
+                        "launcherentry"
                     )
                 },
                 "linked": {"libplasma": "6.8.4"},

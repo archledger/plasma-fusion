@@ -41,6 +41,7 @@ SEVEN = (
     "plasma-fusion-quicklook",
     "plasma-fusion-copytext",
     "plasma-fusion-style",
+    "plasma-fusion-launcherentry",
 )
 SET_NAMES = ("kwin-fusion", *SEVEN, "plasma-fusion-full")
 QT_MODULES = [
@@ -179,6 +180,7 @@ def make_pins() -> tuple[dict, dict]:
         "plasma-fusion-quicklook": [],
         "plasma-fusion-settings": [],
         "plasma-fusion-style": [],
+        "plasma-fusion-launcherentry": [],
     }
     pins = {
         "qt": "6.12.1",
@@ -217,6 +219,9 @@ def pkg_depends_map(kwin_ver: str, pf_ver: str, qt: str = "6.12.1") -> dict[str,
         "plasma-fusion-copytext": [f"plasma-fusion={pf_ver}", f"qt6-declarative={qt}",
                                    f"qt6-base={qt}"],
         "plasma-fusion-style": [f"plasma-fusion={pf_ver}", "breeze", f"qt6-base={qt}"],
+        "plasma-fusion-launcherentry": [
+            f"plasma-fusion={pf_ver}", f"qt6-declarative={qt}", f"qt6-base={qt}"
+        ],
     }
     full_deps = [f"kwin-fusion={kwin_ver}", *(f"{n}={pf_ver}" for n in SEVEN)]
     for name in PLASMA_HELD_DEPENDS:
@@ -274,6 +279,7 @@ def make_manifest(
             "quicklook": {"qt6": "6.12.1"},
             "copytext": {"tesseract": "5.5.0"},
             "style": {"qt6": "6.12.1"},
+            "launcherentry": {"qt": "6.12.1"},
         },
         "linked": {"libplasma": "6.8.4", "kdecoration": "6.8.4"},
         "image": IMAGE_REF,

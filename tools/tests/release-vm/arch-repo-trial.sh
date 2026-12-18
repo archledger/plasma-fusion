@@ -86,11 +86,11 @@ fi
 hook=/usr/share/libalpm/hooks/plasma-fusion-rebuild.hook
 script=/usr/share/libalpm/scripts/plasma-fusion-rebuild
 rebuild_files() { guest find /usr/share/libalpm -path "$hook" -o -path "$script"; }
-seven=(plasma-fusion plasma-fusion-{decoration,settings,navigation,quicklook,copytext,style})
+eight=(plasma-fusion plasma-fusion-{decoration,settings,navigation,quicklook,copytext,style,launcherentry})
 check_fusion() {
   local rel=$1 name version
   shift
-  for name in "${seven[@]}" "$@"; do
+  for name in "${eight[@]}" "$@"; do
     grep -Fxq "$name 0.9.1-$rel" "$tmp/packages" || fail "expected $name 0.9.1-$rel"
   done
   while read -r name version; do

@@ -31,7 +31,7 @@ ROOT=''             # publish drops the system's own sync copies
 SECTION=plasma-fusion-full
 SERVER=file://$W/repo/$SECTION
 SEVEN="plasma-fusion plasma-fusion-decoration plasma-fusion-settings plasma-fusion-navigation
-  plasma-fusion-quicklook plasma-fusion-copytext plasma-fusion-style"
+  plasma-fusion-quicklook plasma-fusion-copytext plasma-fusion-style plasma-fusion-launcherentry"
 # FULL_ARCH_WARNING, verbatim.
 WARNING='If pacman -Syu asks "Remove plasma-fusion-full? [y/N]", answer no and wait for a'
 WARNING="$WARNING matching set."

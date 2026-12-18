@@ -61,10 +61,12 @@ updated() { [ "$(get updated no)" = yes ]; }
 up() { local e=${1#*:}; echo "${e%%-*}"; }
 SIX="plasma-fusion plasma-fusion-decoration plasma-fusion-settings plasma-fusion-navigation plasma-fusion-quicklook plasma-fusion-copytext"
 SEVEN="$SIX plasma-fusion-style"
+EIGHT="$SEVEN plasma-fusion-launcherentry"
 facts() {
   local installed p kwin=$STOCK pkgver=none full=no meta=$META pin=$PIN tag=v6.8.2-pf3 rel_pkgs=$SIX
   [ "${FAKE_RELEASE_SEVEN:-}" != 1 ] || rel_pkgs=$SEVEN
-  local have_pkgs=$SEVEN
+  [ "${FAKE_RELEASE_EIGHT:-}" != 1 ] || rel_pkgs=$EIGHT
+  local have_pkgs=$EIGHT
   installed=$(get installed stock)
   case $installed in
     six) pkgver=$RELEASED have_pkgs=$rel_pkgs ;;
@@ -81,7 +83,7 @@ facts() {
     if [ "$FAULT" = half-fork ] && [ "$p" = kwin-common ]; then echo "pkg $p $STOCK"; else echo "pkg $p $kwin"; fi
   done
   if [ "$full" = yes ]; then echo "pkg plasma-fusion-full $meta"; else echo "pkg plasma-fusion-full none"; fi
-  for p in $SEVEN; do
+  for p in $EIGHT; do
     if [ "$FAULT" = uninstall-keeps-package ] && [ "$installed" = gone ] && [ "$p" = plasma-fusion-settings ]; then
       echo "pkg $p $META"
     elif [ "$installed" != gone ] && case " $have_pkgs " in *" $p "*) true ;; *) false ;; esac; then
@@ -327,8 +329,16 @@ case "$cmd" in
         [ "$FAULT" != update-dry-changes ] || { put installed full; put updated yes; }
         [ "$FAULT" = update-plan-no-unlock ] ||
           echo "  sudo dnf -y versionlock delete kwin kwin-common kwin-libs   (the pin goes first: it would hold KWin at the old fork)"
-        dry_pkgs=$SEVEN
-        [ "$(get installed stock)" != released-full ] || [ "${FAKE_RELEASE_SEVEN:-}" = 1 ] || dry_pkgs=$SIX
+        dry_pkgs=$EIGHT
+        if [ "$(get installed stock)" = released-full ]; then
+          if [ "${FAKE_RELEASE_EIGHT:-}" = 1 ]; then
+            dry_pkgs=$EIGHT
+          elif [ "${FAKE_RELEASE_SEVEN:-}" = 1 ]; then
+            dry_pkgs=$SEVEN
+          else
+            dry_pkgs=$SIX
+          fi
+        fi
         echo "  sudo dnf -y upgrade --refresh $dry_pkgs plasma-fusion-full   (the metapackage pulls the new pin)"
         [ "$FAULT" != update-plan-apart ] || echo "  sudo dnf -y install plasma-fusion-extra   (new in this release)"
         echo "  sudo dnf -y versionlock add kwin kwin-common kwin-libs   (the pin again, at the new fork)"
@@ -655,9 +665,12 @@ class FullLaneTest(unittest.TestCase):
         # The update: the new pin, locked, from the candidate's project, in one transaction.
         self.assertIn("ok   the plan: the lock off, one upgrade, the lock on", result.stdout)
         self.assertNotIn("plasma-fusion-style is the metapackage's build: 0.7.0-1.fc44", result.stdout)
-        self.assertIn("ok   one rpm transaction took the update (11 packages); others: (none)", result.stdout)
+        self.assertIn("ok   one rpm transaction took the update (12 packages); others: (none)", result.stdout)
         self.assertIn("ok   plasma-fusion-style is the metapackage's build: 0.8.0-1.fc44", result.stdout)
         self.assertIn("ok   plasma-fusion-style comes from the full profile's repository: "
+                      "copr:copr.fedorainfracloud.org:archledger:plasma-fusion-full-candidates", result.stdout)
+        self.assertIn("ok   plasma-fusion-launcherentry is the metapackage's build: 0.8.0-1.fc44", result.stdout)
+        self.assertIn("ok   plasma-fusion-launcherentry comes from the full profile's repository: "
                       "copr:copr.fedorainfracloud.org:archledger:plasma-fusion-full-candidates", result.stdout)
         self.assertIn("ok   kwin is locked at the pin: 6.8.2-3.fc44.pf3", result.stdout)
         self.assertIn("ok   plasma-fusion comes from the full profile's repository: "
@@ -675,15 +688,25 @@ class FullLaneTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertNotIn("FAIL", result.stdout)
         self.assertIn("ok   plasma-fusion-style is the metapackage's build: 0.7.0-1.fc44", result.stdout)
-        self.assertIn("ok   one rpm transaction took the update (11 packages); others: (none)", result.stdout)
+        self.assertNotIn("plasma-fusion-launcherentry is the metapackage's build: 0.7.0-1.fc44", result.stdout)
+        self.assertIn("ok   plasma-fusion-launcherentry is the metapackage's build: 0.8.0-1.fc44", result.stdout)
+        self.assertIn("ok   one rpm transaction took the update (12 packages); others: (none)", result.stdout)
+
+    def test_update_from_eight_package_release_also_passes(self):
+        env = {**self.CAND, "FAKE_RELEASE_EIGHT": "1"}
+        result, _ = self.run_lane("none", "update", env_extra=env)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn("FAIL", result.stdout)
+        self.assertIn("ok   plasma-fusion-launcherentry is the metapackage's build: 0.7.0-1.fc44", result.stdout)
+        self.assertIn("ok   one rpm transaction took the update (12 packages); others: (none)", result.stdout)
 
     def test_update_without_a_new_pin_leaves_the_kwin_packages(self):
-        # A release without a new fork tag: the seven and the metapackage move, the KWin packages
+        # A release without a new fork tag: the eight and the metapackage move, the KWin packages
         # stay in the transaction they came with.
         env = {**self.CAND, "FAKE_OLD_PIN": "6.8.2-3.fc44.pf3"}
         result, _ = self.run_lane("none", "update", env_extra=env)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("ok   one rpm transaction took the update (8 packages); others: (none)", result.stdout)
+        self.assertIn("ok   one rpm transaction took the update (9 packages); others: (none)", result.stdout)
         self.assertIn("ok   kwin-libs stays as it was (the pin did not move): 200", result.stdout)
 
     def test_update_from_the_live_project_is_refused_before_a_vm_starts(self):
@@ -715,13 +738,13 @@ class FullLaneTest(unittest.TestCase):
 
     def test_update_in_two_transactions(self):
         result = self.rejected("update-split", "FAIL: the full profile's packages after the update", "update", self.CAND)
-        self.assertIn("FAIL one rpm transaction took the update (11 packages); others: 'plasma-fusion plasma-fusion-decoration",
+        self.assertIn("FAIL one rpm transaction took the update (12 packages); others: 'plasma-fusion plasma-fusion-decoration",
                       result.stdout)
 
     def test_update_that_leaves_kwin_at_the_old_pin(self):
         result = self.rejected("update-old-kwin", "FAIL: the full profile's packages after the update", "update", self.CAND)
         self.assertIn("FAIL kwin is the pinned fork: '6.8.1-1.fc44.pf2', expected '6.8.2-3.fc44.pf3'", result.stdout)
-        self.assertIn("FAIL one rpm transaction took the update (11 packages); others: 'kwin kwin-common kwin-libs'",
+        self.assertIn("FAIL one rpm transaction took the update (12 packages); others: 'kwin kwin-common kwin-libs'",
                       result.stdout)
 
     def test_update_that_leaves_the_lock_at_the_old_pin(self):

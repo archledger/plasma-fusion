@@ -14,7 +14,7 @@
 let
   inherit (pkgs) lib kdePackages;
 
-  # The profile's packages: the seven Plasma Fusion packages, Breeze, and the fork's KWin.
+  # The profile's packages: the eight Plasma Fusion packages, Breeze, and the fork's KWin.
   packages = [
     plasmaFusion.plasma-fusion
     plasmaFusion.plasma-fusion-decoration
@@ -23,6 +23,7 @@ let
     plasmaFusion.plasma-fusion-quicklook
     plasmaFusion.plasma-fusion-copytext
     plasmaFusion.plasma-fusion-style
+    plasmaFusion.plasma-fusion-launcherentry
     kdePackages.breeze
     kwinFusion
   ];

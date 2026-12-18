@@ -39,7 +39,15 @@ DEFAULT_LIVE_SERVER = (
 KWIN_REPO = "archledger/kwin"
 PF_REPO = "archledger/plasma-fusion"
 
-PARTS = ("decoration", "settings", "navigation", "quicklook", "copytext", "style")
+PARTS = (
+    "decoration",
+    "settings",
+    "navigation",
+    "quicklook",
+    "copytext",
+    "style",
+    "launcherentry",
+)
 SEVEN = ("plasma-fusion", *(f"plasma-fusion-{part}" for part in PARTS))
 SET_NAMES = ("kwin-fusion", *SEVEN, "plasma-fusion-full")
 COMPILED_SET_NAMES = ("kwin-fusion", *(f"plasma-fusion-{part}" for part in PARTS))
@@ -1459,8 +1467,11 @@ def _parse_pacman_log(
         if tx.get(name) != ver
     ]
     if mismatches:
-        return False, f"transaction did not install/upgrade all 9 packages: {', '.join(mismatches)}"
-    return True, "single pacman transaction installed/upgraded all 9 packages"
+        return False, (
+            f"transaction did not install/upgrade all {len(SET_NAMES)} packages: "
+            f"{', '.join(mismatches)}"
+        )
+    return True, f"single pacman transaction installed/upgraded all {len(SET_NAMES)} packages"
 
 
 def _check_xdata_binding(xdata_text: str, manifest: Manifest) -> tuple[bool, str, bool]:
@@ -1494,7 +1505,9 @@ def _check_xdata_binding(xdata_text: str, manifest: Manifest) -> tuple[bool, str
             vals = [x for x in entries if x.startswith(f"{key}=")]
             if vals != [f"{key}={want_val}"]:
                 bad_xdata.append(f"{pkg_name}: {key}={vals!r} != {want_val!r}")
-    detail = f"all 9 packages bind set={r}" if not bad_xdata else "; ".join(bad_xdata)
+    detail = (
+        f"all {len(SET_NAMES)} packages bind set={r}" if not bad_xdata else "; ".join(bad_xdata)
+    )
     return not bad_xdata, detail, set_mismatch
 
 
@@ -1546,7 +1559,7 @@ def _parse_qi_blocks(
     ]
     if missing_qi or wrong_ver_qi:
         return qi_by_name, False, f"missing {missing_qi}, wrong version {wrong_ver_qi}", False
-    return qi_by_name, True, "all 9 packages present", False
+    return qi_by_name, True, f"all {len(SET_NAMES)} packages present", False
 
 
 def _check_qt_pins(

@@ -145,7 +145,7 @@ case "$cmd" in
         echo "kwin-fusion 6.8.4.pf1-$rel"
         echo "plasma-fusion-full 0.9.1-$rel"
       fi
-      for p in plasma-fusion plasma-fusion-{decoration,settings,navigation,quicklook,copytext,style}
+      for p in plasma-fusion plasma-fusion-{decoration,settings,navigation,quicklook,copytext,style,launcherentry}
       do
         if [[ $rel != 1 && $p == plasma-fusion-style ]]; then
           case $FAULT in
