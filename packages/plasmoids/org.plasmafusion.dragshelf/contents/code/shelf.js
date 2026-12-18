@@ -424,6 +424,19 @@ function extractDropUris(urlsOrText) {
     return out;
 }
 
+// Returns true when urlsOrText contains at least one valid local file:// URI (rejects pure
+// browser web links, tabs, chrome://, and data: drags at DropArea.onEntered before lighting up
+// the chip or opening the pocket).
+function hasFileUrl(urlsOrText) {
+    const uris = extractDropUris(urlsOrText);
+    for (let i = 0; i < uris.length; ++i) {
+        if (isFileUrl(uris[i])) {
+            return true;
+        }
+    }
+    return false;
+}
+
 function extractPaths(items) {
     const list = toArray(items);
     if (!list || list.length === 0) {

@@ -647,7 +647,11 @@ PlasmoidItem {
                 anchors.fill: parent
                 keys: ["text/uri-list"]
                 onEntered: drag => {
-                    drag.accepted = root.handleChipDragEnter(drag.hasUrls);
+                    if (!drag.hasUrls || !Shelf.hasFileUrl(drag.urls)) {
+                        drag.accepted = false;
+                        return;
+                    }
+                    drag.accepted = root.handleChipDragEnter(true);
                 }
                 onExited: root.handleChipDragLeave()
                 onDropped: drop => {

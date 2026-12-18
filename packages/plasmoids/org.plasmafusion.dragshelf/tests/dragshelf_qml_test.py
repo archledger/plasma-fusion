@@ -49,7 +49,9 @@ from PySide6.QtCore import (  # noqa: E402
     QCoreApplication,
     QEvent,
     QLoggingCategory,
+    QMimeData,
     QObject,
+    QPointF,
     QRectF,
     QSize,
     Qt,
@@ -57,7 +59,13 @@ from PySide6.QtCore import (  # noqa: E402
     Slot,
     qInstallMessageHandler,
 )
-from PySide6.QtGui import QGuiApplication, QIcon  # noqa: E402
+from PySide6.QtGui import (  # noqa: E402
+    QDragEnterEvent,
+    QDragLeaveEvent,
+    QDropEvent,
+    QGuiApplication,
+    QIcon,
+)
 from PySide6.QtQml import QQmlApplicationEngine, QQmlComponent, QQmlEngine  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
 
@@ -87,6 +95,28 @@ def wait_for(predicate, message, seconds=5.0):
             return True
     check(False, message)
     return False
+
+
+def send_drag_enter(window, point, urls):
+    mime = QMimeData()
+    mime.setUrls([QUrl(u) for u in urls])
+    mime.setData("text/uri-list", ("\r\n".join(urls) + "\r\n").encode("utf-8"))
+    ev = QDragEnterEvent(point, Qt.CopyAction | Qt.MoveAction, mime, Qt.LeftButton, Qt.NoModifier)
+    QCoreApplication.sendEvent(window, ev)
+    return ev.isAccepted()
+
+
+def send_drag_leave(window):
+    QCoreApplication.sendEvent(window, QDragLeaveEvent())
+
+
+def send_drop(window, point, urls):
+    mime = QMimeData()
+    mime.setUrls([QUrl(u) for u in urls])
+    mime.setData("text/uri-list", ("\r\n".join(urls) + "\r\n").encode("utf-8"))
+    ev = QDropEvent(point, Qt.CopyAction | Qt.MoveAction, mime, Qt.LeftButton, Qt.NoModifier)
+    QCoreApplication.sendEvent(window, ev)
+    return ev.isAccepted()
 
 
 def js_val(obj, prop):
@@ -718,6 +748,36 @@ def test_pocket(ui_dir, i18n):
         check(h.dragEnter(True) is False, "pocket rejects self-drop while draggingOut is true")
         h.setDraggingOut(False)
 
+        # Real DropArea.onEntered guard: reject non-file:// browser drags (https/http/chrome/data)
+        # while accepting pure file:// and mixed drags containing at least one local file:// URL.
+        h.openPocket(False)
+        QTest.qWait(80)
+        pocket_pt = QPointF(max(10, int(pw.width() // 2)), max(10, int(pw.height() // 2)))
+        for web_urls in (
+            ["https://example.com"],
+            ["http://example.com/image.png"],
+            ["chrome://settings"],
+            ["data:image/png;base64,AAAA"],
+        ):
+            acc = send_drag_enter(pw, pocket_pt, web_urls)
+            hover_st = st()
+            send_drag_leave(pw)
+            check(
+                acc is False and hover_st["containsDrag"] is False,
+                f"pocket DropArea rejects non-file URL drag {web_urls} without activating ({hover_st})",
+            )
+        mixed_urls = ["https://example.com", "file:///tmp/mixed.txt"]
+        mixed_acc = send_drag_enter(pw, pocket_pt, mixed_urls)
+        check(
+            mixed_acc is True and st()["containsDrag"] is True,
+            f"pocket DropArea accepts mixed drag containing a local file:// URL ({st()})",
+        )
+        drop_acc = send_drop(pw, pocket_pt, mixed_urls)
+        check(
+            drop_acc is True and "file:///tmp/mixed.txt" in st()["dropped"],
+            f"pocket DropArea delivers mixed drop containing a local file:// URL ({st()['dropped']})",
+        )
+
         h.closePocket()
         h.deleteLater()
         QCoreApplication.sendPostedEvents(h, QEvent.DeferredDelete)
@@ -1044,6 +1104,39 @@ def test_end_to_end(pkg_dir, i18n):
             harness.triggerShortcut()
             QTest.qWait(120)
             check(pocket.property("actuallyOpen") is False, "Plasmoid.activated closes pocket")
+
+            # 3a. Hovering non-file:// Chrome drags (web links, tabs, images, chrome://, data:) over
+            # the top-bar chip DropArea must NOT light up the chip or open ShelfPocket.
+            chip_pt = QPointF(150, 20)
+            for web_urls in (
+                ["https://example.com"],
+                ["http://example.com/pic.png"],
+                ["chrome://settings"],
+                ["data:image/png;base64,AAAA"],
+            ):
+                acc = send_drag_enter(harness, chip_pt, web_urls)
+                QTest.qWait(130)
+                check(
+                    acc is False
+                    and root.property("chipDragHover") is False
+                    and pocket.property("actuallyOpen") is False,
+                    f"top-bar chip DropArea rejects non-file drag {web_urls} without highlighting or opening pocket",
+                )
+                send_drag_leave(harness)
+
+            # 3b. Real DropArea drag containing at least one file:// URL highlights the chip and
+            # opens ShelfPocket via hoverActivateTimer without stealing focus.
+            mixed_chip_acc = send_drag_enter(harness, chip_pt, ["https://example.com", "file:///tmp/mixed-chip.txt"])
+            check(
+                mixed_chip_acc is True and root.property("chipDragHover") is True,
+                "top-bar chip DropArea accepts mixed drag containing a local file:// URL",
+            )
+            wait_for(lambda: pocket.property("actuallyOpen") is True, "hoverActivateTimer opens pocket on real file:// DropArea hover")
+            check(pocket.property("focusWanted") is False, "real DropArea hover-opened pocket does not steal focus")
+            send_drag_leave(harness)
+            QTest.qWait(40)
+            root.togglePocket(False)
+            wait_for(lambda: pocket.property("actuallyOpen") is False, "pocket closed after real DropArea hover check")
 
             # 3. Hovering a drag over the top-bar chip opens ShelfPocket after hoverActivateTimer without stealing focus.
             check(root.handleChipDragEnter(True) is True, "top-bar chip accepts URI drag")
