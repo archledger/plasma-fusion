@@ -178,9 +178,17 @@ check "gate check exits 0 outside session" test "$RC" = 0
 run_cli setup --help
 check "setup --help exits 0 outside session" test "$RC" = 0
 check "setup --help shows plasma-fusion setup in synopsis" grep -qF 'plasma-fusion setup [options]' "$STDOUT"
+check "setup --help documents --flatpak" grep -qF -- '--flatpak' "$STDOUT"
+check "setup --help documents --no-flatpak" grep -qF -- '--no-flatpak' "$STDOUT"
+check "setup --help documents --electron-wayland" grep -qF -- '--electron-wayland' "$STDOUT"
+check "setup --help documents --no-electron-wayland" grep -qF -- '--no-electron-wayland' "$STDOUT"
 check "setup --help has empty stderr" test ! -s "$STDERR"
 run_cli setup --light --help
 check "setup --light --help exits 0 outside session" test "$RC" = 0
+for opt in --flatpak --no-flatpak --electron-wayland --no-electron-wayland; do
+  run_cli setup "$opt" --help
+  check "setup $opt --help exits 0 outside session" test "$RC" = 0
+done
 run_cli setup --bogus
 check "setup --bogus exits 2 outside session" test "$RC" = 2
 
@@ -378,6 +386,69 @@ want = {
 missing = sorted(want - kws)
 assert not missing, f"missing keywords: {missing}"
 ' "$KCM_JSON"
+
+# 14. plasma-fusion status Flatpak theme access hint & LibreOffice Qt6/KF6 VCL advisory.
+STATUS_SYS=$WORK/status-sys
+STATUS_BIN=$WORK/status-bin
+STATUS_LO=$WORK/status-lo
+STATUS_H=$WORK/status-home
+mkdir -p "$STATUS_SYS" "$STATUS_BIN" "$STATUS_LO/program" "$STATUS_H/.local/share" "$STATUS_H/.local/state" "$STATUS_H/.config"
+for t in awk bash cat dirname grep head mkdir python3 readlink rm sed timeout tr wc; do
+  ln -sf "$(command -v "$t")" "$STATUS_SYS/$t"
+done
+run_status_isolated() { # EXTRA_ENV...
+  env -i PATH="$STATUS_BIN:$STATUS_SYS" HOME="$STATUS_H" \
+    XDG_DATA_HOME="$STATUS_H/.local/share" XDG_STATE_HOME="$STATUS_H/.local/state" \
+    XDG_CONFIG_HOME="$STATUS_H/.config" XDG_DATA_DIRS="$PKG/share" PF_GREETER_ROOT="$WORK/root" \
+    "$@" bash "$PKG/bin/plasma-fusion" status >"$STDOUT" 2>"$STDERR"
+  RC=$?
+}
+
+# 14a. Neither flatpak nor libreoffice in PATH -> neither line appears.
+run_status_isolated PF_LIBREOFFICE_PROGRAM_DIRS="$STATUS_LO/program"
+check "status without flatpak omits Flatpak theme access line" bash -c '! grep -qF "Flatpak theme access:" "$0"' "$STDOUT"
+check "status without libreoffice omits LibreOffice VCL warning" bash -c '! grep -qF "LibreOffice Qt6/KF6 VCL" "$0"' "$STDOUT"
+
+# 14b. flatpak with zero apps -> quiet; flatpak with an app -> off / partial / on.
+cat >"$STATUS_BIN/flatpak" <<'EOF'
+#!/bin/bash
+[ -f "$FAKE_FP_APPS" ] && cat "$FAKE_FP_APPS"
+EOF
+chmod +x "$STATUS_BIN/flatpak"
+run_status_isolated FAKE_FP_APPS="$WORK/no-apps" PF_LIBREOFFICE_PROGRAM_DIRS="$STATUS_LO/program"
+check "status with flatpak but zero apps omits Flatpak theme access line" \
+  bash -c '! grep -qF "Flatpak theme access:" "$0"' "$STDOUT"
+printf 'org.gnome.Calculator\n' >"$WORK/fp-apps"
+run_status_isolated FAKE_FP_APPS="$WORK/fp-apps" PF_LIBREOFFICE_PROGRAM_DIRS="$STATUS_LO/program"
+check "status with Flatpak apps and no overrides reports Flatpak theme access: off with setup --flatpak hint" \
+  grep -qF "Flatpak theme access: off (run 'plasma-fusion setup --flatpak' to share GTK/font/icon config read-only)" "$STDOUT"
+mkdir -p "$STATUS_H/.local/share/flatpak/overrides"
+printf '[Context]\nfilesystems=xdg-config/gtk-3.0:ro;\n' >"$STATUS_H/.local/share/flatpak/overrides/global"
+run_status_isolated FAKE_FP_APPS="$WORK/fp-apps" PF_LIBREOFFICE_PROGRAM_DIRS="$STATUS_LO/program"
+check "status with partial Flatpak overrides reports partial with setup --flatpak hint" \
+  grep -qF "Flatpak theme access: partial (run 'plasma-fusion setup --flatpak' to share GTK/font/icon config read-only)" "$STDOUT"
+printf '[Context]\nfilesystems=xdg-config/gtk-3.0:ro;xdg-config/gtk-4.0:ro;xdg-config/fontconfig:ro;xdg-data/icons:ro;\n' \
+  >"$STATUS_H/.local/share/flatpak/overrides/global"
+run_status_isolated FAKE_FP_APPS="$WORK/fp-apps" PF_LIBREOFFICE_PROGRAM_DIRS="$STATUS_LO/program"
+check "status with all four Flatpak overrides reports Flatpak theme access: on" \
+  bash -c 'grep -qF "Flatpak theme access: on" "$0" && ! grep -qF "setup --flatpak" "$0"' "$STDOUT"
+
+# 14c. Host libreoffice without Qt6/KF6 VCL plugin warns; with kf6 or qt6 stays quiet.
+printf '#!/bin/sh\nexit 0\n' >"$STATUS_BIN/libreoffice"
+chmod +x "$STATUS_BIN/libreoffice"
+: >"$STATUS_LO/program/libvclplug_gtk3lo.so"
+run_status_isolated FAKE_FP_APPS="$WORK/no-apps" PF_LIBREOFFICE_PROGRAM_DIRS="$STATUS_LO/program"
+check "status warns when host libreoffice lacks libvclplug_kf6lo.so and libvclplug_qt6lo.so" \
+  bash -c 'grep -qF "LibreOffice Qt6/KF6 VCL plugin is missing" "$0" && grep -qF "libreoffice-kf6" "$0" && grep -qF "gtk3" "$0"' "$STDOUT"
+: >"$STATUS_LO/program/libvclplug_kf6lo.so"
+run_status_isolated FAKE_FP_APPS="$WORK/no-apps" PF_LIBREOFFICE_PROGRAM_DIRS="$STATUS_LO/program"
+check "status stays quiet when libvclplug_kf6lo.so is installed" \
+  bash -c '! grep -qF "LibreOffice Qt6/KF6 VCL" "$0"' "$STDOUT"
+rm -f "$STATUS_LO/program/libvclplug_kf6lo.so"
+: >"$STATUS_LO/program/libvclplug_qt6lo.so"
+run_status_isolated FAKE_FP_APPS="$WORK/no-apps" PF_LIBREOFFICE_PROGRAM_DIRS="$STATUS_LO/program"
+check "status stays quiet when libvclplug_qt6lo.so is installed" \
+  bash -c '! grep -qF "LibreOffice Qt6/KF6 VCL" "$0"' "$STDOUT"
 
 echo "cli-help-test: $PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]

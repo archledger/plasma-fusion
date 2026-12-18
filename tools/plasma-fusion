@@ -489,6 +489,110 @@ installed_decoration_deps() {
   [ -n "$kdec" ] || [ -n "$qt" ]
 }
 
+# Flatpak theme access hint: shown only when flatpak is installed and at least one Flatpak app
+# exists. Checks whether all four theme paths (GTK 3/4, fontconfig, icons) are granted in
+# $DATA/flatpak/overrides/global (matching path, :ro, :rw or :create, never negated "!path").
+flatpak_status_line() {
+  local apps global status
+  local -a tmo=()
+  command -v flatpak >/dev/null 2>&1 || return 0
+  command -v timeout >/dev/null 2>&1 && tmo=(timeout 3)
+  apps=$("${tmo[@]}" flatpak list --app --columns=application 2>/dev/null) || return 0
+  grep -q '[^[:space:]]' <<<"$apps" || return 0
+  global=$DATA/flatpak/overrides/global
+  if [ ! -f "$global" ]; then
+    status=off
+  else
+    status=$(python3 - "$global" <<'PY'
+import sys
+
+path = sys.argv[1]
+want = ("xdg-config/gtk-3.0", "xdg-config/gtk-4.0", "xdg-config/fontconfig", "xdg-data/icons")
+granted = set()
+in_context = False
+with open(path, encoding="utf-8", errors="replace") as fh:
+    for raw in fh:
+        s = raw.strip()
+        if s.startswith("[") and s.endswith("]"):
+            in_context = s == "[Context]"
+            continue
+        if in_context and not s.startswith("#") and "=" in raw:
+            key, val = raw.split("=", 1)
+            if key.strip() == "filesystems":
+                for tok in val.strip().split(";"):
+                    t = tok.strip()
+                    if not t:
+                        continue
+                    neg = t.startswith("!")
+                    base = t[1:] if neg else t
+                    for sfx in (":ro", ":rw", ":create"):
+                        if base.endswith(sfx):
+                            base = base[: -len(sfx)]
+                            break
+                    if neg:
+                        granted.discard(base)
+                    else:
+                        granted.add(base)
+have = sum(1 for w in want if w in granted)
+if have == len(want):
+    print("on")
+elif have > 0:
+    print("partial")
+else:
+    print("off")
+PY
+    ) || return 0
+  fi
+  case $status in
+    on) echo "  Flatpak theme access: on" ;;
+    partial) echo "  Flatpak theme access: partial (run 'plasma-fusion setup --flatpak' to share GTK/font/icon config read-only)" ;;
+    off) echo "  Flatpak theme access: off (run 'plasma-fusion setup --flatpak' to share GTK/font/icon config read-only)" ;;
+  esac
+}
+
+# Host LibreOffice binary in PATH (excluding Plasma Fusion's own ~/.local/bin guard).
+host_libreoffice() {
+  local d target
+  local -a dirs
+  IFS=: read -r -a dirs <<<"${PATH:-}"
+  for d in "${dirs[@]}"; do
+    [ -n "$d" ] && [ -x "$d/libreoffice" ] || continue
+    target=$(readlink -f "$d/libreoffice" 2>/dev/null || printf '%s' "$d/libreoffice")
+    case $target in
+      */plasma-fusion-libreoffice | */.plasma-fusion-libreoffice-wrapped) continue ;;
+    esac
+    printf '%s\n' "$target"
+    return 0
+  done
+  return 1
+}
+
+# Warn when host LibreOffice is installed without a Qt6/KF6 VCL plugin: without it, LibreOffice
+# falls back to gtk3 and hides its menu bar under Plasma's Wayland global menu (docs/parts/compat.md).
+libreoffice_vcl_status() {
+  local lo_bin lo_dir lo_prefix d
+  local -a search_dirs=()
+  lo_bin=$(host_libreoffice) || return 0
+  if [ "${PF_LIBREOFFICE_PROGRAM_DIRS+x}" = x ]; then
+    IFS=: read -r -a search_dirs <<<"$PF_LIBREOFFICE_PROGRAM_DIRS"
+  else
+    lo_dir=$(dirname "$lo_bin")
+    lo_prefix=${lo_dir%/bin}
+    search_dirs=("$lo_dir" "$lo_prefix/lib/libreoffice/program" "$lo_prefix/lib64/libreoffice/program")
+    shopt -s nullglob
+    search_dirs+=(/usr/lib*/libreoffice/program /usr/local/lib*/libreoffice/program)
+    shopt -u nullglob
+  fi
+  for d in "${search_dirs[@]}"; do
+    [ -n "$d" ] || continue
+    if [ -e "$d/libvclplug_kf6lo.so" ] || [ -e "$d/libvclplug_qt6lo.so" ]; then
+      return 0
+    fi
+  done
+  echo "  note: LibreOffice Qt6/KF6 VCL plugin is missing (libvclplug_kf6lo.so / libvclplug_qt6lo.so);"
+  echo "        install libreoffice-kf6 or libreoffice-qt6 so LibreOffice does not fall back to gtk3 and lose its menu bar"
+}
+
 status() {
   local p f series kwin built built_qt deps installed installed_qt full=no rebuild_advice
   echo "Plasma Fusion $VERSION ($PF)"
@@ -550,6 +654,8 @@ status() {
   fi
   warn_user_copies
   login_screen
+  flatpak_status_line
+  libreoffice_vcl_status
   if [ -x "$DATA/plasma-fusion/gate/plasma-fusion-gate.sh" ]; then
     PF_CLI_NAME="plasma-fusion" bash "$DATA/plasma-fusion/gate/plasma-fusion-gate.sh" status
   fi
@@ -589,7 +695,8 @@ status_usage() {
 
   Show the installed Plasma Fusion version, compiled parts and build records, tested Plasma
   series, profile (stock or full), running KWin capabilities, account setup state, per-user
-  copies hiding the package, login screen state and login check status.
+  copies hiding the package, login screen state, Flatpak and LibreOffice compatibility checks
+  and login check status.
 EOF
 }
 
@@ -632,7 +739,8 @@ check_setup_args() {
         [ $# -ge 2 ] || { echo "plasma-fusion setup: --install needs a directory" >&2; exit 2; }
         shift ;;
       --dry-run|--light|--dark|--auto|--no-auto|--reset-layout|--keep-layout|--hot-corner|\
-      --fonts|--pen|--pen-garage|--screens|--shortcuts|--keep-shortcuts) ;;
+      --fonts|--pen|--pen-garage|--screens|--shortcuts|--keep-shortcuts|\
+      --flatpak|--no-flatpak|--electron-wayland|--no-electron-wayland) ;;
       *)
         echo "plasma-fusion setup: unknown option '$1' (see plasma-fusion setup --help)" >&2
         exit 2 ;;
