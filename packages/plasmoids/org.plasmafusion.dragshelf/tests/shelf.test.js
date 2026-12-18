@@ -34,13 +34,16 @@ const {
     parseZipResult,
     parseSendTargetsResult,
     parseSimpleResult,
+    parseSendKdeConnectResult,
     formatUriList,
     extractDropUris,
+    extractPaths,
     formatPathsForClipboard,
     formatSize,
     isImageMime,
     clampMaxItems,
     normalizePocketEdge,
+    trimItems,
     mergeItems,
     removeItem,
     removeItems,
@@ -279,6 +282,19 @@ check(() => {
 
     assert.strictEqual(parseSimpleResult(0, '{"status":"ok"}').ok, true);
     assert.strictEqual(parseSimpleResult(1, "").ok, false);
+
+    // Partial KDE Connect failure preserves submitted paths and failedPath.
+    const partial = parseSendKdeConnectResult(1, JSON.stringify({
+        status: "error",
+        code: "send_failed",
+        message: "device unreachable",
+        submitted: ["/tmp/a.txt"],
+        failedPath: "/tmp/b.txt",
+    }));
+    assert.strictEqual(partial.ok, false);
+    assert.strictEqual(partial.code, "send_failed");
+    assert.deepStrictEqual(partial.submitted, ["/tmp/a.txt"]);
+    assert.strictEqual(partial.failedPath, "/tmp/b.txt");
 });
 
 // ---- RFC 2483 URI list formatting & extraction ----
@@ -313,6 +329,8 @@ check(() => {
         formatPathsForClipboard({ 0: "/tmp/p1", 1: "/tmp/p2", length: 2 }),
         "/tmp/p1\n/tmp/p2"
     );
+    // A single path containing an embedded newline counts as 1 entry in extractPaths.
+    assert.deepStrictEqual(extractPaths(["/tmp/line1\nline2"]), ["/tmp/line1\nline2"]);
 });
 
 // ---- Formatting & state machine ----
@@ -353,6 +371,10 @@ check(() => {
     assert.strictEqual(m2.items[0].size, 99);
     assert.strictEqual(m2.duplicateCount, 1);
     assert.strictEqual(m2.cappedCount, 1);
+
+    // Lowering maxItems trims already-staged items cleanly.
+    assert.deepStrictEqual(pathsOf(trimItems(m2.items, 1)), ["/tmp/a.txt"]);
+    assert.deepStrictEqual(pathsOf(mergeItems(m2.items, [], 1).items), ["/tmp/a.txt"]);
 
     assert.deepStrictEqual(pathsOf(m2.items), ["/tmp/a.txt", "/tmp/b.txt"]);
     assert.deepStrictEqual(urlsOf(m2.items), ["file:///tmp/a.txt", "file:///tmp/b.txt"]);

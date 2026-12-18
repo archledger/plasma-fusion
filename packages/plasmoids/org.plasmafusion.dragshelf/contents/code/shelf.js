@@ -352,6 +352,34 @@ function parseSimpleResult(exitCode, stdout) {
     return { ok: parsed.ok, code: parsed.code, message: parsed.message };
 }
 
+function parseSendKdeConnectResult(exitCode, stdout) {
+    const parsed = parseJsonReply(exitCode, stdout);
+    let submitted = [];
+    let failedPath = "";
+    const raw = String(stdout || "").trim();
+    if (raw.length > 0) {
+        try {
+            const obj = JSON.parse(raw);
+            if (obj && typeof obj === "object") {
+                const list = Array.isArray(obj.submitted) ? obj.submitted : (Array.isArray(obj.sent) ? obj.sent : []);
+                submitted = list.filter(p => typeof p === "string" && p.length > 0);
+                if (typeof obj.failedPath === "string") {
+                    failedPath = obj.failedPath;
+                }
+            }
+        } catch (_e) {
+            // Keep defaults from parseJsonReply.
+        }
+    }
+    return {
+        ok: parsed.ok,
+        code: parsed.code,
+        message: parsed.message,
+        submitted: submitted,
+        failedPath: failedPath,
+    };
+}
+
 // RFC 2483 text/uri-list formatting: each URI is terminated by CRLF (\r\n).
 function formatUriList(urls) {
     const list = toArray(urls);
@@ -396,10 +424,10 @@ function extractDropUris(urlsOrText) {
     return out;
 }
 
-function formatPathsForClipboard(items) {
+function extractPaths(items) {
     const list = toArray(items);
     if (!list || list.length === 0) {
-        return "";
+        return [];
     }
     const out = [];
     for (let i = 0; i < list.length; ++i) {
@@ -410,7 +438,11 @@ function formatPathsForClipboard(items) {
             out.push(entry.path);
         }
     }
-    return out.join("\n");
+    return out;
+}
+
+function formatPathsForClipboard(items) {
+    return extractPaths(items).join("\n");
 }
 
 function isImageMime(mime) {
@@ -451,10 +483,19 @@ function normalizePocketEdge(edge) {
     return POCKET_EDGES.indexOf(value) >= 0 ? value : "right";
 }
 
+function trimItems(existing, maxItems) {
+    const cap = clampMaxItems(maxItems);
+    const prev = toArray(existing);
+    if (!prev) {
+        return [];
+    }
+    return prev.length > cap ? prev.slice(0, cap) : prev.slice();
+}
+
 function mergeItems(existing, incoming, maxItems) {
     const cap = clampMaxItems(maxItems);
     const prev = toArray(existing);
-    const base = prev ? prev.slice() : [];
+    const base = prev ? prev.slice(0, cap) : [];
     const indexByPath = {};
     for (let i = 0; i < base.length; ++i) {
         if (base[i] && base[i].path) {

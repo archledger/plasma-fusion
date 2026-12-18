@@ -51,6 +51,16 @@ PlasmoidItem {
     property var configOverride: null
     readonly property var cfg: configOverride || Plasmoid.configuration
     readonly property int cfgMaxItems: Shelf.clampMaxItems(cfg && cfg.maxItems !== undefined ? cfg.maxItems : Shelf.DEFAULT_MAX_ITEMS)
+    onCfgMaxItemsChanged: {
+        if (stagedItems.length > cfgMaxItems) {
+            stagedItems = Shelf.trimItems(stagedItems, cfgMaxItems);
+            if (stagedItems.length === 0) {
+                resetMeta();
+            } else if (pocket.actuallyOpen) {
+                refreshPocketMeta();
+            }
+        }
+    }
     readonly property bool cfgAutoClearOnDragOut: Boolean(cfg && cfg.autoClearOnDragOut)
     readonly property bool cfgOpenOnDrop: cfg && cfg.openOnDrop !== undefined ? Boolean(cfg.openOnDrop) : true
     readonly property string cfgPocketEdge: Shelf.normalizePocketEdge(cfg && cfg.pocketEdge !== undefined ? cfg.pocketEdge : "right")
@@ -197,6 +207,7 @@ PlasmoidItem {
         const gen = ++metaGeneration;
         const actionsCmd = Shelf.listActionsCommand(paths);
         if (actionsCmd.length > 0) {
+            serviceActions = [];
             actionsLoading = true;
             exec.run(actionsCmd, (exitCode, stdout) => {
                 if (gen !== root.metaGeneration) {
@@ -313,8 +324,6 @@ PlasmoidItem {
 
     function clearAll(): void {
         ++inspectGeneration;
-        ++actionGeneration;
-        busy = false;
         stagedItems = Shelf.clearItems();
         resetMeta();
         setStatus("", false);
@@ -338,11 +347,12 @@ PlasmoidItem {
     }
 
     function copyPaths(paths: var): void {
-        const text = Shelf.formatPathsForClipboard(paths);
-        if (text.length === 0) {
+        const list = Shelf.extractPaths(paths);
+        if (list.length === 0) {
             return;
         }
-        const count = text.split("\n").length;
+        const text = list.join("\n");
+        const count = list.length;
         DBus.SessionBus.asyncCall({
             "service": "org.kde.klipper",
             "path": "/klipper",
@@ -362,16 +372,23 @@ PlasmoidItem {
         if (busy || cmd.length === 0) {
             return;
         }
+        const shelfGen = inspectGeneration;
         const gen = ++actionGeneration;
         busy = true;
         exec.run(cmd, (exitCode, stdout) => {
+            if (gen === root.actionGeneration) {
+                root.busy = false;
+            }
             if (gen !== root.actionGeneration) {
                 return;
             }
-            root.busy = false;
             const parsed = Shelf.parseZipResult(exitCode, stdout);
             if (!parsed.ok || !parsed.archive) {
                 root.setStatus(root.errorText(parsed.code, parsed.message), true);
+                return;
+            }
+            if (shelfGen !== root.inspectGeneration) {
+                root.setStatus(i18nc("@info:status %1 archive filename", "Created %1", parsed.archive.name), false);
                 return;
             }
             const archiveItem = {
@@ -424,9 +441,20 @@ PlasmoidItem {
                 return;
             }
             root.busy = false;
-            const parsed = Shelf.parseSimpleResult(exitCode, stdout);
+            const parsed = Shelf.parseSendKdeConnectResult(exitCode, stdout);
             if (!parsed.ok) {
-                root.setStatus(root.errorText(parsed.code, parsed.message), true);
+                const detail = root.errorText(parsed.code, parsed.message);
+                if (parsed.submitted.length > 0) {
+                    const partial = i18ncp(
+                        "@info:status",
+                        "Share requested for 1 file before error",
+                        "Share requested for %1 files before error",
+                        parsed.submitted.length
+                    );
+                    root.setStatus(i18nc("@info:status %1 partial progress, %2 error", "%1: %2", partial, detail), true);
+                } else {
+                    root.setStatus(detail, true);
+                }
                 return;
             }
             root.setStatus(i18nc("@info:status %1 device name", "Share requested for %1", deviceName), false);
@@ -450,7 +478,7 @@ PlasmoidItem {
                 root.setStatus(root.errorText(parsed.code, parsed.message), true);
                 return;
             }
-            root.setStatus(i18nc("@info:status", "Opened in LocalSend"), false);
+            root.setStatus(i18nc("@info:status", "Opened in LocalSend. Choose a destination in the terminal."), false);
         }, 60000);
     }
 

@@ -67,7 +67,10 @@ PlasmaCore.Dialog {
     readonly property real edgeMargin: metrics.px(12)
     readonly property real pad: metrics.px(12)
     readonly property real maxContentHeight: Math.max(metrics.px(220), availableArea.height - 2 * edgeMargin - 2 * pad)
-    readonly property real targetWidth: shelfContent.preferredWidth + 2 * pad
+    readonly property real maxFrameWidth: availableArea.width > 0
+        ? Math.max(metrics.px(200), availableArea.width - 2 * edgeMargin)
+        : shelfContent.preferredWidth + 2 * pad
+    readonly property real targetWidth: Math.min(shelfContent.preferredWidth + 2 * pad, maxFrameWidth)
     readonly property real targetHeight: Math.max(metrics.px(160), shelfContent.implicitHeight + 2 * pad)
 
     property real shown: actuallyOpen ? 1 : 0
@@ -272,6 +275,7 @@ PlasmaCore.Dialog {
                 objectName: "pocketShelfContent"
                 x: pocket.pad
                 y: pocket.pad
+                width: Math.max(0, frame.width - 2 * pocket.pad)
                 metrics: pocket.metrics
                 motion: motionTokens
                 dark: pocket.dark

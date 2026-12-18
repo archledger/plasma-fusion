@@ -781,7 +781,7 @@ FocusScope {
                                         objectName: "serviceActionButton"
                                         required property var modelData
                                         compact: true
-                                        buttonEnabled: !content.busy
+                                        buttonEnabled: !content.busy && !content.actionsLoading
                                         iconName: serviceBtn.modelData.icon
                                         label: serviceBtn.modelData.name
                                         accessibleName: groupCol.modelData.submenu.length > 0

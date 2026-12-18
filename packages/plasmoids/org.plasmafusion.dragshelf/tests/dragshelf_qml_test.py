@@ -50,6 +50,7 @@ from PySide6.QtCore import (  # noqa: E402
     QEvent,
     QLoggingCategory,
     QObject,
+    QRectF,
     QSize,
     Qt,
     QUrl,
@@ -653,6 +654,17 @@ def test_pocket(ui_dir, i18n):
         h.setProperty("edge", "right")
         QTest.qWait(80)
 
+        # Narrow screen constrains pocket width within availableArea minus edge margins.
+        h.setProperty("area", QRectF(0, 32, 320, 600))
+        QTest.qWait(80)
+        sn = st()
+        check(
+            sn["frameW"] == sn["targetW"] and sn["x"] >= 0 and sn["x"] + sn["frameW"] <= 320,
+            f"narrow screen clamps pocket width inside availableArea ({sn})",
+        )
+        h.setProperty("area", QRectF(0, 32, 1440, 868))
+        QTest.qWait(80)
+
         # Open with focus + external resize geometry recovery via fit().
         h.openPocket(True)
         wait_for(lambda: st()["focusWanted"], "open(true) grants focus after delay")
@@ -1105,8 +1117,16 @@ def test_end_to_end(pkg_dir, i18n):
                 "send-localsend command invoked and clears busy",
             )
             check(
-                str(root.property("statusMessage")) == "Opened in LocalSend",
+                str(root.property("statusMessage")) == "Opened in LocalSend. Choose a destination in the terminal.",
                 f"LocalSend reports terminal launch honestly ({root.property('statusMessage')!r})",
+            )
+
+            # Newline inside a single path still reports "Copied 1 path." cleanly.
+            root.copyPaths(["/tmp/line1\nline2.txt"])
+            wait_for(lambda: len(dbus_mock.of_kind("clipboard")) == 2, "Klipper received newline-containing path")
+            check(
+                str(root.property("statusMessage")) == "Copied 1 path.",
+                f"copyPaths counts validated entries before joining ({root.property('statusMessage')!r})",
             )
 
             # 9. autoClearOnDragOut removes dragged item from shelf on non-Ignore drop.

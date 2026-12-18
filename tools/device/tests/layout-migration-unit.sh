@@ -238,8 +238,10 @@ expect "v1, real run: panelOpacity written as 0" [ "$got" = 0 ]
 got=$(env -i PATH="$PATH" HOME="$H" XDG_CONFIG_HOME="$H" kreadconfig6 --file plasma-org.kde.plasma.desktop-appletsrc --group Containments --group 2 --group General --key AppletOrder)
 plugin=$(env -i PATH="$PATH" HOME="$H" XDG_CONFIG_HOME="$H" kreadconfig6 --file plasma-org.kde.plasma.desktop-appletsrc --group Containments --group 2 --group Applets --group 8 --key plugin)
 shelf_plugin=$(env -i PATH="$PATH" HOME="$H" XDG_CONFIG_HOME="$H" kreadconfig6 --file plasma-org.kde.plasma.desktop-appletsrc --group Containments --group 2 --group Applets --group 9 --key plugin)
-expect "real run: the drag shelf (9) before live chips (8) before the tray ($got, 8: $plugin, 9: $shelf_plugin)" \
-  [ "$got" = "3;9;8;4;6;5" ] && [ "$plugin" = org.plasmafusion.livechips ] && [ "$shelf_plugin" = org.plasmafusion.dragshelf ]
+expect "real run: the drag shelf (9) before live chips (8) before the tray ($got)" \
+  [ "$got" = "3;9;8;4;6;5" ]
+expect "real run: applet 8 is live chips ($plugin)" [ "$plugin" = org.plasmafusion.livechips ]
+expect "real run: applet 9 is drag shelf ($shelf_plugin)" [ "$shelf_plugin" = org.plasmafusion.dragshelf ]
 
 # ---- steps 4, 6, 7 and 8 in one run: each sees what the one before queued (a layout from before
 # version 2 without the pen menu, with tray items to hide)
@@ -250,7 +252,10 @@ rd() { env -i PATH="$PATH" HOME="$H" XDG_CONFIG_HOME="$H" kreadconfig6 --file pl
 order=$(rd --group General --key AppletOrder)
 pen=$(rd --group Applets --group 8 --key plugin) chips=$(rd --group Applets --group 9 --key plugin) shelf=$(rd --group Applets --group 10 --key plugin)
 expect "one run: the pen menu (8), live chips (9), and drag shelf (10) all in the bar's order ($order)" \
-  [ "$order" = "3;10;9;4;8;5" ] && [ "$pen" = org.plasmafusion.pen ] && [ "$chips" = org.plasmafusion.livechips ] && [ "$shelf" = org.plasmafusion.dragshelf ]
+  [ "$order" = "3;10;9;4;8;5" ]
+expect "one run: applet 8 is pen menu ($pen)" [ "$pen" = org.plasmafusion.pen ]
+expect "one run: applet 9 is live chips ($chips)" [ "$chips" = org.plasmafusion.livechips ]
+expect "one run: applet 10 is drag shelf ($shelf)" [ "$shelf" = org.plasmafusion.dragshelf ]
 hidden=$(rd --group Applets --group 4 --group General --key hiddenItems)
 expect "one run: the tray keeps step 4's items next to the chips' ($hidden)" \
   sh -c 'case ",$1," in *,org.kde.plasma.printmanager,*plasmashell_microphone,*) exit 0 ;; *) exit 1 ;; esac' _ "$hidden"

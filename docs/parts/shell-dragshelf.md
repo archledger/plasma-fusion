@@ -10,19 +10,21 @@ A local-first Wayland drag-and-drop staging shelf in the top bar's right cluster
 (or hover a drag to open the floating pocket without stealing focus), stage multiple items across
 windows and virtual desktops, drag individual files or the entire batch back out to any Wayland or
 XWayland application, reveal staged files in Dolphin, copy their paths, bundle them into a local ZIP
-archive, invoke matching Dolphin Service Menu actions, or send them in one click via KDE Connect or
-LocalSend.
+archive, invoke matching Dolphin Service Menu actions, or request a share via KDE Connect or launch
+an interactive LocalSend terminal transfer (requires both `localsend-cli` and a supported terminal
+emulator; without a terminal, the LocalSend button is omitted, while the helper CLI also accepts an
+optional `--to <target>` for non-interactive sends).
 
 Plasma 6 applet (QML/JS) paired with a pure-stdlib Python 3 helper (`plasma-fusion-dragshelf`), both
-`GPL-2.0-or-later`. Runs zero helper processes, zero D-Bus probes, and zero network traffic while
-empty or closed.
+`GPL-2.0-or-later`. While idle (no drop in progress and the pocket is closed, or open while empty),
+it runs zero helper processes, zero D-Bus probes, and zero network traffic.
 
 ## Files
 
 | Path | What |
 |---|---|
 | `packages/dragshelf/plasma-fusion-dragshelf` | Local-first helper CLI (`inspect`, `list-actions`, `run-action`, `builtin zip`, `send-targets`, `send-kdeconnect`, `send-localsend`), installed to `<LIBEXECDIR>/plasma-fusion/` |
-| `packages/dragshelf/tests/dragshelf_test.py` | 22-test helper unit and integration suite (URI validation, XDG service menus, shell-free `Exec=` expansion, ZIP hardening, send targets) |
+| `packages/dragshelf/tests/dragshelf_test.py` | 24-test helper unit and integration suite (URI validation, XDG service menus, shell-free `Exec=` expansion, ZIP hardening, send targets) |
 | `packages/plasmoids/org.plasmafusion.dragshelf/metadata.json` | `Plasma/Applet` metadata (`org.plasmafusion.dragshelf`) |
 | `.../contents/ui/main.qml` | Top-bar 22 px DropArea chip, `Plasmoid.activated` shortcut toggle, `hoverActivateTimer`, D-Bus `FileManager1.ShowItems` / Klipper calls, and helper orchestration |
 | `.../contents/ui/ShelfPocket.qml` | Floating `PlasmaCore.Dialog` pocket (`CriticalNotification`, `Floating`, `NoBackground`, no `visualParent`), `focusWanted` flag switching with `fit()`, and KWin 6.8.4 DnD survival |
@@ -53,10 +55,12 @@ empty or closed.
   `text/uri-list` (`file://...\r\n`). While `draggingOut` is true, DropAreas on both the pocket and
   top-bar chip reject self-drops. When `autoClearOnDragOut` is enabled, successfully accepted drops
   (`dropAction !== Qt.IgnoreAction`) remove the dragged items from the shelf.
-- **Zero unsolicited work:** While the shelf is empty or the pocket is closed, zero helper commands,
-  zero D-Bus queries, and zero network operations execute. `list-actions` and `send-targets` run
-  only when the pocket is open with at least one staged item; generation counters discard stale
-  async replies after mutations or **Clear All**.
+- **Idle zero-work behavior:** While idle (pocket closed with no drop, or pocket open while empty),
+  zero helper commands, zero D-Bus queries, and zero network operations execute. Dropping files onto
+  a closed top-bar chip starts `inspect` immediately before opening the pocket; `list-actions` and
+  `send-targets` run only when the pocket is open with at least one staged item; closing the pocket
+  or mutating the selection advances generation counters so in-flight metadata replies are discarded
+  on arrival (without killing already-started helper processes).
 - **Built-in local actions:** **Reveal in Dolphin** calls `org.freedesktop.FileManager1.ShowItems`
   on the session bus; **Copy Paths** writes newline-joined paths via
   `org.kde.klipper.klipper.setClipboardContents`; **Create ZIP** runs `builtin zip` and stages the

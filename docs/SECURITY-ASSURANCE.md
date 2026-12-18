@@ -80,9 +80,9 @@ network requests, or run before the desktop starts are what this case is about.
   which asks Plasma's own `weather` data engine only after you configure a location (polling
   interval enforced at `>= 10` minutes), and (4) `plasma-fusion-dragshelf`
   ([`parts/shell-dragshelf.md`](parts/shell-dragshelf.md)), which performs zero background probes
-  while empty or closed, checks `org.freedesktop.DBus.NameHasOwner` so `kdeconnectd` is never
-  unsolicitedly activated, and sends staged files over the local network via KDE Connect or
-  `localsend-cli` only when you click a send target.
+  while idle (closed without a drop, or open while empty), checks `org.freedesktop.DBus.NameHasOwner`
+  so `kdeconnectd` is never unsolicitedly activated, and initiates KDE Connect or `localsend-cli`
+  transfers over the local network only when you click a send target.
 - **After a Plasma or Qt update, version-bound parts step aside.** After an update of Plasma, KWin,
   `kscreenlocker`, `libplasma`, `KDecoration`, or Qt, the login check switches version-bound parts
   off until the new versions are tested or rebuilt: KDE's own lock screen and Folder View desktop
