@@ -31,6 +31,7 @@ static const char *const k_seven_pkgs[PF_SEVEN_COUNT] = {
     "plasma-fusion-quicklook",
     "plasma-fusion-copytext",
     "plasma-fusion-style",
+    "plasma-fusion-launcherentry",
 };
 
 static int write_text_file(const char *path, const char *content)
@@ -126,7 +127,8 @@ static void test_manifest_parsing(void)
              "pkg\tplasma-fusion-navigation\t0.9.1-1\t/stage/plasma-fusion-navigation-0.9.1-1-x86_64.pkg.tar.zst\n"
              "pkg\tplasma-fusion-quicklook\t0.9.1-1\t/stage/plasma-fusion-quicklook-0.9.1-1-x86_64.pkg.tar.zst\n"
              "pkg\tplasma-fusion-copytext\t0.9.1-1\t/stage/plasma-fusion-copytext-0.9.1-1-x86_64.pkg.tar.zst\n"
-             "pkg\tplasma-fusion-style\t0.9.1-1\t/stage/plasma-fusion-style-0.9.1-1-x86_64.pkg.tar.zst\n",
+             "pkg\tplasma-fusion-style\t0.9.1-1\t/stage/plasma-fusion-style-0.9.1-1-x86_64.pkg.tar.zst\n"
+             "pkg\tplasma-fusion-launcherentry\t0.9.1-1\t/stage/plasma-fusion-launcherentry-0.9.1-1-x86_64.pkg.tar.zst\n",
              sha1,
              sha2);
     CHECK(write_text_file(path, valid_buf) == 0);
@@ -156,7 +158,8 @@ static void test_manifest_parsing(void)
              "pkg\tplasma-fusion-navigation\t0.9.1-1\t/stage/e.pkg.tar.zst\n"
              "pkg\tplasma-fusion-quicklook\t0.9.1-1\t/stage/f.pkg.tar.zst\n"
              "pkg\tplasma-fusion-copytext\t0.9.1-1\t/stage/g.pkg.tar.zst\n"
-             "pkg\tplasma-fusion-style\t0.9.1-1\t/stage/h.pkg.tar.zst\n",
+             "pkg\tplasma-fusion-style\t0.9.1-1\t/stage/h.pkg.tar.zst\n"
+             "pkg\tplasma-fusion-launcherentry\t0.9.1-1\t/stage/i.pkg.tar.zst\n",
              sha1);
     CHECK(write_text_file(path, valid_buf) == 0);
     err[0] = '\0';
@@ -198,7 +201,8 @@ static void test_manifest_parsing(void)
              "pkg\tplasma-fusion-navigation\t0.9.1-1\t/stage/d.pkg.tar.zst\n"
              "pkg\tplasma-fusion-quicklook\t0.9.1-1\t/stage/e.pkg.tar.zst\n"
              "pkg\tplasma-fusion-copytext\t0.9.1-1\t/stage/f.pkg.tar.zst\n"
-             "pkg\tplasma-fusion-style\t0.9.1-1\t/stage/g.pkg.tar.zst\n");
+             "pkg\tplasma-fusion-style\t0.9.1-1\t/stage/g.pkg.tar.zst\n"
+             "pkg\tplasma-fusion-launcherentry\t0.9.1-1\t/stage/h.pkg.tar.zst\n");
     CHECK(write_text_file(path, valid_buf) == 0);
     CHECK(pf_parse_manifest(path, &m, err, sizeof(err)) != 0);
     unlink(path);
@@ -215,7 +219,8 @@ static void test_manifest_parsing(void)
              "pkg\tplasma-fusion-navigation\t0.9.1-1\t/stage/d.pkg.tar.zst\n"
              "pkg\tplasma-fusion-quicklook\t0.9.1-1\t/stage/e.pkg.tar.zst\n"
              "pkg\tplasma-fusion-copytext\t0.9.1-1\t/stage/f.pkg.tar.zst\n"
-             "pkg\tplasma-fusion-style\t0.9.1-1\t/stage/g.pkg.tar.zst\n");
+             "pkg\tplasma-fusion-style\t0.9.1-1\t/stage/g.pkg.tar.zst\n"
+             "pkg\tplasma-fusion-launcherentry\t0.9.1-1\t/stage/h.pkg.tar.zst\n");
     CHECK(write_text_file(path, valid_buf) == 0);
     CHECK(pf_parse_manifest(path, &m, err, sizeof(err)) != 0);
     unlink(path);
@@ -234,7 +239,8 @@ static void test_manifest_parsing(void)
              "pkg\tplasma-fusion-navigation\t0.9.1-1\t/stage/d.pkg.tar.zst\n"
              "pkg\tplasma-fusion-quicklook\t0.9.1-1\t/stage/e.pkg.tar.zst\n"
              "pkg\tplasma-fusion-copytext\t0.9.1-1\t/stage/f.pkg.tar.zst\n"
-             "pkg\tplasma-fusion-style\t0.9.1-1\t/stage/g.pkg.tar.zst\n",
+             "pkg\tplasma-fusion-style\t0.9.1-1\t/stage/g.pkg.tar.zst\n"
+             "pkg\tplasma-fusion-launcherentry\t0.9.1-1\t/stage/h.pkg.tar.zst\n",
              sha1);
     CHECK(write_text_file(path, valid_buf) == 0);
     CHECK(pf_parse_manifest(path, &m, err, sizeof(err)) != 0);
@@ -796,7 +802,7 @@ static void test_verify_prepared_lists(void)
         {.name = "bluedevil", .version = "1:6.9.0-1", .origin = ALPM_PKG_FROM_SYNCDB, .repo_name = "extra", .installed_version = "1:6.8.4-1"},
         {.name = "foo", .version = "2.0-1", .origin = ALPM_PKG_FROM_SYNCDB, .repo_name = "extra", .installed_version = "1.0-1"},
     };
-    const char *u_removes[9] = {
+    const char *u_removes[10] = {
         "plasma-fusion-full",
         "kwin-fusion",
         "plasma-fusion",
@@ -806,6 +812,7 @@ static void test_verify_prepared_lists(void)
         "plasma-fusion-quicklook",
         "plasma-fusion-copytext",
         "plasma-fusion-style",
+        "plasma-fusion-launcherentry",
     };
     CHECK(pf_verify_prepared_lists(PF_MODE_UNINSTALL,
                                    "plasma-fusion-full",
@@ -815,13 +822,13 @@ static void test_verify_prepared_lists(void)
                                    held,
                                    held_count,
                                    u_removes,
-                                   9,
+                                   10,
                                    NULL,
                                    0,
                                    u_adds,
                                    4,
                                    u_removes,
-                                   9,
+                                   10,
                                    err,
                                    sizeof(err))
           == 0);
@@ -840,13 +847,13 @@ static void test_verify_prepared_lists(void)
                                    held,
                                    held_count,
                                    u_removes,
-                                   9,
+                                   10,
                                    NULL,
                                    0,
                                    u_adds,
                                    5,
                                    u_removes,
-                                   9,
+                                   10,
                                    err,
                                    sizeof(err))
           != 0);
@@ -1081,6 +1088,7 @@ static void test_manifest_dep_records(void)
                 "pkg\tplasma-fusion-quicklook\t0.9.1-1\t/stage/e.pkg.tar.zst\n"
                 "pkg\tplasma-fusion-copytext\t0.9.1-1\t/stage/f.pkg.tar.zst\n"
                 "pkg\tplasma-fusion-style\t0.9.1-1\t/stage/g.pkg.tar.zst\n"
+                "pkg\tplasma-fusion-launcherentry\t0.9.1-1\t/stage/h.pkg.tar.zst\n"
                 "dep\textra\tkwin\t6.9.0-1\n",
                 sha1,
                 sha2);
@@ -1118,6 +1126,7 @@ static void test_manifest_dep_records(void)
              "pkg\tplasma-fusion-quicklook\t0.9.1-1\t/stage/e.pkg.tar.zst\n"
              "pkg\tplasma-fusion-copytext\t0.9.1-1\t/stage/f.pkg.tar.zst\n"
              "pkg\tplasma-fusion-style\t0.9.1-1\t/stage/g.pkg.tar.zst\n"
+             "pkg\tplasma-fusion-launcherentry\t0.9.1-1\t/stage/h.pkg.tar.zst\n"
              "dep\textra\tqt6-base\t6.12.1-2\n"
              "dep\textra\tqt6-base\t6.12.1-3\n",
              sha1);
@@ -1142,6 +1151,7 @@ static void test_manifest_dep_records(void)
              "pkg\tplasma-fusion-quicklook\t0.9.1-1\t/stage/e.pkg.tar.zst\n"
              "pkg\tplasma-fusion-copytext\t0.9.1-1\t/stage/f.pkg.tar.zst\n"
              "pkg\tplasma-fusion-style\t0.9.1-1\t/stage/g.pkg.tar.zst\n"
+             "pkg\tplasma-fusion-launcherentry\t0.9.1-1\t/stage/h.pkg.tar.zst\n"
              "dep\tcore\tglibc\t2.41-1\n",
              sha1);
     CHECK(write_text_file(path, buf) == 0);
@@ -1165,6 +1175,7 @@ static void test_manifest_dep_records(void)
              "pkg\tplasma-fusion-quicklook\t0.9.1-1\t/stage/e.pkg.tar.zst\n"
              "pkg\tplasma-fusion-copytext\t0.9.1-1\t/stage/f.pkg.tar.zst\n"
              "pkg\tplasma-fusion-style\t0.9.1-1\t/stage/g.pkg.tar.zst\n"
+             "pkg\tplasma-fusion-launcherentry\t0.9.1-1\t/stage/h.pkg.tar.zst\n"
              "dep\textra/bad\tkwin\t6.9.0-1\n",
              sha1);
     CHECK(write_text_file(path, buf) == 0);

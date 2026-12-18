@@ -10,7 +10,7 @@ icons:
       - any-glob-to-any-file: ["generators/icons/**", "generators/cursors/**", "packages/appicons/**"]
 shell:
   - changed-files:
-      - any-glob-to-any-file: ["packages/plasmoids/**", "packages/common/**", "packages/lockscreen/**", "packages/look-and-feel/**", "packages/quicklook-cpp/**", "packages/copytext/**", "packages/copytext-cpp/**", "packages/notifications-cpp/**", "packages/apppairs/**", "packages/workspacesets/**"]
+      - any-glob-to-any-file: ["packages/plasmoids/**", "packages/common/**", "packages/lockscreen/**", "packages/look-and-feel/**", "packages/quicklook-cpp/**", "packages/copytext/**", "packages/copytext-cpp/**", "packages/notifications-cpp/**", "packages/launcherentry-cpp/**", "packages/apppairs/**", "packages/workspacesets/**"]
 kwin:
   - changed-files:
       - any-glob-to-any-file: ["packages/kwin/**", "packages/navigation-cpp/**", "packages/decoration-cpp/**", "generators/decoration/**"]

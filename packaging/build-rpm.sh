@@ -9,7 +9,7 @@
 #
 #   --topdir DIR   rpmbuild's _topdir (default: build/rpmbuild in the repository; git-ignored)
 #   --compiled     also build the compiled parts (-decoration, -settings, -navigation, -quicklook,
-#                  -copytext, -style, and -notifications on Fedora 44 and later); needs their
+#                  -copytext, -style, -launcherentry, and -notifications on Fedora 44 and later); needs their
 #                  build requirements (KWin, KDecoration and KDE Frameworks development packages)
 #   --no-lint      skip rpmlint
 #

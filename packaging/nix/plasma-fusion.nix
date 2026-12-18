@@ -183,4 +183,10 @@ rec {
     propagatedBuildInputs = [ kdePackages.breeze ];
     cmakeFlags = [ "-DBUILD_TESTING=OFF" ];
   };
+
+  plasma-fusion-launcherentry = compiled {
+    pname = "plasma-fusion-launcherentry"; inherit version; dir = "launcherentry-cpp";
+    buildInputs = with kdePackages; [ qtbase qtdeclarative ];
+    cmakeFlags = [ "-DBUILD_TESTING=OFF" ];
+  };
 }

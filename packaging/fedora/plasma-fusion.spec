@@ -2,8 +2,9 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 #
 # Plasma Fusion for Fedora, from one source tarball: the shared part (plasma-fusion: themes,
-# widgets, icons, fonts, KWin scripts, setup tools) and the six compiled parts (-decoration,
-# -settings, -navigation, -quicklook, -copytext, -style) and an optional -notifications RPM outside
+# widgets, icons, fonts, KWin scripts, setup tools) and the seven compiled parts (-decoration,
+# -settings, -navigation, -quicklook, -copytext, -style, -launcherentry) and an optional
+# -notifications RPM outside
 # the profiles. Copr builds releases through Packit (.packit.yaml); packaging/build-rpm.sh
 # builds snapshots of a working tree (rpmbuild --without compiled: the shared part only). Every
 # package records nothing in a home directory: each user runs "plasma-fusion setup" in their Plasma
@@ -178,14 +179,15 @@ Recommends:     qt6-qtmultimedia
 Recommends:     /usr/bin/ffmpeg
 Recommends:     /usr/bin/ffprobe
 # The compiled parts of the same build: the window decoration, the settings page, Quick Look,
-# copy text's selection overlay and the widget style by default, the tablet gestures for
-# convertibles.
+# copy text's selection overlay, the widget style and dock LauncherEntry support by default, the
+# tablet gestures for convertibles.
 %if %{with compiled}
 Recommends:     %{name}-decoration%{?_isa} = %{version}-%{release}
 Recommends:     %{name}-settings%{?_isa} = %{version}-%{release}
 Recommends:     %{name}-quicklook%{?_isa} = %{version}-%{release}
 Recommends:     %{name}-copytext%{?_isa} = %{version}-%{release}
 Recommends:     %{name}-style%{?_isa} = %{version}-%{release}
+Recommends:     %{name}-launcherentry%{?_isa} = %{version}-%{release}
 Suggests:       %{name}-navigation%{?_isa} = %{version}-%{release}
 %endif
 # The design's Code and Notes apps, the terminal whose theme is included, the login screen
@@ -216,7 +218,7 @@ styles the login screen (plasma-login-manager or SDDM).
 
 %if %{build_full}
 %package full
-Summary:        The Plasma Fusion full profile: the seven packages with the pinned KWin fork
+Summary:        The Plasma Fusion full profile: the eight packages with the pinned KWin fork
 License:        GPL-2.0-or-later
 # The exact-EVR requires are the pin (ADR 0001): KWin, the fork packages and Plasma Fusion
 # move together in one transaction or not at all. The fork ships in its own Copr project;
@@ -228,6 +230,7 @@ Requires:       plasma-fusion-navigation = %{version}-%{release}
 Requires:       plasma-fusion-quicklook = %{version}-%{release}
 Requires:       plasma-fusion-copytext = %{version}-%{release}
 Requires:       plasma-fusion-style = %{version}-%{release}
+Requires:       plasma-fusion-launcherentry = %{version}-%{release}
 Requires:       kwin = %{kwin_full_pin}
 Requires:       kwin-common = %{kwin_full_pin}
 Requires:       kwin-libs = %{kwin_full_pin}
@@ -362,6 +365,20 @@ contrast-clamped accent shading, smooth transitions, translucent rounded
 floating menus and popups with Gaussian shadows, live Glass blur, and tool
 tips for Qt Widgets and Kirigami/Qt Quick Controls 2 applications.
 
+%package launcherentry
+Summary:        Plasma Fusion Unity LauncherEntry QML module for the dock
+License:        GPL-2.0-or-later
+Requires:       %{name}%{?_isa} = %{version}-%{release}
+Requires:       qt6-qtdeclarative
+
+%description launcherentry
+A minimal Qt 6 QML module (org.plasmafusion.launcherentry) that listens on the
+session D-Bus for com.canonical.Unity.LauncherEntry.Update signals from any
+sender and object path, providing live download progress rings for Chromium
+browsers and unread badge counts for Electron apps and PWAs on the Plasma
+Fusion dock. Without this package the dock loads without errors and keeps KIO
+transfer progress.
+
 %if %{with notifications}
 %package notifications
 Summary:        Plasma Fusion keyboard shortcuts for notification banners
@@ -400,7 +417,7 @@ bash generators/plymouth/build.sh "$PWD/_plymouth/plasma-fusion"
 bash packages/sddm-theme/build.sh "$PWD/_sddm"
 
 %if %{with compiled}
-for part in decoration navigation style; do
+for part in decoration navigation style launcherentry; do
   %cmake -S packages/$part-cpp -B _build/$part -G Ninja -DBUILD_TESTING=OFF -DKDE_INSTALL_USE_QT_SYS_PATHS=ON
   %__cmake --build _build/$part %{?_smp_mflags} --verbose
 done
@@ -464,7 +481,7 @@ printf 'kwin=%%s\ntag=v%%s-%%s\n' "$pin" "${pin%%%%-*}" "${pin##*.}" \
   >%{buildroot}%{_datadir}/plasma-fusion/full-profile
 %endif
 %if %{with compiled}
-for part in decoration settings navigation quicklook copytext style; do
+for part in decoration settings navigation quicklook copytext style launcherentry; do
   DESTDIR=%{buildroot} %__cmake --install _build/$part
 done
 %if %{with notifications}
@@ -577,10 +594,11 @@ find %{buildroot} -type f \( -name '*.qml' -o -name '*.js' -o -name '*.mjs' -o -
     fi
   done
 %if %{with compiled}
-for part in decoration settings navigation quicklook copytext style; do
+for part in decoration settings navigation quicklook copytext style launcherentry; do
   test -s %{buildroot}%{_datadir}/plasma-fusion/built-against/$part
 done
 test -s %{buildroot}%{_qt6_plugindir}/styles/plasmafusionstyle.so
+test -s %{buildroot}%{_qt6_qmldir}/org/plasmafusion/launcherentry/qmldir
 %if %{with notifications}
 test -s %{buildroot}%{_datadir}/plasma-fusion/built-against/notifications
 notif_plugin=plasma/applets/org.kde.plasma.notifications.so
@@ -756,6 +774,12 @@ grep -qx 'Exec=%{_libexecdir}/plasma-fusion/plasma-fusion-copytext-overlay' \
 %license LICENSES/GPL-2.0-or-later.txt
 %{_qt6_plugindir}/styles/plasmafusionstyle.so
 %{_datadir}/plasma-fusion/built-against/style
+
+%files launcherentry
+%license LICENSES/GPL-2.0-or-later.txt
+%dir %{_qt6_qmldir}/org/plasmafusion
+%{_qt6_qmldir}/org/plasmafusion/launcherentry/
+%{_datadir}/plasma-fusion/built-against/launcherentry
 
 %if %{with notifications}
 %files notifications

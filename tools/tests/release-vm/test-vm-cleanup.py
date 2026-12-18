@@ -68,7 +68,7 @@ case "$*" in
   *daemon-reload*) [ "$FAULT" != baloo-reload ] ;;
 esac
 '''
-# The package databases in the VM, for the listing's own commands: the installer's seven after the
+# The package databases in the VM, for the listing's own commands: the installer's eight after the
 # login (PKGSTAGE 1), nothing after the uninstall (2), with the faults' changes. dpkg-query also
 # lists packages that are not installed ("rc": removed, configuration kept), which must not count.
 PACKAGES = r'''#!/bin/bash
@@ -77,7 +77,8 @@ names() {
   echo bash
   if [ "$PKGSTAGE" = 1 ]; then
     for p in plasma-fusion plasma-fusion-decoration plasma-fusion-settings plasma-fusion-navigation \
-             plasma-fusion-quicklook plasma-fusion-copytext plasma-fusion-style; do
+             plasma-fusion-quicklook plasma-fusion-copytext plasma-fusion-style \
+             plasma-fusion-launcherentry; do
       [ "$FAULT" = packages ] && [ "$p" = plasma-fusion-style ] && continue
       echo "$p"
     done
@@ -223,7 +224,7 @@ class VMCleanupTest(unittest.TestCase):
         result, calls, locked, preserved = self.run_vm("none")
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertIn("test system: the user's widget style is Fusion", result.stdout)
-        self.assertIn("packages: the installer's seven", result.stdout)
+        self.assertIn("packages: the installer's eight", result.stdout)
         self.assertIn("widget style after the login: PlasmaFusion", result.stdout)
         self.assertIn("widget style after the uninstall: Fusion", result.stdout)
 
@@ -232,19 +233,19 @@ class VMCleanupTest(unittest.TestCase):
         # after the restore; the widget style is checked as on every system.
         result, calls, locked, preserved = self.run_vm("none", lane="nix")
         self.assertEqual(result.returncode, 0, result.stdout)
-        self.assertNotIn("packages: the installer's seven", result.stdout)
+        self.assertNotIn("packages: the installer's eight", result.stdout)
         self.assertNotIn("FAIL", result.stdout)
         self.assertIn("widget style after the login: PlasmaFusion", result.stdout)
         self.assertIn("widget style after the uninstall: Fusion", result.stdout)
 
     def test_debian_listing_counts_installed_packages_only(self):
-        # The ppa and deb lanes' dpkg-query listing: the seven after the login; after the uninstall
+        # The ppa and deb lanes' dpkg-query listing: the eight after the login; after the uninstall
         # a removed package whose configuration is kept ("rc") is not left over.
         for lane in ["deb", "ppa"]:
             with self.subTest(lane=lane):
                 result, calls, locked, preserved = self.run_vm("none", lane=lane)
                 self.assertEqual(result.returncode, 0, result.stdout)
-                self.assertIn("packages: the installer's seven", result.stdout)
+                self.assertIn("packages: the installer's eight", result.stdout)
                 self.assertIn("after uninstall: ", result.stdout)
                 self.assertNotIn("FAIL", result.stdout)
 

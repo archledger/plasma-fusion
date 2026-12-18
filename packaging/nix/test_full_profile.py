@@ -31,6 +31,7 @@ EXPECTED_PACKAGES = (
     "plasmaFusion.plasma-fusion-quicklook",
     "plasmaFusion.plasma-fusion-copytext",
     "plasmaFusion.plasma-fusion-style",
+    "plasmaFusion.plasma-fusion-launcherentry",
     "kdePackages.breeze",
     "kwinFusion",
 )
@@ -386,6 +387,7 @@ class NixFullProfileTest(unittest.TestCase):
                 plasma-fusion-quicklook = pfPkg "plasma-fusion-quicklook";
                 plasma-fusion-copytext = pfPkg "plasma-fusion-copytext";
                 plasma-fusion-style = pfPkg "plasma-fusion-style";
+                plasma-fusion-launcherentry = pfPkg "plasma-fusion-launcherentry";
               }};
               res = import {self.nix_path} {{
                 inherit pkgs plasmaFusion;

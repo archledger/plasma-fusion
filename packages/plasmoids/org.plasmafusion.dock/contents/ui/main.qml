@@ -958,8 +958,10 @@ PlasmoidItem {
         case "add-desktop": if (item && launcherPath(row) !== "") addToDesktop(launcherPath(row)); break;
         case "badge": if (item) {
             const next = Object.assign({}, launcherEntries);
-            next[item.iconName] = { count: parseInt(parts[2] || "0"), countVisible: parseInt(parts[2] || "0") > 0,
-                                    progress: parseFloat(parts[3] || "-1"), progressVisible: parseFloat(parts[3] || "-1") >= 0, urgent: false };
+            const rawId = String(item.model.AppId ?? "");
+            const key = rawId !== "" && Object.prototype.hasOwnProperty.call(liveLauncherEntries, rawId) ? rawId : item.iconName;
+            next[key] = { count: parseInt(parts[2] || "0"), countVisible: parseInt(parts[2] || "0") > 0,
+                          progress: parseFloat(parts[3] || "-1"), progressVisible: parseFloat(parts[3] || "-1") >= 0, urgent: false };
             launcherEntries = next;
         } break;
         case "configure": {
@@ -1173,15 +1175,22 @@ PlasmoidItem {
 
     // ---- Unread counts and progress (GAPS G17) ----
     // Per desktop id: {count, countVisible, progress, progressVisible, urgent}, drawn by TaskItem.
-    // Apps broadcast them as com.canonical.Unity.LauncherEntry.Update signals from their own
-    // connection and object path. QML's SignalWatcher connects only with a set service and path
-    // and then hears only that sender on that exact path, so a live source needs a small compiled
-    // helper that connects as the stock SmartLauncher does (docs/parts/shell-dock.md, "Why Unity
-    // LauncherEntry needs a compiled part"). Until then only the test hook (debugAction badge:)
-    // sets them.
+    // Live com.canonical.Unity.LauncherEntry.Update signals (Chrome/Chromium/Brave/Edge download
+    // progress, Electron/Discord/Slack/PWA unread badges) arrive through LauncherEntries.qml from
+    // the optional compiled QML module org.plasmafusion.launcherentry (packages/launcherentry-cpp,
+    // docs/parts/shell-dock.md). Without that package the Loader degrades silently and KIO
+    // TransferJobs plus the debugAction badge: hook continue to work.
+    Loader {
+        id: launcherEntryLoader
+        asynchronous: true
+        source: "LauncherEntries.qml"
+    }
+    readonly property var liveLauncherEntries: launcherEntryLoader.status === Loader.Ready && launcherEntryLoader.item
+        ? launcherEntryLoader.item.entries : ({})
+    // Manual/test-hook overrides (debugAction badge:ROW:COUNT:PROGRESS).
     property var launcherEntries: ({})
-    // With the file-transfer progress below: what the tiles draw.
-    readonly property var dockEntries: Jobs.withJobs(launcherEntries, jobProgress)
+    // With live Unity entries and the file-transfer progress below: what the tiles draw.
+    readonly property var dockEntries: Jobs.withJobs(Jobs.mergeEntries(liveLauncherEntries, launcherEntries), jobProgress)
 
     // ---- File-transfer progress (stock parity): the jobs of Plasma's notification server, such
     // as a copy in Dolphin or a download, as a progress bar on their app's tile (TransferJobs.qml).
@@ -2438,7 +2447,7 @@ PlasmoidItem {
                 wideIndicators: root.wideIndicators
                 pulseCycles: root.pulseCycles
                 gap: root.gap
-                entry: root.dockEntries[taskItem.iconName] ?? null
+                entry: Jobs.entryFor(root.dockEntries, taskItem.model.AppId)
                 // (read again when apps are installed or removed: libtaskmanager then re-sends
                 // every launcher's AppId, KSycoca's databaseChanged, and the delegate's AppId
                 // notifies)

@@ -166,7 +166,7 @@ for f in "$PKGDIR"/*.pkg.tar.*; do
   FILE[$n]=$f VER[$n]=$(pkginfo "$n" pkgver) IN_SET[$n]=1
   SET+=("$n")
 done
-[ "${#SET[@]}" = 9 ] || die "$PKGDIR holds ${#SET[@]} packages, not a set's nine"
+[ "${#SET[@]}" = 10 ] || die "$PKGDIR holds ${#SET[@]} packages, not a set's ten"
 for n in kwin-fusion plasma-fusion plasma-fusion-full; do
   [ -n "${FILE[$n]-}" ] || die "$PKGDIR has no $n"
 done

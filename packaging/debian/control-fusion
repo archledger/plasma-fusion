@@ -137,6 +137,7 @@ Depends: plasma-fusion (= 0.11.0-1),
          plasma-fusion-quicklook (= 0.11.0-1),
          plasma-fusion-copytext (= 0.11.0-1),
          plasma-fusion-style (= 0.11.0-1),
+         plasma-fusion-launcherentry (= 0.11.0-1),
          kwin-fusion (= ${binary:Version}),
          ${misc:Depends},
 Description: The Plasma Fusion full profile: the desktop with the pinned KWin fork

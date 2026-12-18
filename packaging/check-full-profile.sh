@@ -90,12 +90,12 @@ suffix() { # SPEC PIN DESC: the stock and the full build's release, their order,
     fi
     version=$(rpmspec --define 'fedora 44' -q --srpm --qf '%{VERSION}' "$spec" 2>/dev/null)
     reqs=$(rpmspec "${args[@]}" --with full -q --requires "$spec" 2>/dev/null |
-      grep -cxE "plasma-fusion(-decoration|-settings|-navigation|-quicklook|-copytext|-style)? = ${version//./\\.}-${full//./\\.}" ||
+      grep -cxE "plasma-fusion(-decoration|-settings|-navigation|-quicklook|-copytext|-style|-launcherentry)? = ${version//./\\.}-${full//./\\.}" ||
       true)
-    if [ "$reqs" = 7 ]; then
-      echo "ok   $desc: the metapackage requires the seven at the full build's release"
+    if [ "$reqs" = 8 ]; then
+      echo "ok   $desc: the metapackage requires the eight at the full build's release"
     else
-      echo "FAIL $desc: the metapackage's requires on the seven at $version-$full: found x$reqs of 7"
+      echo "FAIL $desc: the metapackage's requires on the eight at $version-$full: found x$reqs of 8"
       rc=1
     fi
   done

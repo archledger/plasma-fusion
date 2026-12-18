@@ -404,32 +404,41 @@ Work package DOCK-2 of the one-pass plan (TABLET 4.4 and 5, BACKLOG M3, GAPS G17
   11 px 800, tabular) and a 3 px progress ring on a 20 px disc at the top-right corner. Both show
   together, as in the stock task manager (its progress overlay and count badge are independent):
   with a count in that corner the ring moves inside the icon to its bottom-right corner (2 px in),
-  which nothing else uses. Before 0.5.0 the count hid the ring. The progress of file transfers has a
-  live source (below); the apps' own counts and progress (Unity LauncherEntry) have none yet, and
-  only the test hook `debugAction badge:ROW:COUNT[:PROGRESS]` sets them.
-- **Why Unity LauncherEntry needs a compiled part** (checked 2026-10-11 against plasma-workspace
-  6.7's `components/dbus/dbussignalwatcher.cpp` and an offscreen probe). Apps broadcast
-  `com.canonical.Unity.LauncherEntry.Update(s uri, a{sv} properties)` from their own connection
-  and their own object path (one per app, for example libunity's and Chromium's
-  `/com/canonical/unity/launcherentry/<number>`; a dock cannot know either in advance). The stock
-  SmartLauncher connects with an empty service and path (`QDBusConnection::connect({}, {},
-  interface, "Update", ...)`), which matches every sender and path. QML's only signal listener,
-  `org.kde.plasma.workspace.dbus` `SignalWatcher`, connects only when service, path and interface
-  are all set (`isValid()`), and Qt then delivers a signal only from exactly that path and from the
-  owner of exactly that name. The probe (VM-4 evidence, `unity-probe/`): a watcher for
-  `org.pf.UnityProbe` on `/com/canonical/unity/launcherentry/1` received that sender's signal from
-  that path; the same sender on `.../2`, a sender without that name on `.../1`, and watchers on `/`,
-  on the parent path, with an empty service and path, or with another service received nothing.
-  The other routes are closed too: the stock SmartLauncherItem is a type of the stock task
-  manager's own applet plugin, loaded only when that applet is (not in a Plasma Fusion session) and
-  private to it; `DBusConnection` can add a match rule, but Qt drops signals no connection hook
-  asked for. The one LauncherEntry sender the dock could hear, libnotificationmanager's job
-  progress (fixed path `/org/kde/notificationmanager/jobs`, sent by plasmashell itself), is read
-  directly from the job model instead (below). Follow-up: a small compiled QML module (like
-  `navigation-cpp/src/plugin`) with a backend that connects as SmartLauncher does and exposes
-  `{count, countVisible, progress, progressVisible, urgent}` per desktop entry to
-  `launcherEntries`; or an upstream change that lets SignalWatcher connect with an empty service
-  and path (QDBusConnection supports it), after which the dock could do it in QML.
+  which nothing else uses. Before 0.5.0 the count hid the ring. Both file transfers (`TransferJobs.qml`,
+  below) and apps' own counts and progress (Unity `LauncherEntry`, via the compiled QML module
+  `org.plasmafusion.launcherentry`) now have live sources, and the test hook
+  `debugAction badge:ROW:COUNT[:PROGRESS]` overlays them per desktop entry when exercised.
+- **Unity LauncherEntry backend (`packages/launcherentry-cpp/`, `org.plasmafusion.launcherentry`)**:
+  Apps broadcast `com.canonical.Unity.LauncherEntry.Update(s uri, a{sv} properties)` from their own
+  D-Bus connection and arbitrary object path (for example Chromium's and libunity's
+  `/com/canonical/unity/launcherentry/<number>`; a dock cannot know either in advance). Checked
+  against plasma-workspace 6.7's `components/dbus/dbussignalwatcher.cpp` and an offscreen probe
+  (VM-4 evidence, `unity-probe/`): QML's `org.kde.plasma.workspace.dbus` `SignalWatcher` only
+  connects when service, path and interface are all set (`isValid()`), and Qt then delivers signals
+  only from that exact path and name owner, while the stock `SmartLauncherItem` is private to the
+  stock task manager's applet plugin. `packages/launcherentry-cpp/` provides a minimal compiled Qt 6
+  QML module (`org.plasmafusion.launcherentry 1.0`, linking only public `Qt6::Core`, `Qt6::DBus` and
+  `Qt6::Qml` with zero private Plasma or KWin headers) packaged as `plasma-fusion-launcherentry`.
+  Its `LauncherEntryMonitor` registers `/Unity` and queues/claims `com.canonical.Unity` via a
+  ref-counted per-connection guard (so Chromium/libunity detect Unity availability even without the
+  stock task manager, multiple dock instances on multi-monitor setups coexist until the last closes,
+  pre-existing external or in-process owners stay undisturbed, and `active` reflects actual bus
+  ownership), connects on the session bus with empty service and path just as stock SmartLauncher
+  does (`QDBusConnection::connect({}, {}, "com.canonical.Unity.LauncherEntry", "Update", ...)`),
+  normalizes `application://...desktop` and bare desktop IDs while preserving
+  case (`chrome-<id>-Default`, `com.slack.Slack`, stripping a single trailing `.desktop`), merges
+  partial updates per `(sender, appId)` so progress updates never wipe unread counts, clamps untrusted
+  counts (`0..999999`) and progress (`0.0..1.0`, ignoring `NaN`/infinity/wrong types), bounds tracked
+  senders (`256`) and apps per sender (`64`), watches sender unregistration via `QDBusServiceWatcher`
+  (plus an async `NameHasOwner` check on first sight) so closing or crashing Chrome/Electron clears
+  stale badges/rings automatically, and ignores `/org/kde/notificationmanager/jobs` so Plasma's KIO
+  job bridge does not overwrite unread notification badges (`TransferJobs.qml` owns KIO progress).
+  `main.qml` loads `LauncherEntries.qml` optionally through an asynchronous `Loader` and merges it
+  with `launcherEntries` overrides and `TransferJobs` via `code/jobs.js` (`Jobs.mergeEntries` +
+  `Jobs.withJobs`): when `plasma-fusion-launcherentry` is absent the dock loads cleanly without
+  errors and keeps KIO transfer progress. Verified offline by CTest (`launcherentry-unit` and
+  `launcherentry-dbus` on a private `dbus-run-session` loading the QML plugin directly), `jobs.test.js`,
+  and `transfers_test.py` (both missing-plugin fallback and live D-Bus signal precedence).
 - **File-transfer progress** (stock parity, 0.5.0): the jobs of Plasma's notification server (a copy
   or move in Dolphin, a download, an archive being packed: every KIO job and every app that reports
   to the job server) show as the progress ring on their app's tile while they run.

@@ -145,8 +145,13 @@ case "$cmd" in
         echo "kwin-fusion 6.8.4.pf1-$rel"
         echo "plasma-fusion-full 0.9.1-$rel"
       fi
-      for p in plasma-fusion plasma-fusion-{decoration,settings,navigation,quicklook,copytext,style}
+      for p in plasma-fusion plasma-fusion-{decoration,settings,navigation,quicklook,copytext,style,launcherentry}
       do
+        if [[ $p == plasma-fusion-launcherentry ]]; then
+          if [[ $rel == 1 && $FAULT == legacy-stock ]]; then continue; fi
+          if [[ $rel != "$TARGET" && $FAULT == legacy-full ]]; then continue; fi
+          if [[ $rel == "$TARGET" && $FAULT == missing-launcherentry ]]; then continue; fi
+        fi
         if [[ $rel != 1 && $p == plasma-fusion-style ]]; then
           case $FAULT in
             partial-update) echo "$p 0.9.1-157"; continue ;;
@@ -539,6 +544,13 @@ class ArchTrialTest(unittest.TestCase):
     def test_update_fails_when_only_one_split_package_stayed_behind(self):
         self.passed()
         self.rejected("partial-update", "plasma-fusion-style", mode="update", target="158")
+
+    def test_accepts_legacy_seven_package_baseline_before_install_and_update(self):
+        self.passed(fault="legacy-stock")
+        self.passed(fault="legacy-full", mode="update", target="158")
+
+    def test_fails_when_candidate_install_omits_launcherentry(self):
+        self.rejected("missing-launcherentry", "plasma-fusion-launcherentry")
 
     def test_update_requires_a_lower_full_set_to_start_from(self):
         self.rejected("", "update", mode="update")

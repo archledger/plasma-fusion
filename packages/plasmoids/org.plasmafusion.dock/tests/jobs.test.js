@@ -12,8 +12,10 @@ const { pathToFileURL } = require("url");
 const file = path.join(__dirname, "..", "contents", "code", "jobs.js");
 const code = fs.readFileSync(file, "utf8").replace(/^\.pragma library$/m, (line) => " ".repeat(line.length));
 vm.runInThisContext(code, { filename: pathToFileURL(file).href });
-const { progressByApp, withJobs } = globalThis;
+const { progressByApp, mergeEntries, entryFor, withJobs } = globalThis;
 assert.strictEqual(typeof progressByApp, "function", "jobs.js does not define progressByApp");
+assert.strictEqual(typeof mergeEntries, "function", "jobs.js does not define mergeEntries");
+assert.strictEqual(typeof entryFor, "function", "jobs.js does not define entryFor");
 assert.strictEqual(typeof withJobs, "function", "jobs.js does not define withJobs");
 
 const RUNNING = 1, SUSPENDED = 2, STOPPED = 0;
@@ -46,4 +48,40 @@ assert.deepStrictEqual(merged["org.kde.dolphin"], { count: 0, countVisible: fals
 assert.strictEqual(unity["org.telegram.desktop"].progressVisible, false, "the input is not changed");
 assert.deepStrictEqual(withJobs(unity, {}), unity, "no jobs: the entries as they are");
 assert.deepStrictEqual(withJobs(undefined, undefined), {}, "nothing at all");
+
+// Merging live Unity entries with debugAction badge: overrides preserves unrelated live apps and
+// lets overrides win per desktop id without mutating either input.
+const live = { "google-chrome": { count: 0, countVisible: false, progress: 0.45, progressVisible: true, urgent: false },
+               "discord": { count: 3, countVisible: true, progress: 0, progressVisible: false, urgent: false } };
+const overrides = { "discord": { count: 9, countVisible: true, progress: -1, progressVisible: false, urgent: false } };
+const combined = mergeEntries(live, overrides);
+assert.deepStrictEqual(combined["google-chrome"], live["google-chrome"], "live entry kept when not overridden");
+assert.strictEqual(combined["discord"].count, 9, "override wins for its desktop id");
+assert.strictEqual(live["discord"].count, 3, "live input is not mutated");
+assert.deepStrictEqual(mergeEntries(undefined, overrides), overrides, "missing plugin (empty live) preserves overrides");
+assert.deepStrictEqual(mergeEntries({}, undefined), {}, "empty live and no overrides");
+
+// Combined live + TransferJobs precedence: Chrome's Unity download progress beats any KIO job on
+// Chrome, while Discord keeps its live unread count alongside a KIO job.
+const dock = withJobs(combined, { "google-chrome": { count: 1, progress: 0.1 },
+                                  "discord": { count: 1, progress: 0.25 } });
+assert.strictEqual(dock["google-chrome"].progress, 0.45, "live Chrome Unity progress beats KIO job");
+assert.deepStrictEqual(dock["discord"], { count: 9, countVisible: true, progress: 0.25, progressVisible: true, urgent: false },
+                       "KIO job adds progress ring beside unread count");
+
+// Canonical desktop-entry lookup: desktop names that end in ".desktop" (e.g. Telegram) match
+// verbatim on Plasma 6.8 (AppId = "org.telegram.desktop") AND when older task models append a
+// filename suffix ("org.telegram.desktop.desktop" or "firefox.desktop"), without matching prototype keys.
+const telegramEntry = { count: 5, countVisible: true, progress: 0, progressVisible: false, urgent: false };
+const firefoxEntry = { count: 0, countVisible: false, progress: 0.6, progressVisible: true, urgent: false };
+const lookupMap = withJobs({ "org.telegram.desktop": telegramEntry, firefox: firefoxEntry },
+                           progressByApp([job("org.telegram.desktop", 40)]));
+assert.strictEqual(entryFor(lookupMap, "org.telegram.desktop").count, 5, "Plasma 6.8 Telegram AppId matches verbatim");
+assert.strictEqual(entryFor(lookupMap, "org.telegram.desktop").progress, 0.4, "KIO job merges onto .desktop entry name");
+assert.strictEqual(entryFor(lookupMap, "org.telegram.desktop.desktop").count, 5, "legacy Telegram AppId strips one .desktop suffix");
+assert.strictEqual(entryFor(lookupMap, "firefox").progress, 0.6, "plain AppId matches verbatim");
+assert.strictEqual(entryFor(lookupMap, "firefox.desktop").progress, 0.6, "legacy filename AppId strips .desktop suffix");
+assert.strictEqual(entryFor(lookupMap, "toString"), null, "prototype key never returns a function");
+assert.strictEqual(entryFor(lookupMap, ""), null, "empty AppId returns null");
+assert.strictEqual(entryFor(null, "firefox"), null, "null entries map returns null");
 console.log("jobs: ok");

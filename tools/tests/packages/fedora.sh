@@ -21,7 +21,7 @@ if [[ ${1:-} == --spec-only ]]; then
     fi
   done
   names=$(rpmspec --define 'fedora 43' -q --rpms --qf '%{NAME}\n' "$spec")
-  for part in decoration settings style navigation quicklook copytext; do
+  for part in decoration settings style navigation quicklook copytext launcherentry; do
     if ! grep -Fxq "plasma-fusion-$part" <<<"$names"; then
       echo "FAIL: the Fedora 43 build lost plasma-fusion-$part" >&2
       exit 1
@@ -150,7 +150,7 @@ done
 test "${#notifications[@]}" = 1
 dnf install -y -q "${rpms[@]}" >/dev/null
 rpm -q plasma-fusion plasma-fusion-decoration plasma-fusion-settings plasma-fusion-navigation plasma-fusion-quicklook \
-  plasma-fusion-copytext plasma-fusion-style
+  plasma-fusion-copytext plasma-fusion-style plasma-fusion-launcherentry
 test "$(plasma-fusion version)" = "$(tr -d '[:space:]' <"$ROOT/VERSION")"
 # The programs the main package's scripts run are requirements: kreadconfig6, kwriteconfig6,
 # busctl, and gdbus (the power tiers' event stream, the dock's tent posture, the login check's

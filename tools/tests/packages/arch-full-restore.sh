@@ -28,7 +28,7 @@ ROOT=''             # publish drops the system's own /var/lib/pacman/sync/<db>.d
 SECTION=plasma-fusion-full
 SERVER=file://$W/repo/$SECTION
 SEVEN="plasma-fusion plasma-fusion-decoration plasma-fusion-settings plasma-fusion-navigation
-  plasma-fusion-quicklook plasma-fusion-copytext plasma-fusion-style"
+  plasma-fusion-quicklook plasma-fusion-copytext plasma-fusion-style plasma-fusion-launcherentry"
 SPY=$W/pacman-key.log
 GPGDIR=/etc/pacman.d/gnupg
 RECORD=/var/lib/plasma-fusion/full-restore.txt
@@ -201,7 +201,7 @@ up=${up%%-*}
 pkgver=${PF_TEST_BUILD_PKGVER:-0.9.1-1}
 nav_kwin=${PF_TEST_NAV_KWIN:-$up}
 seven="plasma-fusion plasma-fusion-decoration plasma-fusion-settings plasma-fusion-navigation
-  plasma-fusion-quicklook plasma-fusion-copytext plasma-fusion-style"
+  plasma-fusion-quicklook plasma-fusion-copytext plasma-fusion-style plasma-fusion-launcherentry"
 for p in $seven; do
   rm -rf "$work/p" && mkdir -p "$work/p"
   printf 'pkgname = %s\npkgbase = plasma-fusion\npkgver = %s\narch = any\nsize = 0\n' \
@@ -235,7 +235,7 @@ cat >"$W/fixture-aur/PKGBUILD" <<'EOF'
 # SPDX-License-Identifier: GPL-2.0-or-later
 pkgbase=plasma-fusion
 pkgname=(plasma-fusion plasma-fusion-decoration plasma-fusion-settings plasma-fusion-navigation
-         plasma-fusion-quicklook plasma-fusion-copytext plasma-fusion-style)
+         plasma-fusion-quicklook plasma-fusion-copytext plasma-fusion-style plasma-fusion-launcherentry)
 pkgver=0.9.1
 pkgrel=1
 pkgdesc="Fixture Plasma Fusion stock build"
@@ -259,6 +259,7 @@ package_plasma-fusion-navigation() {
 package_plasma-fusion-quicklook() { :; }
 package_plasma-fusion-copytext() { :; }
 package_plasma-fusion-style() { :; }
+package_plasma-fusion-launcherentry() { :; }
 EOF
 chmod 755 "$W/fixture-aur"
 chmod 644 "$W/fixture-aur/PKGBUILD"

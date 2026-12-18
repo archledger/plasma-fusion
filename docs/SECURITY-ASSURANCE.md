@@ -26,6 +26,7 @@ critical-path walkthrough of the privileged and boundary code, see
 | **Tier 2** | `packages/copytext-cpp/` (`plasma-fusion-copytext-overlay`) + `packages/copytext/plasma-fusion-copytext` (255 L Bash) | Session-bus user helper with KWin `X-KDE-DBUS-Restricted-Interfaces` (`ScreenShot2`) | Compiled root-owned binary only; `Start()` always covers screens visibly and returns nothing; mode 0700 runtime dir cleaned after OCR; bounded `LayerTop` pins (8 / 96 MiB); ZXing QR/barcode decoder never auto-opens URLs; allowlisted OCR languages | [§3.10](#310-copy-texts-selection-overlay-kwins-screenshot-permission) |
 | **Tier 2** | `packages/decoration-cpp/`, `packages/navigation-cpp/` | In-process C++ plugins inside `kwin_wayland` | Exact KDecoration + Qt ABI gate on `decoration-cpp` (`#305`) and exact KWin ABI gate + runtime version check on `navigation-cpp`; ASan/UBSan + `pfdeco-fuzz` in CI | [§3.8](#38-compiled-plugins-inside-kwin) |
 | **Tier 2** | `packages/style-cpp/` (`plasmafusionstyle.so`) | In-process `QProxyStyle` loaded by every Qt 6 application in the session | Exact-Qt + min-KF6 ABI gate (`built-against/style`) falls back to Breeze; ASan/UBSan in CI | [§3.12](#312-in-process-c-plugins-sddm-theme-and-notifications-wrapper) |
+| **Tier 2** | `packages/launcherentry-cpp/` (`org.plasmafusion.launcherentry`) | In-process QML module loaded optionally by the dock inside `plasmashell` | Links only public `Qt6::{Core,DBus,Qml}`; strict URI/key validation, numeric clamping, bounded senders/apps (`256` / `64`), automatic `serviceUnregistered` cleanup, silent fallback when absent; ASan/UBSan in CI | [§3.12](#312-in-process-c-plugins-sddm-theme-and-notifications-wrapper) |
 | **Tier 2** | `packages/notifications-cpp/` (Fedora 44+ optional) | Private-path `plasmashell` plugin + launch selector + `pidfd`/`SIGUSR2` watcher | Exact `plasma-workspace` source+build version match, vendor unit SHA-256 pin, verified plugin load check, auto-fallback to stock | [§3.12](#312-in-process-c-plugins-sddm-theme-and-notifications-wrapper) |
 | **Tier 2** | `packages/kcm-cpp/`, `packages/quicklook-cpp/` | In-process System Settings KCM / standalone Qt viewer (`plasma-fusion-quicklook`) | KCM uses arg-list `QProcess` with timeouts and 8 MiB import cap; Quick Look enforces `libarchive` format/filter allowlist (no extraction), `MarkdownNoHTML` + deny-all `OfflineNetworkAccessManagerFactory`, and bounded RFC 4180 CSV; both tested under ASan/UBSan (`kcmctl-fuzz`, `quicklook-fuzz`) | [§3.7](#37-shell-widgets-running-commands), [§3.12](#312-in-process-c-plugins-sddm-theme-and-notifications-wrapper) |
 | **Tier 3** (network, login gate, user services, parsers, shell exec) | `packages/portal-login/plasma-fusion-portal-login` (1,115 L) | User helper invoked only on explicit Quick Settings **Sign in** click | Strict `http`/`https` allowlist, HSTS/loopback/credential rejection, 4 s timeout, 64 KiB read cap, `allow_redirects=False`, zero cookies, ClusterFuzzLite Atheris fuzzer | [§6](#6-input-validation-at-each-boundary) |
@@ -402,6 +403,20 @@ Each boundary, what crosses it, and how it is guarded.
     network requests.
   - **RFC 4180 CSV/TSV parser (`csv.cpp`):** bounds input at 512 KiB, 2,000 rows, 100 columns, and
     4,096 chars per cell.
+- **`packages/launcherentry-cpp` (`org.plasmafusion.launcherentry`):** Loaded optionally by
+  `org.plasmafusion.dock` inside `plasmashell` via `LauncherEntries.qml` to advertise Unity
+  launcher availability (`/Unity` and `com.canonical.Unity` via a ref-counted per-connection
+  registration that tolerates existing owners) and receive `com.canonical.Unity.LauncherEntry.Update`
+  D-Bus signals from browsers and Electron apps. Links
+  only public `Qt6::Core`, `Qt6::DBus`, and `Qt6::Qml` (zero private Plasma/KWin headers, zero
+  elevated privileges, zero network or filesystem access). Untrusted D-Bus payloads are sanitized
+  before reaching QML: URIs reject non-`application://` schemes, path separators, traversal
+  segments, NUL/control characters, invalid percent-escapes, oversized IDs (`> 256` chars), and
+  JavaScript prototype keys (`__proto__`, `constructor`, `prototype`); counts clamp to `0..999999`
+  and progress clamps to `0.0..1.0` with `NaN`/infinity/wrong types ignored; tracked state is
+  bounded to `256` senders and `64` apps per sender, cleaned up automatically on
+  `QDBusServiceWatcher::serviceUnregistered`; and `/org/kde/notificationmanager/jobs` is ignored so
+  Plasma's KIO job bridge stays isolated in `TransferJobs.qml`. Exercised under ASan/UBSan in CI.
 - **`packages/sddm-theme/`:** Installed to `/usr/share/sddm/themes/plasmafusion/` as inactive files
   until an administrator explicitly runs `greeter-apply.sh`. Runs under the unprivileged `sddm`
   greeter user and delegates all credential checks to SDDM and PAM.

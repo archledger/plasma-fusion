@@ -23,6 +23,7 @@ on:
       - "packages/copytext-cpp/**"
       - "packages/notifications-cpp/**"
       - "packages/style-cpp/**"
+      - "packages/launcherentry-cpp/**"
       - "packages/color-schemes/*.colors"
       - "tools/tests/ctest-required.sh"
       - "tools/device/gate/plasma-fusion-gate.sh"
@@ -38,6 +39,7 @@ on:
       - "packages/copytext-cpp/**"
       - "packages/notifications-cpp/**"
       - "packages/style-cpp/**"
+      - "packages/launcherentry-cpp/**"
       - "packages/color-schemes/*.colors"
       - "tools/tests/ctest-required.sh"
       - "tools/device/gate/plasma-fusion-gate.sh"
@@ -65,7 +67,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        package: [navigation-cpp, decoration-cpp, kcm-cpp, quicklook-cpp, copytext-cpp, notifications-cpp, style-cpp]
+        package: [navigation-cpp, decoration-cpp, kcm-cpp, quicklook-cpp, copytext-cpp, notifications-cpp, style-cpp, launcherentry-cpp]
         plasma: [stable, beta]
     steps:
       - name: Install git, builddep, D-Bus and the power-tier test's tools (checkout runs inside the container)

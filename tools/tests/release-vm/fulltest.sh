@@ -127,6 +127,7 @@ rm -rf "$OUT" && mkdir -p "$OUT"
 SIX="plasma-fusion plasma-fusion-decoration plasma-fusion-settings plasma-fusion-navigation"
 SIX="$SIX plasma-fusion-quicklook plasma-fusion-copytext"
 SEVEN="$SIX plasma-fusion-style"
+EIGHT="$SEVEN plasma-fusion-launcherentry"
 KWIN="kwin kwin-common kwin-libs"
 # shellcheck source=tools/tests/release-vm/full-common.sh
 . "$HERE/full-common.sh"
@@ -192,11 +193,11 @@ is_fork() { case $1 in *.pf[0-9]*) return 0 ;; esac; return 1; }
 upstream() { local e=${1#*:}; echo "${e%%-*}"; }  # EVR -> the upstream version (6.8.2-3.fc44.pf5: 6.8.2)
 
 # The package side of the full profile. FILE: facts; ID: the Copr repository the packages came
-# from (default the stamped project's); PKGS: expected package list (default $SEVEN); the stock
+# from (default the stamped project's); PKGS: expected package list (default $EIGHT); the stock
 # KWin it replaced: STOCK[].
 declare -A STOCK
 check_full_packages() { # FILE [ID] [PKGS]
-  local f=$1 id=${2:-$FULL_ID} pkgs=${3:-$SEVEN} pin meta p
+  local f=$1 id=${2:-$FULL_ID} pkgs=${3:-$EIGHT} pin meta p
   pin=$(fact "$f" pin) meta=$(fact "$f" pkg plasma-fusion-full)
   if is_fork "$pin"; then
     log "  ok   the metapackage's record names the pin: $pin (fork tag $(fact "$f" tag))"
@@ -233,11 +234,11 @@ lock_holds() { # FILE
   hasnot "the lock leaves the solver nothing to skip" "$1" 'Problem|Skipping packages|No matching repositories'
 }
 # The update in one rpm transaction (the facts' tid lines: rpm's INSTALLTID, the same for every
-# package of one transaction): the metapackage, the seven packages and, when the pin moves, the
+# package of one transaction): the metapackage, the eight packages and, when the pin moves, the
 # KWin packages, under one id that no package had before. With the pin unchanged the KWin
 # packages stay as they were.
 one_transaction() { # BEFORE AFTER
-  local p t moved="plasma-fusion-full $SEVEN" others=''
+  local p t moved="plasma-fusion-full $EIGHT" others=''
   [ "$(fact "$1" pin)" = "$(fact "$2" pin)" ] || moved="$KWIN $moved"
   t=$(fact "$2" tid plasma-fusion-full)
   if [ -z "$t" ]; then
@@ -251,10 +252,10 @@ one_transaction() { # BEFORE AFTER
     for p in $KWIN; do want "$p stays as it was (the pin did not move)" "$(fact "$2" tid "$p")" "$(fact "$1" tid "$p")"; done
   fi
 }
-# The package side after the way back. FILE: facts; SEVEN_EVR: what the seven packages must be
+# The package side after the way back. FILE: facts; EIGHT_EVR: what the eight packages must be
 # (none after an uninstall).
 check_stock_packages() {
-  local f=$1 seven=$2 p
+  local f=$1 eight=$2 p
   # No lock line means no lock only when the list itself was read.
   want "the lock list could be read" "$(fact "$f" locklist)" ok
   for p in $KWIN; do
@@ -264,7 +265,7 @@ check_stock_packages() {
   want "plasma-fusion-full is gone" "$(fact "$f" pkg plasma-fusion-full)" none
   want "the full profile's repository is gone" "$(fact "$f" repo)" no
   want "the restore record is gone" "$(fact "$f" recordfile)" no
-  for p in $SEVEN; do want "$p" "$(fact "$f" pkg "$p")" "$seven"; done
+  for p in $EIGHT; do want "$p" "$(fact "$f" pkg "$p")" "$eight"; done
 }
 # The published installer, fetched in the VM as a user fetches it (lane-env.sh, the public way).
 published() { # TARGET in the VM's home
@@ -349,9 +350,13 @@ if [ "$mode" = update ]; then
   log "  rc=$rc"
   [ "$rc" = 0 ] || { log "FAIL: the release's --full"; tail -n 30 "$OUT/05-release-install.log"; exit "$rc"; }
   facts 06-facts.txt "$LIVE"
-  # Live 0.8.1 shipped 6 split packages (no plasma-fusion-style); newer releases ship all 7.
-  live_pkgs=$SEVEN
-  [ "$(fact 06-facts.txt pkg plasma-fusion-style)" != none ] || live_pkgs=$SIX
+  # Live 0.8.1 shipped 6 split packages, 0.9.0-0.11.0 shipped 7, newer releases ship all 8.
+  live_pkgs=$EIGHT
+  if [ "$(fact 06-facts.txt pkg plasma-fusion-style)" = none ]; then
+    live_pkgs=$SIX
+  elif [ "$(fact 06-facts.txt pkg plasma-fusion-launcherentry)" = none ]; then
+    live_pkgs=$SEVEN
+  fi
   check_full_packages 06-facts.txt "$LIVE_ID" "$live_pkgs"
   relogin
   shot 06-release-full

@@ -65,7 +65,7 @@ PF_FULL_ARCH_REPO='@PF_FULL_ARCH_REPO@'
 
 REPO=archledger/plasma-fusion
 PKGS="plasma-fusion plasma-fusion-decoration plasma-fusion-settings plasma-fusion-navigation"
-PKGS="$PKGS plasma-fusion-quicklook plasma-fusion-copytext plasma-fusion-style"
+PKGS="$PKGS plasma-fusion-quicklook plasma-fusion-copytext plasma-fusion-style plasma-fusion-launcherentry"
 # The KWin set the fork replaces (the full profile's metapackage requires and the lock pins).
 FULL_KWIN_PKGS="kwin kwin-common kwin-libs"
 # The release signing key (it also signs the git tags), pinned: the release's SHA256SUMS must carry
@@ -1447,7 +1447,7 @@ pkg	$_pname	$_pver	$_f"
   for _pn in $PKGS; do
     in_list "$_pn" "$_vs_seen" || die "missing staged stock package '$_pn'."
   done
-  [ "$_vs_count" = 7 ] || die "expected 7 staged stock packages, found $_vs_count."
+  [ "$_vs_count" = 8 ] || die "expected 8 staged stock packages, found $_vs_count."
 
   _nav_rec=$(arch_pkg_cat "$_vs_nav_pkg" usr/share/plasma-fusion/built-against/navigation) ||
     die "staged plasma-fusion-navigation lacks usr/share/plasma-fusion/built-against/navigation."
@@ -1764,6 +1764,14 @@ arch_build_stock_chroot() {
   arch_check_staged_pkgver "$ARCH_BUILD_MANIFEST"
 }
 
+arch_restore_src_supports_pkgs() {
+  _rs_file=$1
+  [ -r "$_rs_file" ] || return 1
+  for _rs_pkg in $PKGS; do
+    grep -Fq "\"$_rs_pkg\"" "$_rs_file" || return 1
+  done
+}
+
 arch_compile_restore_helper() {
   if [ -n "$DEV_ARCH_RESTORE_HELPER" ]; then
     [ -x "$DEV_ARCH_RESTORE_HELPER" ] ||
@@ -1777,11 +1785,13 @@ arch_compile_restore_helper() {
     [ -r "$DEV_ARCH_RESTORE_SRC" ] ||
       die "PLASMA_FUSION_DEV_ARCH_RESTORE_SRC is not readable: $DEV_ARCH_RESTORE_SRC"
     _src=$DEV_ARCH_RESTORE_SRC
-  elif [ -r "$TEST_ROOT$SYS_TOOLS/arch-full-restore.c" ]; then
+  elif arch_restore_src_supports_pkgs "$TEST_ROOT$SYS_TOOLS/arch-full-restore.c"; then
     _src=$TEST_ROOT$SYS_TOOLS/arch-full-restore.c
   else
     fetch_sums
     _src=$(fetch_asset arch-full-restore.c) || exit 1
+    arch_restore_src_supports_pkgs "$_src" ||
+      die "release arch-full-restore.c does not match the release package set ($PKGS)."
   fi
 
   mkdir -p "$TMP/restore"
@@ -2116,12 +2126,15 @@ arch_handle_pending_record() { # MODE: restore | uninstall
   [ ! -e "$TEST_ROOT/usr/share/plasma-fusion/full-profile" ] ||
     _hp_bad="${_hp_bad:+$_hp_bad; }/usr/share/plasma-fusion/full-profile is still present"
 
-  _hp_cnt=0 _hp_state=''
+  _hp_cnt=0 _hp_missing='' _hp_state=''
   for _pn in $PKGS; do
     _pv=$(pf_installed "$_pn")
     _hp_state="$_hp_state  $_pn: ${_pv:-absent}
 "
-    [ -n "$_pv" ] || continue
+    if [ -z "$_pv" ]; then
+      _hp_missing="${_hp_missing:+$_hp_missing }$_pn"
+      continue
+    fi
     _hp_cnt=$((_hp_cnt + 1))
     _prel=${_pv##*-}
     case $_prel in
@@ -2134,9 +2147,13 @@ arch_handle_pending_record() { # MODE: restore | uninstall
   done
   _dbg=$(pf_installed plasma-fusion-debug)
 
+  _hp_restored=0
   if [ "$_hp_cnt" -eq 0 ] && [ -z "$_dbg" ]; then
     : # Clean uninstalled state awaiting cleanup.
-  elif [ "$_hp_cnt" -eq 7 ]; then
+  elif [ "$_hp_cnt" -eq 8 ] || { [ "$_hp_cnt" -eq 7 ] && [ "$_hp_missing" = plasma-fusion-launcherentry ]; }; then
+    # Accept both the current 8-package restored set and a validated legacy 7-package restore from
+    # an earlier release that pre-dates plasma-fusion-launcherentry.
+    _hp_restored=1
     if [ "$_hp_kwin_q" = kwin ] && [ -n "$_hp_kwin_full" ]; then
       _hp_kwin_up=$(upstream_of "${_hp_kwin_full#kwin }")
       _nav_path=$TEST_ROOT/usr/share/plasma-fusion/built-against/navigation
@@ -2151,7 +2168,7 @@ arch_handle_pending_record() { # MODE: restore | uninstall
       fi
     fi
   else
-    _hp_bad="${_hp_bad:+$_hp_bad; }only $_hp_cnt of 7 plasma-fusion packages are installed${_dbg:+ (plasma-fusion-debug $_dbg present)}"
+    _hp_bad="${_hp_bad:+$_hp_bad; }only $_hp_cnt of 8 plasma-fusion packages are installed${_dbg:+ (plasma-fusion-debug $_dbg present)}"
   fi
 
   if [ -n "$_hp_bad" ]; then
@@ -2166,8 +2183,8 @@ arch_handle_pending_record() { # MODE: restore | uninstall
     exit 1
   fi
 
-  if [ "$_hp_mode" = uninstall ] && [ "$_hp_cnt" -eq 7 ]; then
-    refuse "pending Arch full-profile cleanup from an earlier restore was found (stock kwin and the seven Plasma Fusion packages are installed). Run 'install.sh --full-restore' to finish cleanup first, then re-run 'install.sh uninstall'."
+  if [ "$_hp_mode" = uninstall ] && [ "$_hp_restored" -eq 1 ]; then
+    refuse "pending Arch full-profile cleanup from an earlier restore was found (stock kwin and the restored Plasma Fusion packages are installed). Run 'install.sh --full-restore' to finish cleanup first, then re-run 'install.sh uninstall'."
   fi
 
   arch_cleanup_restore_state

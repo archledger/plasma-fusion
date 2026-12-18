@@ -25,7 +25,7 @@ control_fusion_check() { # EXPECTED_VERSION (reads control-fusion on stdin; prin
   local expected=$1 pkg got rev first='' bad=0 deps
   local -a pkgs=(
     plasma-fusion plasma-fusion-decoration plasma-fusion-settings plasma-fusion-navigation
-    plasma-fusion-quicklook plasma-fusion-copytext plasma-fusion-style
+    plasma-fusion-quicklook plasma-fusion-copytext plasma-fusion-style plasma-fusion-launcherentry
   )
   deps=$(awk '
     /^Package:[[:space:]]*plasma-fusion-full[[:space:]]*$/ { in_pkg = 1; next }
@@ -63,6 +63,7 @@ cf_good=$(printf '%s\n' \
   '         plasma-fusion-quicklook (= 0.10.0-1),' \
   '         plasma-fusion-copytext (= 0.10.0-1),' \
   '         plasma-fusion-style (= 0.10.0-1),' \
+  '         plasma-fusion-launcherentry (= 0.10.0-1),' \
   '         kwin-fusion (= ${binary:Version}),')
 cf_testing=${cf_good//0.10.0-1/0.10.0-1~testing1}
 cf_neon=${cf_good//0.10.0-1/0.10.0-1~neon1}
@@ -92,7 +93,7 @@ else
   rc=1
 fi
 if cf_ver=$(control_fusion_check "$version" <"$ROOT/packaging/debian/control-fusion"); then
-  echo "ok   packaging/debian/control-fusion: $cf_ver (7 packages)"
+  echo "ok   packaging/debian/control-fusion: $cf_ver (8 packages)"
 else
   echo "FAIL packaging/debian/control-fusion: VERSION says $version, mismatches: $(tr '\n' ' ' <<<"$cf_ver")"
   rc=1
