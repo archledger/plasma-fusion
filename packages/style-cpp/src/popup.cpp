@@ -171,48 +171,6 @@ QString stripStyleSheetComments(const QString &css)
     return out;
 }
 
-bool selectorTypeMatchesPopup(QStringView token, const QWidget *popup)
-{
-    if (token.isEmpty()) {
-        return false;
-    }
-    if (token == QLatin1String("*") || token == QLatin1String("QWidget")) {
-        return true;
-    }
-    if (isPopupMenu(popup)) {
-        return token == QLatin1String("QMenu");
-    }
-    if (PopupHelper::isComboPopupContainer(popup) || qobject_cast<const QComboBox *>(popup) != nullptr) {
-        return token == QLatin1String("QComboBox") || token == QLatin1String("QComboBoxPrivateContainer") || token == QLatin1String("QAbstractItemView")
-            || token == QLatin1String("QListView") || token == QLatin1String("QFrame") || token == QLatin1String("QAbstractScrollArea");
-    }
-    if (PopupHelper::isTooltipPopup(popup)) {
-        return token == QLatin1String("QToolTip") || token == QLatin1String("QTipLabel") || token == QLatin1String("QLabel")
-            || token == QLatin1String("QFrame");
-    }
-    return false;
-}
-
-bool selectorIdMatchesPopup(QStringView id, QStringView typeToken, const QWidget *popup)
-{
-    if (id.isEmpty() || !popup) {
-        return false;
-    }
-    const QString objName = popup->objectName();
-    if (!objName.isEmpty() && objName == id) {
-        return true;
-    }
-    if (PopupHelper::isComboPopupContainer(popup) && (typeToken.isEmpty() || typeToken == QLatin1String("QComboBox"))) {
-        if (const auto *combo = qobject_cast<const QComboBox *>(popup->parentWidget())) {
-            const QString comboName = combo->objectName();
-            if (!comboName.isEmpty() && comboName == id) {
-                return true;
-            }
-        }
-    }
-    return false;
-}
-
 bool isSelectorIdentChar(QChar ch)
 {
     return ch.isLetterOrNumber() || ch == QLatin1Char('_') || ch == QLatin1Char('-');
@@ -370,96 +328,49 @@ bool widgetMatchesAttributeExpr(const QWidget *widget, QStringView rawAttr)
     return false;
 }
 
-bool selectorAttributeMatchesPopup(QStringView attrExpr, QStringView typeToken, const QWidget *popup)
-{
-    if (widgetMatchesAttributeExpr(popup, attrExpr)) {
-        return true;
-    }
-    if (PopupHelper::isComboPopupContainer(popup) && (typeToken.isEmpty() || typeToken == QLatin1String("QComboBox"))) {
-        if (const auto *combo = qobject_cast<const QComboBox *>(popup->parentWidget())) {
-            return widgetMatchesAttributeExpr(combo, attrExpr);
-        }
-    }
-    return false;
-}
+enum class SelectorCombinator {
+    None,
+    Descendant,
+    Child
+};
 
-bool selectorMatchesPopup(QStringView rawSelector, const QWidget *popup)
+struct CompoundSelector {
+    bool exactClass = false;
+    QStringView typeToken;
+    QList<QStringView> ids;
+    QList<QStringView> attrs;
+    SelectorCombinator combinatorToNext = SelectorCombinator::None;
+};
+
+bool parseCompoundSelector(QStringView compound, CompoundSelector *out)
 {
-    const QStringView selector = rawSelector.trimmed();
-    if (selector.isEmpty()) {
+    if (!out || compound.isEmpty()) {
         return false;
     }
 
-    // Isolate the rightmost compound selector (after any descendant/child/sibling combinator
-    // outside quotes, attribute brackets, or pseudo-class parentheses).
-    bool inSingle = false;
-    bool inDouble = false;
-    int bracketDepth = 0;
-    int parenDepth = 0;
-    qsizetype compoundStart = 0;
-    const qsizetype n = selector.size();
-    for (qsizetype i = 0; i < n; ++i) {
-        const QChar ch = selector.at(i);
-        if (!inDouble && ch == QLatin1Char('\'') && (i == 0 || selector.at(i - 1) != QLatin1Char('\\'))) {
-            inSingle = !inSingle;
-            continue;
-        }
-        if (!inSingle && ch == QLatin1Char('"') && (i == 0 || selector.at(i - 1) != QLatin1Char('\\'))) {
-            inDouble = !inDouble;
-            continue;
-        }
-        if (inSingle || inDouble) {
-            continue;
-        }
-        if (ch == QLatin1Char('[')) {
-            ++bracketDepth;
-            continue;
-        }
-        if (ch == QLatin1Char(']')) {
-            bracketDepth = std::max(0, bracketDepth - 1);
-            continue;
-        }
-        if (ch == QLatin1Char('(')) {
-            ++parenDepth;
-            continue;
-        }
-        if (ch == QLatin1Char(')')) {
-            parenDepth = std::max(0, parenDepth - 1);
-            continue;
-        }
-        if (bracketDepth == 0 && parenDepth == 0 && (ch.isSpace() || ch == QLatin1Char('>') || ch == QLatin1Char('+') || ch == QLatin1Char('~'))) {
-            compoundStart = i + 1;
-        }
-    }
-
-    const QStringView compound = selector.sliced(compoundStart).trimmed();
-    if (compound.isEmpty()) {
-        return false;
-    }
-
-    // Parse type selector and every #objectName restriction before any :pseudo/::subcontrol.
     qsizetype pos = 0;
     const qsizetype len = compound.size();
     if (compound.at(pos) == QLatin1Char('.')) {
+        out->exactClass = true;
         ++pos;
+        if (pos >= len || !isSelectorIdentChar(compound.at(pos))) {
+            return false;
+        }
     }
 
-    QStringView typeToken;
     if (pos < len) {
-        if (compound.at(pos) == QLatin1Char('*')) {
-            typeToken = compound.sliced(pos, 1);
+        if (!out->exactClass && compound.at(pos) == QLatin1Char('*')) {
+            out->typeToken = compound.sliced(pos, 1);
             ++pos;
         } else if (isSelectorIdentChar(compound.at(pos))) {
             const qsizetype start = pos;
             while (pos < len && isSelectorIdentChar(compound.at(pos))) {
                 ++pos;
             }
-            typeToken = compound.sliced(start, pos - start);
+            out->typeToken = compound.sliced(start, pos - start);
         }
     }
 
-    QList<QStringView> idTokens;
-    QList<QStringView> attrTokens;
     while (pos < len) {
         const QChar ch = compound.at(pos);
         if (ch == QLatin1Char(':')) {
@@ -474,7 +385,7 @@ bool selectorMatchesPopup(QStringView rawSelector, const QWidget *popup)
             if (pos == start) {
                 return false;
             }
-            idTokens.append(compound.sliced(start, pos - start));
+            out->ids.append(compound.sliced(start, pos - start));
             continue;
         }
         if (ch == QLatin1Char('[')) {
@@ -501,29 +412,173 @@ bool selectorMatchesPopup(QStringView rawSelector, const QWidget *popup)
             if (depth != 0) {
                 return false;
             }
-            attrTokens.append(compound.sliced(attrStart, pos - attrStart - 1));
+            out->attrs.append(compound.sliced(attrStart, pos - attrStart - 1));
             continue;
         }
-        ++pos;
+        return false;
     }
 
-    if (typeToken.isEmpty() && idTokens.isEmpty() && attrTokens.isEmpty()) {
+    return !out->typeToken.isEmpty() || !out->ids.isEmpty() || !out->attrs.isEmpty();
+}
+
+bool parseSelectorChain(QStringView rawSelector, QList<CompoundSelector> *segments)
+{
+    const QStringView selector = rawSelector.trimmed();
+    if (!segments || selector.isEmpty()) {
         return false;
     }
-    if (!typeToken.isEmpty() && !selectorTypeMatchesPopup(typeToken, popup)) {
+
+    const qsizetype n = selector.size();
+    qsizetype pos = 0;
+    while (pos < n) {
+        const qsizetype start = pos;
+        bool inSingle = false;
+        bool inDouble = false;
+        int bracketDepth = 0;
+        int parenDepth = 0;
+        while (pos < n) {
+            const QChar ch = selector.at(pos);
+            if (!inDouble && ch == QLatin1Char('\'') && (pos == start || selector.at(pos - 1) != QLatin1Char('\\'))) {
+                inSingle = !inSingle;
+            } else if (!inSingle && ch == QLatin1Char('"') && (pos == start || selector.at(pos - 1) != QLatin1Char('\\'))) {
+                inDouble = !inDouble;
+            } else if (!inSingle && !inDouble) {
+                if (ch == QLatin1Char('[')) {
+                    ++bracketDepth;
+                } else if (ch == QLatin1Char(']')) {
+                    bracketDepth = std::max(0, bracketDepth - 1);
+                } else if (ch == QLatin1Char('(')) {
+                    ++parenDepth;
+                } else if (ch == QLatin1Char(')')) {
+                    parenDepth = std::max(0, parenDepth - 1);
+                } else if (bracketDepth == 0 && parenDepth == 0
+                           && (ch.isSpace() || ch == QLatin1Char('>') || ch == QLatin1Char('+') || ch == QLatin1Char('~'))) {
+                    break;
+                }
+            }
+            ++pos;
+        }
+
+        CompoundSelector compound;
+        if (!parseCompoundSelector(selector.sliced(start, pos - start), &compound)) {
+            return false;
+        }
+
+        bool sawSpace = false;
+        while (pos < n && selector.at(pos).isSpace()) {
+            sawSpace = true;
+            ++pos;
+        }
+        if (pos < n) {
+            const QChar comb = selector.at(pos);
+            if (comb == QLatin1Char('>')) {
+                compound.combinatorToNext = SelectorCombinator::Child;
+                ++pos;
+                while (pos < n && selector.at(pos).isSpace()) {
+                    ++pos;
+                }
+                if (pos >= n) {
+                    return false;
+                }
+            } else if (comb == QLatin1Char('+') || comb == QLatin1Char('~')) {
+                return false;
+            } else if (sawSpace) {
+                compound.combinatorToNext = SelectorCombinator::Descendant;
+            } else {
+                return false;
+            }
+        }
+        segments->append(std::move(compound));
+    }
+    return !segments->isEmpty();
+}
+
+bool compoundTypeMatchesWidget(const CompoundSelector &compound, const QWidget *widget)
+{
+    if (compound.typeToken.isEmpty() || compound.typeToken == QLatin1String("*")) {
+        return true;
+    }
+    if (compound.typeToken == QLatin1String("QToolTip")) {
+        return PopupHelper::isTooltipPopup(widget);
+    }
+    QByteArray className = compound.typeToken.toUtf8();
+    className.replace("--", "::");
+    if (compound.exactClass) {
+        return widget->metaObject() != nullptr && QByteArrayView(widget->metaObject()->className()) == className;
+    }
+    return widget->inherits(className.constData());
+}
+
+bool compoundMatchesWidget(const CompoundSelector &compound, const QWidget *widget)
+{
+    if (!widget || !compoundTypeMatchesWidget(compound, widget)) {
         return false;
     }
-    for (const QStringView id : idTokens) {
-        if (!selectorIdMatchesPopup(id, typeToken, popup)) {
+    for (const QStringView id : compound.ids) {
+        if (widget->objectName().isEmpty() || widget->objectName() != id) {
             return false;
         }
     }
-    for (const QStringView attr : attrTokens) {
-        if (!selectorAttributeMatchesPopup(attr, typeToken, popup)) {
+    for (const QStringView attr : compound.attrs) {
+        if (!widgetMatchesAttributeExpr(widget, attr)) {
             return false;
         }
     }
     return true;
+}
+
+bool selectorChainMatchesWidget(const QList<CompoundSelector> &segments, qsizetype index, const QWidget *widget)
+{
+    if (!widget || !compoundMatchesWidget(segments.at(index), widget)) {
+        return false;
+    }
+    if (index == 0) {
+        return true;
+    }
+    const SelectorCombinator comb = segments.at(index - 1).combinatorToNext;
+    if (comb == SelectorCombinator::Child) {
+        return selectorChainMatchesWidget(segments, index - 1, widget->parentWidget());
+    }
+    if (comb == SelectorCombinator::Descendant) {
+        for (const QWidget *anc = widget->parentWidget(); anc != nullptr; anc = anc->parentWidget()) {
+            if (selectorChainMatchesWidget(segments, index - 1, anc)) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+bool selectorMatchesPopup(QStringView rawSelector, const QWidget *popup)
+{
+    if (!popup) {
+        return false;
+    }
+    QList<CompoundSelector> segments;
+    if (!parseSelectorChain(rawSelector, &segments)) {
+        return false;
+    }
+    const qsizetype last = segments.size() - 1;
+    if (selectorChainMatchesWidget(segments, last, popup)) {
+        return true;
+    }
+    if (PopupHelper::isComboPopupContainer(popup)) {
+        if (const auto *combo = qobject_cast<const QComboBox *>(popup->parentWidget())) {
+            if (selectorChainMatchesWidget(segments, last, combo)) {
+                return true;
+            }
+        }
+        const QList<const QAbstractItemView *> views = popup->findChildren<const QAbstractItemView *>();
+        for (const QAbstractItemView *view : views) {
+            if (view && selectorChainMatchesWidget(segments, last, view)) {
+                return true;
+            }
+            if (view && view->viewport() && selectorChainMatchesWidget(segments, last, view->viewport())) {
+                return true;
+            }
+        }
+    }
+    return false;
 }
 
 bool styleSheetTargetsPopup(const QString &rawCss, const QWidget *popup)

@@ -1294,6 +1294,68 @@ void PopupBlurShadowTest::testQssStyledPopupsBypassPopupHelper()
         unaffectedAttrCombo.hidePopup();
         unaffectedAttrCombo.hide();
 
+        // Ancestor/parent combinators (descendant whitespace and direct child '>') must match
+        // the popup's parent hierarchy before bypassing PopupHelper.
+        qApp->setStyleSheet(
+            QStringLiteral("QWidget#specialHost QMenu { background: red; } "
+                           "QWidget#directHost > QMenu { background: red; }"));
+        QApplication::processEvents();
+
+        QWidget specialHost;
+        specialHost.setObjectName(QStringLiteral("specialHost"));
+        QWidget specialChild(&specialHost);
+        QMenu hostedMenu(&specialChild);
+        hostedMenu.setPalette(darkPal);
+        hostedMenu.addAction(QStringLiteral("Hosted"));
+        hostedMenu.popup(QPoint(60, 60));
+        QApplication::processEvents();
+        QVERIFY(!pfStyle->popups()->isRegistered(&hostedMenu));
+        QVERIFY(!hostedMenu.testAttribute(Qt::WA_TranslucentBackground));
+        QVERIFY(pfStyle->popups()->shadowFor(&hostedMenu) == nullptr);
+        hostedMenu.hide();
+
+        QWidget directHost;
+        directHost.setObjectName(QStringLiteral("directHost"));
+        QMenu directMenu(&directHost);
+        directMenu.setPalette(darkPal);
+        directMenu.addAction(QStringLiteral("Direct"));
+        directMenu.popup(QPoint(60, 60));
+        QApplication::processEvents();
+        QVERIFY(!pfStyle->popups()->isRegistered(&directMenu));
+        directMenu.hide();
+
+        QWidget directWrapper(&directHost);
+        QMenu grandchildMenu(&directWrapper);
+        grandchildMenu.setPalette(darkPal);
+        grandchildMenu.addAction(QStringLiteral("Grandchild"));
+        grandchildMenu.popup(QPoint(60, 60));
+        QApplication::processEvents();
+        QVERIFY(pfStyle->popups()->isRegistered(&grandchildMenu));
+        QVERIFY(grandchildMenu.testAttribute(Qt::WA_TranslucentBackground));
+        QVERIFY(pfStyle->popups()->shadowFor(&grandchildMenu) != nullptr);
+        grandchildMenu.hide();
+
+        QWidget otherHost;
+        otherHost.setObjectName(QStringLiteral("otherHost"));
+        QMenu outsideMenu(&otherHost);
+        outsideMenu.setPalette(darkPal);
+        outsideMenu.addAction(QStringLiteral("Outside"));
+        outsideMenu.popup(QPoint(60, 60));
+        QApplication::processEvents();
+        QVERIFY(pfStyle->popups()->isRegistered(&outsideMenu));
+        QVERIFY(outsideMenu.testAttribute(Qt::WA_TranslucentBackground));
+        QVERIFY(pfStyle->popups()->shadowFor(&outsideMenu) != nullptr);
+        outsideMenu.hide();
+
+        QMenu unparentedMenu;
+        unparentedMenu.setPalette(darkPal);
+        unparentedMenu.addAction(QStringLiteral("Unparented"));
+        unparentedMenu.popup(QPoint(60, 60));
+        QApplication::processEvents();
+        QVERIFY(pfStyle->popups()->isRegistered(&unparentedMenu));
+        QVERIFY(unparentedMenu.testAttribute(Qt::WA_TranslucentBackground));
+        unparentedMenu.hide();
+
         qApp->setStyleSheet(QString());
         QApplication::processEvents();
     }
