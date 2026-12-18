@@ -1694,6 +1694,38 @@ void ControlsRenderTest::testHiDpiStrokePrecisionAndCheckBoxInset()
         QVERIFY2(colorsNear(btn15.pixelColor(75, 1), fill, 3),
                  qPrintable(QStringLiteral("Button 1.5x dpx row 1 must be pure fill (%1), got %2").arg(fill.name(), btn15.pixelColor(75, 1).name())));
     }
+
+    // 4. Fractional device-offset translation (translate(1, 1) at 1.5x => dx = dy = 1.5 dpx):
+    // painter-aware device-space snapping must keep 1-dpx borders and stroke centers on a single
+    // physical pixel row/column instead of bleeding across two device pixels.
+    {
+        QImage img15(160, 64, QImage::Format_ARGB32_Premultiplied);
+        img15.setDevicePixelRatio(1.5);
+        img15.fill(Qt::transparent);
+        {
+            QPainter p(&img15);
+            p.translate(1.0, 1.0);
+            const qreal hl = PlasmaFusion::hairline(1.5);
+            const qreal snappedX = PlasmaFusion::snapStrokeCenter(&p, 1.0 / 3.0, hl, Qt::Horizontal);
+            const qreal deviceX = snappedX * p.deviceTransform().m11() + p.deviceTransform().dx();
+            QVERIFY2(qFuzzyCompare(deviceX, 2.5),
+                     qPrintable(QStringLiteral("snapStrokeCenter at translate(1,1)@1.5x must land at device 2.5, got %1").arg(deviceX)));
+
+            QStyleOptionFrame opt;
+            opt.palette = hcPal;
+            opt.rect = QRect(0, 0, 100, 36);
+            opt.state = QStyle::State_Enabled;
+            QApplication::style()->drawPrimitive(QStyle::PE_FrameLineEdit, &opt, &p, nullptr);
+        }
+        // Top border snaps from device y=1.5 -> [2..3), so row 2 has full coverage while rows 1 and 3 are transparent.
+        QCOMPARE(img15.pixelColor(75, 1).alpha(), 0);
+        QVERIFY2(img15.pixelColor(75, 2).alpha() >= 150, qPrintable(img15.pixelColor(75, 2).name(QColor::HexArgb)));
+        QCOMPARE(img15.pixelColor(75, 3).alpha(), 0);
+        // Bottom border snaps from device y=55.5 -> [55..56), so row 55 has full coverage while rows 54 and 56 are transparent.
+        QCOMPARE(img15.pixelColor(75, 54).alpha(), 0);
+        QVERIFY2(img15.pixelColor(75, 55).alpha() >= 150, qPrintable(img15.pixelColor(75, 55).name(QColor::HexArgb)));
+        QCOMPARE(img15.pixelColor(75, 56).alpha(), 0);
+    }
 }
 
 int main(int argc, char *argv[])

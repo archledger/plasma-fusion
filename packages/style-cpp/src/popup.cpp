@@ -667,8 +667,8 @@ void paintPopupSurfaceImpl(QPainter *painter, const QRect &rawRect, const PopupT
 
     const qreal dpr = 1.0 / dpx(painter);
     const qreal hl = hairline(dpr);
-    const QRectF outerRect = snapOuterRect(QRectF(rawRect), dpr);
-    const QRectF borderRect = insetRectForStroke(outerRect, dpr, hl);
+    const QRectF outerRect = snapOuterRect(painter, QRectF(rawRect));
+    const QRectF borderRect = insetRectForStroke(painter, outerRect, hl);
     const qreal r = std::clamp(tokens.radius - hl * 0.5, 0.0, std::min(borderRect.width(), borderRect.height()) * 0.5);
 
     painter->save();
@@ -1618,7 +1618,7 @@ bool drawMenuItem(const QProxyStyle *style, const QStyleOptionMenuItem *option, 
         if (option->text.isEmpty() && option->icon.isNull()) {
             const qreal dpr = 1.0 / dpx(painter);
             const qreal hl = hairline(dpr);
-            const qreal y = snapStrokeCenter(r.center().y(), dpr, hl);
+            const qreal y = snapStrokeCenter(painter, r.center().y(), hl, Qt::Vertical);
             painter->save();
             painter->setPen(QPen(pt.border, hl));
             painter->drawLine(QPointF(r.left() + 8.0, y), QPointF(r.right() - 8.0, y));
@@ -1697,8 +1697,9 @@ bool drawMenuItem(const QProxyStyle *style, const QStyleOptionMenuItem *option, 
             const QPixmap pix = option->icon.pixmap(QSize(iconExtent, iconExtent), dpr, mode, state);
             const QSizeF logicalSize = pix.deviceIndependentSize();
             const QRectF iconRectF(iconRect);
-            const QPointF topLeft(snapToDevicePixel(iconRectF.center().x() - logicalSize.width() * 0.5, dpr),
-                                  snapToDevicePixel(iconRectF.center().y() - logicalSize.height() * 0.5, dpr));
+            const QPointF topLeft =
+                snapPointToDevicePixel(painter,
+                                       QPointF(iconRectF.center().x() - logicalSize.width() * 0.5, iconRectF.center().y() - logicalSize.height() * 0.5));
             painter->drawPixmap(topLeft, pix);
         }
         x += iconColW;
@@ -1781,7 +1782,7 @@ bool drawMenuTearoff(QPainter *painter, const QStyleOptionMenuItem *option, cons
     painter->save();
     QPen pen(pt.border, hl, Qt::DashLine);
     painter->setPen(pen);
-    const qreal y = snapStrokeCenter(QRectF(option->rect).center().y(), dpr, hl);
+    const qreal y = snapStrokeCenter(painter, QRectF(option->rect).center().y(), hl, Qt::Vertical);
     painter->drawLine(QPointF(option->rect.left() + 8.0, y), QPointF(option->rect.right() - 8.0, y));
     painter->restore();
     return true;

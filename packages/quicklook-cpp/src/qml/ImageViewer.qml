@@ -41,7 +41,10 @@ Item {
             property alias picture: img
             readonly property real dpr: {
                 const w = Window.window;
-                return w && w.devicePixelRatio > 0 ? w.devicePixelRatio : 1;
+                if (w && w.devicePixelRatio > 0) {
+                    return w.devicePixelRatio;
+                }
+                return Screen.devicePixelRatio > 0 ? Screen.devicePixelRatio : 1;
             }
             readonly property bool isSvg: viewer.item.mimeType.startsWith("image/svg")
             readonly property real imgW: viewer.item.imageSize.width
@@ -98,7 +101,10 @@ Item {
             property alias picture: anim
             readonly property real dpr: {
                 const w = Window.window;
-                return w && w.devicePixelRatio > 0 ? w.devicePixelRatio : 1;
+                if (w && w.devicePixelRatio > 0) {
+                    return w.devicePixelRatio;
+                }
+                return Screen.devicePixelRatio > 0 ? Screen.devicePixelRatio : 1;
             }
             readonly property real imgW: viewer.item.imageSize.width
             readonly property real imgH: viewer.item.imageSize.height

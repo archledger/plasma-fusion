@@ -3321,6 +3321,47 @@ int main(int argc, char **argv)
         checkMinimizeDash(1.0, 1.5, 1, QStringLiteral("1.0x window painted onto 1.5x device"));
         checkMinimizeDash(2.0, 1.5, 1, QStringLiteral("2.0x window painted onto 1.5x device"));
 
+        // Maximize glyph at 2.0x (size 13, 2-dpx even stroke, edges at ±6.5 dpx from center):
+        // snapping the box edges rather than only the center yields 2 crisp dpx rows on both top
+        // and bottom edges (4 active rows total across the center column, 0 partial fringe rows).
+        {
+            auto in = h.create(base(2.0));
+            if (in.deco) {
+                const QImage img = h.paintTitle(in.deco, 2.0);
+                const QPointF maxC = h.buttonCenter(in.deco, DecorationButtonType::Maximize);
+                const int cx = int(std::round(maxC.x() * 2.0));
+                const int cy = int(std::round(maxC.y() * 2.0));
+                const QColor bg = img.pixelColor(cx, cy);
+                auto diff = [&](const QColor &c) {
+                    return std::abs(c.red() - bg.red()) + std::abs(c.green() - bg.green()) + std::abs(c.blue() - bg.blue());
+                };
+                int peakDiff = 0;
+                int activeRows = 0;
+                int partialRows = 0;
+                QStringList profile;
+                for (int y = cy - 12; y <= cy + 12; ++y) {
+                    peakDiff = std::max(peakDiff, diff(img.pixelColor(cx, y)));
+                }
+                for (int y = cy - 12; y <= cy + 12; ++y) {
+                    const int d = diff(img.pixelColor(cx, y));
+                    if (d > 12) {
+                        ++activeRows;
+                        if (d < peakDiff * 7 / 10) {
+                            ++partialRows;
+                        }
+                        profile << QStringLiteral("%1:%2").arg(y).arg(d);
+                    }
+                }
+                h.check(peakDiff > 80 && activeRows == 4 && partialRows == 0,
+                        QStringLiteral("2.0x maximize glyph top+bottom edges expected 4 crisp dpx rows (got active=%1 partial=%2 peak=%3 [%4])")
+                            .arg(activeRows)
+                            .arg(partialRows)
+                            .arg(peakDiff)
+                            .arg(profile.join(QLatin1Char(' '))));
+                h.destroy(in);
+            }
+        }
+
         // Close button top glint thickness must match hairline at 1.75x and 2.0x (2 dpx),
         // and button visual rects must snap to integer dpx diameters (42 dpx at 1.5x, 49 dpx at 1.75x, 56 dpx at 2.0x).
         for (const qreal s : {1.5, 1.75, 2.0}) {

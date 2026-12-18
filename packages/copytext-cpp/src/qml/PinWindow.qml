@@ -28,7 +28,9 @@ Window {
     property bool dragging: false
     property point dragOrigin: Qt.point(0, 0)
     readonly property bool hovered: surfaceHover.hovered || toolbarHover.hovered
-    readonly property real dpr: pinWindow.devicePixelRatio > 0 ? pinWindow.devicePixelRatio : 1.0
+    readonly property real dpr: pinWindow.devicePixelRatio > 0
+        ? pinWindow.devicePixelRatio
+        : (Screen.devicePixelRatio > 0 ? Screen.devicePixelRatio : 1.0)
     readonly property real hairline: Math.max(1, Math.floor(dpr + 0.25)) / dpr
 
     color: "transparent"

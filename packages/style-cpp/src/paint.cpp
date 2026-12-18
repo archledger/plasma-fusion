@@ -204,19 +204,19 @@ bool usesPrimaryButtonFill(const QStyleOptionButton *btnOpt)
     return btnOpt->state.testFlag(QStyle::State_On) || (!flat && btnOpt->features.testFlag(QStyleOptionButton::DefaultButton));
 }
 
-QRectF tabBaselineRect(const QRectF &r, QTabBar::Shape shape, qreal dpr)
+QRectF tabBaselineRect(const QPainter *painter, const QRectF &r, QTabBar::Shape shape)
 {
-    const qreal hl = hairline(dpr);
+    const qreal hl = hairline(painterDpr(painter));
     if (shape == QTabBar::RoundedSouth || shape == QTabBar::TriangularSouth) {
-        return QRectF(r.left(), snapToDevicePixel(r.top(), dpr), r.width(), hl);
+        return QRectF(r.left(), snapToDevicePixel(painter, r.top(), Qt::Vertical), r.width(), hl);
     }
     if (shape == QTabBar::RoundedWest || shape == QTabBar::TriangularWest) {
-        return QRectF(snapToDevicePixel(r.right(), dpr) - hl, r.top(), hl, r.height());
+        return QRectF(snapToDevicePixel(painter, r.right(), Qt::Horizontal) - hl, r.top(), hl, r.height());
     }
     if (shape == QTabBar::RoundedEast || shape == QTabBar::TriangularEast) {
-        return QRectF(snapToDevicePixel(r.left(), dpr), r.top(), hl, r.height());
+        return QRectF(snapToDevicePixel(painter, r.left(), Qt::Horizontal), r.top(), hl, r.height());
     }
-    return QRectF(r.left(), snapToDevicePixel(r.bottom(), dpr) - hl, r.width(), hl);
+    return QRectF(r.left(), snapToDevicePixel(painter, r.bottom(), Qt::Vertical) - hl, r.width(), hl);
 }
 
 void drawProgressCapsule(QPainter *painter, const QRectF &groove, const QStyleOptionProgressBar *pbOpt, const ControlTokens &t, bool drawTrack, bool drawFill)
@@ -316,7 +316,7 @@ void drawButtonPanel(QPainter *painter,
 
     const qreal dpr = painterDpr(painter);
     const qreal borderW = hairline(dpr);
-    const QRectF rect = insetRectForStroke(QRectF(rawRect), dpr, borderW);
+    const QRectF rect = insetRectForStroke(painter, QRectF(rawRect), borderW);
     const qreal radius = std::min(10.0, std::min(rect.width(), rect.height()) * 0.5);
 
     if (!enabled) {
@@ -412,7 +412,7 @@ void drawLineEditSurfaceWithFill(QPainter *painter, const QRect &rawRect, const 
     const bool enabled = option->state.testFlag(QStyle::State_Enabled);
     const qreal dpr = painterDpr(painter);
     const qreal hl = hairline(dpr);
-    const QRectF rect = insetRectForStroke(QRectF(rawRect), dpr, hl);
+    const QRectF rect = insetRectForStroke(painter, QRectF(rawRect), hl);
     const qreal radius = std::min(10.0, std::min(rect.width(), rect.height()) * 0.5);
 
     painter->save();
@@ -452,7 +452,7 @@ void drawLineEditBorder(QPainter *painter,
 
     const qreal dpr = painterDpr(painter);
     const qreal borderW = focused ? snappedBoldBorder(dpr) : hairline(dpr);
-    const QRectF rect = insetRectForStroke(QRectF(rawRect), dpr, borderW);
+    const QRectF rect = insetRectForStroke(painter, QRectF(rawRect), borderW);
     const qreal radius = std::min(10.0, std::min(rect.width(), rect.height()) * 0.5);
 
     QColor borderColor;
@@ -575,10 +575,46 @@ qreal hairline(qreal dpr)
     return std::max(1.0, std::floor(safeDpr + 0.25)) / safeDpr;
 }
 
+namespace
+{
+
+struct AxisTransform {
+    qreal scale = 1.0;
+    qreal offset = 0.0;
+};
+
+AxisTransform painterAxisTransform(const QPainter *painter, Qt::Orientation axis)
+{
+    if (painter) {
+        const QTransform t = painter->deviceTransform();
+        if (t.type() <= QTransform::TxScale) {
+            const qreal s = (axis == Qt::Horizontal) ? t.m11() : t.m22();
+            const qreal o = (axis == Qt::Horizontal) ? t.dx() : t.dy();
+            if (std::abs(s) > 1e-6) {
+                return AxisTransform{s, o};
+            }
+        }
+    }
+    return AxisTransform{painterDpr(painter), 0.0};
+}
+
+} // namespace
+
 qreal snapToDevicePixel(qreal value, qreal dpr)
 {
     const qreal safeDpr = dpr > 0.0 ? dpr : 1.0;
     return std::round(value * safeDpr) / safeDpr;
+}
+
+qreal snapToDevicePixel(const QPainter *painter, qreal value, Qt::Orientation axis)
+{
+    const AxisTransform ax = painterAxisTransform(painter, axis);
+    return (std::round(value * ax.scale + ax.offset) - ax.offset) / ax.scale;
+}
+
+QPointF snapPointToDevicePixel(const QPainter *painter, const QPointF &point)
+{
+    return QPointF(snapToDevicePixel(painter, point.x(), Qt::Horizontal), snapToDevicePixel(painter, point.y(), Qt::Vertical));
 }
 
 qreal snapStrokeCenter(qreal value, qreal dpr, qreal strokeWidth)
@@ -591,6 +627,15 @@ qreal snapStrokeCenter(qreal value, qreal dpr, qreal strokeWidth)
     return std::round(value * safeDpr) / safeDpr;
 }
 
+qreal snapStrokeCenter(const QPainter *painter, qreal value, qreal strokeWidth, Qt::Orientation axis)
+{
+    const AxisTransform ax = painterAxisTransform(painter, axis);
+    const int strokeDpx = std::max(1, int(std::lround(strokeWidth * std::abs(ax.scale))));
+    const qreal dev = value * ax.scale + ax.offset;
+    const qreal snapped = (strokeDpx % 2 != 0) ? (std::floor(dev) + 0.5) : std::round(dev);
+    return (snapped - ax.offset) / ax.scale;
+}
+
 QRectF snapOuterRect(const QRectF &rect, qreal dpr)
 {
     const qreal safeDpr = dpr > 0.0 ? dpr : 1.0;
@@ -601,9 +646,27 @@ QRectF snapOuterRect(const QRectF &rect, qreal dpr)
     return QRectF(QPointF(left, top), QPointF(right, bottom));
 }
 
+QRectF snapOuterRect(const QPainter *painter, const QRectF &rect)
+{
+    const qreal left = snapToDevicePixel(painter, rect.left(), Qt::Horizontal);
+    const qreal top = snapToDevicePixel(painter, rect.top(), Qt::Vertical);
+    const qreal right = snapToDevicePixel(painter, rect.right(), Qt::Horizontal);
+    const qreal bottom = snapToDevicePixel(painter, rect.bottom(), Qt::Vertical);
+    return QRectF(QPointF(left, top), QPointF(right, bottom));
+}
+
 QRectF insetRectForStroke(const QRectF &outerRect, qreal dpr, qreal strokeWidth)
 {
     const QRectF snapped = snapOuterRect(outerRect, dpr);
+    const qreal half = std::max<qreal>(0.0, strokeWidth * 0.5);
+    const qreal halfX = std::min(half, snapped.width() * 0.5);
+    const qreal halfY = std::min(half, snapped.height() * 0.5);
+    return snapped.adjusted(halfX, halfY, -halfX, -halfY);
+}
+
+QRectF insetRectForStroke(const QPainter *painter, const QRectF &outerRect, qreal strokeWidth)
+{
+    const QRectF snapped = snapOuterRect(painter, outerRect);
     const qreal half = std::max<qreal>(0.0, strokeWidth * 0.5);
     const qreal halfX = std::min(half, snapped.width() * 0.5);
     const qreal halfY = std::min(half, snapped.height() * 0.5);
@@ -971,7 +1034,7 @@ bool drawPrimitiveElement(const QProxyStyle *style,
         const QRectF optionRect(option->rect);
         const qreal side = std::min(optionRect.width(), optionRect.height());
         const QRectF rawBox(optionRect.center().x() - side * 0.5, optionRect.center().y() - side * 0.5, side, side);
-        const QRectF box = insetRectForStroke(rawBox, dpr, borderW);
+        const QRectF box = insetRectForStroke(painter, rawBox, borderW);
         const qreal radius = std::min(6.0, std::min(box.width(), box.height()) * 0.5);
 
         painter->save();
@@ -1037,7 +1100,7 @@ bool drawPrimitiveElement(const QProxyStyle *style,
         const QRectF optionRect(option->rect);
         const qreal side = std::min(optionRect.width(), optionRect.height());
         const QRectF rawCircle(optionRect.center().x() - side * 0.5, optionRect.center().y() - side * 0.5, side, side);
-        const QRectF insetCircle = insetRectForStroke(rawCircle, dpr, borderW);
+        const QRectF insetCircle = insetRectForStroke(painter, rawCircle, borderW);
         const QRectF circle(insetCircle.left(), insetCircle.top(), std::max(2.0, insetCircle.width()), std::max(2.0, insetCircle.height()));
 
         painter->save();
@@ -1084,7 +1147,7 @@ bool drawPrimitiveElement(const QProxyStyle *style,
         painter->save();
         painter->setPen(Qt::NoPen);
         painter->setBrush(t.border);
-        painter->drawRect(tabBaselineRect(QRectF(option->rect), shape, painterDpr(painter)));
+        painter->drawRect(tabBaselineRect(painter, QRectF(option->rect), shape));
         painter->restore();
         return true;
     }
@@ -1353,7 +1416,7 @@ bool drawControlElement(const QProxyStyle *style,
         // Baseline hairline across tab span
         painter->setBrush(t.border);
         const QTabBar::Shape shape = tabOpt->shape;
-        painter->drawRect(tabBaselineRect(r, shape, painterDpr(painter)));
+        painter->drawRect(tabBaselineRect(painter, r, shape));
 
         const bool south = (shape == QTabBar::RoundedSouth || shape == QTabBar::TriangularSouth);
         const bool west = (shape == QTabBar::RoundedWest || shape == QTabBar::TriangularWest);
@@ -1584,7 +1647,7 @@ bool drawComplexControlElement(const QProxyStyle *style,
         const QRectF editRectF(editRect);
         const qreal dpr = painterDpr(painter);
         const qreal hl = hairline(dpr);
-        const QRectF fullBox = snapOuterRect(QRectF(sbOpt->rect), dpr).adjusted(hl, hl, -hl, -hl);
+        const QRectF fullBox = snapOuterRect(painter, QRectF(sbOpt->rect)).adjusted(hl, hl, -hl, -hl);
 
         if (sbOpt->frame && !upRect.isEmpty() && !downRect.isEmpty() && !editRect.isEmpty()) {
             const QPointF upCenter = upRectF.center();
@@ -1599,24 +1662,30 @@ bool drawComplexControlElement(const QProxyStyle *style,
             if (splitAcrossEdit) {
                 const QRectF &leftBtn = (upCenter.x() < downCenter.x()) ? upRectF : downRectF;
                 const QRectF &rightBtn = (upCenter.x() < downCenter.x()) ? downRectF : upRectF;
-                const qreal leftDividerX = snapStrokeCenter((leftBtn.right() + editRectF.left()) * 0.5, dpr, hl);
-                const qreal rightDividerX = snapStrokeCenter((editRectF.right() + rightBtn.left()) * 0.5, dpr, hl);
+                const qreal leftDividerX = snapStrokeCenter(painter, (leftBtn.right() + editRectF.left()) * 0.5, hl, Qt::Horizontal);
+                const qreal rightDividerX = snapStrokeCenter(painter, (editRectF.right() + rightBtn.left()) * 0.5, hl, Qt::Horizontal);
                 painter->drawLine(QPointF(leftDividerX, fullBox.top()), QPointF(leftDividerX, fullBox.bottom()));
                 painter->drawLine(QPointF(rightDividerX, fullBox.top()), QPointF(rightDividerX, fullBox.bottom()));
             } else {
                 const bool buttonsOnLeft = std::max(upCenter.x(), downCenter.x()) < editCenter.x();
-                const qreal editDividerX = snapStrokeCenter(buttonsOnLeft ? (std::max(upRectF.right(), downRectF.right()) + editRectF.left()) * 0.5
+                const qreal editDividerX = snapStrokeCenter(painter,
+                                                            buttonsOnLeft ? (std::max(upRectF.right(), downRectF.right()) + editRectF.left()) * 0.5
                                                                           : (editRectF.right() + std::min(upRectF.left(), downRectF.left())) * 0.5,
-                                                            dpr,
-                                                            hl);
+                                                            hl,
+                                                            Qt::Horizontal);
                 painter->drawLine(QPointF(editDividerX, fullBox.top()), QPointF(editDividerX, fullBox.bottom()));
                 if (sideBySide) {
                     const qreal btnDividerX =
-                        snapStrokeCenter((std::min(upRectF.right(), downRectF.right()) + std::max(upRectF.left(), downRectF.left())) * 0.5, dpr, hl);
+                        snapStrokeCenter(painter,
+                                         (std::min(upRectF.right(), downRectF.right()) + std::max(upRectF.left(), downRectF.left())) * 0.5,
+                                         hl,
+                                         Qt::Horizontal);
                     painter->drawLine(QPointF(btnDividerX, fullBox.top()), QPointF(btnDividerX, fullBox.bottom()));
                 } else {
-                    const qreal midY =
-                        snapStrokeCenter((std::min(upRectF.bottom(), downRectF.bottom()) + std::max(upRectF.top(), downRectF.top())) * 0.5, dpr, hl);
+                    const qreal midY = snapStrokeCenter(painter,
+                                                        (std::min(upRectF.bottom(), downRectF.bottom()) + std::max(upRectF.top(), downRectF.top())) * 0.5,
+                                                        hl,
+                                                        Qt::Vertical);
                     if (buttonsOnLeft) {
                         painter->drawLine(QPointF(fullBox.left(), midY), QPointF(editDividerX, midY));
                     } else {
@@ -1774,7 +1843,7 @@ bool drawComplexControlElement(const QProxyStyle *style,
             const QRectF barRect(tbOpt->rect);
             painter->setPen(Qt::NoPen);
             painter->setBrush(t.border);
-            painter->drawRect(QRectF(barRect.left(), snapToDevicePixel(barRect.bottom(), dpr) - hl, barRect.width(), hl));
+            painter->drawRect(QRectF(barRect.left(), snapToDevicePixel(painter, barRect.bottom(), Qt::Vertical) - hl, barRect.width(), hl));
         }
 
         const bool enabled = tbOpt->state.testFlag(QStyle::State_Enabled);
@@ -1786,8 +1855,8 @@ bool drawComplexControlElement(const QProxyStyle *style,
                 const QPixmap pix = tbOpt->icon.pixmap(QSize(extent, extent), dpr, mode);
                 const QSizeF logical = pix.deviceIndependentSize();
                 const QRectF iconRectF(iconRect);
-                const QPointF origin(snapToDevicePixel(iconRectF.center().x() - logical.width() * 0.5, dpr),
-                                     snapToDevicePixel(iconRectF.center().y() - logical.height() * 0.5, dpr));
+                const QPointF origin =
+                    snapPointToDevicePixel(painter, QPointF(iconRectF.center().x() - logical.width() * 0.5, iconRectF.center().y() - logical.height() * 0.5));
                 painter->drawPixmap(origin, pix);
             }
         }
@@ -1854,8 +1923,8 @@ bool drawComplexControlElement(const QProxyStyle *style,
                     const QPixmap pix = icon.pixmap(QSize(extent, extent), dpr, enabled ? QIcon::Normal : QIcon::Disabled);
                     const QSizeF logical = pix.deviceIndependentSize();
                     const QRectF btnRectF(btnRect);
-                    const QPointF origin(snapToDevicePixel(btnRectF.center().x() - logical.width() * 0.5, dpr),
-                                         snapToDevicePixel(btnRectF.center().y() - logical.height() * 0.5, dpr));
+                    const QPointF origin =
+                        snapPointToDevicePixel(painter, QPointF(btnRectF.center().x() - logical.width() * 0.5, btnRectF.center().y() - logical.height() * 0.5));
                     painter->drawPixmap(origin, pix);
                 }
             }

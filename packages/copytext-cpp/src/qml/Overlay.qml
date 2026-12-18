@@ -49,7 +49,9 @@ Window {
     readonly property bool drawing: mode !== "color" && (box.width > 0 || box.height > 0)
     readonly property color veil: Qt.rgba(8 / 255, 11 / 255, 22 / 255, 0.45)
     readonly property color accent: "#5b9dff"
-    readonly property real dpr: overlay.devicePixelRatio > 0 ? overlay.devicePixelRatio : 1.0
+    readonly property real dpr: overlay.devicePixelRatio > 0
+        ? overlay.devicePixelRatio
+        : (Screen.devicePixelRatio > 0 ? Screen.devicePixelRatio : (captureDpr > 0 ? captureDpr : 1.0))
     readonly property real hairline: Math.max(1, Math.floor(dpr + 0.25)) / dpr
 
     onModeChanged: {

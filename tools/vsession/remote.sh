@@ -91,7 +91,7 @@ scp -q "${SSH_OPTS[@]}" "$HERE/vsession.sh" "$HOST:$R.vsession.sh" && scp -q "${
   && scp -q "${SSH_OPTS[@]}" "$HERE/pfinput.py" "$HOST:$R.pfinput.py" || exit 1
 # Optional switches of vsession.sh, passed on only when set.
 OPTS=
-for v in PFV_TABLET PFV_ANIM PFV_FONT_PT PFV_LANGUAGE PFV_SHELL PFV_CWD PFV_KDE_PROFILE PFV_XWAYLAND PFV_LOCK; do
+for v in PFV_TABLET PFV_ANIM PFV_FONT_PT PFV_LANGUAGE PFV_SHELL PFV_CWD PFV_KDE_PROFILE PFV_XWAYLAND PFV_LOCK PFV_HIDPI_SCALES; do
   [ -n "${!v:-}" ] && OPTS+="$v=$(printf %q "${!v}") "
 done
 ssh -o BatchMode=yes "${SSH_OPTS[@]}" "$HOST" "${OPTS}PFV_SCALE=${PFV_SCALE:-1} PFV_OUTPUTS=${PFV_OUTPUTS:-1} PFV_BASE=$BASE PFINPUT=$R.pfinput.py bash $R.vsession.sh $NAME $R.scenario.sh $SIZE $TMO" || exit 1

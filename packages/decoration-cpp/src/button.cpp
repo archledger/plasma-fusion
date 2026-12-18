@@ -68,9 +68,41 @@ qreal hairlineForScale(qreal scale)
     return scale > 0 ? std::max(1.0, std::floor(scale + 0.25)) / scale : 1.0;
 }
 
+// Dominant horizontal/vertical edge offset from the 24-unit grid centre (12, 12), in logical px.
+// Snapping the edge rather than only the centre keeps even-dpx strokes crisp on both centred
+// bars (Minimize at y=12) and inset box edges (Maximize at x/y = 6, 18 -> ±0.25 * size).
+QPointF glyphEdgeOffset(Glyph glyph, qreal size)
+{
+    const qreal u = size / 24.0;
+    switch (glyph) {
+    case Glyph::Maximize:
+        return QPointF(6.0 * u, 6.0 * u);
+    case Glyph::Restore:
+        return QPointF(6.0 * u, 2.0 * u);
+    case Glyph::Shade:
+    case Glyph::Unshade:
+        return QPointF(0.0, 6.0 * u);
+    case Glyph::KeepAbove:
+    case Glyph::KeepBelow:
+        return QPointF(0.0, 7.0 * u);
+    case Glyph::OnAllDesktops:
+        return QPointF(0.0, 8.0 * u);
+    default:
+        return QPointF(0.0, 0.0);
+    }
+}
+
+qreal snapGlyphAxis(qreal centerCoord, qreal edgeOffset, qreal scale, int strokeDpx)
+{
+    const qreal edgeDpx = (centerCoord - edgeOffset) * scale;
+    const qreal snappedEdgeDpx = (strokeDpx % 2 != 0) ? (std::floor(edgeDpx) + 0.5) : std::round(edgeDpx);
+    return snappedEdgeDpx / scale + edgeOffset;
+}
+
 // Glyph strokes: 1.8 units of the 24 grid (Windows.dc.html svg.i). Snap stroke thickness to whole
-// device pixels and align the glyph centre to a pixel centre (N + 0.5) for odd-dpx strokes or an
-// integer pixel boundary (N) for even-dpx strokes so horizontal/vertical dashes stay crisp at every DPR.
+// device pixels and align each glyph's dominant horizontal/vertical edges to a pixel centre
+// (N + 0.5) for odd-dpx strokes or an integer pixel boundary (N) for even-dpx strokes so strokes
+// stay crisp at every DPR.
 void paintGlyph(QPainter *painter, Glyph glyph, const QPointF &center, qreal size, qreal strokeUnits, const QColor &color, qreal scale)
 {
     if (glyph == Glyph::None || color.alpha() == 0) {
@@ -80,9 +112,8 @@ void paintGlyph(QPainter *painter, Glyph glyph, const QPointF &center, qreal siz
     const qreal rawStroke = strokeUnits * size / 24.0;
     const int strokeDpx = std::max(1, int(std::lround(rawStroke * safeScale)));
     const qreal strokeWidth = qreal(strokeDpx) / safeScale;
-    const QPointF c = (strokeDpx % 2 != 0)
-        ? QPointF((std::floor(center.x() * safeScale) + 0.5) / safeScale, (std::floor(center.y() * safeScale) + 0.5) / safeScale)
-        : QPointF(std::round(center.x() * safeScale) / safeScale, std::round(center.y() * safeScale) / safeScale);
+    const QPointF edgeOffset = glyphEdgeOffset(glyph, size);
+    const QPointF c(snapGlyphAxis(center.x(), edgeOffset.x(), safeScale, strokeDpx), snapGlyphAxis(center.y(), edgeOffset.y(), safeScale, strokeDpx));
     QTransform t;
     t.translate(c.x() - size / 2, c.y() - size / 2);
     t.scale(size / 24.0, size / 24.0);
