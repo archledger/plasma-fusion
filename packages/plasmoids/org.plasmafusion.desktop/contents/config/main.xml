@@ -151,5 +151,9 @@
       <label>Tablet home screen: how many pinned apps each home page holds, comma separated (empty: page 1 fills first). Kept when an app moves between pages.</label>
       <default></default>
     </entry>
+    <entry name="presentationHideIcons" type="Bool">
+      <label>Presentation privacy curtain: hide desktop icons visually without unloading the Folder View layer so icon positions are preserved.</label>
+      <default>false</default>
+    </entry>
   </group>
 </kcfg>

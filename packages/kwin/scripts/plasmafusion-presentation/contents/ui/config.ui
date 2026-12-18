@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ui version="4.0">
+ <class>PlasmaFusionPresentationConfig</class>
+ <widget class="QWidget" name="PlasmaFusionPresentationConfig">
+  <layout class="QFormLayout" name="formLayout">
+   <item row="0" column="1">
+    <widget class="QCheckBox" name="kcfg_Active">
+     <property name="text">
+      <string>Exclude configured sensitive apps from screen capture</string>
+     </property>
+    </widget>
+   </item>
+   <item row="1" column="0">
+    <widget class="QLabel" name="excludedAppsLabel">
+     <property name="text">
+      <string>Apps to exclude from screen capture (window classes or app ids, comma-separated):</string>
+     </property>
+    </widget>
+   </item>
+   <item row="1" column="1">
+    <widget class="QLineEdit" name="kcfg_ExcludedApps"/>
+   </item>
+  </layout>
+ </widget>
+ <resources/>
+ <connections/>
+</ui>
