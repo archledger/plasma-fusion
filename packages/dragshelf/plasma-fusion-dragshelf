@@ -1452,10 +1452,47 @@ def _list_kdeconnect_devices(env: dict[str, str]) -> list[dict[str, str]]:
     return devices
 
 
+_TERMINAL_CANDIDATES: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("konsole", ("-e",)),
+    ("ptyxis", ("--",)),
+    ("alacritty", ("-e",)),
+    ("kitty", ("--",)),
+    ("foot", ("--",)),
+    ("xterm", ("-e",)),
+)
+MAX_LOCALSEND_TARGET_LEN = 128
+
+
+def _find_terminal_command(env: dict[str, str]) -> list[str] | None:
+    path_val = env.get("PATH")
+    for binary, prefix_args in _TERMINAL_CANDIDATES:
+        resolved = shutil.which(binary, path=path_val)
+        if resolved:
+            return [resolved, *prefix_args]
+    return None
+
+
+def _validate_localsend_target(raw: str) -> str:
+    if not isinstance(raw, str):
+        raise DragshelfError("invalid_target", "LocalSend destination must be a string", 2)
+    cleaned = raw.strip()
+    if (
+        not cleaned
+        or len(cleaned) > MAX_LOCALSEND_TARGET_LEN
+        or cleaned.startswith("-")
+        or CONTROL_AND_BIDI_RE.search(cleaned)
+        or any(ch.isspace() for ch in cleaned)
+    ):
+        raise DragshelfError("invalid_target", "invalid LocalSend destination", 2)
+    return cleaned
+
+
 def cmd_send_targets(env: dict[str, str]) -> dict[str, Any]:
     kc_running = _kdeconnect_daemon_running(env)
     kc_devices = _list_kdeconnect_devices(env) if kc_running else []
-    localsend_available = bool(shutil.which("localsend-cli", path=env.get("PATH")))
+    localsend_available = bool(
+        shutil.which("localsend-cli", path=env.get("PATH")) and _find_terminal_command(env)
+    )
     return {
         "status": "ok",
         "kdeConnectRunning": kc_running,
@@ -1536,18 +1573,38 @@ def cmd_send_kdeconnect(
     }
 
 
-def cmd_send_localsend(raw_inputs: list[str], dry_run: bool, env: dict[str, str]) -> dict[str, Any]:
+def cmd_send_localsend(
+    raw_inputs: list[str],
+    dry_run: bool,
+    env: dict[str, str],
+    to: str | None = None,
+) -> dict[str, Any]:
     ls_bin = shutil.which("localsend-cli", path=env.get("PATH"))
     if not ls_bin:
         raise DragshelfError("tool_missing", "localsend-cli is not installed", 1)
 
     items = _inspect_existing_required(raw_inputs, env)
     norm_paths = [it.path for it in items]
-    cmd = [ls_bin, "send", "--", *norm_paths]
+    if to is not None:
+        target = _validate_localsend_target(to)
+        cmd = [ls_bin, "send", "--to", target, "--", *norm_paths]
+        interactive = False
+    else:
+        term_cmd = _find_terminal_command(env)
+        if not term_cmd:
+            raise DragshelfError(
+                "terminal_missing",
+                "no supported terminal emulator found for interactive localsend-cli destination selection",
+                1,
+            )
+        cmd = [*term_cmd, ls_bin, "send", "--", *norm_paths]
+        interactive = True
+
     if dry_run:
         return {
             "status": "ok",
             "dryRun": True,
+            "interactive": interactive,
             "command": cmd,
         }
 
@@ -1566,6 +1623,7 @@ def cmd_send_localsend(raw_inputs: list[str], dry_run: bool, env: dict[str, str]
     return {
         "status": "ok",
         "dryRun": False,
+        "interactive": interactive,
         "launched": True,
         "items": norm_paths,
     }
@@ -1604,6 +1662,7 @@ def _build_parser() -> _JsonArgumentParser:
 
     p_ls = sub.add_parser("send-localsend", help="Send local items via localsend-cli")
     p_ls.add_argument("--dry-run", action="store_true", help="Print resolved command without executing it")
+    p_ls.add_argument("--to", default=None, metavar="TARGET", help="Optional explicit LocalSend destination")
     p_ls.add_argument("paths", nargs="+", metavar="PATH_OR_URI", help="Local paths or file:// URIs")
 
     return parser
@@ -1631,7 +1690,7 @@ def main(argv: list[str] | None = None, env: dict[str, str] | None = None) -> in
         elif args.command == "send-kdeconnect":
             payload = cmd_send_kdeconnect(args.device_id, args.paths, bool(args.dry_run), env_map)
         elif args.command == "send-localsend":
-            payload = cmd_send_localsend(args.paths, bool(args.dry_run), env_map)
+            payload = cmd_send_localsend(args.paths, bool(args.dry_run), env_map, to=args.to)
         else:
             raise DragshelfError("invalid_args", f"unknown command: {args.command}", 2)
     except DragshelfError as exc:

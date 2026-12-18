@@ -921,6 +921,17 @@ open({str(ls_sentinel)!r}, "w").write("BAD")
 """,
         )
         env = self._base_env()
+        # Without a terminal emulator for interactive destination selection, localsendAvailable stays false.
+        res_no_term = run_cli(["send-targets"], env)
+        self.assertEqual(res_no_term.returncode, 0, res_no_term.stderr)
+        self.assertFalse(parse_ascii_json(res_no_term.stdout)["localsendAvailable"])
+
+        make_executable(
+            self.bin_dir / "konsole",
+            f"""#!{sys.executable}
+open({str(ls_sentinel)!r}, "w").write("BAD")
+""",
+        )
         res = run_cli(["send-targets"], env)
         self.assertEqual(res.returncode, 0, res.stderr)
         data = parse_ascii_json(res.stdout)
@@ -934,7 +945,7 @@ open({str(ls_sentinel)!r}, "w").write("BAD")
             },
         )
         self.assertFalse(kc_sentinel.exists(), "kdeconnect-cli must NOT run when daemon is not owned")
-        self.assertFalse(ls_sentinel.exists(), "localsend-cli must NOT run during send-targets")
+        self.assertFalse(ls_sentinel.exists(), "localsend-cli and konsole must NOT run during send-targets")
 
         # When busctl itself is absent, send-targets stays ok and never invokes kdeconnect-cli.
         (self.bin_dir / "busctl").unlink()
@@ -1074,11 +1085,49 @@ os.replace({str(record_tmp)!r}, {str(record)!r})
 """,
         )
 
+        # Without a terminal emulator, interactive send-localsend fails cleanly with terminal_missing.
+        r_no_term = run_cli(["send-localsend", "--dry-run", "--", f1.as_uri(), str(f2)], env)
+        self.assertNotEqual(r_no_term.returncode, 0)
+        self.assertEqual(parse_ascii_json(r_no_term.stdout)["code"], "terminal_missing")
+
+        # Explicit --to target runs localsend-cli directly without needing a terminal, and validates input.
+        r_bad_to = run_cli(["send-localsend", "--to=--flag", "--", str(f1)], env)
+        self.assertNotEqual(r_bad_to.returncode, 0)
+        self.assertEqual(parse_ascii_json(r_bad_to.stdout)["code"], "invalid_target")
+
+        r_to_dry = run_cli(["send-localsend", "--dry-run", "--to", "Pixel-9", "--", f1.as_uri(), str(f2)], env)
+        self.assertEqual(r_to_dry.returncode, 0, r_to_dry.stderr)
+        d_to_dry = parse_ascii_json(r_to_dry.stdout)
+        self.assertFalse(d_to_dry["interactive"])
+        self.assertEqual(
+            d_to_dry["command"],
+            [str(self.bin_dir / "localsend-cli"), "send", "--to", "Pixel-9", "--", str(f1), str(f2)],
+        )
+
+        # Interactive launch opens localsend-cli inside a visible terminal emulator (e.g. konsole -e).
+        term_record = self.root / "konsole-call.json"
+        term_record_tmp = self.root / "konsole-call.tmp"
+        make_executable(
+            self.bin_dir / "konsole",
+            f"""#!{sys.executable}
+import json, os, subprocess, sys
+with open({str(term_record_tmp)!r}, "w", encoding="utf-8") as fh:
+    fh.write(json.dumps(sys.argv[1:]))
+os.replace({str(term_record_tmp)!r}, {str(term_record)!r})
+if len(sys.argv) >= 3 and sys.argv[1] == "-e":
+    subprocess.run(sys.argv[2:], check=False)
+""",
+        )
+
         r_dry = run_cli(["send-localsend", "--dry-run", "--", f1.as_uri(), str(f2)], env)
         self.assertEqual(r_dry.returncode, 0, r_dry.stderr)
         d_dry = parse_ascii_json(r_dry.stdout)
         self.assertTrue(d_dry["dryRun"])
-        self.assertEqual(d_dry["command"], [str(self.bin_dir / "localsend-cli"), "send", "--", str(f1), str(f2)])
+        self.assertTrue(d_dry["interactive"])
+        self.assertEqual(
+            d_dry["command"],
+            [str(self.bin_dir / "konsole"), "-e", str(self.bin_dir / "localsend-cli"), "send", "--", str(f1), str(f2)],
+        )
         self.assertFalse(record.exists())
 
         r_real = run_cli(["send-localsend", "--", f1.as_uri(), str(f2)], env)
@@ -1086,10 +1135,16 @@ os.replace({str(record_tmp)!r}, {str(record)!r})
         d_real = parse_ascii_json(r_real.stdout)
         self.assertEqual(d_real["status"], "ok")
         self.assertTrue(d_real["launched"])
+        self.assertTrue(d_real["interactive"])
         deadline = time.monotonic() + 3.0
-        while not record.exists() and time.monotonic() < deadline:
+        while (not record.exists() or not term_record.exists()) and time.monotonic() < deadline:
             time.sleep(0.02)
-        self.assertTrue(record.exists(), "detached localsend-cli did not run")
+        self.assertTrue(term_record.exists(), "detached konsole did not run")
+        self.assertTrue(record.exists(), "detached localsend-cli did not run inside konsole")
+        self.assertEqual(
+            json.loads(term_record.read_text(encoding="utf-8")),
+            ["-e", str(self.bin_dir / "localsend-cli"), "send", "--", str(f1), str(f2)],
+        )
         self.assertEqual(json.loads(record.read_text(encoding="utf-8")), ["send", "--", str(f1), str(f2)])
 
 

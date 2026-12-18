@@ -495,6 +495,18 @@ Window {
     function resetEvents(): void {
         win.events = [];
     }
+    function snapshotDragAll(): void {
+        const dragAll = findAll(shelf, i => i.objectName === "dragAllHandle", [])[0];
+        if (dragAll && typeof dragAll.snapshotBatch === "function") {
+            dragAll.snapshotBatch();
+        }
+    }
+    function finishDragAll(action: int): void {
+        const dragAll = findAll(shelf, i => i.objectName === "dragAllHandle", [])[0];
+        if (dragAll) {
+            dragAll.Drag.dragFinished(action);
+        }
+    }
     function setItemsJson(raw: string): void {
         win.items = JSON.parse(raw);
     }
@@ -711,6 +723,27 @@ def test_content(ui_dir, i18n):
         evs = json.loads(h.getEvents())
         check([e[0] for e in evs] == ["dragOut", "removeItems"] and evs[1][1] == ["/tmp/notes.txt"],
               f"autoClear=true removes dragged paths on non-Ignore drop ({evs})")
+
+        # Drag All snapshots outgoing paths on start so items appended mid-drag are NOT removed.
+        h.resetEvents()
+        h.setProperty("autoClear", True)
+        h.snapshotDragAll()
+        appended = [
+            {"path": "/tmp/<b>evil</b>.png", "url": "file:///tmp/%3Cb%3Eevil%3C/b%3E.png",
+             "name": "<b>evil</b>.png", "mime": "image/png", "icon": "image-png", "size": 1024, "isDir": False},
+            {"path": "/tmp/notes.txt", "url": "file:///tmp/notes.txt",
+             "name": "notes.txt", "mime": "text/plain", "icon": "text-plain", "size": 512, "isDir": False},
+            {"path": "/tmp/late.zip", "url": "file:///tmp/late.zip",
+             "name": "late.zip", "mime": "application/zip", "icon": "application-zip", "size": 2048, "isDir": False},
+        ]
+        h.setItemsJson(json.dumps(appended))
+        h.finishDragAll(Qt.CopyAction.value)
+        evs_snap = json.loads(h.getEvents())
+        check(
+            [e[0] for e in evs_snap] == ["dragOut", "removeItems"]
+            and evs_snap[1][1] == ["/tmp/<b>evil</b>.png", "/tmp/notes.txt"],
+            f"Drag All autoClear removes only the snapshotted batch, not late-staged items ({evs_snap})",
+        )
 
         # Action buttons emit their signals cleanly.
         h.resetEvents()
@@ -1123,12 +1156,13 @@ def test_real_helper_integration(pkg_dir, helper_path, i18n):
             encoding="utf-8",
         )
 
-        # Scratch PATH prefix with a deterministic localsend-cli stub while keeping real busctl/gio.
+        # Scratch PATH prefix with deterministic localsend-cli + konsole stubs while keeping real busctl/gio.
         bin_dir = home_path / "bin"
         bin_dir.mkdir(parents=True, exist_ok=True)
-        ls_stub = bin_dir / "localsend-cli"
-        ls_stub.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
-        ls_stub.chmod(0o755)
+        for stub_name in ("localsend-cli", "konsole"):
+            stub_path = bin_dir / stub_name
+            stub_path.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            stub_path.chmod(0o755)
 
         # Real file with a space in its name (tests %20 URI round-trip + shellQuote) and a broken symlink.
         files_dir = home_path / "files"

@@ -472,14 +472,35 @@ FocusScope {
                 ColorAnimation { duration: content.motion.hover }
             }
 
+            // Snapshot the outgoing batch when Drag All starts so items appended mid-drag
+            // (e.g. from an in-flight inspect or ZIP) are never cleared by autoClearOnDragOut.
+            property var pendingDragPaths: []
+            property var pendingDragUrls: []
+
+            function snapshotBatch(): void {
+                pendingDragPaths = Shelf.pathsOf(content.items);
+                pendingDragUrls = Shelf.urlsOf(content.items);
+            }
+
             Drag.dragType: Drag.Automatic
             Drag.active: false
             Drag.supportedActions: Qt.CopyAction | Qt.MoveAction
             Drag.proposedAction: Qt.CopyAction
-            Drag.mimeData: ({ "text/uri-list": Shelf.formatUriList(Shelf.urlsOf(content.items)) })
+            Drag.mimeData: ({
+                "text/uri-list": Shelf.formatUriList(
+                    dragAllHandle.pendingDragUrls.length > 0
+                        ? dragAllHandle.pendingDragUrls
+                        : Shelf.urlsOf(content.items)
+                )
+            })
             Drag.onDragFinished: dropAction => {
+                const dragged = dragAllHandle.pendingDragPaths.length > 0
+                    ? dragAllHandle.pendingDragPaths.slice()
+                    : Shelf.pathsOf(content.items);
+                dragAllHandle.pendingDragPaths = [];
+                dragAllHandle.pendingDragUrls = [];
                 dragAllHandle.Drag.active = false;
-                content.finishDragOut(Shelf.pathsOf(content.items), dropAction);
+                content.finishDragOut(dragged, dropAction);
             }
 
             FusionSpecularRim {
@@ -526,6 +547,7 @@ FocusScope {
                     if (!dragTriggered && (mouse.buttons & Qt.LeftButton)
                             && Math.hypot(mouse.x - pressPoint.x, mouse.y - pressPoint.y) >= Qt.styleHints.startDragDistance) {
                         dragTriggered = true;
+                        dragAllHandle.snapshotBatch();
                         content.draggingOut = true;
                         dragAllHandle.Drag.active = true;
                     }
