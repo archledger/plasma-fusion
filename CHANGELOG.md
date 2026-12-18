@@ -29,6 +29,17 @@ Newest first. Each release lists the Plasma series it was tested with and the sy
     `eligibleDormant`), connected `keepAboveChanged` to detach pinned windows cleanly from tiled
     layouts, excluded `skipTaskbar`/`skipSwitcher` windows from placement memory, and ignored
     sticky-floating, pinned, and scratchpad windows in dwindle overflow vacancy checks.
+- **Named Workspace Sets (3+ apps):**
+  - Generalized 2-app App Pairs to named multi-app Workspace Sets (1–12 apps across virtual
+    desktops and monitors) via `plasma-fusion workspace-sets <list|show|save|open|remove>` and the
+    bundled `plasma-fusion-workspace-set` helper (14 named slot presets plus explicit fractional
+    coordinates, live KWin window capture, `--reuse` / `--new` modes, optional
+    `org.plasmafusion.workspaceset-<id>.desktop` entries, atomic `0600` + `O_NOFOLLOW` storage,
+    and shell-free launching) while keeping existing `org.plasmafusion.pair-*` App Pairs unchanged.
+  - Wired KWin `plasmafusion-placement` (`WorkspaceSets.js`) capture/apply IPC with late Wayland
+    configure protection, Launcher 2.0 `workspace-set:<slug>` Quick Keys and command-palette
+    matching, and optional v2 profile `"workspaceSets"` export/import parity across
+    `plasma-fusion export`/`import` and System Settings (`kcm_plasmafusion`).
 
 ## 0.11.0 (2026-12-17)
 

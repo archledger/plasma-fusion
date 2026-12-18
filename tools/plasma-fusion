@@ -17,11 +17,14 @@
 #   plasma-fusion restore [OPTIONS]  undo setup from a backup (--list shows them; see --help)
 #   plasma-fusion export [FILE] [--section S ...] [--no-layout]
 #                                    export a v2 JSON profile (settings, layout, shortcuts, App
-#                                    Pairs, Quick Settings, snippets); writes to stdout if omitted
+#                                    Pairs, Workspace Sets, Quick Settings, snippets); writes to
+#                                    stdout if omitted
 #   plasma-fusion import FILE [--dry-run] [--section S ...]
 #                                    validate and import a v1 or v2 JSON profile
 #   plasma-fusion tiling-shortcuts [status|check <vim|arrows>|apply <vim|arrows>|clear]
 #                                    manage zero-collision shortcut presets for dynamic tiling
+#   plasma-fusion workspace-sets <list|show|save|open|remove> [OPTIONS]
+#                                    manage and launch Named Workspace Sets (3+ apps)
 #   plasma-fusion wallpaper-video fit FILE [--width W --height H]
 #                                    fit a video to this screen's pixels and frame rate, into the cache
 #   plasma-fusion drop-user-copy     move a per-user copy in ~/.local that hides the package aside
@@ -45,6 +48,24 @@ VERSION=$(cat "$PF/version")
 TOOLS=$PF/tools/device
 DATA=${XDG_DATA_HOME:-$HOME/.local/share}
 STATE=${XDG_STATE_HOME:-$HOME/.local/state}/plasma-fusion
+# Plasma Fusion's helper programs: the user's staged copy first, then this package's sibling
+# libexec/lib (so isolated prefixes such as Nix store paths or buildroots resolve their own copy),
+# then the canonical system helper directories (same order as tools/device/fusion-config.sh).
+HELPER_DIRS=("$HOME/.local/libexec/plasma-fusion" /usr/local/libexec/plasma-fusion /usr/libexec/plasma-fusion /usr/lib/plasma-fusion
+  /run/current-system/sw/libexec/plasma-fusion)
+
+helper_path() { # NAME: prints the first executable helper in staged, package, or system dirs
+  local d pkg_prefix
+  if [ -x "${HELPER_DIRS[0]}/$1" ]; then
+    printf '%s\n' "${HELPER_DIRS[0]}/$1"
+    return 0
+  fi
+  pkg_prefix=$(dirname "$SHARE")
+  for d in "${pkg_prefix%/}/libexec/plasma-fusion" "${pkg_prefix%/}/lib/plasma-fusion" "${HELPER_DIRS[@]:1}"; do
+    [ -x "$d/$1" ] && { printf '%s\n' "$d/$1"; return 0; }
+  done
+  return 1
+}
 
 usage() { sed -n '/^#   plasma-fusion setup/,/^#   plasma-fusion version/p' "$SELF" | sed 's/^# \{0,1\}//'; }
 
@@ -677,6 +698,24 @@ gate_cmd() {
   PF_CLI_NAME="plasma-fusion" exec bash "$gate_script" "$action"
 }
 
+workspace_sets_cmd() {
+  local helper
+  case ${1:-} in
+    -h|--help)
+      if [ $# -gt 1 ]; then
+        echo "plasma-fusion workspace-sets: unexpected argument '$2'" >&2
+        exit 2
+      fi ;;
+  esac
+  helper=$(helper_path plasma-fusion-workspace-set) ||
+    helper=$(dirname "$SELF")/../packages/workspacesets/plasma-fusion-workspace-set
+  if [ ! -x "$helper" ]; then
+    echo "plasma-fusion workspace-sets: plasma-fusion-workspace-set helper not found" >&2
+    exit 1
+  fi
+  PF_CLI_NAME="plasma-fusion workspace-sets" exec "$helper" "$@"
+}
+
 cmd=${1:-}
 [ $# -eq 0 ] || shift
 case $cmd in
@@ -709,6 +748,8 @@ case $cmd in
     gate_cmd "$@" ;;
   export|import|tiling-shortcuts)
     PF_SHARE="$SHARE" exec python3 "$TOOLS/profile-io.py" "$cmd" "$@" ;;
+  workspace-sets)
+    workspace_sets_cmd "$@" ;;
   wallpaper-video)
     exec bash "$TOOLS/wallpaper-video.sh" "$@" ;;
   status)

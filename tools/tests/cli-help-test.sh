@@ -16,6 +16,7 @@ CONFIG_SH=$TOP/tools/device/fusion-config.sh
 RESTORE_SH=$TOP/tools/device/fusion-restore.sh
 WALLPAPER_SH=$TOP/tools/device/wallpaper-video.sh
 PROFILE_IO_PY=$TOP/tools/device/profile-io.py
+WORKSPACE_SET_HELPER=$TOP/packages/workspacesets/plasma-fusion-workspace-set
 GATE_SH=$TOP/tools/device/gate/plasma-fusion-gate.sh
 KCM_QML=$TOP/packages/kcm-cpp/src/ui/main.qml
 KCM_JSON=$TOP/packages/kcm-cpp/src/kcm_plasmafusion.json
@@ -38,8 +39,9 @@ check() { local what=$1; shift; if "$@"; then ok "$what"; else bad "$what"; fi; 
 
 # Build a fake packaged installation layout next to bin/plasma-fusion (../share/plasma-fusion).
 PKG=$WORK/pkg
-mkdir -p "$PKG/bin" "$PKG/share/plasma-fusion/tools/device/gate"
+mkdir -p "$PKG/bin" "$PKG/libexec/plasma-fusion" "$PKG/share/plasma-fusion/tools/device/gate"
 ln -s "$CLI" "$PKG/bin/plasma-fusion"
+ln -s "$WORKSPACE_SET_HELPER" "$PKG/libexec/plasma-fusion/plasma-fusion-workspace-set"
 ln -s "$CONFIG_SH" "$PKG/share/plasma-fusion/tools/device/fusion-config.sh"
 ln -s "$RESTORE_SH" "$PKG/share/plasma-fusion/tools/device/fusion-restore.sh"
 ln -s "$WALLPAPER_SH" "$PKG/share/plasma-fusion/tools/device/wallpaper-video.sh"
@@ -82,6 +84,7 @@ check "top-level --help lists gate subcommand" grep -qF 'plasma-fusion gate' "$S
 check "top-level --help lists export subcommand" grep -qF 'plasma-fusion export' "$STDOUT"
 check "top-level --help lists import subcommand" grep -qF 'plasma-fusion import' "$STDOUT"
 check "top-level --help lists tiling-shortcuts subcommand" grep -qF 'plasma-fusion tiling-shortcuts' "$STDOUT"
+check "top-level --help lists workspace-sets subcommand" grep -qF 'plasma-fusion workspace-sets' "$STDOUT"
 check "top-level --help lists wallpaper-video subcommand" grep -qF 'plasma-fusion wallpaper-video' "$STDOUT"
 
 # 2. CRITICAL: drop-user-copy --help and unknown flags never move user files.
@@ -236,6 +239,46 @@ for act in status check apply clear; do
   run_cli tiling-shortcuts "$act" --bogus
   check "tiling-shortcuts $act --bogus exits 2 outside session" test "$RC" = 2
 done
+
+# 10c. workspace-sets --help / -h, unknown flags, subcommand help, and staged-tree dispatch offline.
+run_cli workspace-sets --help
+check "workspace-sets --help exits 0 outside session" test "$RC" = 0
+check "workspace-sets --help writes to stdout with empty stderr" \
+  bash -c 'grep -qF "plasma-fusion workspace-sets" "$0" && [ ! -s "$1" ]' "$STDOUT" "$STDERR"
+run_cli workspace-sets -h
+check "workspace-sets -h exits 0 outside session" test "$RC" = 0
+check "workspace-sets -h has empty stderr" test ! -s "$STDERR"
+run_cli workspace-sets --bogus
+check "workspace-sets --bogus exits 2 outside session" test "$RC" = 2
+check "workspace-sets --bogus writes error to stderr" test -s "$STDERR"
+run_cli workspace-sets --help --bogus
+check "workspace-sets --help --bogus exits 2 outside session" test "$RC" = 2
+check "workspace-sets --help --bogus writes error to stderr" test -s "$STDERR"
+for act in list show save open remove; do
+  run_cli workspace-sets "$act" --help
+  check "workspace-sets $act --help exits 0 outside session" test "$RC" = 0
+  check "workspace-sets $act --help has empty stderr" test ! -s "$STDERR"
+  run_cli workspace-sets "$act" --bogus
+  check "workspace-sets $act --bogus exits 2 outside session" test "$RC" = 2
+done
+run_cli workspace-sets list --json
+check "workspace-sets list --json works from packaged libexec offline" \
+  bash -c '[ "$0" = 0 ] && grep -qF "\"sets\"" "$1" && [ ! -s "$2" ]' "$RC" "$STDOUT" "$STDERR"
+# Staged-tree helper in $HOME/.local/libexec/plasma-fusion/ takes precedence over packaged libexec.
+STAGED_HOME=$WORK/staged-home
+mkdir -p "$STAGED_HOME/.local/libexec/plasma-fusion" "$STAGED_HOME/.local/share" "$STAGED_HOME/.local/state" "$STAGED_HOME/.config"
+cat >"$STAGED_HOME/.local/libexec/plasma-fusion/plasma-fusion-workspace-set" <<'EOF'
+#!/bin/bash
+printf 'staged-helper:%s:%s\n' "${PF_CLI_NAME:-}" "$*"
+EOF
+chmod +x "$STAGED_HOME/.local/libexec/plasma-fusion/plasma-fusion-workspace-set"
+env -u DBUS_SESSION_BUS_ADDRESS -u XDG_RUNTIME_DIR \
+  HOME="$STAGED_HOME" XDG_DATA_HOME="$STAGED_HOME/.local/share" XDG_STATE_HOME="$STAGED_HOME/.local/state" \
+  XDG_CONFIG_HOME="$STAGED_HOME/.config" XDG_DATA_DIRS="$PKG/share" PF_GREETER_ROOT="$WORK/root" \
+  bash "$PKG/bin/plasma-fusion" workspace-sets list --json >"$STDOUT" 2>"$STDERR"
+RC=$?
+check "workspace-sets prefers staged HOME helper when present" \
+  bash -c '[ "$0" = 0 ] && grep -qxF "staged-helper:plasma-fusion workspace-sets:list --json" "$1" && [ ! -s "$2" ]' "$RC" "$STDOUT" "$STDERR"
 
 # 11. plasma-fusion-gate.sh direct --help, no set -e, and packaged PF_GATE_TOOL notification.
 env -i HOME="" PATH="$PATH" bash "$GATE_SH" --help >"$STDOUT" 2>"$STDERR"

@@ -1129,8 +1129,10 @@ def cmd_remove(args: argparse.Namespace) -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
+    raw_prog = CONTROL_AND_BIDI_RE.sub("", os.environ.get("PF_CLI_NAME", "")).strip()
+    prog = raw_prog if raw_prog else "plasma-fusion-workspace-set"
     parser = argparse.ArgumentParser(
-        prog="plasma-fusion-workspace-set",
+        prog=prog,
         description="Manage and open Plasma Fusion Named Workspace Sets (3+ apps).",
     )
     sub = parser.add_subparsers(dest="command", required=True)
@@ -1176,8 +1178,19 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    raw = list(sys.argv[1:] if argv is None else argv)
     parser = build_parser()
-    args = parser.parse_args(argv)
+    if raw and raw[0] in ("-h", "--help") and len(raw) > 1:
+        parser.error(f"unexpected argument: {raw[1]}")
+    if raw and raw[0].startswith("-") and raw[0] not in ("-h", "--help"):
+        parser.error(f"unrecognized arguments: {' '.join(raw)}")
+    if len(raw) >= 2 and raw[0] in ("list", "show", "save", "open", "remove"):
+        rest = raw[1:]
+        before_dd = rest[: rest.index("--")] if "--" in rest else rest
+        if ("-h" in before_dd or "--help" in before_dd) and len(rest) > 1:
+            extra = next((a for a in rest if a not in ("-h", "--help")), rest[1])
+            parser.error(f"unexpected argument: {extra}")
+    args = parser.parse_args(raw)
     return int(args.func(args))
 
 

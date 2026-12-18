@@ -207,10 +207,24 @@ class WorkspaceSetCliIntegrationTest(unittest.TestCase):
             self.assertEqual(res.returncode, 0, f"{cmd} failed: {res.stderr}")
             self.assertTrue(res.stdout.strip(), f"{cmd} must print help to stdout")
 
-        for bad in (("--bogus",), ("list", "--bogus"), ("show", "coding", "--bogus"), ("open", "coding", "--bogus"), ("remove", "coding", "--bogus")):
+        for bad in (
+            ("--bogus",),
+            ("--help", "--bogus"),
+            ("--bogus", "--help"),
+            ("list", "--help", "--bogus"),
+            ("list", "--bogus"),
+            ("show", "coding", "--bogus"),
+            ("open", "coding", "--bogus"),
+            ("remove", "coding", "--bogus"),
+        ):
             res = self.run_cli(*bad)
             self.assertEqual(res.returncode, 2, f"{bad} expected exit 2, got {res.returncode}")
             self.assertTrue(res.stderr.strip(), f"{bad} must write error to stderr")
+
+        res_cli_name = self.run_cli("--help", env_override={"PF_CLI_NAME": "plasma-fusion workspace-sets"})
+        self.assertEqual(res_cli_name.returncode, 0, res_cli_name.stderr)
+        self.assertIn("usage: plasma-fusion workspace-sets", res_cli_name.stdout)
+        self.assertEqual(res_cli_name.stderr, "")
 
     def test_save_list_show_remove_and_desktop_entry_preserves_app_pairs(self) -> None:
         sycoca_log = self.root / "sycoca.log"

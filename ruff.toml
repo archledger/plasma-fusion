@@ -16,6 +16,7 @@ extend-include = [
     "packages/gpu-launch/plasma-fusion-gpu-launch",
     "packages/keyboard/plasma-fusion-keyboard-keys",
     "packages/portal-login/plasma-fusion-portal-login",
+    "packages/workspacesets/plasma-fusion-workspace-set",
     "tools/device/fieldlog/plasma-fusion-fieldlog",
 ]
 

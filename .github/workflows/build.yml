@@ -88,6 +88,9 @@ jobs:
       - name: Discrete-GPU launcher helper (desktop Exec parsing and DBusActivatable bypass)
         run: python3 packages/gpu-launch/tests/gpu_launch_test.py
 
+      - name: Named Workspace Sets helper (storage, slot presets, KWin IPC, shell-free launch)
+        run: python3 packages/workspacesets/tests/workspace_sets_test.py
+
   rpm:
     name: "plasma-fusion RPM (Fedora 44)"
     runs-on: ubuntu-24.04
@@ -199,6 +202,12 @@ jobs:
 
       - name: Saved app pairs' helper (stand-ins for busctl and kbuildsycoca6)
         run: packages/apppairs/tests/helper-unit.sh build/apppairs-helper
+
+      - name: Named Workspace Sets helper and KWin placement matcher
+        run: |
+          set -euo pipefail
+          python3 packages/workspacesets/tests/workspace_sets_test.py
+          node packages/kwin/tests/workspace-sets.test.js
 
       - name: Setup command shortcuts (against a fake kglobalaccel)
         run: tools/device/tests/shortcut-keys-unit.sh build/shortcut-keys

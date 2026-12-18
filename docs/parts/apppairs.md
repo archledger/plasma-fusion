@@ -198,3 +198,87 @@ are tested); a real middle click, Shift or Meta+Alt+N on a kept pair (they reach
 as the hook's `new` and a tap); a real second
 monitor (two virtual outputs are tested); Plasma 6.8 (the dock and the home screen use nothing that
 changed; the navigation effect is built per KWin version).
+
+## Named Workspace Sets (3+ apps)
+
+Named Workspace Sets generalize 2-app split pairs to multi-app layouts of **1 to 12 applications**
+across virtual desktops (`1..25`) and monitors without changing existing App Pairs. Existing
+`~/.local/share/applications/org.plasmafusion.pair-*.desktop` entries, home-screen pair tiles, and
+dock-pinned pairs stay completely untouched and continue to run through `plasma-fusion-app-pair`.
+
+### Storage, CLI, and optional desktop entries
+
+- **Helper (`packages/workspacesets/plasma-fusion-workspace-set`, `tools/build.d/83-workspacesets.sh`):**
+  stdlib-only Python helper installed into `<LIBEXECDIR>/plasma-fusion/plasma-fusion-workspace-set`
+  and dispatched through `plasma-fusion workspace-sets` (resolving staged `~/.local/libexec` first,
+  then package/system `HELPER_DIRS`).
+- **Store:** `${XDG_CONFIG_HOME:-~/.config}/plasmafusion-workspacesets.json` (version `1`, atomic
+  mode-`0600` temp-file rename, `O_NOFOLLOW` symlink/FIFO refusal, `1 MiB` read cap, up to `32` sets
+  of `1..12` apps each). Every `id` slug matches `^[a-z0-9][a-z0-9._-]{0,63}$`, every `desktopId`
+  matches `^[A-Za-z0-9._-]+\.desktop$` (rejecting path separators, leading dots, and `..`), and
+  display/screen strings strip control and BiDi characters.
+- **CLI subcommands:**
+  - `plasma-fusion workspace-sets list [--json]` — list saved sets.
+  - `plasma-fusion workspace-sets show <id> [--json]` — inspect a set's app slots, virtual desktops,
+    and screens.
+  - `plasma-fusion workspace-sets save <name> [--id <slug>] [--app <spec>]... [--desktop-entry]` —
+    save either from repeatable `--app <desktopId>@<slot|x,y,w,h>[:<desktop>[:<screen>]]` specs
+    (14 named slot presets: `left`, `right`, `top`, `bottom`, `top-left`, `top-right`, `bottom-left`,
+    `bottom-right`, `left-third`, `center-third`, `right-third`, `left-two-thirds`,
+    `right-two-thirds`, `full`, or explicit fractional coordinates `x,y,w,h`) or by capturing live
+    eligible KWin windows when `--app` is omitted. With `--desktop-entry`, writes an opt-in
+    `${XDG_DATA_HOME:-~/.local/share}/applications/org.plasmafusion.workspaceset-<id>.desktop` entry
+    (`NoDisplay=false`, never colliding with `org.plasmafusion.pair-*`) and refreshes KSycoca.
+  - `plasma-fusion workspace-sets open <id> [--reuse | --new]` — arm the KWin placement plan
+    (`--reuse` default repositions matching running windows 1-to-1 and only launches unmatched apps;
+    `--new` launches fresh instances for all apps via `kstart --application` with a shell-free local
+    `.desktop` `Exec=` fallback, never `shell=True`).
+  - `plasma-fusion workspace-sets remove <id>` — remove the set from the JSON store and delete any
+    generated `org.plasmafusion.workspaceset-<id>.desktop` entry.
+
+### KWin coordination and non-Qt Wayland app behavior
+
+- **KWin script (`packages/kwin/scripts/plasmafusion-placement`):** `WorkspaceSets.js` (pure JS,
+  Node-tested) and `main.qml` register two sequence-less KWin actions (`Plasma Fusion: Apply
+  Workspace Set` and `Plasma Fusion: Capture Workspace Set`) and exchange plans/captures through
+  `${XDG_CONFIG_HOME:-~/.config}/plasmafusion-workspacesets-ipc.ini` via `QtCore.Settings`.
+- On apply, `plasmafusion-placement` ensures target virtual desktops (`1..25`), resolves target
+  outputs by monitor name (falling back to the active screen), repositions matching running windows
+  in `--reuse` mode, and watches newly mapped windows within the plan's TTL (`20 s`). Matched
+  windows receive `settleSkip` / `quietUntil` guards (so workspace-set slots do not clobber normal
+  per-app placement memory) plus a one-shot late Wayland configure guard.
+- **Scope limit for non-Qt Wayland apps:** KWin positions windows (such as Firefox, Chromium,
+  Electron, or Flatpak applications) onto their saved virtual desktops, monitors, and fractional
+  slot rectangles via KWin window placement rules as they map. Wayland does not provide universal
+  cross-toolkit internal session restore (open browser tabs, editor cursor state, or per-document
+  history); each application restores its own internal session only if that application itself is
+  configured to do so.
+
+### Launcher 2.0 and v2 profile portability
+
+- **Launcher 2.0 (`org.plasmafusion.launcher`):** `commands.js` adds `workspace-set:<slug>` Quick
+  Key targets and matches saved workspace sets in `All` and `Actions` search scopes, launching
+  `plasma-fusion-workspace-set open <id>` through the canonical `HELPER_DIRS` lookup and existing
+  `runExec` (zero new QML `executable` DataSource files; [`shell-launcher.md`](shell-launcher.md)).
+- **Profile export/import (`profile-io.py`, `settingsfile.cpp`):** Schema v2 gains an optional
+  `"workspaceSets"` section (`id`, `name`, `desktopEntry`, `apps[]`) with full validation, export,
+  and import parity between CLI `plasma-fusion export`/`import` and System Settings
+  ([`kcm-cpp.md`](kcm-cpp.md)). Internal `Apply Workspace Set` / `Capture Workspace Set` IPC actions
+  are excluded from exported/managed shortcut lists.
+
+### Workspace Sets tests
+
+- `packages/workspacesets/tests/workspace_sets_test.py` (build `83-workspacesets.sh` & CI `build`):
+  11 tests covering slug/name/`desktopId` validation, all 14 slot presets + explicit fractions,
+  QSettings INI roundtrip, `save`/`list`/`show`/`remove` + optional `.desktop` entry while leaving
+  `org.plasmafusion.pair-*` untouched, symlink/size/count limits, KWin capture IPC, `--reuse` vs
+  `--new` launch + shell-free `.desktop` `Exec=` fallback, and `--help` / unknown-flag guards.
+- `packages/kwin/tests/workspace-sets.test.js` (build `80-kwin.sh` & CI `build`): pure JS tests for
+  plan parsing/expiry, multi-identity 1-to-1 window matching, clamped slot geometry, and eligible
+  window capture.
+- `packages/plasmoids/org.plasmafusion.launcher/tests/commands.test.js` (build `72-launcher.sh`):
+  `workspace-set:<slug>` Quick Keys, search-scope matching, and CWE-78-safe `HELPER_DIRS` dispatch.
+- `tools/device/tests/profile_io_test.py` and `packages/kcm-cpp/tests/run-settings-file.sh`: v2
+  `"workspaceSets"` roundtrip, validation, and IPC shortcut exclusion.
+- `tools/tests/cli-help-test.sh`: offline `plasma-fusion workspace-sets` help, unknown-flag exit 2,
+  and staged-tree vs packaged-libexec helper resolution.

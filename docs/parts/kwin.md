@@ -14,7 +14,7 @@ they differ. Last edited 2026-11-22.
 | `plasmafusion-snap` | KWin/Script (declarative) | Meta+Z snap-layouts flyout (QuickSettings board), "Pick a window for this side" after snapping a half (TabsSnap board), snapped halves and quarters that meet with no gap (a gap can be set), pairs that minimise and restore together; "Plasma Fusion: Activate Dock Entry 1..9" (Meta+Alt+1..9 from setup), passed to the dock as its `activateRequest` key, since Plasma 6.8 gives plasmashell's task manager entries to the stock task manager only |
 | (in `plasmafusion-snap`) `contents/outline/outline.qml` | KWin outline QML | blue snap-zone preview of the TabsSnap board (drag to an edge, Shift+drag custom zones, Meta+Z zone preview) |
 | `plasmafusion-attach` | KWin/Script (JavaScript) | modal dialogs placed centred on their window, just under its title bar, and moving with it (Windows board, "Dialogs · Attached to the parent window") |
-| `plasmafusion-placement` | KWin/Script (declarative) | window placement memory: each app's window is remembered where and as big as it was left and given back on the next open (bug 15329, the most-duplicated open Plasma wish); a spot on a screen that is gone is left to KWin's placement |
+| `plasmafusion-placement` | KWin/Script (declarative) | window placement memory: each app's window is remembered where and as big as it was left and given back on the next open (bug 15329, the most-duplicated open Plasma wish); a spot on a screen that is gone is left to KWin's placement; also coordinates Named Workspace Sets (3+ apps) capture and apply placement ([`apppairs.md`](apppairs.md#named-workspace-sets-3-apps)) |
 | `plasmafusion-workspaces` | KWin/Script (declarative) | dynamic workspaces, **off until the user turns them on** (System Settings > Window Management > KWin Scripts): workspaces come and go as windows need them, as in GNOME - always one empty workspace at the end, an empty one removed once nothing shows it (bug 446448) |
 | `plasmafusion-scratchpad` | KWin/Script (declarative) | drop-down or centered overlay scratchpad slot (one assigned window toggled on demand over any desktop) plus a paired Always-on-Top sticky-floating toggle for any normal window, with three unbound KWin shortcuts |
 
@@ -47,6 +47,7 @@ sources) plus `org.kde.plasma.core` (Dialog), Kirigami (theme colours, icons) an
 | `packages/kwin/scripts/plasmafusion-placement/metadata.json` | KPackage metadata (KWin/Script, declarativescript, config KCM) |
 | `.../contents/ui/main.qml` | the script: window watch, restore and record, the memory file through plasmashell or the fork's native writer facade |
 | `.../contents/ui/Placement.js` | the pure rules (identity, file format, on-screen and stack guard, record, the native-writer registration/binding/sequence/reconciliation rules); node-tested |
+| `.../contents/ui/WorkspaceSets.js` | Named Workspace Sets pure rules (pending plan parsing/expiry, multi-identity 1-to-1 matching, clamped slot rectangles, eligible window capture); node-tested by `packages/kwin/tests/workspace-sets.test.js` ([`apppairs.md`](apppairs.md#named-workspace-sets-3-apps)) |
 | `.../contents/config/main.xml`, `contents/ui/config.ui` | `RememberSize` and `IgnoreApps` (System Settings > Window Management > KWin Scripts) |
 | `packages/kwin/scripts/plasmafusion-workspaces/metadata.json` | KPackage metadata (KWin/Script, declarativescript, config KCM, `EnabledByDefault: false`) |
 | `.../contents/ui/main.qml` | the script: reads the desktops and windows, carries out a pass, watches the windows' desktop moves |
@@ -56,7 +57,7 @@ sources) plus `org.kde.plasma.core` (Dialog), Kirigami (theme colours, icons) an
 | `.../contents/ui/main.qml` | the script: three unbound `ShortcutHandler` actions, scratchpad slot lifecycle, sticky-floating toggle, live config reload on `Options.configChanged`, safe unload restoration |
 | `.../contents/ui/Scratchpad.js` | the pure rules (`alive()`, eligibility, target geometry for top drop-down or centered overlay, state transitions); node-tested |
 | `.../contents/config/main.xml`, `contents/ui/config.ui` | `WidthPercent`, `HeightPercent`, `Position`, `AutoHideOnBlur` (flat keys in `kwinrc [Script-plasmafusion-scratchpad]`) |
-| `tools/build.d/80-kwin.sh` | checks metadata ids/structures and XML, copies the six packages into the stage, runs the placement rules', tiling, dwindle, snap groups', snap cycle's, `Panels.js`'s, touchpad gestures', dynamic workspaces', scratchpad's and attached dialogs' node suites when node is installed, generates `ensureTopBars.js`, compiles the preview shader with `qsb` when it is installed (else the committed `.qsb` file is used) |
+| `tools/build.d/80-kwin.sh` | checks metadata ids/structures and XML, copies the six packages into the stage, runs the placement rules', workspace sets', tiling, dwindle, snap groups', snap cycle's, `Panels.js`'s, touchpad gestures', dynamic workspaces', scratchpad's and attached dialogs' node suites when node is installed, generates `ensureTopBars.js`, compiles the preview shader with `qsb` when it is installed (else the committed `.qsb` file is used) |
 | `packages/kwin/tests/` | test tooling only, not installed (see Verification) |
 
 ## Build and install
@@ -546,6 +547,13 @@ its scripts and the windows outlive the script, so a handler left connected woul
 destroyed context, and each disable/enable cycle would add another. A profile snapshot carries
 the memory file (`tools/device/backup-profile.sh`, see device.md).
 No timer runs while the desktop is idle.
+
+`plasmafusion-placement` also handles **Named Workspace Sets** (`WorkspaceSets.js`, tested by
+`packages/kwin/tests/workspace-sets.test.js`), registering sequence-less `Plasma Fusion: Apply
+Workspace Set` and `Plasma Fusion: Capture Workspace Set` actions and reading/writing
+`${XDG_CONFIG_HOME:-~/.config}/plasmafusion-workspacesets-ipc.ini` via `QtCore.Settings` to
+capture live windows or position 1–12 apps across virtual desktops and monitors with `settleSkip` /
+`quietUntil` and one-shot late Wayland configure guards ([`apppairs.md`](apppairs.md#named-workspace-sets-3-apps)).
 
 ### Dynamic workspaces
 
