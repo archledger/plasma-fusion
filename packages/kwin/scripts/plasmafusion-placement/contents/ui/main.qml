@@ -199,13 +199,16 @@ Item {
             watch.wsGuardUntil = now + quietMillis;
             watch.wsGuardReapplied = false;
         }
+        // Unconditionally detach from workspace tiling (do not use detachManualWorkspaceWindow,
+        // which skips windows still sitting at their assigned cell rect before geometry changes).
+        if (tiler.workspaceDwindleOwns(w)) {
+            tiler.removeWorkspaceDwindleWindow(w);
+        }
+        if (tiler.session.active && tiler.manages(w)) {
+            tiler.detachManual(w);
+        }
         if (targetDesktop) {
             tiler.manualFloats[key] = String(targetDesktop.id);
-        }
-        if (tiler.workspaceDwindleOwns(w)) {
-            tiler.detachManualWorkspaceWindow(w);
-        } else if (tiler.session.active && tiler.manages(w)) {
-            tiler.detachManual(w);
         }
         if (targetDesktop) {
             w.desktops = [targetDesktop];
@@ -232,6 +235,10 @@ Item {
 
     function wsTryMatchWindow(w, entry) {
         if (going || !pendingWorkspaceSets || pendingWorkspaceSets.length === 0 || !Tiling.alive(w)) {
+            return false;
+        }
+        const curActivity = String(Workspace.currentActivity || "");
+        if (!WorkspaceSets.isOnActivity(w.activities, curActivity)) {
             return false;
         }
         const now = Date.now();
@@ -267,12 +274,14 @@ Item {
             return;
         }
         const matchedIndices = [];
+        const curActivity = String(Workspace.currentActivity || "");
         if (plan.reuse) {
             const windows = Workspace.stackingOrder;
             for (let i = 0; i < windows.length; ++i) {
                 const w = windows[i];
                 if (!Tiling.alive(w) || !w.normalWindow || w.transient || w.modal
-                        || w.specialWindow || w.skipTaskbar || w.skipSwitcher) {
+                        || w.specialWindow || w.skipTaskbar || w.skipSwitcher
+                        || !WorkspaceSets.isOnActivity(w.activities, curActivity)) {
                     continue;
                 }
                 const winKey = String(w.internalId);
@@ -307,7 +316,8 @@ Item {
         const captured = WorkspaceSets.captureWindows(
             Workspace.stackingOrder,
             w => Workspace.clientArea(Workspace.MaximizeArea, w),
-            w => root.wsDesktopIndexFor(w)
+            w => root.wsDesktopIndexFor(w),
+            String(Workspace.currentActivity || "")
         );
         wsCaptureSettings.setValue("ResponseNonce", nonce);
         wsCaptureSettings.setValue("Payload", JSON.stringify({ apps: captured }));

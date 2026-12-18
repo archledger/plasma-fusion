@@ -413,9 +413,25 @@ function alive(w) {
     return !!w && w.deleted === false;
 }
 
+// Returns true when a window belongs to `currentActivity` (or spans all activities, i.e. empty list).
+// Accepts both plain JS arrays and Qt QStringList-like collections.
+function isOnActivity(activities, currentActivity) {
+    const cur = currentActivity !== undefined && currentActivity !== null ? String(currentActivity) : "";
+    if (cur === "" || !activities || typeof activities.length !== "number" || activities.length === 0) {
+        return true;
+    }
+    for (let i = 0; i < activities.length; ++i) {
+        if (String(activities[i]) === cur) {
+            return true;
+        }
+    }
+    return false;
+}
+
 // Captures eligible normal windows as fractional workspace set entries (max 12), excluding
-// skipTaskbar, skipSwitcher, specialWindow, modal, transient, deleted/destroyed, and non-normal windows.
-function captureWindows(windows, areaForWindow, desktopIndexFor) {
+// skipTaskbar, skipSwitcher, specialWindow, modal, transient, deleted/destroyed, other-activity,
+// and non-normal windows.
+function captureWindows(windows, areaForWindow, desktopIndexFor, currentActivity) {
     if (!windows || typeof windows.length !== "number") {
         return [];
     }
@@ -423,7 +439,8 @@ function captureWindows(windows, areaForWindow, desktopIndexFor) {
     for (let i = 0; i < windows.length && out.length < MAX_APPS; ++i) {
         const w = windows[i];
         if (!alive(w) || !w.normalWindow || w.specialWindow || w.modal
-                || w.transient || w.skipTaskbar || w.skipSwitcher) {
+                || w.transient || w.skipTaskbar || w.skipSwitcher
+                || !isOnActivity(w.activities, currentActivity)) {
             continue;
         }
         const hasDesktopFile = String(w.desktopFileName || "").trim() !== "";

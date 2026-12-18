@@ -27,6 +27,7 @@ const {
     windowIdentities,
     matchRule,
     slotRect,
+    isOnActivity,
     captureWindows,
 } = globalThis;
 
@@ -306,5 +307,39 @@ const manyWindows = Array.from({ length: 16 }, (_, i) => ({
     frameGeometry: { x: 0, y: 34, width: 720, height: 866 },
 }));
 assert.strictEqual(captureWindows(manyWindows, () => workArea, () => 1).length, 12, "capture capped at 12 apps");
+
+// Activity filtering: all-activity ([]), matching activity, and QStringList-like collections.
+assert.strictEqual(isOnActivity([], "act-work"), true, "empty activities means all activities");
+assert.strictEqual(isOnActivity(["act-work"], "act-work"), true, "matching activity included");
+assert.strictEqual(isOnActivity(["act-other"], "act-work"), false, "other activity excluded");
+assert.strictEqual(isOnActivity({ length: 1, 0: "act-other" }, "act-work"), false, "QStringList-like other activity excluded");
+assert.strictEqual(isOnActivity({ length: 2, 0: "act-other", 1: "act-work" }, "act-work"), true, "QStringList-like multi-activity matched");
+
+const actFiltered = captureWindows(
+    [
+        {
+            deleted: false, normalWindow: true, specialWindow: false, modal: false,
+            skipTaskbar: false, skipSwitcher: false, desktopFileName: "org.kde.konsole",
+            activities: [], output: { name: "DP-1" },
+            frameGeometry: { x: 0, y: 34, width: 720, height: 866 },
+        },
+        {
+            deleted: false, normalWindow: true, specialWindow: false, modal: false,
+            skipTaskbar: false, skipSwitcher: false, desktopFileName: "org.kde.kate",
+            activities: ["act-other"], output: { name: "DP-1" },
+            frameGeometry: { x: 720, y: 34, width: 720, height: 866 },
+        },
+        {
+            deleted: false, normalWindow: true, specialWindow: false, modal: false,
+            skipTaskbar: false, skipSwitcher: false, desktopFileName: "org.kde.dolphin",
+            activities: ["act-work"], output: { name: "DP-1" },
+            frameGeometry: { x: 720, y: 34, width: 720, height: 866 },
+        },
+    ],
+    () => workArea,
+    () => 1,
+    "act-work"
+);
+assert.deepStrictEqual(actFiltered.map((x) => x.desktopId), ["org.kde.konsole.desktop", "org.kde.dolphin.desktop"], "captureWindows excludes windows restricted to other activities");
 
 console.log("workspace-sets.test.js: all checks passed");
