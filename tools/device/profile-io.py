@@ -3961,6 +3961,13 @@ def import_settings_section(settings, dry_run=False, online=None):
                         )
             else:
                 config_write("kdeglobals", ["General"], "ColorScheme", scheme)
+        elif online and style_changed and not want_hc and shutil.which("gsettings"):
+            subprocess.run(
+                ["gsettings", "set", "org.gnome.desktop.a11y.interface", "high-contrast", "false"],
+                capture_output=True,
+                timeout=10,
+                check=False,
+            )
     if "accentMode" in valid:
         am = valid["accentMode"]
         accent_arg = ""
@@ -4004,6 +4011,42 @@ def import_settings_section(settings, dry_run=False, online=None):
                 else:
                     detail = (proc.stderr or proc.stdout).strip() or f"exit {proc.returncode}"
                     notes.append(f"plasma-apply-colorscheme --accent-color {accent_arg} failed: {detail}")
+    def _sync_decoration_button_layout(left_mode, prev_was_left, cpp_installed):
+        # Match kcm-cpp applyDecoration: sync kwinrc ButtonsOnLeft/ButtonsOnRight even when
+        # org.plasmafusion.decoration is installed so kde-gtk-config updates CSD apps, while
+        # saving and restoring any customized non-default order across LeftCircles toggles.
+        kwin_cfg = read_kconfig_file("kwinrc")
+        lbtn = kwin_cfg.get((KWIN_DECO_GROUP, "ButtonsOnLeft")) or ""
+        rbtn = kwin_cfg.get((KWIN_DECO_GROUP, "ButtonsOnRight")) or ""
+        left_written = lbtn == "XIA" and rbtn == "_"
+        if left_mode:
+            if not left_written:
+                has_custom = bool(lbtn or rbtn) and not (lbtn == "M" and rbtn == "IAX")
+                if has_custom:
+                    config_write("plasmafusionrc", ["Decoration"], "PreviousButtonsOnLeft", lbtn)
+                    config_write("plasmafusionrc", ["Decoration"], "PreviousButtonsOnRight", rbtn)
+                elif not prev_was_left:
+                    config_write("plasmafusionrc", ["Decoration"], "PreviousButtonsOnLeft", delete=True)
+                    config_write("plasmafusionrc", ["Decoration"], "PreviousButtonsOnRight", delete=True)
+            config_write("kwinrc", [KWIN_DECO_GROUP], "ButtonsOnLeft", "XIA")
+            config_write("kwinrc", [KWIN_DECO_GROUP], "ButtonsOnRight", "_")
+        else:
+            fusion_cfg = read_kconfig_file("plasmafusionrc")
+            has_prev = (
+                ("Decoration", "PreviousButtonsOnLeft") in fusion_cfg
+                or ("Decoration", "PreviousButtonsOnRight") in fusion_cfg
+            )
+            if (not cpp_installed) or left_written:
+                restore_left = (fusion_cfg.get(("Decoration", "PreviousButtonsOnLeft")) or "") if has_prev else "M"
+                restore_right = (fusion_cfg.get(("Decoration", "PreviousButtonsOnRight")) or "") if has_prev else "IAX"
+                config_write("kwinrc", [KWIN_DECO_GROUP], "ButtonsOnLeft", restore_left)
+                config_write("kwinrc", [KWIN_DECO_GROUP], "ButtonsOnRight", restore_right)
+            if has_prev:
+                config_write("plasmafusionrc", ["Decoration"], "PreviousButtonsOnLeft", delete=True)
+                config_write("plasmafusionrc", ["Decoration"], "PreviousButtonsOnRight", delete=True)
+
+    prev_btn_style = (read_kconfig_file("plasmafusionrc").get(("Decoration", "ButtonStyle")) or "").strip()
+    prev_was_left = prev_btn_style == "LeftCircles"
     if "buttonStyle" in valid:
         config_write("plasmafusionrc", ["Decoration"], "ButtonStyle", BUTTON_STYLES[valid["buttonStyle"]])
         kwin_reconfig = True
@@ -4019,12 +4062,7 @@ def import_settings_section(settings, dry_run=False, online=None):
             config_write("kwinrc", [KWIN_DECO_GROUP], "library", DECORATION_ID)
             config_write("kwinrc", [KWIN_DECO_GROUP], "theme", "")
             config_write("kwinrc", [KWIN_DECO_GROUP], "NoPlugin", "false", val_type="bool")
-            kwin_cfg = read_kconfig_file("kwinrc")
-            lbtn = kwin_cfg.get((KWIN_DECO_GROUP, "ButtonsOnLeft")) or ""
-            rbtn = kwin_cfg.get((KWIN_DECO_GROUP, "ButtonsOnRight")) or ""
-            if not left and lbtn == "XIA" and rbtn == "_":
-                config_write("kwinrc", [KWIN_DECO_GROUP], "ButtonsOnLeft", "M")
-                config_write("kwinrc", [KWIN_DECO_GROUP], "ButtonsOnRight", "IAX")
+            _sync_decoration_button_layout(left, prev_was_left, True)
             kwin_reconfig = True
         else:
             theme = f"PlasmaFusion{'Light' if is_light else 'Dark'}{'-Left' if left else ''}"
@@ -4032,8 +4070,7 @@ def import_settings_section(settings, dry_run=False, online=None):
                 config_write("kwinrc", [KWIN_DECO_GROUP], "library", "org.kde.kwin.aurorae.v2")
                 config_write("kwinrc", [KWIN_DECO_GROUP], "theme", f"__aurorae__svg__{theme}")
                 config_write("kwinrc", [KWIN_DECO_GROUP], "NoPlugin", "false", val_type="bool")
-                config_write("kwinrc", [KWIN_DECO_GROUP], "ButtonsOnLeft", "XIA" if left else "M")
-                config_write("kwinrc", [KWIN_DECO_GROUP], "ButtonsOnRight", "_" if left else "IAX")
+                _sync_decoration_button_layout(left, prev_was_left, False)
                 kwin_reconfig = True
             else:
                 skipped_count += 1
@@ -4061,6 +4098,10 @@ def import_settings_section(settings, dry_run=False, online=None):
         else:
             skipped_count += 1
             notes.append("fusionDecoration=false had no decoration object and was skipped")
+    elif "buttonStyle" in valid:
+        cur_lib = (read_kconfig_file("kwinrc").get((KWIN_DECO_GROUP, "library")) or "").strip()
+        if cur_lib == DECORATION_ID:
+            _sync_decoration_button_layout(valid["buttonStyle"] == 1, prev_was_left, True)
     if "snapTrigger" in valid:
         config_write("plasmafusionrc", ["Decoration"], "SnapLayoutsOnHover", "true" if valid["snapTrigger"] == 1 else "false", val_type="bool")
         kwin_reconfig = True

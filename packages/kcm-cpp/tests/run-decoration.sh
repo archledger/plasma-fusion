@@ -1,0 +1,128 @@
+#!/bin/bash
+# SPDX-FileCopyrightText: 2026 Wisbendji Fimerlus <archledger236@gmail.com>
+# SPDX-License-Identifier: GPL-2.0-or-later
+#
+# ctest driver (tests/CMakeLists.txt, test kcmctl-decoration): verifies that selecting
+# LeftCircles in the settings module syncs kwinrc [org.kde.kdecoration2] ButtonsOnLeft=XIA
+# and ButtonsOnRight=_ even when org.plasmafusion.decoration is installed (so kde-gtk-config
+# keeps Chrome, Electron, Firefox, and GTK 3/4 CSD titlebuttons aligned), saves any custom
+# non-default button order, and restores it cleanly when switching away from LeftCircles.
+#
+#   run-decoration.sh KCMCTL PLUGIN_DIR FAKE_DECO_DIR WORKDIR
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+kcmctl=$1 plugins=$2 fakedeco=$3 work=$4
+for t in kreadconfig6 kwriteconfig6 dbus-run-session; do
+  command -v "$t" >/dev/null || { echo "FAIL: run-decoration.sh needs $t"; exit 1; }
+done
+
+rm -rf "$work"
+mkdir -p "$work/home" "$work/data" "$work/cache" "$work/state" "$work/runtime" "$work/bin"
+chmod 700 "$work/runtime"
+work=$(cd "$work" && pwd)
+unset DISPLAY WAYLAND_DISPLAY XAUTHORITY DBUS_SESSION_BUS_ADDRESS
+export HOME=$work/home XDG_DATA_HOME=$work/data XDG_CACHE_HOME=$work/cache
+export XDG_STATE_HOME=$work/state XDG_RUNTIME_DIR=$work/runtime XDG_DATA_DIRS=$work/nodata
+export QT_PLUGIN_PATH=$plugins:$fakedeco QT_QPA_PLATFORM=offscreen
+for tool in plasma-apply-lookandfeel plasma-apply-colorscheme gsettings; do
+  printf '#!/bin/sh\necho "%s $*" >>"%s/programs.log"\n' "$tool" "$work" >"$work/bin/$tool"
+  chmod +x "$work/bin/$tool"
+done
+export PATH=$work/bin:$PATH
+
+cat >"$work/inner.sh" <<'EOF2'
+set -u
+work=$1 kcmctl=$2
+N=0 FAIL=0
+check() { local d=$1; shift; N=$((N + 1)); if "$@"; then echo "ok $N $d"; else FAIL=$((FAIL + 1)); echo "not ok $N $d"; fi; }
+run_kcm() {
+  local name=$1; shift
+  printf '%s\n' waitshell "$@" "wait 200" | timeout 60 "$kcmctl" >"$work/$name.log" 2>&1
+}
+kget() { kreadconfig6 --file "$1" --group "$2" --key "$3"; }
+
+# ---- 1. Default order -> LeftCircles -> RightGlyphs with compiled decoration installed.
+export XDG_CONFIG_HOME=$work/cfg-default
+mkdir -p "$XDG_CONFIG_HOME"
+printf '[org.kde.kdecoration2]\nlibrary=org.plasmafusion.decoration\ntheme=\nButtonsOnLeft=M\nButtonsOnRight=IAX\n' >"$XDG_CONFIG_HOME/kwinrc"
+printf '[Decoration]\nButtonStyle=RightGlyphs\n' >"$XDG_CONFIG_HOME/plasmafusionrc"
+
+run_kcm left-from-default "get decorationInstalled" "set buttonStyle 1" save
+check "compiled decoration is detected as installed" grep -q '^kcmctl: decorationInstalled=true$' "$work/left-from-default.log"
+check "LeftCircles writes ButtonsOnLeft=XIA even with compiled decoration installed" \
+  test "$(kget kwinrc org.kde.kdecoration2 ButtonsOnLeft)" = "XIA"
+check "LeftCircles writes ButtonsOnRight=_ even with compiled decoration installed" \
+  test "$(kget kwinrc org.kde.kdecoration2 ButtonsOnRight)" = "_"
+check "LeftCircles writes ButtonStyle=LeftCircles" \
+  test "$(kget plasmafusionrc Decoration ButtonStyle)" = "LeftCircles"
+check "standard M/IAX order is not saved as PreviousButtonsOnLeft" \
+  test -z "$(kget plasmafusionrc Decoration PreviousButtonsOnLeft)"
+
+run_kcm right-from-left "set buttonStyle 0" save
+check "switching back to RightGlyphs restores ButtonsOnLeft=M" \
+  test "$(kget kwinrc org.kde.kdecoration2 ButtonsOnLeft)" = "M"
+check "switching back to RightGlyphs restores ButtonsOnRight=IAX" \
+  test "$(kget kwinrc org.kde.kdecoration2 ButtonsOnRight)" = "IAX"
+
+# ---- 2. Custom user order -> LeftCircles saves it -> ShowOnHover restores it.
+export XDG_CONFIG_HOME=$work/cfg-custom
+mkdir -p "$XDG_CONFIG_HOME"
+printf '[org.kde.kdecoration2]\nlibrary=org.plasmafusion.decoration\ntheme=\nButtonsOnLeft=MS\nButtonsOnRight=HIAX\n' >"$XDG_CONFIG_HOME/kwinrc"
+printf '[Decoration]\nButtonStyle=RightGlyphs\n' >"$XDG_CONFIG_HOME/plasmafusionrc"
+
+run_kcm custom-to-left "set buttonStyle 1" save
+check "custom -> LeftCircles writes ButtonsOnLeft=XIA" \
+  test "$(kget kwinrc org.kde.kdecoration2 ButtonsOnLeft)" = "XIA"
+check "custom -> LeftCircles writes ButtonsOnRight=_" \
+  test "$(kget kwinrc org.kde.kdecoration2 ButtonsOnRight)" = "_"
+check "custom -> LeftCircles saves PreviousButtonsOnLeft=MS" \
+  test "$(kget plasmafusionrc Decoration PreviousButtonsOnLeft)" = "MS"
+check "custom -> LeftCircles saves PreviousButtonsOnRight=HIAX" \
+  test "$(kget plasmafusionrc Decoration PreviousButtonsOnRight)" = "HIAX"
+
+run_kcm left-to-hover "set buttonStyle 2" save
+check "LeftCircles -> ShowOnHover restores custom ButtonsOnLeft=MS" \
+  test "$(kget kwinrc org.kde.kdecoration2 ButtonsOnLeft)" = "MS"
+check "LeftCircles -> ShowOnHover restores custom ButtonsOnRight=HIAX" \
+  test "$(kget kwinrc org.kde.kdecoration2 ButtonsOnRight)" = "HIAX"
+check "LeftCircles -> ShowOnHover clears PreviousButtonsOnLeft" \
+  test -z "$(kget plasmafusionrc Decoration PreviousButtonsOnLeft)"
+check "LeftCircles -> ShowOnHover clears PreviousButtonsOnRight" \
+  test -z "$(kget plasmafusionrc Decoration PreviousButtonsOnRight)"
+
+# ---- 3. Switching between non-LeftCircles styles preserves custom button order.
+run_kcm hover-to-right "set buttonStyle 0" save
+check "ShowOnHover -> RightGlyphs preserves custom ButtonsOnLeft=MS" \
+  test "$(kget kwinrc org.kde.kdecoration2 ButtonsOnLeft)" = "MS"
+check "ShowOnHover -> RightGlyphs preserves custom ButtonsOnRight=HIAX" \
+  test "$(kget kwinrc org.kde.kdecoration2 ButtonsOnRight)" = "HIAX"
+
+# ---- 4. Switching style to Light, Dark, or Follow sunset clears stale portal high-contrast.
+export XDG_CONFIG_HOME=$work/cfg-portal
+mkdir -p "$XDG_CONFIG_HOME"
+printf '[KDE]\nLookAndFeelPackage=org.plasmafusion.dark.desktop\n' >"$XDG_CONFIG_HOME/kdeglobals"
+printf '[General]\nColorScheme=PlasmaFusionDark\n' >>"$XDG_CONFIG_HOME/kdeglobals"
+printf '[org.kde.kdecoration2]\nlibrary=org.plasmafusion.decoration\ntheme=\nButtonsOnLeft=M\nButtonsOnRight=IAX\n' >"$XDG_CONFIG_HOME/kwinrc"
+: >"$work/programs.log"
+
+run_kcm style-light "set style 0" save
+check "switching to Light style clears stale portal high-contrast" \
+  grep -qxF "gsettings set org.gnome.desktop.a11y.interface high-contrast false" "$work/programs.log"
+
+: >"$work/programs.log"
+run_kcm style-sunset "set style 2" save
+check "switching to Follow sunset clears stale portal high-contrast" \
+  grep -qxF "gsettings set org.gnome.desktop.a11y.interface high-contrast false" "$work/programs.log"
+
+echo "$((N - FAIL)) of $N passed"
+[ "$FAIL" = 0 ]
+EOF2
+
+status=0
+dbus-run-session --config-file="$here/session-bus.conf" -- bash "$work/inner.sh" "$work" "$kcmctl" || status=$?
+if [ "$status" != 0 ]; then
+  for f in "$work"/*.log; do echo "--- $f"; cat "$f"; done
+  echo "FAIL: kcmctl-decoration"
+  exit 1
+fi
+echo "PASS: kcmctl-decoration"

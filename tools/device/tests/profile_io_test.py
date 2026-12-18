@@ -628,6 +628,54 @@ class OfflineProfileIoTests(unittest.TestCase):
             self.assertEqual(kwin_hover.get((mod.KWIN_DECO_GROUP, "ButtonsOnLeft")), "M")
             self.assertEqual(kwin_hover.get((mod.KWIN_DECO_GROUP, "ButtonsOnRight")), "IAX")
 
+        # 1b. Compiled decoration installed: LeftCircles MUST still sync ButtonsOnLeft=XIA and
+        #     ButtonsOnRight=_ for kde-gtk-config / CSD browsers, saving and restoring any
+        #     customized non-default order on switch away.
+        with mock.patch.dict(os.environ, env_patch, clear=True), mock.patch.object(mod, "_cpp_decoration_installed", return_value=True):
+            # Standard order -> LeftCircles -> RightGlyphs restores M/IAX.
+            with open(os.path.join(cfg, "kwinrc"), "w", encoding="utf-8") as f:
+                f.write("[org.kde.kdecoration2]\nButtonsOnLeft=M\nButtonsOnRight=IAX\n")
+            with open(os.path.join(cfg, "plasmafusionrc"), "w", encoding="utf-8") as f:
+                f.write("[Decoration]\nButtonStyle=RightGlyphs\n")
+            mod.import_settings_section({"fusionDecoration": True, "buttonStyle": 1}, online=False)
+            kwin_cpp_lc = mod.read_kconfig_file("kwinrc")
+            fusion_cpp_lc = mod.read_kconfig_file("plasmafusionrc")
+            self.assertEqual(kwin_cpp_lc.get((mod.KWIN_DECO_GROUP, "library")), mod.DECORATION_ID)
+            self.assertEqual(kwin_cpp_lc.get((mod.KWIN_DECO_GROUP, "ButtonsOnLeft")), "XIA")
+            self.assertEqual(kwin_cpp_lc.get((mod.KWIN_DECO_GROUP, "ButtonsOnRight")), "_")
+            self.assertNotIn(("Decoration", "PreviousButtonsOnLeft"), fusion_cpp_lc)
+
+            mod.import_settings_section({"fusionDecoration": True, "buttonStyle": 0}, online=False)
+            kwin_cpp_rg = mod.read_kconfig_file("kwinrc")
+            self.assertEqual(kwin_cpp_rg.get((mod.KWIN_DECO_GROUP, "ButtonsOnLeft")), "M")
+            self.assertEqual(kwin_cpp_rg.get((mod.KWIN_DECO_GROUP, "ButtonsOnRight")), "IAX")
+
+            # Custom user order -> LeftCircles saves it -> ShowOnHover restores it.
+            with open(os.path.join(cfg, "kwinrc"), "w", encoding="utf-8") as f:
+                f.write("[org.kde.kdecoration2]\nlibrary=org.plasmafusion.decoration\nButtonsOnLeft=MS\nButtonsOnRight=HIAX\n")
+            mod.import_settings_section({"fusionDecoration": True, "buttonStyle": 1}, online=False)
+            kwin_custom_lc = mod.read_kconfig_file("kwinrc")
+            fusion_custom_lc = mod.read_kconfig_file("plasmafusionrc")
+            self.assertEqual(kwin_custom_lc.get((mod.KWIN_DECO_GROUP, "ButtonsOnLeft")), "XIA")
+            self.assertEqual(kwin_custom_lc.get((mod.KWIN_DECO_GROUP, "ButtonsOnRight")), "_")
+            self.assertEqual(fusion_custom_lc.get(("Decoration", "PreviousButtonsOnLeft")), "MS")
+            self.assertEqual(fusion_custom_lc.get(("Decoration", "PreviousButtonsOnRight")), "HIAX")
+
+            # Partial buttonStyle-only import switching away restores custom order and clears saved keys.
+            mod.import_settings_section({"buttonStyle": 2}, online=False)
+            kwin_custom_back = mod.read_kconfig_file("kwinrc")
+            fusion_custom_back = mod.read_kconfig_file("plasmafusionrc")
+            self.assertEqual(kwin_custom_back.get((mod.KWIN_DECO_GROUP, "ButtonsOnLeft")), "MS")
+            self.assertEqual(kwin_custom_back.get((mod.KWIN_DECO_GROUP, "ButtonsOnRight")), "HIAX")
+            self.assertNotIn(("Decoration", "PreviousButtonsOnLeft"), fusion_custom_back)
+            self.assertNotIn(("Decoration", "PreviousButtonsOnRight"), fusion_custom_back)
+
+            # Switching between non-LeftCircles modes keeps the user's custom order untouched.
+            mod.import_settings_section({"fusionDecoration": True, "buttonStyle": 0}, online=False)
+            kwin_keep_custom = mod.read_kconfig_file("kwinrc")
+            self.assertEqual(kwin_keep_custom.get((mod.KWIN_DECO_GROUP, "ButtonsOnLeft")), "MS")
+            self.assertEqual(kwin_keep_custom.get((mod.KWIN_DECO_GROUP, "ButtonsOnRight")), "HIAX")
+
         # 2. hotCorner preserves unrelated Overview screen edges (e.g. 7,3 -> 3 -> 7,3).
         with open(os.path.join(cfg, "kwinrc"), "w", encoding="utf-8") as f:
             f.write("[Effect-overview]\nBorderActivate=7,3\n")

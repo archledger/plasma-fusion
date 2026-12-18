@@ -1481,9 +1481,12 @@ void PlasmaFusionKcm::restoreDecorationIfReplaced()
     // The last applied choice: an Apply made after "Follow sunset" (still within the time above)
     // may have changed it.
     const int buttonStyle = m_saved.buttonStyle;
-    const bool matches = m_decorationInstalled
-        ? library == s_decorationId
-        : (library == s_auroraeLibrary && theme == s_auroraeThemePrefix + expectedAuroraeTheme(currentVariantIsLight(), buttonStyle));
+    const bool leftLayoutMatches = buttonStyle != LeftCircles
+        || (decoration.readEntry("ButtonsOnLeft", QString()) == u"XIA"_s && decoration.readEntry("ButtonsOnRight", QString()) == u"_"_s);
+    const bool matches = leftLayoutMatches
+        && (m_decorationInstalled
+                ? library == s_decorationId
+                : (library == s_auroraeLibrary && theme == s_auroraeThemePrefix + expectedAuroraeTheme(currentVariantIsLight(), buttonStyle)));
     if (!matches) {
         qCInfo(KCM_PLASMAFUSION) << "Global Theme switched: applying the window buttons again";
         applyDecoration(buttonStyle);
@@ -1497,6 +1500,9 @@ void PlasmaFusionKcm::restoreDecorationIfReplaced()
             qCInfo(KCM_PLASMAFUSION) << "Global Theme switched: applying high contrast again";
             applyColorScheme(true);
         }
+        setPortalHighContrast(true);
+    } else {
+        setPortalHighContrast(false);
     }
 }
 
@@ -1622,9 +1628,11 @@ void PlasmaFusionKcm::save()
     // 1. Style. A Global Theme brings its own window decoration and colour scheme, so the window
     //    buttons and high contrast are applied again after it.
     bool decoration = after.buttonStyle != before.buttonStyle || after.fusionDecoration != before.fusionDecoration;
+    bool styleApplied = false;
     bool themeApplied = false;
     if (after.style != before.style && after.style != OtherStyle) {
-        themeApplied = applyStyle(after.style) && after.style != FollowSunset;
+        styleApplied = applyStyle(after.style);
+        themeApplied = styleApplied && after.style != FollowSunset;
         decoration = true;
     }
     // 2. Colour scheme: high contrast on top of the Global Theme's scheme, or back to it, and the
@@ -1632,6 +1640,11 @@ void PlasmaFusionKcm::save()
     if (after.highContrast != before.highContrast || (after.highContrast && themeApplied)) {
         applyColorScheme(after.highContrast);
         setPortalHighContrast(after.highContrast);
+    } else if (styleApplied && !after.highContrast) {
+        // Switching to Dark, Light, or Follow sunset clears any stale portal high-contrast flag
+        // left behind by an earlier Global Theme switch that replaced the colour scheme without
+        // touching gsettings.
+        setPortalHighContrast(false);
     }
     // 3. Accent colour, on top of the colour scheme the style just applied.
     if (!after.sameAccent(before)) {
@@ -2184,23 +2197,51 @@ bool PlasmaFusionKcm::applyDecoration(int buttonStyle)
         decoration.writeEntry("theme", QString(s_auroraeThemePrefix + theme), KConfig::Notify);
     }
     decoration.writeEntry("NoPlugin", false, KConfig::Notify);
-    // Button order. The Aurorae -Left themes need close, minimize, maximize on the left and the
-    // spacer on the right; the other themes the Plasma Fusion order (application menu left,
-    // minimize, maximize, close right). The Plasma Fusion decoration draws its left circles
-    // itself, so there a customised order is kept and only the left-circles order is undone.
+
+    KSharedConfig::Ptr fusion = KSharedConfig::openConfig(s_fusionConfig, KConfig::NoGlobals);
+    fusion->reparseConfiguration();
+    KConfigGroup fusionDecoration(fusion, s_decorationConfigGroup);
+    const bool wasLeft = fusionDecoration.readEntry("ButtonStyle", QString()) == s_buttonStyleNames.value(LeftCircles);
+
+    // Button order. Both the Aurorae -Left themes and kde-gtk-config (which syncs
+    // gtk-decoration-layout for Chrome, Electron, Firefox, and GTK 3/4 CSD windows from kwinrc)
+    // require ButtonsOnLeft=XIA and ButtonsOnRight=_ for LeftCircles. The compiled decoration
+    // ignores ButtonsOnLeft/ButtonsOnRight in LeftCircles mode, so syncing them keeps CSD apps
+    // and KWin scripts aligned without changing SSD rendering. Save any customized non-default
+    // order before switching to LeftCircles so switching away restores it cleanly.
     const QString leftButtons = decoration.readEntry("ButtonsOnLeft", QString());
     const QString rightButtons = decoration.readEntry("ButtonsOnRight", QString());
     const bool leftLayoutWritten = leftButtons == u"XIA" && rightButtons == u"_";
-    if (!m_decorationInstalled || (!left && leftLayoutWritten)) {
-        decoration.writeEntry("ButtonsOnLeft", left ? u"XIA"_s : u"M"_s, KConfig::Notify);
-        decoration.writeEntry("ButtonsOnRight", left ? u"_"_s : u"IAX"_s, KConfig::Notify);
+    if (left) {
+        if (!leftLayoutWritten) {
+            const bool hasCustomOrder = (!leftButtons.isEmpty() || !rightButtons.isEmpty()) && !(leftButtons == u"M" && rightButtons == u"IAX");
+            if (hasCustomOrder) {
+                fusionDecoration.writeEntry("PreviousButtonsOnLeft", leftButtons);
+                fusionDecoration.writeEntry("PreviousButtonsOnRight", rightButtons);
+            } else if (!wasLeft) {
+                fusionDecoration.deleteEntry("PreviousButtonsOnLeft");
+                fusionDecoration.deleteEntry("PreviousButtonsOnRight");
+            }
+        }
+        decoration.writeEntry("ButtonsOnLeft", u"XIA"_s, KConfig::Notify);
+        decoration.writeEntry("ButtonsOnRight", u"_"_s, KConfig::Notify);
+    } else {
+        const bool hasPrevious = fusionDecoration.hasKey("PreviousButtonsOnLeft") || fusionDecoration.hasKey("PreviousButtonsOnRight");
+        if (!m_decorationInstalled || leftLayoutWritten) {
+            const QString restoreLeft = hasPrevious ? fusionDecoration.readEntry("PreviousButtonsOnLeft", QString()) : u"M"_s;
+            const QString restoreRight = hasPrevious ? fusionDecoration.readEntry("PreviousButtonsOnRight", QString()) : u"IAX"_s;
+            decoration.writeEntry("ButtonsOnLeft", restoreLeft, KConfig::Notify);
+            decoration.writeEntry("ButtonsOnRight", restoreRight, KConfig::Notify);
+        }
+        if (hasPrevious) {
+            fusionDecoration.deleteEntry("PreviousButtonsOnLeft");
+            fusionDecoration.deleteEntry("PreviousButtonsOnRight");
+        }
     }
     kwin->sync();
 
     // The decoration reads this when KWin reconfigures.
-    KSharedConfig::Ptr fusion = KSharedConfig::openConfig(s_fusionConfig, KConfig::NoGlobals);
-    fusion->reparseConfiguration();
-    KConfigGroup(fusion, s_decorationConfigGroup).writeEntry("ButtonStyle", s_buttonStyleNames.value(buttonStyle), KConfig::Notify);
+    fusionDecoration.writeEntry("ButtonStyle", s_buttonStyleNames.value(buttonStyle), KConfig::Notify);
     fusion->sync();
     return true;
 }

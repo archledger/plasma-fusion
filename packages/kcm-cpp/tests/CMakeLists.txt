@@ -19,12 +19,30 @@ target_link_libraries(fakeshell PRIVATE Qt6::Core Qt6::DBus Qt6::Qml)
 target_link_libraries(kcmctl PRIVATE Qt6::Core Qt6::Gui Qt6::Qml KF6::CoreAddons KF6::KCMUtilsQuick)
 add_dependencies(kcmctl kcm_plasmafusion)
 
+# Minimal KDecoration3 plugin metadata stub (not installed) so kcmctl-decoration can verify
+# LeftCircles button-order sync with m_decorationInstalled == true in clean build environments.
+file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/fakedeco")
+file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/fakedeco/fakedeco.json"
+     "{\"KPlugin\": {\"Id\": \"org.plasmafusion.decoration\", \"Name\": \"Plasma Fusion\"}}\n")
+add_library(fakedeco MODULE fakedeco/fakedeco.cpp)
+target_include_directories(fakedeco PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/fakedeco")
+target_link_libraries(fakedeco PRIVATE Qt6::Core)
+set_target_properties(fakedeco PROPERTIES
+    PREFIX ""
+    OUTPUT_NAME "org.plasmafusion.decoration"
+    LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/fake-deco-plugins/org.kde.kdecoration3")
+add_dependencies(kcmctl fakedeco)
+
 find_program(DBUS_RUN_SESSION dbus-run-session)
 if(DBUS_RUN_SESSION)
     add_test(NAME kcmctl-load
              COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/run-kcmctl.sh" $<TARGET_FILE:kcmctl> "${CMAKE_BINARY_DIR}/bin"
                      "${CMAKE_CURRENT_BINARY_DIR}/kcmctl-load")
     set_tests_properties(kcmctl-load PROPERTIES TIMEOUT 120)
+    add_test(NAME kcmctl-decoration
+             COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/run-decoration.sh" $<TARGET_FILE:kcmctl> "${CMAKE_BINARY_DIR}/bin"
+                     "${CMAKE_CURRENT_BINARY_DIR}/fake-deco-plugins" "${CMAKE_CURRENT_BINARY_DIR}/kcmctl-decoration")
+    set_tests_properties(kcmctl-decoration PROPERTIES TIMEOUT 120)
     # Random configuration files and command sequences (fuzz-kcmctl.sh); PF_FUZZ_COUNT and
     # PF_FUZZ_SEED in the environment of ctest change the number of rounds (default 25) and the seed.
     add_test(NAME kcmctl-fuzz
