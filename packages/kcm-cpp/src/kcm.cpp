@@ -127,14 +127,14 @@ bool PlasmaFusionKcm::State::operator==(const State &other) const
 {
     return style == other.style && sameAccent(other) && buttonStyle == other.buttonStyle && fusionDecoration == other.fusionDecoration
         && magnify == other.magnify && globalMenu == other.globalMenu && hotCorner == other.hotCorner && snapTrigger == other.snapTrigger
-        && tilingShortcutPreset == other.tilingShortcutPreset && glass == other.glass && highContrast == other.highContrast
-        && reduceMotion == other.reduceMotion && everyScreen == other.everyScreen && everyDock == other.everyDock && dndBehavior == other.dndBehavior
-        && lighterOnCritical == other.lighterOnCritical && fileContentIndexing == other.fileContentIndexing && iconsMode == other.iconsMode
-        && lockNotifications == other.lockNotifications && lockNotificationSummaries == other.lockNotificationSummaries && tabletMode == other.tabletMode
-        && tabletApps == other.tabletApps && tabletDock == other.tabletDock && edgeLeft == other.edgeLeft && edgeRight == other.edgeRight
-        && magnifiedSize == other.magnifiedSize && dockSize == other.dockSize && dockPosition == other.dockPosition && groupWindows == other.groupWindows
-        && solidTopBar == other.solidTopBar && topBarAutoHide == other.topBarAutoHide && systemMeters == other.systemMeters
-        && desktopIcons == other.desktopIcons && iconSize == other.iconSize && keyboardPolicy == other.keyboardPolicy
+        && keepAboveBorder == other.keepAboveBorder && tilingShortcutPreset == other.tilingShortcutPreset && glass == other.glass
+        && highContrast == other.highContrast && reduceMotion == other.reduceMotion && everyScreen == other.everyScreen && everyDock == other.everyDock
+        && dndBehavior == other.dndBehavior && lighterOnCritical == other.lighterOnCritical && fileContentIndexing == other.fileContentIndexing
+        && iconsMode == other.iconsMode && lockNotifications == other.lockNotifications && lockNotificationSummaries == other.lockNotificationSummaries
+        && tabletMode == other.tabletMode && tabletApps == other.tabletApps && tabletDock == other.tabletDock && edgeLeft == other.edgeLeft
+        && edgeRight == other.edgeRight && magnifiedSize == other.magnifiedSize && dockSize == other.dockSize && dockPosition == other.dockPosition
+        && groupWindows == other.groupWindows && solidTopBar == other.solidTopBar && topBarAutoHide == other.topBarAutoHide
+        && systemMeters == other.systemMeters && desktopIcons == other.desktopIcons && iconSize == other.iconSize && keyboardPolicy == other.keyboardPolicy
         && quickSettingsWidth == other.quickSettingsWidth && homeIndicator == other.homeIndicator && launcherRecentFiles == other.launcherRecentFiles
         && launcherRecentApps == other.launcherRecentApps && launcherPlaces == other.launcherPlaces && gestureSwipeUp == other.gestureSwipeUp
         && gestureSwipeDown == other.gestureSwipeDown && gestureSwipeLeft == other.gestureSwipeLeft && gestureSwipeRight == other.gestureSwipeRight
@@ -435,6 +435,16 @@ void PlasmaFusionKcm::setSnapTrigger(int value)
     if (value == SnapHold || value == SnapHover) {
         setField(&State::snapTrigger, value);
     }
+}
+
+bool PlasmaFusionKcm::keepAboveBorder() const
+{
+    return m_current.keepAboveBorder;
+}
+
+void PlasmaFusionKcm::setKeepAboveBorder(bool value)
+{
+    setField(&State::keepAboveBorder, value);
 }
 
 int PlasmaFusionKcm::tilingShortcutPreset() const
@@ -1298,6 +1308,7 @@ void PlasmaFusionKcm::loadConfigState(State &state) const
     // Hold is the default (owner decision 4); the key is written either way, because the
     // decoration 1.0-2 still reads a missing key as hover.
     state.snapTrigger = fusionDecoration.readEntry("SnapLayoutsOnHover", false) ? SnapHover : SnapHold;
+    state.keepAboveBorder = fusionDecoration.readEntry("KeepAboveBorder", true);
 
     // Hot corner (KWin's default when the key is missing is the top-left corner).
     const QList<int> borders = KConfigGroup(kwin, u"Effect-overview"_s).readEntry("BorderActivate", QList<int>{s_hotCornerOn});
@@ -1358,6 +1369,7 @@ void PlasmaFusionKcm::copyConfigState(const State &from, State &to) const
     to.fusionDecoration = from.fusionDecoration;
     to.hotCorner = from.hotCorner;
     to.snapTrigger = from.snapTrigger;
+    to.keepAboveBorder = from.keepAboveBorder;
     to.tilingShortcutPreset = from.tilingShortcutPreset;
     to.glass = from.glass;
     to.highContrast = from.highContrast;
@@ -1614,6 +1626,10 @@ void PlasmaFusionKcm::save()
     }
     if (after.snapTrigger != before.snapTrigger) {
         applySnapTrigger(after.snapTrigger);
+        reconfigure = true;
+    }
+    if (after.keepAboveBorder != before.keepAboveBorder) {
+        applyKeepAboveBorder(after.keepAboveBorder);
         reconfigure = true;
     }
     if (after.tilingShortcutPreset != before.tilingShortcutPreset) {
@@ -2163,6 +2179,15 @@ void PlasmaFusionKcm::applySnapTrigger(int trigger)
     KSharedConfig::Ptr fusion = KSharedConfig::openConfig(s_fusionConfig, KConfig::NoGlobals);
     fusion->reparseConfiguration();
     KConfigGroup(fusion, s_decorationConfigGroup).writeEntry("SnapLayoutsOnHover", trigger == SnapHover, KConfig::Notify);
+    fusion->sync();
+}
+
+void PlasmaFusionKcm::applyKeepAboveBorder(bool on)
+{
+    // Read by the decoration when KWin reconfigures (fusionconfig.cpp).
+    KSharedConfig::Ptr fusion = KSharedConfig::openConfig(s_fusionConfig, KConfig::NoGlobals);
+    fusion->reparseConfiguration();
+    KConfigGroup(fusion, s_decorationConfigGroup).writeEntry("KeepAboveBorder", on, KConfig::Notify);
     fusion->sync();
 }
 

@@ -42,6 +42,8 @@ class QProcess;
                       decoration (org.plasmafusion.decoration); without it the Aurorae themes
                       PlasmaFusion{Dark,Light}[-Left]; kwinrc [org.kde.kdecoration2].
       Snap layouts    plasmafusionrc [Decoration] SnapLayoutsOnHover (false: hold, true: hover).
+      Keep above      plasmafusionrc [Decoration] KeepAboveBorder (default true): draws a colored
+                      focus highlight border around non-maximized Always-on-Top windows.
       Dock            the org.plasmafusion.dock widgets' [General] magnify, magnifiedSize,
                       dockSize and groupWindows keys, and for the size the dock panels' height;
                       the dock panels' edge, Dock position (desktop scripting).
@@ -129,6 +131,7 @@ class PlasmaFusionKcm : public KQuickManagedConfigModule
 
     // The switches below all notify through stateChanged.
     Q_PROPERTY(int snapTrigger READ snapTrigger WRITE setSnapTrigger NOTIFY stateChanged)
+    Q_PROPERTY(bool keepAboveBorder READ keepAboveBorder WRITE setKeepAboveBorder NOTIFY stateChanged)
     Q_PROPERTY(int tilingShortcutPreset READ tilingShortcutPreset WRITE setTilingShortcutPreset NOTIFY stateChanged)
     Q_PROPERTY(QString tilingShortcutNote READ tilingShortcutNote NOTIFY stateChanged)
     Q_PROPERTY(int glass READ glass WRITE setGlass NOTIFY stateChanged)
@@ -294,6 +297,8 @@ public:
 
     int snapTrigger() const;
     void setSnapTrigger(int value);
+    bool keepAboveBorder() const;
+    void setKeepAboveBorder(bool value);
     int tilingShortcutPreset() const;
     void setTilingShortcutPreset(int value);
     QString tilingShortcutNote() const;
@@ -462,6 +467,7 @@ private:
         bool hotCorner = false;
         // Configuration files
         int snapTrigger = SnapHold;
+        bool keepAboveBorder = true;
         int tilingShortcutPreset = TilingPresetOff;
         int glass = GlassFull;
         bool highContrast = false;
@@ -543,6 +549,7 @@ private:
     bool applyAccent(const State &state);
     bool applyDecoration(int buttonStyle);
     void applySnapTrigger(int trigger);
+    void applyKeepAboveBorder(bool on);
     bool applyTilingShortcutPreset(int preset);
     void applyHotCorner(bool on);
     void reconfigureKWin(bool overviewEffect);

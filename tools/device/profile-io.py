@@ -121,6 +121,9 @@ MANAGED_SHORTCUTS = (
     ("kwin", "Plasma Fusion: Tile Focus Master"),
     ("kwin", "Plasma Fusion: Tile Focus Next"),
     ("kwin", "Plasma Fusion: Tile Focus Previous"),
+    ("kwin", "Plasma Fusion: Toggle Scratchpad"),
+    ("kwin", "Plasma Fusion: Assign Window to Scratchpad"),
+    ("kwin", "Plasma Fusion: Toggle Sticky Floating Window"),
     ("kwin", "Overview"),
     ("kwin", "Walk Through Windows"),
     ("kwin", "Walk Through Windows (Reverse)"),
@@ -3387,6 +3390,7 @@ def export_settings(online=None):
     settings["decoration"] = deco_obj
 
     settings["snapTrigger"] = 1 if parse_bool(fusion.get(("Decoration", "SnapLayoutsOnHover")), False) else 0
+    settings["keepAboveBorder"] = parse_bool(fusion.get(("Decoration", "KeepAboveBorder")), True)
     borders_raw = kwin.get(("Effect-overview", "BorderActivate"))
     if borders_raw in (None, ""):
         settings["hotCorner"] = True
@@ -3500,7 +3504,7 @@ _INT_RANGES = {
     "tilingShortcutPreset": (0, 2),
 }
 _BOOL_SETTINGS = frozenset({
-    "magnify", "globalMenu", "hotCorner", "highContrast", "lockNotifications",
+    "magnify", "globalMenu", "hotCorner", "keepAboveBorder", "highContrast", "lockNotifications",
     "lockNotificationSummaries", "reduceMotion", "groupWindows", "solidTopBar",
     "topBarAutoHide", "systemMeters", "everyScreen", "everyDock", "desktopIcons",
     "lighterOnCritical", "fileContentIndexing", "edgeLeft", "edgeRight",
@@ -3801,6 +3805,9 @@ def import_settings_section(settings, dry_run=False, online=None):
             notes.append("fusionDecoration=false had no decoration object and was skipped")
     if "snapTrigger" in valid:
         config_write("plasmafusionrc", ["Decoration"], "SnapLayoutsOnHover", "true" if valid["snapTrigger"] == 1 else "false", val_type="bool")
+        kwin_reconfig = True
+    if "keepAboveBorder" in valid:
+        config_write("plasmafusionrc", ["Decoration"], "KeepAboveBorder", "true" if valid["keepAboveBorder"] else "false", val_type="bool")
         kwin_reconfig = True
     if "hotCorner" in valid:
         # Preserve other screen edges set for Overview (matches KCM applyHotCorner).

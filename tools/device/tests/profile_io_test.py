@@ -262,6 +262,76 @@ class OfflineProfileIoTests(unittest.TestCase):
         self.assertEqual(applets_text.count("popupWidth=432"), 2)
         self.assertEqual(applets_text.count("line1"), 2)
 
+    def test_keep_above_border_and_scratchpad_shortcuts_roundtrip(self):
+        # Default when KeepAboveBorder is unset: true.
+        default_out = os.path.join(self.tmp, "default.json")
+        res = _run_cli(self.pkg, self.env, "export", default_out, "--no-layout", "--section", "settings")
+        self.assertEqual(res.returncode, 0, res.stderr.decode())
+        with open(default_out, encoding="utf-8") as f:
+            default_doc = json.load(f)
+        self.assertIs(default_doc["settings"].get("keepAboveBorder"), True)
+
+        cfg = self.env["XDG_CONFIG_HOME"]
+        with open(os.path.join(cfg, "plasmafusionrc"), "w", encoding="utf-8") as f:
+            f.write("[Decoration]\nKeepAboveBorder=false\n")
+        with open(os.path.join(cfg, "kglobalshortcutsrc"), "w", encoding="utf-8") as f:
+            f.write(
+                "[kwin]\n"
+                "Plasma Fusion: Toggle Scratchpad=Meta+Alt+G,none,Toggle Scratchpad\n"
+                "Plasma Fusion: Assign Window to Scratchpad=Meta+Alt+H,none,Assign Window to Scratchpad\n"
+                "Plasma Fusion: Toggle Sticky Floating Window=Meta+Alt+P,none,Toggle Sticky Floating Window\n"
+            )
+
+        out_path = os.path.join(self.tmp, "ergonomics.json")
+        res = _run_cli(self.pkg, self.env, "export", out_path, "--no-layout")
+        self.assertEqual(res.returncode, 0, res.stderr.decode())
+        with open(out_path, encoding="utf-8") as f:
+            doc = json.load(f)
+        self.assertIs(doc["settings"].get("keepAboveBorder"), False)
+        sc_map = {(s["component"], s["action"]): s["keys"] for s in doc["shortcuts"]}
+        self.assertEqual(sc_map.get(("kwin", "Plasma Fusion: Toggle Scratchpad")), ["Meta+Alt+G"])
+        self.assertEqual(sc_map.get(("kwin", "Plasma Fusion: Assign Window to Scratchpad")), ["Meta+Alt+H"])
+        self.assertEqual(sc_map.get(("kwin", "Plasma Fusion: Toggle Sticky Floating Window")), ["Meta+Alt+P"])
+
+        # Import into fresh destination HOME.
+        dst_root = os.path.join(self.tmp, "dst-ergonomics")
+        dst_env = _base_env(dst_root, self.pkg)
+        with open(os.path.join(dst_env["XDG_CONFIG_HOME"], "kglobalshortcutsrc"), "w", encoding="utf-8") as f:
+            f.write(
+                "[kwin]\n"
+                "Plasma Fusion: Toggle Scratchpad=none,none,Toggle Scratchpad\n"
+                "Plasma Fusion: Assign Window to Scratchpad=none,none,Assign Window to Scratchpad\n"
+                "Plasma Fusion: Toggle Sticky Floating Window=none,none,Toggle Sticky Floating Window\n"
+            )
+        imp = _run_cli(self.pkg, dst_env, "import", out_path)
+        self.assertEqual(imp.returncode, 0, imp.stderr.decode())
+        with open(os.path.join(dst_env["XDG_CONFIG_HOME"], "plasmafusionrc"), encoding="utf-8") as f:
+            self.assertIn("KeepAboveBorder=false", f.read())
+        with open(os.path.join(dst_env["XDG_CONFIG_HOME"], "kglobalshortcutsrc"), encoding="utf-8") as f:
+            kga_text = f.read()
+        self.assertIn("Plasma Fusion: Toggle Scratchpad=Meta+Alt+G,", kga_text)
+        self.assertIn("Plasma Fusion: Assign Window to Scratchpad=Meta+Alt+H,", kga_text)
+        self.assertIn("Plasma Fusion: Toggle Sticky Floating Window=Meta+Alt+P,", kga_text)
+
+        # Non-bool keepAboveBorder is ignored without altering the existing value.
+        bad_path = os.path.join(self.tmp, "bad-keepabove.json")
+        with open(bad_path, "w", encoding="utf-8") as f:
+            json.dump({"format": "plasma-fusion-settings", "version": 2, "settings": {"keepAboveBorder": "yes"}}, f)
+        bad_res = _run_cli(self.pkg, dst_env, "import", bad_path)
+        self.assertEqual(bad_res.returncode, 0, bad_res.stderr.decode())
+        self.assertIn("0 value(s) applied (1 ignored)", bad_res.stdout.decode())
+        with open(os.path.join(dst_env["XDG_CONFIG_HOME"], "plasmafusionrc"), encoding="utf-8") as f:
+            self.assertIn("KeepAboveBorder=false", f.read())
+
+        # Explicit true restores KeepAboveBorder=true.
+        true_path = os.path.join(self.tmp, "true-keepabove.json")
+        with open(true_path, "w", encoding="utf-8") as f:
+            json.dump({"format": "plasma-fusion-settings", "version": 2, "settings": {"keepAboveBorder": True}}, f)
+        true_res = _run_cli(self.pkg, dst_env, "import", true_path)
+        self.assertEqual(true_res.returncode, 0, true_res.stderr.decode())
+        with open(os.path.join(dst_env["XDG_CONFIG_HOME"], "plasmafusionrc"), encoding="utf-8") as f:
+            self.assertIn("KeepAboveBorder=true", f.read())
+
     def test_v1_backward_compatibility(self):
         v1_path = os.path.join(self.tmp, "v1.json")
         v1 = {

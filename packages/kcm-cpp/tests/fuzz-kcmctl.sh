@@ -144,6 +144,7 @@ write_config() {
   group 'Decoration'
   entry ButtonStyle RightGlyphs LeftCircles ShowOnHover
   entry SnapLayoutsOnHover true false
+  entry KeepAboveBorder true false
   group 'Effects'
   entry Glass Full Reduced Solid solid
   group 'TopBar'
@@ -228,7 +229,7 @@ write_settings_file() {
 
 ints=(style buttonStyle snapTrigger tilingShortcutPreset glass magnifiedSize dockSize dockPosition iconSize dndBehavior tabletMode tabletApps tabletDock keyboardPolicy
   quickSettingsWidth gestureSwipeUp gestureSwipeDown gestureSwipeLeft gestureSwipeRight gesturePinchIn gesturePinchOut)
-bools=(magnify globalMenu hotCorner highContrast reduceMotion solidTopBar everyScreen everyDock desktopIcons lighterOnCritical
+bools=(magnify globalMenu hotCorner keepAboveBorder highContrast reduceMotion solidTopBar everyScreen everyDock desktopIcons lighterOnCritical
   fileContentIndexing edgeLeft edgeRight homeIndicator systemMeters launcherRecentFiles launcherRecentApps launcherPlaces desktopsInOneRow groupWindows
   topBarAutoHide)
 reads=(accentMode accentColor wallpaperColor shellRunning dockAvailable launcherAvailable metersAvailable fusionDecoration errorText infoText

@@ -122,7 +122,7 @@ def main():
              "dockAvailable": True, "topBarAvailable": True, "topBarHidingAvailable": True, "decorationInstalled": False,
              "fusionDecoration": False,
              "errorText": "", "infoText": "",
-             "snapTrigger": 0, "tilingShortcutPreset": 0, "dynamicTilingAvailable": True, "tilingShortcutNote": "",
+             "snapTrigger": 0, "keepAboveBorder": True, "tilingShortcutPreset": 0, "dynamicTilingAvailable": True, "tilingShortcutNote": "",
              "glass": 0, "highContrast": False, "reduceMotion": False, "magnifiedSize": 62, "dockSize": 1,
              "dockPosition": 0, "groupWindows": True,
              "solidTopBar": True, "topBarAutoHide": False, "everyScreen": True, "everyDock": False, "desktopIcons": True, "iconSize": 2, "dndBehavior": 0,
@@ -182,6 +182,7 @@ def main():
         errorText = Property(str, _get("errorText"), notify=changed)
         infoText = Property(str, _get("infoText"), notify=changed)
         snapTrigger = Property(int, _get("snapTrigger"), _set("snapTrigger"), notify=changed)
+        keepAboveBorder = Property(bool, _get("keepAboveBorder"), _set("keepAboveBorder"), notify=changed)
         tilingShortcutPreset = Property(int, _get("tilingShortcutPreset"), _set("tilingShortcutPreset"), notify=changed)
         dynamicTilingAvailable = Property(bool, _get("dynamicTilingAvailable"), notify=changed)
         tilingShortcutNote = Property(str, _get("tilingShortcutNote"), notify=changed)

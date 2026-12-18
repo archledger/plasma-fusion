@@ -62,19 +62,23 @@ check "pending: page asked for Apply" "$(gets needsSave)" "true false"
 case "$(kreadconfig6 --file kwinrc --group Input --key TabletMode --default auto)" in on) tm0=1 ;; off) tm0=2 ;; *) tm0=0 ;; esac
 check "reset: values back" "$(lastget glass) $(lastget desktopIcons) $(lastget tabletMode)" "0 true $tm0"
 
-# 2. Snap layouts.
+# 2. Snap layouts and Always-on-Top highlight border.
 kcm <<'K'
 waitshell
 set snapTrigger 1
+set keepAboveBorder false
 save
 K
 check "snap hover" "$(ck plasmafusionrc Decoration SnapLayoutsOnHover)" true
+check "keepAboveBorder off" "$(ck plasmafusionrc Decoration KeepAboveBorder)" false
 kcm <<'K'
 waitshell
 set snapTrigger 0
+set keepAboveBorder true
 save
 K
 check "snap hold" "$(ck plasmafusionrc Decoration SnapLayoutsOnHover)" false
+check "keepAboveBorder on" "$(ck plasmafusionrc Decoration KeepAboveBorder)" true
 
 # 3. Glass: Reduced, Solid, Full.
 kcm <<'K'
