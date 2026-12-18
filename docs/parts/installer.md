@@ -1,44 +1,58 @@
 # Part: installer
 
-`scripts/install.sh`: one command that detects the system, installs the Plasma Fusion packages
-through its channel and runs the per-user setup in the user's Plasma session. A release attaches a
-stamped copy as `install.sh`:
+`scripts/install.sh`: a single POSIX `sh` helper that detects the system, installs the Plasma
+Fusion packages through its channel, and runs the per-user setup in the user's Plasma session.
 
-```sh
-curl -fsSL https://github.com/archledger/plasma-fusion/releases/latest/download/install.sh | sh
-curl -fsSL .../install.sh | sh -s -- update        # new packages, then plasma-fusion update
-curl -fsSL .../install.sh | sh -s -- uninstall     # plasma-fusion restore, the login screen and
-                                                   # boot splash looks, then remove the packages
-curl -fsSL .../install.sh | sh -s -- status
-curl -fsSL .../install.sh | sh -s -- --dry-run     # every check and the plan; nothing changes
-curl -fsSL .../install.sh | sh -s -- --full        # Fedora 44 and Arch: the full profile (the pinned
-                                                   # KWin fork, ADR 0001) - see "The full profile"
-curl -fsSL .../install.sh | sh -s -- --full-restore # back to stock KWin; the seven packages stay
-```
+If you prefer to manage repositories and packages directly through your distribution's native
+tools (Fedora Copr `archledger/plasma-fusion`, Arch AUR `plasma-fusion`, Ubuntu PPA
+`ppa:archledger/plasma-fusion`, verified Debian testing / KDE neon `.deb`s, or the NixOS flake),
+follow [`docs/user/SETUP.md`](../user/SETUP.md#native-distribution-channels) directly instead of
+running `install.sh`.
 
-Reading it first, with its signature (full step-by-step commands, isolated `GNUPGHOME` setup,
-tarball/`.deb` checks, and Arch full-profile key verification live in
+Every release attaches a stamped `install.sh` alongside `SHA256SUMS` and `SHA256SUMS.asc`. Always
+verify the GPG signature against the pinned release key
+([`.github/release-signing-key.asc`](../../.github/release-signing-key.asc)) in an isolated
+`GNUPGHOME` and inspect the script before running it (full verification steps, tarball/`.deb`
+checks, and Arch full-profile key verification live in
 [`docs/security/VERIFY.md`](../security/VERIFY.md)):
 
 ```sh
 v=v0.11.0
 fp=F35053398E3C80FE20891B82C10B8492BD7F30C6
 work=$(mktemp -d)
-export GNUPGHOME="$work/gnupg"
-mkdir -p -m 700 "$GNUPGHOME"
+gpg_tmp="$work/gnupg"
+mkdir -p -m 700 "$gpg_tmp"
 curl -fsSL "https://raw.githubusercontent.com/archledger/plasma-fusion/$v/.github/release-signing-key.asc" \
   -o "$work/release-signing-key.asc"
 for f in install.sh SHA256SUMS SHA256SUMS.asc; do
   curl -fsSL "https://github.com/archledger/plasma-fusion/releases/download/$v/$f" -o "$work/$f"
 done
-gpg --batch --import "$work/release-signing-key.asc"
-gpg --batch --status-fd 1 --verify "$work/SHA256SUMS.asc" "$work/SHA256SUMS" \
+GNUPGHOME="$gpg_tmp" gpg --batch --import "$work/release-signing-key.asc"
+GNUPGHOME="$gpg_tmp" gpg --batch --status-fd 1 --verify "$work/SHA256SUMS.asc" "$work/SHA256SUMS" \
   | grep -Eq "^\[GNUPG:\] VALIDSIG $fp "
-(cd "$work" && awk '$2 == "install.sh" || $2 == "*install.sh"' SHA256SUMS | sha256sum -c -)
-less "$work/install.sh" && sh "$work/install.sh" --dry-run
+(
+  cd "$work"
+  line=$(awk '$2 == "install.sh" || $2 == "*install.sh"' SHA256SUMS)
+  [ "$(printf '%s\n' "$line" | grep -c .)" = 1 ]
+  printf '%s\n' "$line" | sha256sum -c -
+)
+less "$work/install.sh"             # press q when done inspecting
+sh "$work/install.sh" --dry-run     # every check and the plan; nothing changes
+# sh "$work/install.sh"             # install (uncomment once satisfied)
 ```
 
-The key is in the repository as `.github/release-signing-key.asc`; it also signs the release tags.
+Common invocations against the verified `$work/install.sh`:
+
+```sh
+sh "$work/install.sh" update         # upgrade packages, then run plasma-fusion update
+sh "$work/install.sh" uninstall      # restore account, greeter and boot splash, then remove packages
+sh "$work/install.sh" status         # report channel, profile and installed versions
+sh "$work/install.sh" --dry-run      # every check and the plan; nothing changes
+sh "$work/install.sh" --full         # Fedora 44 and Arch: opt into the full profile (ADR 0001)
+sh "$work/install.sh" --full-restore # return to stock KWin; the seven core packages stay
+```
+
+The release key in `.github/release-signing-key.asc` also signs the annotated release tags.
 
 ## Channels
 

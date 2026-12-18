@@ -55,7 +55,7 @@ GNUPGHOME="$GPG_TMP" gpg --batch --status-fd 1 --verify "$WORK/SHA256SUMS.asc" "
 )
 
 # Inspect the verified installer, preview the plan, then run if satisfied.
-less "$WORK/install.sh"
+less "$WORK/install.sh"       # press q when done inspecting
 sh "$WORK/install.sh" --dry-run
 # sh "$WORK/install.sh"
 # When finished with steps 1–2, remove the temporary directory:
@@ -84,8 +84,48 @@ curl -fsSL "$BASE/$TARGET" -o "$WORK/$TARGET"
 )
 ```
 
+### Debian testing and KDE neon `.deb` filename rewrite on GitHub Releases
+
+GitHub Releases rewrites any character outside `[A-Za-z0-9._-]` to `.` when assets are uploaded,
+so `~testing1` and `~neon1` in `SHA256SUMS` are hosted on GitHub as `.testing1` and `.neon1`
+(for example, `plasma-fusion_0.11.0-1~testing1_all.deb` downloads from
+`plasma-fusion_0.11.0-1.testing1_all.deb`). Always download and install **one flavor only**
+(`testing1` for Debian testing/unstable, or `neon1` for KDE neon) so the two flavors do not
+collide in the same directory:
+
+```bash
+# Download and verify one .deb flavor into $WORK (set testing1 or neon1)
+FLAVOR=testing1
+awk -v pat="~${FLAVOR}_" '$2 ~ pat && $2 ~ /\.deb$/ { sub(/^\*/, "", $2);
+  print $2 }' "$WORK/SHA256SUMS" | while IFS= read -r deb; do
+  gh_deb=$(printf '%s\n' "$deb" | tr '~' '.')
+  curl -fsSL "$BASE/$gh_deb" -o "$WORK/$deb"
+  (
+    cd "$WORK"
+    line=$(awk -v f="$deb" '$2 == f || $2 == "*" f' SHA256SUMS)
+    [ "$(printf '%s\n' "$line" | grep -c .)" = 1 ]
+    printf '%s\n' "$line" | sha256sum -c -
+  )
+done
+
+# Install that single verified flavor (use *neon1*.deb on KDE neon):
+sudo apt-get install "$WORK"/plasma-fusion*testing1*.deb
+plasma-fusion setup
+```
+
+If you downloaded `.deb` files manually through a browser, they arrive with `.testing1` or
+`.neon1` in their filenames; rename `.testing1_` back to `~testing1_` (or `.neon1_` to
+`~neon1_`) before running `sha256sum -c`, or install the single flavor directly after matching
+its checksum:
+
+```bash
+# Single-flavor local install (never mix testing1 and neon1 in one glob):
+sudo apt-get install ./plasma-fusion*testing1*.deb   # Debian testing/sid
+sudo apt-get install ./plasma-fusion*neon1*.deb      # KDE neon
+```
+
 To verify all release files you downloaded from `SHA256SUMS` at once (after downloading the entire
-set into `$WORK`):
+set into `$WORK` under their `SHA256SUMS` names):
 
 ```bash
 (cd "$WORK" && sha256sum -c SHA256SUMS)

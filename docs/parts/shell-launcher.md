@@ -402,10 +402,13 @@ EFFECTS 5).
   to five pinned rows in portrait; opens on KWin's active screen when there are several (with the dim
   layer there); an on-screen keyboard pushes the card up (Qt's keyboard rectangle, else the lower 40 %
   while it is shown).
-- **Search** (S10, decision 6): the runners are a fixed list without web or network runners (web
-  shortcuts, bookmarks, browser history and tabs, dictionary, software centre, contacts, spelling);
-  every search key already opens the launcher (DEVICE-1), KRunner keeps no key. The sections still come
-  in Kicker's merged order (relevance), not a fixed Top hit / Apps / Settings / Files order.
+- **Search** (S10, decision 6; *superseded by Launcher 2.0 below*): at LAUNCH-1, the runners were
+  a fixed list without web or network runners (web shortcuts, bookmarks, browser history and tabs,
+  dictionary, software centre, contacts, spelling), and sections came in Kicker's merged relevance
+  order. In `v0.11.0`, **Launcher 2.0** (below) adds `Ctrl+1`–`Ctrl+5` category scopes,
+  user-toggleable local KRunner sources (including opt-in **Open browser tabs** via Plasma Browser
+  Integration), Quick Keys, built-in offline OS actions, and a final row handing any query to full
+  KRunner (`Alt+F2`).
 - **Caret** (EFFECTS 5): blinks for 10 s after the last input or focus change, then stays on, so an open
   and untouched launcher draws no frames.
 - **Recent files** (M8): the menu of a recent file says "Hide from Recent Files" and "Clear Recent Files"

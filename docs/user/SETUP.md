@@ -11,7 +11,7 @@ user account after taking a full backup. You can preview any step with
 
 ## Requirements
 
-- **Architecture:** `x86_64` (checked before installation).
+- **Architecture:** `x86_64` (`aarch64` builds are available on NixOS).
 - **KDE Plasma:** Plasma `6.7` or `6.8`. Check your installed version first:
 
 ```sh
@@ -39,59 +39,10 @@ plasmashell --version
 | SteamOS | **Refused** (read-only image; nothing changed) |
 | Plasma < 6.7 or untested series | **Refused** (nothing changed) |
 
-## Recommended: verified installer
-
-Download the release installer and its signed checksum file, verify the GPG
-signature against the pinned release key
-(`F350 5339 8E3C 80FE 2089 1B82 C10B 8492 BD7F 30C6`, also in
-[`.github/release-signing-key.asc`](../../.github/release-signing-key.asc)),
-inspect the script, and preview the plan before installing:
-
-```bash
-(
-  set -euo pipefail
-  v=v0.11.0
-  fp=F35053398E3C80FE20891B82C10B8492BD7F30C6
-  base="https://github.com/archledger/plasma-fusion/releases/download/$v"
-  raw="https://raw.githubusercontent.com/archledger/plasma-fusion/$v"
-  work=$(mktemp -d)
-  gpg_tmp="$work/gnupg"
-  mkdir -p -m 700 "$gpg_tmp"
-  trap 'rm -rf "$work"' EXIT
-
-  for f in install.sh SHA256SUMS SHA256SUMS.asc; do
-    curl -fsSL "$base/$f" -o "$work/$f"
-  done
-  curl -fsSL "$raw/.github/release-signing-key.asc" -o "$work/key.asc"
-  GNUPGHOME="$gpg_tmp" gpg --batch --import "$work/key.asc"
-  GNUPGHOME="$gpg_tmp" gpg --batch --status-fd 1 \
-    --verify "$work/SHA256SUMS.asc" "$work/SHA256SUMS" \
-    | grep -Eq "^\[GNUPG:\] VALIDSIG $fp "
-  (
-    cd "$work"
-    line=$(awk '$2=="install.sh"||$2=="*install.sh"' SHA256SUMS)
-    [ "$(printf '%s\n' "$line" | grep -c .)" = 1 ]
-    printf '%s\n' "$line" | sha256sum -c -
-  )
-  less "$work/install.sh"
-  sh "$work/install.sh" --dry-run
-  sh "$work/install.sh"
-)
-```
-
-Full offline verification steps (including `.deb` packages, signed git tags,
-and the Arch full-profile key) are in
-[`docs/security/VERIFY.md`](../security/VERIFY.md).
-
-The installer runs as your normal user, asks for `sudo` only for the package
-step, shows its complete plan, and waits for confirmation. For the full option
-list, see [`docs/parts/installer.md`](../parts/installer.md).
-
 ## Native distribution channels
 
-If you prefer to manage packages directly without `install.sh`, install the
-packages for your channel, then run `plasma-fusion setup` inside your Plasma
-session.
+Install from your distribution's native package channel first, then run
+`plasma-fusion setup` inside your Plasma session.
 
 ### Fedora 44 & 45 (Copr)
 
@@ -125,12 +76,21 @@ plasma-fusion setup
 
 ### Debian testing / unstable & KDE neon (`.deb`)
 
-Download the release `.deb` files (`~testing1` or `~neon1`) alongside
-`SHA256SUMS` and `SHA256SUMS.asc`, verify them with `gpg --verify` and
-`sha256sum -c`, then install them in one transaction:
+GitHub Releases rewrites `~` in `.deb` filenames to `.` on upload (`~testing1`
+→ `.testing1`, `~neon1` → `.neon1`), while `SHA256SUMS` keeps the original `~`
+names. Follow [`docs/security/VERIFY.md`](../security/VERIFY.md#debian-testing-and-kde-neon-deb-filename-rewrite-on-github-releases)
+to verify `SHA256SUMS.asc` and download a single flavor, then install only that
+flavor so `testing1` and `neon1` files never collide:
 
 ```sh
-sudo apt-get install ./plasma-fusion*.deb
+# Debian testing / unstable
+sudo apt-get install ./plasma-fusion*testing1*.deb
+plasma-fusion setup
+```
+
+```sh
+# KDE neon
+sudo apt-get install ./plasma-fusion*neon1*.deb
 plasma-fusion setup
 ```
 
@@ -139,8 +99,64 @@ plasma-fusion setup
 Add `github:archledger/plasma-fusion` as a flake input and enable
 `programs.plasma-fusion.enable = true;` in your NixOS configuration. Rebuild
 with `nixos-rebuild switch`, then run `plasma-fusion setup` in your session.
-Full NixOS options (including SDDM and Plymouth) are in
+Full NixOS options (including SDDM, Plymouth, and `aarch64` builds) are in
 [`docs/parts/nixos.md`](../parts/nixos.md).
+
+## Alternative: verified one-step installer
+
+If you prefer a single automated script that detects your channel, verifies
+`.deb` downloads, or opts into the Full profile, download the release installer
+and its signed checksum file, verify the GPG signature against the pinned
+release key (`F350 5339 8E3C 80FE 2089 1B82 C10B 8492 BD7F 30C6`, also in
+[`.github/release-signing-key.asc`](../../.github/release-signing-key.asc)),
+inspect the script, and preview the plan before running:
+
+```bash
+(
+  set -euo pipefail
+  v=v0.11.0
+  fp=F35053398E3C80FE20891B82C10B8492BD7F30C6
+  base="https://github.com/archledger/plasma-fusion/releases/download/$v"
+  raw="https://raw.githubusercontent.com/archledger/plasma-fusion/$v"
+  work=$(mktemp -d)
+  gpg_tmp="$work/gnupg"
+  mkdir -p -m 700 "$gpg_tmp"
+  trap 'rm -rf "$work"' EXIT
+
+  for f in install.sh SHA256SUMS SHA256SUMS.asc; do
+    curl -fsSL "$base/$f" -o "$work/$f"
+  done
+  curl -fsSL "$raw/.github/release-signing-key.asc" -o "$work/key.asc"
+  GNUPGHOME="$gpg_tmp" gpg --batch --import "$work/key.asc"
+  GNUPGHOME="$gpg_tmp" gpg --batch --status-fd 1 \
+    --verify "$work/SHA256SUMS.asc" "$work/SHA256SUMS" \
+    | grep -Eq "^\[GNUPG:\] VALIDSIG $fp "
+  (
+    cd "$work"
+    line=$(awk '$2=="install.sh"||$2=="*install.sh"' SHA256SUMS)
+    [ "$(printf '%s\n' "$line" | grep -c .)" = 1 ]
+    printf '%s\n' "$line" | sha256sum -c -
+  )
+  less "$work/install.sh"       # press q when done inspecting
+  sh "$work/install.sh" --dry-run
+  # sh "$work/install.sh"       # uncomment once satisfied
+)
+```
+
+Full offline verification steps (including `.deb` packages, signed git tags,
+and the Arch full-profile key) are in
+[`docs/security/VERIFY.md`](../security/VERIFY.md).
+
+The installer runs as your normal user, asks for `sudo` only for the package
+step, shows its complete plan, and waits for confirmation. For the full option
+list, see [`docs/parts/installer.md`](../parts/installer.md).
+
+> [!IMPORTANT]
+> **Log out and sign back in once after installing or updating.** KWin loads
+> declarative window scripts (Snap Layouts, placement memory, dynamic
+> workspaces, tablet posture), fonts, the lock screen drop-in, and session
+> environment variables (`GTK_USE_PORTAL=1` and grayscale Qt Quick text
+> antialiasing) at login.
 
 ## System scope vs Account scope
 
@@ -157,18 +173,24 @@ the computer chooses whether to apply Plasma Fusion to their own account:
 
 ## Stock vs Full profile
 
-Most users should stay on the **Stock** profile (the default). The **Full**
-profile is opt-in and ships only on Fedora 44 and Arch Linux.
+Most users should stay on the **Stock** profile (the default). **Every `v0.11.0`
+productivity tool works on Stock**—including Clipboard & Snippets 2.0, Launcher
+2.0, Quick Settings ergonomics, Quick Look archive/Markdown/CSV previews,
+CopyText Pin/Color/QR/OCR, v2 profile export/import, and persistent Charge
+Limits. The **Full** profile is opt-in and ships only on Fedora 44 and Arch
+Linux.
 
 | Feature | Stock (default, recommended) | Full (opt-in: Fedora 44 & Arch) |
 |---|---|---|
 | Compositor | Your distribution's stock KWin | Pinned KWin fork (`archledger/kwin`) |
 | KWin security updates | Immediate from your distro | Fork cadence (can lag by days) |
+| Arch repo precedence | Standard `[core]`/`[extra]` + AUR | `[plasma-fusion-full]` placed above `[core]`/`[extra]` in `/etc/pacman.conf` |
 | Theme, widgets, Snap Layouts | Yes | Yes |
-| Quick Look, Copy Text, Pen | Yes | Yes |
+| All `v0.11.0` tools (Quick Look, CopyText, Snippets, Launcher 2.0, Charge Limit, v2 profiles) | Yes | Yes |
 | Dynamic tiling (Master/Stack, Dwindle) | No | Yes (per-workspace) |
-| Native tablet swipe gestures | Stock KWin edges | Yes (`plasma-fusion-navigation`) |
-| Reversible | `plasma-fusion restore` | `install.sh --full-restore` |
+| Native tablet swipe gestures, split-pair switcher cards & `FusionPenFilter` | Stock KWin edges / standard switcher | Yes (`plasma-fusion-navigation` on fork offscreen opacity) |
+| `WindowThumbnail` source lifecycle | Stock KWin thumbnail cache | Bounded per-(view, client) cleanup (`plasmaFusionThumbnailSourceLifecycleVersion`) |
+| Reversible | `plasma-fusion restore` | `install.sh --full-restore` *(TTY / SSH required on Arch)* |
 
 On a fresh Fedora 44 terminal install, `install.sh` asks which profile you want
 (Enter keeps Stock). On Fedora 44 or Arch, pass `--full` to opt in explicitly:

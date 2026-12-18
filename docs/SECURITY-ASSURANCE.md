@@ -16,23 +16,25 @@ critical-path walkthrough of the privileged and boundary code, see
 |---|---|---|---|---|
 | **Tier 1** (root, polkit, early boot) | `scripts/install.sh` (3,316 L) + inline `ns-chroot.c` (115 L) | User-run, elevates via `sudo` for package & repo operations; `CLONE_NEWUSER\|CLONE_NEWNS` for Arch clean-chroot builds | Dry-run plan + prompt, pinned GPG release & Arch repo keys, `SHA256SUMS.asc` verification, strict `PKGBUILD` validation, hardened runtime `gcc` flags (PIE/RELRO/FORTIFY) | [§3.11](#311-the-installer-and-arch-full-profile-restore-scriptsinstallsh-arch-full-restorec), [§6](#6-input-validation-at-each-boundary) |
 | **Tier 1** | `tools/system/arch-full-restore.c` (2,947 L) | Root (`sudo`), compiled on host against `libalpm` for Arch `--full-restore` and full-Arch `uninstall` | Single `libalpm` transaction, pre-flight snapshot/version-drift refusal, hardened `gcc` flags, 19 container scenarios + ASan/UBSan unit suite | [§3.11](#311-the-installer-and-arch-full-profile-restore-scriptsinstallsh-arch-full-restorec) |
-| **Tier 1** | `packages/power/charge-limit/plasma-fusion-charge-limit` (266 L) + static boot unit, udev rule & `system-sleep` hook | Root via `pkexec` + polkit action `org.plasmafusion.charge-limit`, on-demand boot unit, and `system-sleep` hook | Exact `exec.path`, `allow_active=yes` / `allow_inactive=no` / `allow_any=no`, trusted `PATH` pinning, `get`/`set 50..100`/`clear`/`apply` allowlist, symlink-refusing atomic state file (strict `^END=([5-9][0-9])$`, never sourced), `PF_CHARGE_LIMIT_ROOT` refused as root, hardened static systemd unit, internal battery sysfs only | [§3.1](#31-the-charge-limit-helper-user-to-root-through-pkexec-and-polkit) |
+| **Tier 1** | `packages/power/charge-limit/plasma-fusion-charge-limit` (271 L) + static boot unit, udev rule & `system-sleep` hook | Root via `pkexec` + polkit action `org.plasmafusion.charge-limit`, on-demand boot unit, and `system-sleep` hook | Exact `exec.path`, `allow_active=yes` / `allow_inactive=no` / `allow_any=no`, trusted `PATH` pinning, `get`/`set 50..100`/`clear`/`apply` allowlist, symlink-refusing atomic state file (strict `^END=([5-9][0-9])$`, never sourced), `PF_CHARGE_LIMIT_ROOT` refused as root, hardened static systemd unit, internal battery sysfs only | [§3.1](#31-the-charge-limit-helper-user-to-root-through-pkexec-and-polkit) |
 | **Tier 1** | `tools/system/greeter-{apply,restore}.sh` (1,164 / 547 L) | Root (`sudo`), drops to `plasmalogin` / file owner via `setpriv --no-new-privs` | Symlink refusal, 1 MiB cap, `env -i`, `python3 -I`, 0700 backups, refuses `PF_GREETER_ROOT` as root | [§3.5](#35-the-login-greeter-styling-root-writing-into-the-greeters-home) |
 | **Tier 1** | `tools/system/plymouth-{install,uninstall}.sh` (504 / 304 L) + initramfs script | Root (`sudo`) at install; Plymouth early boot | Filtered greeting/layout (`python3 -I`), copies only `*.png`/`*.script`/`*.plymouth`, initramfs never sees passphrase text | [§3.4](#34-the-boot-splash-installer-root-and-the-boot-splash-early-boot) |
-| **Tier 1** | `packaging/arch/plasma-fusion-rebuild` (100 L) | Root (Arch AUR `libalpm` post-transaction hook) | Read-only version comparison; prints rebuild hints only, changes no files | [§1](#1-what-users-can-and-cannot-expect) |
+| **Tier 1** | `packaging/arch/plasma-fusion-rebuild` (129 L) | Root (Arch AUR `libalpm` post-transaction hook) | Read-only version comparison; prints rebuild hints only, changes no files | [§1](#1-what-users-can-and-cannot-expect) |
 | **Tier 2** (compositor, greeter, restricted D-Bus, in-process C++) | `archledger/kwin` (optional full profile) | User compositor (`kwin_wayland`); replaces distro KWin package | Opt-in only (`--full`); signed fork tags, version-locked set, reversible `--full-restore` | [§3.13](#313-stock-vs-full-profile-trust-comparison-and-archledgerkwin) |
 | **Tier 2** | `packages/lockscreen/org.plasmafusion.lockshell/` | User inside `kscreenlocker_greet` | PAM/kscreenlocker authentication unchanged; QML error falls back to stock lock screen; message text never shown | [§3.2](#32-the-lock-screen-the-locked-session) |
 | **Tier 2** | `packages/sddm-theme/` | SDDM greeter user (`sddm`) | Opt-in via `greeter-apply.sh`; delegates authentication to SDDM/PAM | [§3.5](#35-the-login-greeter-styling-root-writing-into-the-greeters-home), [§3.12](#312-in-process-c-plugins-sddm-theme-and-notifications-wrapper) |
-| **Tier 2** | `packages/copytext-cpp/` (`plasma-fusion-copytext-overlay`) | Session-bus user helper with KWin `X-KDE-DBUS-Restricted-Interfaces` (`ScreenShot2`) | Compiled root-owned binary only; `Start()` always covers screens visibly and returns nothing; mode 0700 runtime dir cleaned after OCR | [§3.10](#310-copy-texts-selection-overlay-kwins-screenshot-permission) |
-| **Tier 2** | `packages/decoration-cpp/`, `packages/navigation-cpp/` | In-process C++ plugins inside `kwin_wayland` | Exact KWin ABI gate + runtime version check on `navigation-cpp`; ASan/UBSan + `pfdeco-fuzz` in CI | [§3.8](#38-compiled-plugins-inside-kwin) |
+| **Tier 2** | `packages/copytext-cpp/` (`plasma-fusion-copytext-overlay`) + `packages/copytext/plasma-fusion-copytext` (255 L Bash) | Session-bus user helper with KWin `X-KDE-DBUS-Restricted-Interfaces` (`ScreenShot2`) | Compiled root-owned binary only; `Start()` always covers screens visibly and returns nothing; mode 0700 runtime dir cleaned after OCR; bounded `LayerTop` pins (8 / 96 MiB); ZXing QR/barcode decoder never auto-opens URLs; allowlisted OCR languages | [§3.10](#310-copy-texts-selection-overlay-kwins-screenshot-permission) |
+| **Tier 2** | `packages/decoration-cpp/`, `packages/navigation-cpp/` | In-process C++ plugins inside `kwin_wayland` | Exact KDecoration + Qt ABI gate on `decoration-cpp` (`#305`) and exact KWin ABI gate + runtime version check on `navigation-cpp`; ASan/UBSan + `pfdeco-fuzz` in CI | [§3.8](#38-compiled-plugins-inside-kwin) |
 | **Tier 2** | `packages/style-cpp/` (`plasmafusionstyle.so`) | In-process `QProxyStyle` loaded by every Qt 6 application in the session | Exact-Qt + min-KF6 ABI gate (`built-against/style`) falls back to Breeze; ASan/UBSan in CI | [§3.12](#312-in-process-c-plugins-sddm-theme-and-notifications-wrapper) |
 | **Tier 2** | `packages/notifications-cpp/` (Fedora 44+ optional) | Private-path `plasmashell` plugin + launch selector + `pidfd`/`SIGUSR2` watcher | Exact `plasma-workspace` source+build version match, vendor unit SHA-256 pin, verified plugin load check, auto-fallback to stock | [§3.12](#312-in-process-c-plugins-sddm-theme-and-notifications-wrapper) |
-| **Tier 2** | `packages/kcm-cpp/`, `packages/quicklook-cpp/` | In-process System Settings KCM / standalone Qt viewer (`plasma-fusion-quicklook`) | KCM uses arg-list `QProcess` with timeouts and 8 MiB import cap; both tested under ASan/UBSan | [§3.7](#37-shell-widgets-running-commands), [§3.12](#312-in-process-c-plugins-sddm-theme-and-notifications-wrapper) |
-| **Tier 3** (network, login gate, user services, shell exec) | `packages/portal-login/plasma-fusion-portal-login` (1,115 L) | User helper invoked only on explicit Quick Settings **Sign in** click | Strict `http`/`https` allowlist, HSTS/loopback/credential rejection, 4 s timeout, 64 KiB read cap, `allow_redirects=False`, zero cookies, ClusterFuzzLite Atheris fuzzer | [§6](#6-input-validation-at-each-boundary) |
+| **Tier 2** | `packages/kcm-cpp/`, `packages/quicklook-cpp/` | In-process System Settings KCM / standalone Qt viewer (`plasma-fusion-quicklook`) | KCM uses arg-list `QProcess` with timeouts and 8 MiB import cap; Quick Look enforces `libarchive` format/filter allowlist (no extraction), `MarkdownNoHTML` + deny-all `OfflineNetworkAccessManagerFactory`, and bounded RFC 4180 CSV; both tested under ASan/UBSan (`kcmctl-fuzz`, `quicklook-fuzz`) | [§3.7](#37-shell-widgets-running-commands), [§3.12](#312-in-process-c-plugins-sddm-theme-and-notifications-wrapper) |
+| **Tier 3** (network, login gate, user services, parsers, shell exec) | `packages/portal-login/plasma-fusion-portal-login` (1,115 L) | User helper invoked only on explicit Quick Settings **Sign in** click | Strict `http`/`https` allowlist, HSTS/loopback/credential rejection, 4 s timeout, 64 KiB read cap, `allow_redirects=False`, zero cookies, ClusterFuzzLite Atheris fuzzer | [§6](#6-input-validation-at-each-boundary) |
 | **Tier 3** | `packages/plasmoids/org.plasmafusion.weathercard/` | User inside `plasmashell` (opt-in after picking a location) | Uses Plasma's own `weather` data engine; `isSafeSource` allowlist; polling `>= 10 min` | [§1](#1-what-users-can-and-cannot-expect), [§6](#6-input-validation-at-each-boundary) |
-| **Tier 3** | `tools/device/gate/plasma-fusion-gate.sh` (2,275 L) | Pre-desktop login environment stub (`timeout -k 1 4`) | Always exits 0; no GUI/D-Bus/systemd calls; atomic same-dir rename; fail-safe disable on unknown versions | [§3.3](#33-the-login-check-before-the-desktop-starts) |
+| **Tier 3** | `tools/device/gate/plasma-fusion-gate.sh` (2,545 L) | Pre-desktop login environment stub (`timeout -k 1 4`) | Always exits 0; no GUI/D-Bus/systemd calls; atomic same-dir rename; fail-safe disable on unknown versions | [§3.3](#33-the-login-check-before-the-desktop-starts) |
+| **Tier 3** | `tools/device/profile-io.py` (5,187 L) | User CLI (`plasma-fusion export` / `import` / `tiling-shortcuts`) | `O_NOFOLLOW | O_NONBLOCK` regular-file reads (8 MiB profile cap), strict shortcut allowlist, snippet bounds, App Pair `Exec` injection refusal, atomic `0600` writes | [§6](#6-input-validation-at-each-boundary) |
+| **Tier 3** | `packages/gpu-launch/plasma-fusion-gpu-launch` (550 L), `packages/clipboard-plain/plasma-fusion-clipboard-plain` (482 L) | User helpers (launcher discrete-GPU launch; clipboard plain-text strip) | `DESKTOP_ID_RE` validation & shell-free `.desktop` `Exec=` dispatch via `kstart --`; Wayland `ext_data_control_v1`/`zwlr_data_control_v1` reader honoring `x-kde-passwordManagerHint=secret` with 1 MiB / 64 KiB caps | [§6](#6-input-validation-at-each-boundary) |
 | **Tier 3** | `packages/appicons/`, `packages/powerfx/` | User systemd services (`NoNewPrivileges=yes`, `LockPersonality=yes`, `RestrictNamespaces=yes`, `SystemCallFilter=@system-service`, `RestrictAddressFamilies=AF_UNIX`, `UMask=0077`, memory/CPU/IO limits) | Path-traversal & symlink refusal in `app-icons`; child-process timeout; private `0700` state-dir lock fallback in `powerfx`; ClusterFuzzLite on `app-icons` parser | [§3.6](#36-user-services-data-from-other-packages) |
-| **Tier 3** | `plasma5support` `executable` callers (11 QML files) | User inside `plasmashell` and KWin scripts | Typed params, regex allowlists, and explicit single-quoting before shell invocation | [§3.7](#37-shell-widgets-running-commands), [§5](#5-common-weaknesses-countered) |
+| **Tier 3** | `plasma5support` `executable` callers (12 QML files) | User inside `plasmashell` and KWin scripts | Typed params, regex allowlists, and explicit single-quoting before shell invocation | [§3.7](#37-shell-widgets-running-commands), [§5](#5-common-weaknesses-countered) |
 
 ## 1. What users can and cannot expect
 
@@ -255,9 +257,10 @@ Each boundary, what crosses it, and how it is guarded.
 
 ### 3.7 Shell widgets running commands
 
-- Eleven QML files across widgets and the snap script run KDE tools through Plasma's `plasma5support`
-  `executable` data engine, which passes a command line to a shell. Values that come from outside
-  the widget are typed, allowlisted, or single-quoted before they are put in a command (section 6).
+- Twelve QML files across widgets (including `org.plasmafusion.launcher`) and the snap script run
+  KDE tools or bundled helpers through Plasma's `plasma5support` `executable` data engine, which
+  passes a command line to a shell. Values that come from outside the widget are typed, allowlisted,
+  or single-quoted before they are put in a command (section 6).
 - The settings module runs its tools with an argument list (`QProcess`) and time limits, without a
   shell (`PlasmaFusionKcm::runTool` in `packages/kcm-cpp/src/kcm.cpp`), and caps imported settings
   files at 8 MiB while refusing FIFOs and special files.
@@ -268,6 +271,10 @@ Each boundary, what crosses it, and how it is guarded.
   (`packages/navigation-cpp`) run inside `kwin_wayland`, which sees all input. They are compiled C++
   plugins built on KDE's and Qt's libraries ([`ARCHITECTURE.md`](ARCHITECTURE.md), "Compiled
   parts").
+- The login check verifies `built-against/decoration` (read strictly from system `XDG_DATA_DIRS`,
+  never `~/.local/share`) against both the installed `kdecoration` and `qt` upstream versions
+  exactly (`#305`; never compared against `kwin`, `#194`) and falls back to Aurorae (or Breeze) on
+  mismatch across logins and `deploy` (sections 1 and 3.3, [`parts/gate.md`](parts/gate.md)).
 - The navigation effect checks the running KWin version at start and stays idle when it does not
   match the version it was built against (or when stock KWin lacks the offscreen opacity capability)
   (`packages/navigation-cpp/src/plugin/fusionnavigation.cpp`). In addition, the login check verifies
@@ -307,15 +314,26 @@ Each boundary, what crosses it, and how it is guarded.
   program in the helper directory, which only root writes. No other program gets it: a script could
   not be given the permission without giving it to its interpreter, hence a compiled program
   ([`parts/copytext-cpp.md`](parts/copytext-cpp.md)).
-- It takes pictures only when `Start()` is called on the session bus, and each call shows them at
-  once over every screen (or, when KWin refuses, Spectacle's selection): a capture is never silent.
-  `Start()` takes nothing and returns nothing, so a caller cannot get a picture through it; any
-  program of the user can call it, and such a program is out of scope (section 2).
-- The pictures stay in the program's memory until the box is drawn or the selection ends; only the
-  chosen area is written, into a new directory of mode 0700 in the user's runtime directory, for the
-  helper beside the program (`plasma-fusion-copytext --image`), and the directory is removed once
-  the helper ends (`Overlay::read` in `packages/copytext-cpp/src/overlay.cpp`; the `copytext-flow`
-  test checks the mode and the removal).
+- It takes pictures only when `Start()` (or `StartMode()`) is called on the session bus, and each
+  call shows them at once over every screen (or, when KWin refuses, Spectacle's selection): a capture
+  is never silent. `Start()` takes nothing and returns nothing, so a caller cannot get a picture
+  through it; any program of the user can call it, and such a program is out of scope (section 2).
+- The pictures stay in the program's memory until the selection ends:
+  - **OCR mode:** only the chosen area is written, into a new directory of mode 0700 in the user's
+    runtime directory, for the Bash helper beside the program (`plasma-fusion-copytext --image`,
+    255 lines), and the directory is removed once the helper ends (`Overlay::read` in
+    `packages/copytext-cpp/src/overlay.cpp`; the `copytext-flow` test checks the mode and removal).
+    The inline OCR language selector (`ocrlang.cpp`) allowlists `1..4` installed language codes
+    before persisting them to `spectaclerc`.
+  - **Pin-to-Screen mode (`pin.cpp`):** floats cropped pixels in `LayerShellQt::LayerTop` windows
+    backed by an in-memory `image://pin/<id>` provider capped at 8 pins and 96 MiB total pixel
+    bytes; nothing is written to disk unless the user explicitly presses `Ctrl+S`.
+  - **Color picker mode (`colorpicker.cpp`):** samples the in-memory capture directly to compute
+    OKLCH, HEX, and RGB strings without writing files.
+  - **QR/barcode mode (`barcode.cpp`):** decodes cropped pixels offline via `ZXing` (with argument-
+    list `zbarimg --quiet --oneshot --raw` fallback), validates strict UTF-8 and strips control and
+    BiDi characters from OSD previews, never writes binary payloads to the clipboard, and never
+    auto-opens decoded URLs (the OSD explicitly notes `(URL not opened)`).
 
 ### 3.11 The installer and Arch full-profile restore (`scripts/install.sh`, `arch-full-restore.c`)
 
@@ -361,7 +379,22 @@ Each boundary, what crosses it, and how it is guarded.
   ([`parts/notifications-cpp.md`](parts/notifications-cpp.md)).
 - **`packages/quicklook-cpp` (`plasma-fusion-quicklook`):** Runs as a regular user Qt/QML process
   rendering local files selected in Dolphin via Qt Quick, Qt PDF, Qt Multimedia, and KIO
-  thumbnailers; it holds no extra privileges and exposes no network server.
+  thumbnailers; it holds no extra privileges and exposes no network server. In `v0.11.0` it parses
+  three untrusted local file formats with explicit defensive bounds (exercised by `quicklook-fuzz`
+  under ASan/UBSan):
+  - **Streaming archive inspector (`archivelist.cpp`):** uses an explicit `libarchive` format/filter
+    allowlist (`zip`, `tar`, `7z`, `cpio`, `ar`/`deb`, `rar`/`rar5`; `gzip`, `bzip2`, `xz`, `zstd`,
+    `lzma`, `none`), never extracts files to disk or follows symlinks, strips leading slashes,
+    traversal segments, NUL/C0/C1/ANSI/BiDi controls from entry paths and symlink targets, and caps
+    inspection at 2,000 entries, 64 MiB compressed reads, 256 MiB decompressed skips, and 512-char
+    display paths.
+  - **Offline Markdown viewer (`markdown.cpp`, `offlinenetwork.cpp`):** renders up to 256 KiB via
+    `QTextDocument::MarkdownNoHTML` (raw HTML disabled), strips images to `[alt]` placeholders,
+    allowlists only `http://` and `https://` links, and installs a deny-all
+    `OfflineNetworkAccessManagerFactory` on the QML engine so previewed Markdown can never initiate
+    network requests.
+  - **RFC 4180 CSV/TSV parser (`csv.cpp`):** bounds input at 512 KiB, 2,000 rows, 100 columns, and
+    4,096 chars per cell.
 - **`packages/sddm-theme/`:** Installed to `/usr/share/sddm/themes/plasmafusion/` as inactive files
   until an administrator explicitly runs `greeter-apply.sh`. Runs under the unprivileged `sddm`
   greeter user and delegates all credential checks to SDDM and PAM.
@@ -389,7 +422,7 @@ The principles of Saltzer and Schroeder, as the OpenSSF Best Practices criteria 
 
 | Principle | Where |
 |---|---|
-| Economy of mechanism | In daily desktop use, the only part that runs as root is a 266-line shell script with four commands (`get`, `set`, `clear`, `apply`) plus its static boot unit and 10-line `system-sleep` hook (`packages/power/charge-limit/`). Root setup/restore helpers (`install.sh`, `arch-full-restore.c`, `greeter-apply.sh`, `plymouth-install.sh`) run only when explicitly invoked. Everything else runs inside Plasma's usual user processes ([`ARCHITECTURE.md`](ARCHITECTURE.md)). |
+| Economy of mechanism | In daily desktop use, the only part that runs as root is a 271-line shell script with four commands (`get`, `set`, `clear`, `apply`) plus its static boot unit and 11-line `system-sleep` hook (`packages/power/charge-limit/`). Root setup/restore helpers (`install.sh`, `arch-full-restore.c`, `greeter-apply.sh`, `plymouth-install.sh`) run only when explicitly invoked. Everything else runs inside Plasma's usual user processes ([`ARCHITECTURE.md`](ARCHITECTURE.md)). |
 | Fail-safe defaults | After a Plasma/Qt/KWin update, the login check falls back to KDE's lock screen, desktop, Breeze widget style, and Aurorae decoration (`plasma-fusion-gate.sh`); missing or unreadable version records count as untested ([`parts/gate.md`](parts/gate.md)). The polkit action denies remote and inactive sessions. Lock screen notification text is off by default. A QML error in the lock screen or optional notifications applet falls back to stock KDE. |
 | Complete mediation | Every charge-limit change goes through `pkexec` and polkit, and the helper checks root and its argument itself on every call. |
 | Open design | All code, packaging recipes, build-provenance checks, and signing public keys are public in this repository; nothing depends on secrecy. |
@@ -404,7 +437,7 @@ The principles of Saltzer and Schroeder, as the OpenSSF Best Practices criteria 
 
 | CWE | Weakness | How it is countered |
 |---|---|---|
-| CWE-78 | OS command injection | Widgets put outside values into commands only typed (`setLimit(value: int)` in `ChargeLimit.qml`; integer device ids in `packages/plasmoids/org.plasmafusion.pen/contents/ui/services/PenDevice.qml`), allowlisted, or single-quoted (`shellQuote` in `packages/plasmoids/org.plasmafusion.dock/contents/ui/main.qml`, `quote` in `packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/services/TabletPolicy.qml`, `q` in `packages/plasmoids/org.plasmafusion.pen/contents/ui/PenSettings.qml`). Python tools never use `shell=True` or `os.system`; the settings module runs programs with an argument list (`QProcess`). |
+| CWE-78 | OS command injection | Widgets put outside values into commands only typed (`setLimit(value: int)` in `ChargeLimit.qml`; integer device ids in `packages/plasmoids/org.plasmafusion.pen/contents/ui/services/PenDevice.qml`), allowlisted (`isSafeDesktopId` in `packages/plasmoids/org.plasmafusion.launcher/contents/code/context-actions.js`), or single-quoted (`shellQuote` in `packages/plasmoids/org.plasmafusion.dock/contents/ui/main.qml`, `quote` in `packages/plasmoids/org.plasmafusion.quicksettings/contents/ui/services/TabletPolicy.qml`, `q` in `packages/plasmoids/org.plasmafusion.pen/contents/ui/PenSettings.qml`). Python tools (including `plasma-fusion-gpu-launch` and `profile-io.py`) never use `shell=True` or `os.system`; the settings module runs programs with an argument list (`QProcess`). |
 | CWE-20 | Improper input validation | Allowlists at each boundary (section 6). |
 | CWE-22 | Path traversal | The app icons service skips icon names containing `/` and replaces `/` in desktop ids before using them as file names (`packages/appicons/plasma-fusion-app-icons`). |
 | CWE-59 | Link following | The greeter tool works in the greeter's home as the greeter user, refuses symlinks for `--display-from` and SDDM targets, and never follows symlinks on restore; the charge-limit helper refuses symlinks on `/var/lib/plasma-fusion` and `/var/lib/plasma-fusion/charge-limit.conf` across `set`, `clear`, and `apply`; the app icons service copies without following links. |
@@ -418,7 +451,7 @@ The principles of Saltzer and Schroeder, as the OpenSSF Best Practices criteria 
 | CWE-798 | Hard-coded credentials | None in the code; secret scanning and push protection on the repository. |
 | CWE-829, CWE-1357 | Untrusted or unreliable third-party components | Actions pinned by hash, audited by `zizmor`, updated by Dependabot after a 7-day cooldown; release tags and `SHA256SUMS.asc` signed by pinned Ed25519 keys; Arch full-profile sets require verified build-provenance attestations before signing. |
 | CWE-1104 | Unmaintained third-party components | Dependabot for actions; `plasma-watch` opens an issue when Fedora 44 ships a newer Plasma or Qt or when the Arch full-repo watch stalls ([`parts/ci.md`](parts/ci.md)). |
-| CWE-787, CWE-416, CWE-134 | Memory safety and format strings in C/C++ | All 7 C++ packages run under ASan+LSan+UBSan (`sanitizers.yml`, including randomized `pfdeco-fuzz` and `kcmctl-fuzz`), and `arch-full-restore-unit.c` runs under ASan+UBSan (`packages.yml`); RPMs build with Fedora hardened flags (section 7); CodeQL scans C/C++ (`build-mode: none`). |
+| CWE-787, CWE-416, CWE-134 | Memory safety and format strings in C/C++ | All 7 C++ packages run under ASan+LSan+UBSan (`sanitizers.yml`, including randomized `pfdeco-fuzz`, `kcmctl-fuzz`, and `quicklook-fuzz`), and `arch-full-restore-unit.c` runs under ASan+UBSan (`packages.yml`); RPMs build with Fedora hardened flags (section 7); CodeQL scans C/C++ (`build-mode: none`). |
 
 ## 6. Input validation at each boundary
 
@@ -439,7 +472,11 @@ Widget files named here without a path are under
 | Greeter styling (root) | `--display-from FILE` | no link, a regular file, at most 1 MiB, read as its owner, must parse as a KWin output configuration |
 | Login check | KDE configuration files, `built-against/*`, and package versions | values compared with fixed Plasma Fusion ids; strict version regexes; an unreadable record or a package database that takes over 3 s counts as untested ([`parts/gate.md`](parts/gate.md)) |
 | Settings module | the user's choices and imported settings files | stored as enumerated names (`kcm.cpp`); imports refuse FIFOs, `/dev/zero`, files over 8 MiB, and unknown/malformed keys (`kcmctl-settingsfile`) |
-| Copy text's overlay | KWin's picture: a pipe and its description | only type `raw`, a width and a height above 0, a known image format and a stride not under the row; every row read in full; else no picture and Spectacle's selection (`readRawImage` in `packages/copytext-cpp/src/capture.cpp`; `copytext-core`) |
+| Copy text's overlay & capture modes | KWin's picture pipe, QR/barcode payloads, pin crops, and OCR language selections | `readRawImage` checks `raw` type, positive dimensions, known format, and stride (`capture.cpp`; `copytext-core`); `barcode.cpp` enforces strict UTF-8 and control/BiDi stripping, refuses binary clipboard writes, and never auto-opens URLs; `pin.cpp` caps pins at 8 / 96 MiB; `ocrlang.cpp` allowlists `1..4` installed language codes |
+| Quick Look parsers (`archivelist.cpp`, `markdown.cpp`, `offlinenetwork.cpp`, `csv.cpp`) | Local archives, Markdown documents, and CSV/TSV files | `libarchive` explicit format/filter allowlist (no disk extraction, traversal/control/BiDi path defanging, 2,000 entries / 64 MiB compressed / 256 MiB decompressed caps); Markdown `MarkdownNoHTML` + 256 KiB cap + `http(s)` href allowlist + deny-all `OfflineNetworkAccessManagerFactory`; CSV 512 KiB / 2,000 rows / 100 cols / 4,096 chars per cell (`quicklook-fuzz`) |
+| Launcher discrete-GPU helper (`plasma-fusion-gpu-launch`) | `.desktop` app id and `[Desktop Entry]` `Exec=`/`Path=` | Strict `^[A-Za-z0-9._-]+\.desktop$` id check in both `context-actions.js` and Python; shell-free `Exec=` parsing; dispatched via `kstart --` without `shell=True` |
+| Plain-text clipboard reader (`plasma-fusion-clipboard-plain`) | Live Wayland data-control selection | Honors `x-kde-passwordManagerHint=secret` (skips password-manager entries); enforces 2 s default (10 s max) timeout, 1 MiB payload cap, 64 KiB wire frame cap, 128 offers / 256 MIMEs per offer |
+| Portable profile CLI (`tools/device/profile-io.py`) | Imported v1/v2 JSON profiles and shortcut presets | `O_NOFOLLOW \| O_NONBLOCK` regular-file read capped at 8 MiB (stdin capped too), strict allowlist of Plasma Fusion shortcuts, snippet count/length caps, App Pair `Exec` injection refusal, atomic `0600` writes |
 | Notifications wrapper (`plasma-fusion-notifications-select`) | vendor systemd unit, `built-against/notifications`, `plasmashell` exit status | verifies SHA-256 digest of vendor unit, strict `^[0-9]+\.[0-9]+\.[0-9]+$` match of installed `plasma-workspace` against both recorded versions, exact single-line path match under `lastpipe` + `pipefail`, and `pidfd`-bound `SIGUSR2` fallback watcher |
 | Captive-portal sign-in (`plasma-fusion-portal-login`, `PortalLogin.qml`) | DHCP option 114/103 URI, HTTP redirect / HTML meta-refresh / script target from untrusted network | constant zero-arg shell lookup command; strict `https://`/`http://` allowlist (`https://` only for CAPPORT with default strict TLS), rejects control chars, whitespace, credentials, length > 2048, loopback/unspecified/numeric-shorthand IPs and HSTS probe hosts in both Python and `portal.js`; 4 s timeout, 64 KiB read cap, `allow_redirects=False`, zero cookies; browser opened via `Qt.openUrlExternally` |
 | Arch `--full-restore` build recipe (`scripts/install.sh`) | `PKGBUILD` built in the clean chroot and installed as root via `libalpm` | fetched only from the GPG-signed release tarball (`plasma-fusion-$PF_VERSION.tar.gz`) verified against `SHA256SUMS.asc` with the pinned release key (never an unauthenticated AUR snapshot); single-member extraction of `packaging/arch/PKGBUILD` into a fresh regular file; verifies `pkgbase`, all seven `pkgname` entries, `pkgver == $PF_VERSION`, `validpgpkeys` against the release key, no `install=` / `install+=` scriptlet assignments, and single-file `PKGBUILD` staging |
@@ -491,11 +528,12 @@ Widget files named here without a path are under
   `plasma-fusion-copytext` and `plasma-fusion-powerfx` fall back to a private `0700` directory under
   `${XDG_STATE_HOME:-$HOME/.local/state}/plasma-fusion/` rather than `/tmp` when `XDG_RUNTIME_DIR`
   is unset.
-- **ABI gates:** `plasma-fusion-gate.sh` (for `navigation-cpp` and `style-cpp`), the navigation
-  effect's own startup version check, and `plasma-fusion-notifications-select` keep mismatched
-  compiled plugins from loading after KWin, Qt, or `plasma-workspace` updates (sections 3.8, 3.12).
+- **ABI gates:** `plasma-fusion-gate.sh` (for `decoration-cpp` `#305`, `navigation-cpp`, and
+  `style-cpp`), the navigation effect's own startup version check, and
+  `plasma-fusion-notifications-select` keep mismatched compiled plugins from loading after
+  KDecoration, KWin, Qt, or `plasma-workspace` updates (sections 3.8, 3.12).
 - **Shell strict mode:** The root tools, charge-limit helper, `fusion-config.sh`, and
-  `fusion-restore.sh` enable `set -euo pipefail` (205 of 247 tracked bash scripts overall). Three
+  `fusion-restore.sh` enable `set -euo pipefail` (217 of 252 tracked bash scripts overall). Three
   installed helpers intentionally omit `-e`: the login check (`plasma-fusion-gate.sh`, must always
   exit 0), `plasma-fusion-powerfx` (`set -u`, restores values on error), and
   `plasma-fusion-libreoffice` (`set -u`); the two POSIX `sh` scripts (`scripts/install.sh` and
@@ -510,8 +548,9 @@ Widget files named here without a path are under
 - **CodeQL C/C++ build mode:** `.github/workflows/codeql.yml` runs `c-cpp` with `build-mode: none`
   (no full KDE compiler database), which reduces interprocedural depth compared to a compiled build.
 - **Coverage-guided C++ fuzzing:** C++ tests run under ASan/UBSan with generation-based random
-  inputs (`pfdeco-fuzz`, `kcmctl-fuzz`), not coverage-guided libFuzzer/AFL++ harnesses.
-- **Widget shell execution:** Eleven QML files pass command strings through Plasma's `executable`
+  inputs (`pfdeco-fuzz`, `kcmctl-fuzz`, `quicklook-fuzz`), not coverage-guided libFuzzer/AFL++
+  harnesses.
+- **Widget shell execution:** Twelve QML files pass command strings through Plasma's `executable`
   data engine; safety relies on the typing, allowlists, and quoting in section 6 rather than an
   argument-list API.
 - **CI artifacts, container tags, and key lifecycle:** CI artifact RPMs (kept 14 days) are unsigned;
@@ -534,9 +573,9 @@ Widget files named here without a path are under
   under AddressSanitizer, LeakSanitizer, and UndefinedBehaviorSanitizer for all seven compiled C++
   packages (`decoration-cpp`, `kcm-cpp`, `navigation-cpp`, `quicklook-cpp`, `copytext-cpp`,
   `notifications-cpp`, `style-cpp`), including randomized `pfdeco-fuzz` (200 scenes on PR, 1,000
-  weekly) and `kcmctl-fuzz` (25 rounds on PR, 100 weekly). In `.github/workflows/packages.yml`,
-  `tools/system/tests/arch-full-restore-unit.c` (1,195 lines) also builds and runs under ASan+UBSan
-  against real `libalpm`.
+  weekly), `kcmctl-fuzz` (25 rounds on PR, 100 weekly), and `quicklook-fuzz` (200 rounds on PR, 500
+  weekly). In `.github/workflows/packages.yml`, `tools/system/tests/arch-full-restore-unit.c`
+  (1,195 lines) also builds and runs under ASan+UBSan against real `libalpm`.
 - **Static analysis:** CodeQL (Actions, C/C++ with `build-mode: none`, JavaScript, Python),
   `zizmor`, `actionlint`, ShellCheck (`tools/checks/shellcheck.sh`), `ruff`, `clang-format`, and
   OpenSSF Scorecard.

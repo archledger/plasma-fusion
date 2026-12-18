@@ -1,9 +1,10 @@
-# Device scripts: configure, upgrade and undo the real session (DEVICE-1)
+# Device scripts: configure, upgrade and undo the real session
 
-Status: built and tested in private sessions on the ThinkPad against stand-ins for the parts other
-lanes are still building (see Verification; one open item, Meta+N); not run in the real session
-(manual deployment).
-Last edited 2026-09-30.
+Status: **shipped on all six distribution channels** (Fedora Copr, Arch AUR and `[plasma-fusion-full]`,
+Ubuntu PPA, Debian testing, KDE neon, and NixOS) as `/usr/bin/plasma-fusion` and the per-user
+setup/restore/portability scripts in `tools/device/` (verified across the six-distro release VM
+matrix for `v0.11.0`). Historical DEVICE-1 (2026-09-30) build and verification notes are kept
+below.
 
 Covers PLAN.md (2026-09-30-decisions) DEVICE-1: owner decisions 5, 6 and 8 as they reach an
 existing desktop, GAPS D9, D10, D17, G11, G12, G14, G15, ADAPTIVE fixes 9, 10 and 20, BACKLOG M1

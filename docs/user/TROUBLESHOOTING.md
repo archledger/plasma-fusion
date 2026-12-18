@@ -30,7 +30,17 @@ title bars, Breeze widget style, Folder View desktop, navigation effect off).
 2. **Normal tested Plasma update:** run `plasma-fusion update` in your Plasma
    session to record the new versions and re-enable held parts, then log out
    and back in.
-3. **Qt mismatch on `plasma-fusion-style`:** running `plasma-fusion update`
+3. **KDecoration or Qt mismatch on `plasma-fusion-decoration`:** running
+   `plasma-fusion update` keeps Aurorae (or Breeze if Aurorae is missing) until
+   a build matching both your installed KDecoration and Qt arrives. Update from
+   Copr (`sudo dnf upgrade`), update `[plasma-fusion-full]` (`sudo pacman -Syu`
+   on Arch full), or rebuild on stock Arch:
+
+```sh
+yay -S --rebuild plasma-fusion-decoration
+```
+
+4. **Qt mismatch on `plasma-fusion-style`:** running `plasma-fusion update`
    keeps Breeze until a build matching your installed Qt arrives. Update from
    Copr (`sudo dnf upgrade`), update `[plasma-fusion-full]` (`sudo pacman -Syu`
    on Arch full), or rebuild on stock Arch:
@@ -39,9 +49,10 @@ title bars, Breeze widget style, Folder View desktop, navigation effect off).
 yay -S --rebuild plasma-fusion-style
 ```
 
-4. **KWin mismatch on `plasma-fusion-navigation`:** stays off until
-   `plasma-fusion-navigation` is rebuilt for your installed KWin version.
-5. **Untested Plasma series:** wait for a Plasma Fusion release supporting that
+5. **KWin mismatch on `plasma-fusion-navigation`:** stays off until
+   `plasma-fusion-navigation` is rebuilt for your installed KWin version
+   (`yay -S --rebuild plasma-fusion-navigation` on stock Arch).
+6. **Untested Plasma series:** wait for a Plasma Fusion release supporting that
    series.
 
 ## Window management changes did not take effect after an update
@@ -130,12 +141,18 @@ sudo systemctl reload NetworkManager
 
 ## Copy Text opens Spectacle instead of copying, or reports no OCR languages
 
-**Why it happened:** Direct OCR requires `tesseract` and at least one language
-pack; without `tesseract`, Copy Text falls back to Spectacle's region window
-(where **Extract Text** still works).
+**Why it happened:** Direct **Text (`1`)** OCR requires `tesseract` and at least
+one language pack. When the native overlay (`plasma-fusion-copytext`) is
+installed, **Pin (`2`)**, **Color (`3`)**, and **QR (`4`)** modes work even
+without `tesseract`. If both `tesseract` and the native overlay are unavailable,
+Copy Text falls back to Spectacle's region window (where **Extract Text** still
+works).
 
 **How to fix:** Install Tesseract and a language pack for your distro, then
-select your OCR languages in Spectacle's settings:
+click the **language pill** in the Copy Text overlay toolbar to toggle 1–4
+installed OCR languages live (persisted to `spectaclerc`), or pass `--lang`
+when invoking the helper directly (for example,
+`plasma-fusion-copytext --lang eng+fra`):
 
 ```sh
 # Fedora

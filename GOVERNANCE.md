@@ -45,7 +45,7 @@ Releases since 0.2.0 (2026-10-03), the latest on GitHub's releases page; which o
 `SHA256SUMS` signed with the same key, F350 5339 8E3C 80FE 2089 1B82 C10B 8492 BD7F 30C6
 ([`.github/release-signing-key.asc`](.github/release-signing-key.asc)), which the installer pins and
 the AUR package names. How to check a signature is in
-[`docs/parts/installer.md`](docs/parts/installer.md); how a release is made, in
+[`docs/security/VERIFY.md`](docs/security/VERIFY.md); how a release is made, in
 [`docs/RELEASING.md`](docs/RELEASING.md).
 
 ## Continuity

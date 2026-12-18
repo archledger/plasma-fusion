@@ -1,9 +1,11 @@
 # Window decoration (phase 3): C++ KDecoration3 plugin "Plasma Fusion"
 
-Status: **1.0-3** (work package DECO-1, 2026-09-30), built in the Fedora 44 build container on the
-ThinkPad (KDecoration 6.7.5, Qt 6.11.2, KF 6.30) as `plasma-fusion-decoration-1.0-3.fc44.x86_64.rpm`.
-Not installed by the build step: installed separately after review (the reviewed 1.0-2 is installed system-wide on the
-ThinkPad, not selected; KWin still uses Aurorae). 1.0-3 adds, over the reviewed 1.0-2:
+Status: **shipped on all six distribution channels** as `plasma-fusion-decoration` (`v0.11.0`,
+guarded at login and `plasma-fusion update` by `built-against/decoration` exact `kdecoration` +
+`qt` ABI matching per `#305` — see [`gate.md`](gate.md) — and tested under ASan/UBSan including
+`pfdeco-fuzz`).
+
+Historical DECO-1 (`1.0-3`, 2026-09-30) milestone notes over `1.0-2`:
 
 - snap layouts on **hold** by default (owner decision 4); `SnapLayoutsOnHover=true` adds hover;
 - **touch title bars in tablet mode** (TABLET.md 4.9): 44 px hit areas or more while KWin's
@@ -12,10 +14,8 @@ ThinkPad, not selected; KWin still uses Aurorae). 1.0-3 adds, over the reviewed 
 - the board's tooltip "Maximize · hold for snap layouts".
 
 The 200 % shadow and KWin's memory per window against Aurorae are measured (section "DECO-1
-measurements"). Checked offline (the final build: 658 checks, dark and light, scales 1, 1.25, 4/3,
-1.325 and 1.5, plus the 200 % shadow) and in 10 private sessions on the ThinkPad (section "DECO-1
-verification"; the review fixes below are checked offline). The history of 1.0-1 and 1.0-2 (build,
-review) is kept below. Last edited 2026-09-30.
+measurements"). Historical `1.0-1` through `1.0-3` offline checks (658 checks across scales) and
+private-session records remain below.
 
 ## What it is
 

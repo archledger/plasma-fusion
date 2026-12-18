@@ -58,9 +58,12 @@ on disk; on an Arch full-profile machine (a `full-profile` record whose `kwin=` 
 repository (`sudo pacman -Syu` once a matching set is published) instead of advising a local package
 rebuild. The [login check](gate.md) reports what it switched off separately in `status`.
 
-* **Decoration:** a KDecoration mismatch is a reason to rebuild, but the login check does
-  not require an exact patch match. `plasma-fusion update` can restore the compiled title
-  bars once it records the new tested versions, even before a rebuild.
+* **Decoration:** setup and login require a tested system and a system
+  `built-against/decoration` record matching both the installed KDecoration and Qt upstream
+  versions exactly (#305; never compared against `kwin`, #194). Without a verified match, the
+  login check holds the title bars on the Plasma Fusion Aurorae theme (or Breeze if Aurorae is
+  missing) across logins and `plasma-fusion update` until a rebuilt `plasma-fusion-decoration` is
+  installed (`gate.md`, "A window decoration built for another KDecoration or Qt").
 * **Tablet navigation:** setup and login require a tested system and exactly one `kwin=` line
   in the system `built-against/navigation` record. Its plain version number must match the
   installed KWin's upstream version exactly. Without a verified match, KWin handles the edges.
@@ -213,7 +216,7 @@ packaging/build-rpm.sh [--topdir DIR] [--compiled] [--no-lint]   # default DIR: 
 * `%check`: every naming-table package has its `metadata.json` (the pen menu, the desktop cards,
   the two layout templates and the tablet script included), all four icon/cursor themes their
   `index.theme`, the login background exists, and what the per-user step takes from the package
-  is there (power-tiers unit and the nine helpers, pen templates, login check, pen defaults, the
+  is there (power-tiers unit and the eleven helpers, pen templates, login check, pen defaults, the
   Global Themes' `ensure-topbars.js`, the font fallback, the switcher's shader, the snap script's
   `ensureTopBars.js`, the command and its version files, each compiled part's record); every
   QML/JS file has its content-derived time; no absolute links; no link is dangling (Breeze's two
@@ -235,7 +238,7 @@ packaging/build-rpm.sh [--topdir DIR] [--compiled] [--no-lint]   # default DIR: 
 | `/usr/share/icons/{PlasmaFusion,PlasmaFusion-Dark,PlasmaFusion-cursors,PlasmaFusion-Light-cursors}/` | icons, cursors | all 8 816 links kept (see below) |
 | `/usr/share/aurorae/themes/PlasmaFusion{Dark,Light}{,-Left}/` | decoration | `aurorae/` and `aurorae/themes/` co-owned (no owner in Fedora) |
 | `/usr/share/wallpapers/PlasmaFusion{,-*}/` | foundation | |
-| `/usr/share/kwin/tabbox/org.plasmafusion.switcher/`, `/usr/share/kwin/scripts/plasmafusion-{snap,attach,tablet}/` | kwin, kwin-tablet | see "KWin paths"; the switcher's compiled shader (`shaders/thumbnail.frag.qsb`) is the repository's file unless `qsb` is installed at build time |
+| `/usr/share/kwin/tabbox/org.plasmafusion.switcher/`, `/usr/share/kwin/scripts/plasmafusion-{snap,attach,placement,workspaces,tablet}/` | kwin, kwin-tablet | see "KWin paths"; the switcher's compiled shader (`shaders/thumbnail.frag.qsb`) is the repository's file unless `qsb` is installed at build time |
 | `/usr/share/konsole/PlasmaFusion{Dark,Light}.colorscheme`, `Plasma Fusion.profile` | foundation | `konsole/` co-owned (Konsole 26.08 installs nothing there) |
 | `/usr/share/org.kde.syntax-highlighting/themes/Plasma Fusion {Dark,Light}.theme` | foundation | `themes/` co-owned |
 | `/usr/share/fonts/plasma-fusion/*.ttf` + `OFL-Manrope.txt`, `OFL-SpaceGrotesk.txt` | foundation (static per-weight files) | the OFL texts are marked `%license`; `font(manrope)` etc. provides generated automatically |
@@ -246,7 +249,7 @@ packaging/build-rpm.sh [--topdir DIR] [--compiled] [--no-lint]   # default DIR: 
 | `/usr/share/plasma-fusion/config/` | the build's `.config`: `gtk-{3,4}.0/{gtk.css,plasma-fusion.css}`, `fontconfig/conf.d/60-plasma-fusion-fallback.conf`, `systemd/user/plasma-fusion-powerfx.service` | templates for the per-user step only (the user unit is installed from `plasma-fusion/powerfx/` instead); the package writes nothing into a home directory |
 | `/usr/share/plasma-fusion/tools/{device,system,pen}/*.sh`, `tools/device/gate/plasma-fusion-gate.sh`, `tools/device/previous-theme.py`, `tools/system/arch-full-restore.c` | `tools/device`, `tools/system`, `tools/pen` | shebangs become `/usr/bin/bash` (Fedora's brp-mangle-shebangs); `arch-full-restore.c` is mode `0644`; the login check and "My previous desktop" generator sit where `fusion-config.sh` expects them |
 | `/usr/share/plasma-fusion/docs/` | `README.md`, `INDEX.md` (`docs/README.md`), `docs/*.md`, `docs/{user,parts,security,adr}/*.md`, top-level policy docs, `design/README.md`, `po/README.md`, and signing keys (`docs/security/*.asc`) with offline-resolved links | `%doc` |
-| `/usr/bin/plasma-fusion` | `tools/plasma-fusion` | `setup`, `update`, `status`, `restore`, `drop-user-copy`, `version` (device.md) |
+| `/usr/bin/plasma-fusion` | `tools/plasma-fusion` | `setup`, `update`, `status`, `gate`, `restore`, `export`, `import`, `tiling-shortcuts`, `wallpaper-video`, `drop-user-copy`, `version` (device.md) |
 | `/usr/share/plasma-fusion/{version,tested-plasma.txt,items.txt}` | `VERSION`, `packaging/tested-plasma.txt`, install-tree.sh | the version, the tested Plasma series (login check), the package's top-level entries (`drop-user-copy`) |
 | `/usr/share/plasma-fusion/built-against/{decoration,style,settings,navigation,quicklook,copytext}` | the compiled parts' CMake | one per installed compiled part |
 | `/usr/share/licenses/plasma-fusion/{GPL-2.0-or-later,LGPL-2.0-or-later,CC-BY-SA-4.0,CC0-1.0,OFL-1.1}.txt` | `LICENSES/` | `%license` |

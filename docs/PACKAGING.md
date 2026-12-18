@@ -62,7 +62,7 @@ Fedora 44+ and an opt-in **full-profile metapackage + KWin fork** on Fedora 44 a
 | `plasma-fusion-charge-limit` | `packages/power/charge-limit/` | Root battery charge-threshold helper invoked via `pkexec` + `org.plasmafusion.charge-limit` |
 | `plasma-fusion-clipboard-plain` | `packages/clipboard-plain/` | Live Wayland clipboard plain-text reader (`ext_data_control_v1` / `zwlr_data_control_v1`) for Quick Settings `Ctrl+Meta+Alt+V` |
 | `plasma-fusion-config-write` | `packages/config-write/` | Writes KDE config keys via `kwriteconfig6` and sends change notifications via `busctl` |
-| `plasma-fusion-copytext` | `packages/copytext/` | Runs Tesseract OCR on screen selections (via `copytext-cpp` overlay or Spectacle fallback) |
+| `plasma-fusion-copytext` | `packages/copytext/` | Bash helper launching the `copytext-cpp` overlay (`--mode ocr\|pin\|color\|qr`) and running Tesseract OCR (`--image`, `--lang`) or Spectacle fallback |
 | `plasma-fusion-gpu-launch` | `packages/gpu-launch/` | Resolves `.desktop` entries and launches `Exec=` directly on the discrete GPU (bypassing `DBusActivatable` env stripping) |
 | `plasma-fusion-keyboard-keys` | `packages/keyboard/` | Adds Esc, Tab, and arrow keys to `plasma-keyboard` layouts |
 | `plasma-fusion-libreoffice` | `packages/compat/` | HiDPI scaling launcher wrapper for LibreOffice (`soffice.desktop`) |

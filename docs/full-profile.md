@@ -3,7 +3,24 @@
 
 # The full profile
 
-Status: ships on Fedora 44 (from 0.8.0) and Arch Linux (from 0.10.0), per
+> **User TL;DR — Do you need the Full profile?**
+>
+> - **Most users should stay on Stock** (the default on every distribution). Every `v0.11.0`
+>   productivity tool (Clipboard & Snippets, Launcher 2.0, Quick Settings ergonomics, Quick Look,
+>   CopyText Pin/Color/QR/OCR, Snap Layouts, v2 profile export/import, and persistent Charge Limits)
+>   works on Stock KWin with zero compositor lag.
+> - **Opt into Full only if you are on Fedora 44 or Arch Linux and specifically want** compositor-
+>   native dynamic tiling (`Master/Stack`, `Dwindle`), native tablet swipe gestures
+>   (`plasma-fusion-navigation`, split-pair switcher cards, and `FusionPenFilter`), or bounded
+>   `WindowThumbnail` source lifecycle cleanup.
+> - **Honest trade-offs:** Full replaces your distribution's stock KWin with the pinned
+>   `archledger/kwin` fork whose security updates can lag distro packages by days; on Arch,
+>   `[plasma-fusion-full]` sits above `[core]`/`[extra]` in `/etc/pacman.conf` and requires
+>   answering **no** if `pacman -Syu` asks to remove `plasma-fusion-full`.
+> - **Reversible anytime:** Run `install.sh --full-restore` (from a TTY/SSH on Arch; see
+>   [`user/UNINSTALL-AND-RECOVERY.md`](user/UNINSTALL-AND-RECOVERY.md)).
+
+Status: shipped on Fedora 44 (since 0.8.0) and Arch Linux (since 0.10.0), per
 [ADR 0001](adr/0001-two-profile-distribution.md), after the verification below. The Debian-family
 and NixOS lanes remain packaging scaffolding and do not ship. The stock profile is unchanged by
 any of it.
@@ -41,13 +58,13 @@ even with the pin present in the spec.
 | Piece | State |
 |---|---|
 | `plasma-fusion-full` subpackage (spec) | built only `--with full`, on the pin's Fedora release, with the pin set; never in the stock repository's builds. A full build compiles the parts against the pinned fork (`kwin-devel = <pin>`, not the newest `kwin-devel`: Fedora's 6.8.3 would win over `6.8.2-3.fc44.pf5`, #191); the decoration's KDecoration3 headers stay Fedora's (`cmake(KDecoration3) >= 6.7`), so its record can name a KDecoration newer than the pin, and `plasma-fusion status` compares it with the installed KDecoration (#194); its `%check` refuses a navigation effect built against another KWin. Its packages' dist tag is `.fc44.full` (`X.Y.Z-1.fc44.full`): they sort above the stock project's builds of the same version, so a switch from the stock profile replaces the seven (#197) |
-| The fork's RPMs (from `archledger/kwin` tags, distag `.pfN`) | `packaging/fedora/kwin-fusion.spec` and `build-fork-rpm.sh` on the fork's main branch (archledger/kwin#29, #31: the source package carries the tag's number, as Copr rebuilds it from its spec alone); built in the full Copr project from the signed tags `v6.8.2-pf3`, `pf4` and `pf5`, and `v6.8.3-pf1` (its candidate's own source package, built in the candidates project first) |
+| The fork's RPMs (from `archledger/kwin` tags, distag `.pfN`) | `packaging/fedora/kwin-fusion.spec` and `build-fork-rpm.sh` on the fork's main branch (archledger/kwin#29, #31: the source package carries the tag's number, as Copr rebuilds it from its spec alone); built in the full Copr project from the signed tags `v6.8.2-pf3`, `pf4` and `pf5`, `v6.8.3-pf1`, `v6.8.4-pf1`, and `v6.8.4-pf2` (each candidate's source package built in the candidates project first) |
 | The full Copr project (`archledger/plasma-fusion-full`) | live: the fork's KWin builds and Plasma Fusion's packages built `--with full`; unlisted while the candidates were tested |
 | The candidates project (`archledger/plasma-fusion-full-candidates`) | a fork of the full project, unlisted, for test builds only: a new fork tag and each candidate of a full-profile release are built there and tested from there (`fulltest.sh` with `PF_FULL_REPO`, the installer stamped `--full-repo`), so the live project, which has users, never carries a candidate (issue #178; [RELEASING.md](RELEASING.md), steps 1 and 2) |
 | `plasma-fusion status`'s profile reporting | implemented (`tools/plasma-fusion`, [`parts/system.md`](parts/system.md)): the profile and the pin from the record the metapackage installs (`share/plasma-fusion/full-profile`), and what the running KWin advertises of the three capabilities; verified on stock, on full and after a restore with the lanes below |
 | Installer `--full` / `--full-restore` / `update` | live on Fedora 44 from 0.8.0 and on Arch Linux from 0.10.0 (`scripts/install.sh`): `packaging/release-assets.sh` stamps the pin's Fedora release (`--full-fedora 44`; `PF_FULL_FEDORA` overrides it), the pin (`--full-pin`), which lets `--full`'s plan name the KWin version change against Fedora's (a downgrade while Fedora's KWin is newer, #198), and `--full-arch` by default (`PF_FULL_ARCH`, default `1`; empty or `0` omits it) against the live Arch repository; without `--full`, a fresh install on Fedora 44 from a terminal asks which profile, stock by default (#179) |
-| Arch: `kwin-fusion` PKGBUILD | the full repository's recipe, `packaging/arch/kwin-fusion.PKGBUILD`, built by archledger/plasma-fusion-full-arch, not the AUR; ships with 0.10.0 ("Arch: the full profile's repository", below). Each build stamps it (`packaging/arch/full-repo/stamp.sh`, [`parts/system.md`](parts/system.md)): the fork's commit for a candidate or its signed tag for live, the set's `pkgrel`, every `qt6-*` dependency pinned to the exact Qt it is built with, and its Plasma depends held in the series (`>= X.Y.0`, `< X.Y.80`, read from Arch's sync databases by `pins.sh`). Its depends follow Arch's own `kwin`; it provides, conflicts with and replaces `kwin`; the pf sequence is part of `pkgver` (`6.8.4.pf1`), so a new tag of the same upstream version compares newer (verified with `vercmp`). Checked in a container by `tools/tests/packages/arch-full-stamp.sh` |
-| Arch: `plasma-fusion-full` PKGBUILD | the full repository's metapackage, `packaging/arch/plasma-fusion-full.PKGBUILD`, which each build stamps for its set (`stamp.sh full`, [`parts/system.md`](parts/system.md)); ships with 0.10.0. The exact set, the series pins and the record replace `IgnorePkg` and the install scriptlet that advised it: it depends on the seven Plasma Fusion packages at exactly `pkgver-R` (a full build's `pkgrel` is above 100 and the AUR's stays at or below 99, so no stock build stands in) and on `kwin-fusion` at its exact version; it holds every member of Arch's `plasma` group in the series, by a dependency within `>= X.Y.0` and `< X.Y.80` on those the set depends on or the login check watches, and by a conflict with `>= X.Y.80` for the rest, each with the member's epoch; and it installs the record `share/plasma-fusion/full-profile` (`kwin=`, `tag=`, Fedora's path and keys). Full builds of the seven carry no AUR rebuild hook (`stamp.sh plasma-fusion` drops it): the repository rebuilds the parts. Checked in a container by `tools/tests/packages/arch-full-stamp.sh` |
+| Arch: `kwin-fusion` PKGBUILD | the full repository's recipe, `packaging/arch/kwin-fusion.PKGBUILD`, built by archledger/plasma-fusion-full-arch, not the AUR; shipped since 0.10.0 ("Arch: the full profile's repository", below). Each build stamps it (`packaging/arch/full-repo/stamp.sh`, [`parts/system.md`](parts/system.md)): the fork's commit for a candidate or its signed tag for live, the set's `pkgrel`, every `qt6-*` dependency pinned to the exact Qt it is built with, and its Plasma depends held in the series (`>= X.Y.0`, `< X.Y.80`, read from Arch's sync databases by `pins.sh`). Its depends follow Arch's own `kwin`; it provides, conflicts with and replaces `kwin`; the pf sequence is part of `pkgver` (`6.8.4.pf1`), so a new tag of the same upstream version compares newer (verified with `vercmp`). Checked in a container by `tools/tests/packages/arch-full-stamp.sh` |
+| Arch: `plasma-fusion-full` PKGBUILD | the full repository's metapackage, `packaging/arch/plasma-fusion-full.PKGBUILD`, which each build stamps for its set (`stamp.sh full`, [`parts/system.md`](parts/system.md)); shipped since 0.10.0. The exact set, the series pins and the record replace `IgnorePkg` and the install scriptlet that advised it: it depends on the seven Plasma Fusion packages at exactly `pkgver-R` (a full build's `pkgrel` is above 100 and the AUR's stays at or below 99, so no stock build stands in) and on `kwin-fusion` at its exact version; it holds every member of Arch's `plasma` group in the series, by a dependency within `>= X.Y.0` and `< X.Y.80` on those the set depends on or the login check watches, and by a conflict with `>= X.Y.80` for the rest, each with the member's epoch; and it installs the record `share/plasma-fusion/full-profile` (`kwin=`, `tag=`, Fedora's path and keys). Full builds of the seven carry no AUR rebuild hook (`stamp.sh plasma-fusion` drops it): the repository rebuilds the parts. Checked in a container by `tools/tests/packages/arch-full-stamp.sh` |
 | Debian-family: `kwin-fusion` control | scaffolded in `packaging/debian/control-fusion` — kwin-fusion/kwin-common-fusion/kwin-libs-fusion (each provides/conflicts/replaces its stock counterpart, kwin included) + plasma-fusion-full (pinning the seven Plasma Fusion packages to a uniform `VERSION-<debian-revision>`, validated by `packaging/check-version.sh`); every Build-Depends name verified to exist in Debian testing |
 | NixOS: `kwin-fusion.nix` | scaffolded in `packaging/nix/kwin-fusion.nix` — the fork's KWin derivation from the nixpkgs dependency set; evaluates against the repository's pinned nixpkgs |
 | NixOS: `plasma-fusion-full.nix` | scaffolded in `packaging/nix/plasma-fusion-full.nix`: a `symlinkJoin` metapackage whose closure carries the seven Plasma Fusion packages, Breeze (`kdePackages.breeze`), and the pinned KWin, alongside the `systemPackages` list; writes `share/plasma-fusion/full-profile` (`kwin=`, `tag=` from default or overridden `kwinTag`), checked offline by `packaging/nix/test_full_profile.py` |
@@ -65,9 +82,9 @@ for the details; this is the summary. Installer Stage 1 (`install.sh --full`, `i
 `tools/system/arch-full-restore.c`, qualified against real `libalpm` in
 `tools/tests/packages/arch-full-restore.sh`), and the on-demand Arch qualification lane
 (`fulltest-arch.sh` with `full-lane-tool.py`, [`parts/release-tests.md`](parts/release-tests.md))
-are implemented, and 0.10.0 ships the Arch full profile (`--full-arch` stamped by default in
-`packaging/release-assets.sh`) once the release candidate passes live Arch VM qualification
-(`fulltest-arch.sh`) and the owner promotes the first live set (`gh workflow run watch.yml -R
+are shipped since 0.10.0 (`--full-arch` is stamped by default in `packaging/release-assets.sh`).
+For each release, the release candidate passes live Arch VM qualification (`fulltest-arch.sh`) and
+the owner promotes the candidate set to live (`gh workflow run watch.yml -R
 archledger/plasma-fusion-full-arch -f promote_set=<N>`, [RELEASING.md](RELEASING.md), step 5)
 before publishing the GitHub release.
 

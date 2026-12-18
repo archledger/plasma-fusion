@@ -4,7 +4,7 @@
 #
 # Self-tests for tools/checks/docs-lint.py against isolated temporary repository trees: verifies
 # passing fixtures, every failure rule (private-leak, board-missing, broken-link,
-# unlabelled-package, code-width), --check-readme-width, and CLI usage errors.
+# unlabelled-package, code-width, qml-exec-count), --check-readme-width, and CLI usage errors.
 #   bash tools/checks/tests/docs-lint-test.sh
 set -euo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -285,5 +285,66 @@ else
   echo "FAIL docs-lint: install-tree.sh failed on stub stage"
   fail=1
 fi
+
+# 10. QML plasma5support executable caller count drift guard
+make_qml_exec_tree() {
+  local dir
+  dir=$(make_clean_tree)
+  mkdir -p "$dir/docs/security" "$dir/packages/alpha/contents/ui" "$dir/packages/beta/contents/ui" \
+    "$dir/packages/alpha/tests"
+  cat >"$dir/packages/alpha/contents/ui/A.qml" <<'EOF'
+import org.kde.plasma.plasma5support as P5Support
+P5Support.DataSource { engine: "executable" }
+EOF
+  cat >"$dir/packages/beta/contents/ui/B.qml" <<'EOF'
+import org.kde.plasma.plasma5support as P5Support
+P5Support.DataSource { engine: 'executable' }
+EOF
+  # Non-executable plasma5support engine and tests/ QML fixtures must not be counted.
+  cat >"$dir/packages/alpha/contents/ui/Weather.qml" <<'EOF'
+import org.kde.plasma.plasma5support as P5Support
+P5Support.DataSource { engine: "weather" }
+EOF
+  cat >"$dir/packages/alpha/tests/Fixture.qml" <<'EOF'
+import org.kde.plasma.plasma5support as P5Support
+P5Support.DataSource { engine: "executable" }
+EOF
+  cat >"$dir/docs/security/AUDIT-GUIDE.md" <<'EOF'
+### Tier 3 (100 lines + 2 QML files)
+
+| `plasma5support` `executable` callers | 2 QML files (`alpha`, `beta`) | — | Shell |
+
+For each of the 2 files, verify quoting.
+EOF
+  cat >"$dir/docs/SECURITY-ASSURANCE.md" <<'EOF'
+| **Tier 3** | `plasma5support` `executable` callers (2 QML files) | User | Guard |
+
+- Two QML files pass commands through Plasma's `plasma5support` `executable` data engine.
+EOF
+  printf '%s\n' "$dir"
+}
+
+t=$(make_qml_exec_tree)
+expect_pass "matching QML plasma5support executable caller count passes" --root "$t"
+
+t=$(make_qml_exec_tree)
+sed -i 's/2 QML files/1 QML files/' "$t/docs/security/AUDIT-GUIDE.md"
+expect_fail "stale numeric QML caller count in AUDIT-GUIDE.md fails" 1 \
+  '^docs/security/AUDIT-GUIDE\.md:[0-9]+: qml-exec-count ' --root "$t"
+
+t=$(make_qml_exec_tree)
+sed -i 's/For each of the 2 files/For each of the 1 files/' "$t/docs/security/AUDIT-GUIDE.md"
+expect_fail "stale checklist QML caller count in AUDIT-GUIDE.md fails" 1 \
+  '^docs/security/AUDIT-GUIDE\.md:[0-9]+: qml-exec-count ' --root "$t"
+
+t=$(make_qml_exec_tree)
+sed -i 's/Two QML files/Eleven QML files/' "$t/docs/SECURITY-ASSURANCE.md"
+expect_fail "stale word-form QML caller count in SECURITY-ASSURANCE.md fails" 1 \
+  '^docs/SECURITY-ASSURANCE\.md:[0-9]+: qml-exec-count ' --root "$t"
+
+t=$(make_qml_exec_tree)
+printf '# Security assurance case\n\nNo count mentioned here.\n' >"$t/docs/SECURITY-ASSURANCE.md"
+expect_fail "missing QML caller count in SECURITY-ASSURANCE.md fails" 1 \
+  '^docs/SECURITY-ASSURANCE\.md:1: qml-exec-count ' --root "$t"
 
 exit "$fail"
