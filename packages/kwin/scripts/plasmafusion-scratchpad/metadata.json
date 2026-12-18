@@ -1,0 +1,22 @@
+{
+    "KPackageStructure": "KWin/Script",
+    "KPlugin": {
+        "Authors": [
+            {
+                "Email": "archledger236@gmail.com",
+                "Name": "Wisbendji Fimerlus"
+            }
+        ],
+        "Category": "Window Management",
+        "Description": "Drop-down scratchpad overlay and sticky-across-desktops floating window toggle",
+        "EnabledByDefault": false,
+        "Icon": "preferences-system-windows",
+        "Id": "plasmafusion-scratchpad",
+        "License": "GPL-2.0-or-later",
+        "Name": "Plasma Fusion Scratchpad",
+        "Version": "1.0"
+    },
+    "X-KDE-ConfigModule": "kwin/effects/configs/kcm_kwin4_genericscripted",
+    "X-Plasma-API": "declarativescript",
+    "X-Plasma-MainScript": "ui/main.qml"
+}
