@@ -81,6 +81,27 @@ if [ -e "$presentation_state" ] || [ -L "$presentation_state" ]; then
     rm -f -- "$presentation_state" "$presentation_lock"
   fi
 fi
+# Unwind software camera kill switch before removing .local/libexec/plasma-fusion so cameras do
+# not stay disabled after restoring a pre-Fusion snapshot.
+camera_policy=$config/wireplumber/wireplumber.conf.d/99-plasmafusion-camera-kill.conf
+if [ -e "$camera_policy" ] || [ -L "$camera_policy" ]; then
+  if [ "$DRY" = --dry-run ]; then
+    echo "would: disable camera kill switch and remove $camera_policy"
+  else
+    for d in "$HOME/.local/libexec/plasma-fusion" /usr/local/libexec/plasma-fusion \
+        /usr/libexec/plasma-fusion /usr/lib/plasma-fusion /run/current-system/sw/libexec/plasma-fusion; do
+      if [ -x "$d/plasma-fusion-camera-kill" ]; then
+        "$d/plasma-fusion-camera-kill" disable >/dev/null 2>&1 || true
+        break
+      fi
+    done
+    if [ -f "$camera_policy" ] && [ ! -L "$camera_policy" ] \
+        && grep -qF "# Managed by plasma-fusion-camera-kill" "$camera_policy" 2>/dev/null; then
+      rm -f -- "$camera_policy"
+      systemctl --user try-restart wireplumber.service >/dev/null 2>&1 || true
+    fi
+  fi
+fi
 # Stop plasmashell first: it writes its layout file when it quits.
 SHELL_UNIT=plasma-plasmashell.service
 if [ "$DRY" != --dry-run ]; then

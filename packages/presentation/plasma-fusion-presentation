@@ -634,7 +634,7 @@ class SessionBridge:
         )
         if res.returncode != 0:
             self.warnings.append("failed to create Presentation virtual desktop")
-            return ""
+            return "", False
         _, _, after = self.probe_virtual_desktops()
         created_id = ""
         for entry in after:
@@ -648,11 +648,12 @@ class SessionBridge:
                 if isinstance(entry, list) and len(entry) >= 3 and str(entry[2]) == "Presentation":
                     created_id = str(entry[1])
                     break
+        switched = False
         if created_id:
             if on_created is not None:
                 on_created(created_id)
-            self.set_current_desktop(created_id)
-        return created_id
+            switched = self.set_current_desktop(created_id)
+        return created_id, switched
 
     def set_current_desktop(self, desktop_id):
         if not desktop_id:
@@ -919,11 +920,16 @@ def cmd_enter(args, state_path, bridge):
         prev_plugin_enabled = str(prev_ex.get("pluginEnabledRaw", ""))
         pending_retry = list(applied.get("failedEnterSteps") or [])
         still_failed = []
+        wrote_custom_excluded = False
         if custom_excluded is not None and options["excludeApps"]:
             if not bridge.kwrite("kwinrc", f"Script-{KWIN_SCRIPT_NAME}", "ExcludedApps", custom_excluded):
+                applied["pendingExcludedApps"] = custom_excluded
                 still_failed.append("excludeApps")
-            elif bridge.probe_kwin_script_loaded():
-                bridge.kwin_reconfigure()
+            else:
+                wrote_custom_excluded = True
+                applied.pop("pendingExcludedApps", None)
+                if "excludeApps" not in pending_retry and bridge.probe_kwin_script_loaded():
+                    bridge.kwin_reconfigure()
         for step in pending_retry:
             if step == "dnd" and applied.get("dnd"):
                 ok1 = bridge.kwrite("plasmanotifyrc", "Notifications", "CriticalInDndMode", "false", value_type="bool")
@@ -934,6 +940,12 @@ def cmd_enter(args, state_path, bridge):
                 if not bridge.set_desktop_icons_hidden(True):
                     still_failed.append("hideIcons")
             elif step == "excludeApps" and applied.get("excludeApps"):
+                ok_list = True
+                pending_list = applied.get("pendingExcludedApps")
+                if isinstance(pending_list, str) and not wrote_custom_excluded:
+                    ok_list = bridge.kwrite("kwinrc", f"Script-{KWIN_SCRIPT_NAME}", "ExcludedApps", pending_list)
+                    if ok_list:
+                        applied.pop("pendingExcludedApps", None)
                 ok_act = bridge.kwrite("kwinrc", f"Script-{KWIN_SCRIPT_NAME}", "Active", "true", value_type="bool")
                 ok_plug = True
                 if prev_plugin_enabled.lower() != "true" and not applied.get("enabledPluginByUs"):
@@ -944,28 +956,32 @@ def cmd_enter(args, state_path, bridge):
                 loaded = wait_for_kwin_script_loaded(bridge, True) if ok_rec else False
                 if not loaded:
                     bridge.warnings.append(f"KWin script {KWIN_SCRIPT_NAME} did not load after reconfigure")
-                if not (ok_act and ok_plug and ok_rec and loaded) and "excludeApps" not in still_failed:
+                if not (ok_list and ok_act and ok_plug and ok_rec and loaded) and "excludeApps" not in still_failed:
                     still_failed.append("excludeApps")
             elif step == "virtualDesktop" and applied.get("virtualDesktop"):
-                if not applied.get("createdDesktopId"):
-                    _, cur_count, cur_desktops = bridge.probe_virtual_desktops()
-                    cur_ids = {
-                        str(entry[1]) for entry in cur_desktops if isinstance(entry, list) and len(entry) >= 2
-                    }
-
+                existing_id = str(applied.get("createdDesktopId") or "")
+                cur_desktop_id, cur_count, cur_desktops = bridge.probe_virtual_desktops()
+                cur_ids = {
+                    str(entry[1]) for entry in cur_desktops if isinstance(entry, list) and len(entry) >= 2
+                }
+                if existing_id and existing_id in cur_ids:
+                    if cur_desktop_id != existing_id and not bridge.set_current_desktop(existing_id):
+                        if "virtualDesktop" not in still_failed:
+                            still_failed.append("virtualDesktop")
+                else:
                     def _checkpoint_retry_desktop(uid):
                         applied["createdDesktopId"] = uid
                         save_state_atomic(state_path, state)
 
-                    created_id = bridge.create_presentation_desktop(
+                    created_id, switched = bridge.create_presentation_desktop(
                         cur_count, cur_ids, on_created=_checkpoint_retry_desktop
                     )
-                    if not created_id and "virtualDesktop" not in still_failed:
+                    if (not created_id or not switched) and "virtualDesktop" not in still_failed:
                         still_failed.append("virtualDesktop")
             elif step not in ("dnd", "hideIcons", "excludeApps", "virtualDesktop"):
                 if step not in still_failed:
                     still_failed.append(step)
-        if pending_retry or still_failed:
+        if pending_retry or still_failed or custom_excluded is not None:
             applied["failedEnterSteps"] = still_failed
             save_state_atomic(state_path, state)
         payload = _build_status_payload("enter", state, bridge)
@@ -1071,7 +1087,10 @@ def cmd_enter(args, state_path, bridge):
         ok_ex = True
         if custom_excluded is not None:
             if not bridge.kwrite("kwinrc", f"Script-{KWIN_SCRIPT_NAME}", "ExcludedApps", custom_excluded):
+                state["applied"]["pendingExcludedApps"] = custom_excluded
                 ok_ex = False
+            else:
+                state["applied"].pop("pendingExcludedApps", None)
         if not bridge.kwrite("kwinrc", f"Script-{KWIN_SCRIPT_NAME}", "Active", "true", value_type="bool"):
             ok_ex = False
         if prev_plugin_enabled.lower() != "true":
@@ -1095,13 +1114,13 @@ def cmd_enter(args, state_path, bridge):
             state["applied"]["createdDesktopId"] = uid
             save_state_atomic(state_path, state)
 
-        created_id = bridge.create_presentation_desktop(
+        created_id, switched = bridge.create_presentation_desktop(
             prev_desktop_count, prev_desktop_ids, on_created=_checkpoint_created_desktop
         )
         state["applied"]["createdDesktopId"] = created_id
         if created_id:
             save_state_atomic(state_path, state)
-        else:
+        if not created_id or not switched:
             failed_enter.append("virtualDesktop")
 
     # 7. Subsystem 5: Cursor spotlight (trackmouse) & click ripples (mouseclick), Reduced-Motion-aware.

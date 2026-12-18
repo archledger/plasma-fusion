@@ -721,6 +721,59 @@ class PresentationHelperTests(unittest.TestCase):
         self.assertFalse(any(d[1] == created_before_exit for d in self.fake.desktops),
                          "exit must remove temporary desktop persisted before interrupted switch")
 
+        # 1. Failed ExcludedApps write retains pendingExcludedApps so a plain retry enter applies it.
+        def fail_excluded_apps_write(argv, timeout=5.0):
+            if "ExcludedApps" in argv:
+                return subprocess.CompletedProcess(argv, 1, "", "write failed")
+            return orig_run(argv, timeout=timeout)
+
+        self.fake.run = fail_excluded_apps_write
+        code_ea1, ent_ea1 = self._run_cli(["enter", "--excluded-apps", "my-sensitive-app,keepassxc"])
+        self.assertEqual(code_ea1, 0)
+        self.assertTrue(ent_ea1.get("partial"))
+        self.assertIn("excludeApps", ent_ea1.get("failedEnterSteps", []))
+        saved_ea = json.loads(state_path.read_text(encoding="utf-8"))
+        self.assertEqual(saved_ea["applied"].get("pendingExcludedApps"), "my-sensitive-app,keepassxc")
+        self.fake.run = orig_run
+        code_ea2, ent_ea2 = self._run_cli(["enter"])
+        self.assertEqual(code_ea2, 0)
+        self.assertFalse(ent_ea2.get("partial", False))
+        self.assertEqual(
+            self.fake.kconfig.get(("kwinrc", ("Script-plasmafusion-presentation",), "ExcludedApps")),
+            "my-sensitive-app,keepassxc",
+            "plain retry enter must persist pending ExcludedApps before clearing failure",
+        )
+        saved_ea2 = json.loads(state_path.read_text(encoding="utf-8"))
+        self.assertNotIn("pendingExcludedApps", saved_ea2["applied"])
+        self.assertEqual(self._run_cli(["exit"])[0], 0)
+
+        # 2. Failed set_current_desktop keeps createdDesktopId for cleanup, records failedEnterSteps,
+        #    and plain retry enter switches to that existing desktop without creating a duplicate.
+        def fail_switch_desktop(argv, timeout=5.0):
+            if "set-property" in argv and "current" in argv:
+                return subprocess.CompletedProcess(argv, 1, "", "switch denied")
+            return orig_run(argv, timeout=timeout)
+
+        self.fake.run = fail_switch_desktop
+        code_sw1, ent_sw1 = self._run_cli(["enter", "--virtual-desktop"])
+        self.assertEqual(code_sw1, 0)
+        self.assertTrue(ent_sw1.get("partial"))
+        self.assertIn("virtualDesktop", ent_sw1.get("failedEnterSteps", []))
+        created_sw = ent_sw1.get("virtualDesktopId", "")
+        self.assertTrue(created_sw, "createdDesktopId must be retained even when switch fails")
+        self.assertNotEqual(self.fake.current_desktop, created_sw)
+        _, st_sw = self._run_cli(["status"])
+        self.assertTrue(st_sw.get("partial"))
+        self.assertIn("virtualDesktop", st_sw.get("failedEnterSteps", []))
+        count_before_retry = len(self.fake.desktops)
+        self.fake.run = orig_run
+        code_sw2, ent_sw2 = self._run_cli(["enter"])
+        self.assertEqual(code_sw2, 0)
+        self.assertFalse(ent_sw2.get("partial", False))
+        self.assertEqual(self.fake.current_desktop, created_sw, "retry enter must switch to existing Presentation desktop")
+        self.assertEqual(len(self.fake.desktops), count_before_retry, "retry must not create a duplicate desktop")
+        self.assertEqual(self._run_cli(["exit"])[0], 0)
+
         # Process-wide flock serializes overlapping mutations and refuses symlink locks.
         lock_path = self.cfg_dir / "plasmafusion-presentation.lock"
         fd = os.open(str(lock_path), os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
