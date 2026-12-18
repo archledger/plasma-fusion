@@ -1,0 +1,21 @@
+{
+    "KPackageStructure": "Plasma/Applet",
+    "KPlugin": {
+        "Authors": [
+            {
+                "Email": "archledger236@gmail.com",
+                "Name": "Wisbendji Fimerlus"
+            }
+        ],
+        "Category": "Utilities",
+        "Description": "Wayland drag-and-drop staging shelf for the Plasma Fusion top bar: stage files in a floating pocket, drag them back out, run Dolphin service actions, create ZIP archives, or send via KDE Connect and LocalSend",
+        "EnabledByDefault": true,
+        "Icon": "folder-drag-accept",
+        "Id": "org.plasmafusion.dragshelf",
+        "License": "GPL-2.0-or-later",
+        "Name": "Drag Shelf",
+        "Version": "1.0",
+        "Website": ""
+    },
+    "X-Plasma-API-Minimum-Version": "6.0"
+}

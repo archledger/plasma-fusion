@@ -62,7 +62,7 @@ files: icon themes ([`parts/icons.md`](parts/icons.md)), cursor themes
 |---|---|---|---|
 | Colour schemes, Konsole and Kate themes, GTK colours | `packages/color-schemes`, `konsole`, `ktexteditor`, `gtk` | Plasma, the apps | [`foundation.md`](parts/foundation.md) |
 | Global Themes (dark, light), desktop layout script, splash, layout templates | `packages/look-and-feel` | Plasma's Global Theme machinery, plasmashell | [`lookandfeel.md`](parts/lookandfeel.md) |
-| Shell widgets (plasmoids): top bar, live chips, quick settings, launcher, dock, desktop cards, pen menu, desktop and tablet home screen | `packages/plasmoids/org.plasmafusion.*` | plasmashell | [`shell-topbar.md`](parts/shell-topbar.md), [`shell-livechips.md`](parts/shell-livechips.md), [`shell-quicksettings.md`](parts/shell-quicksettings.md), [`shell-launcher.md`](parts/shell-launcher.md), [`shell-dock.md`](parts/shell-dock.md), [`desktop-cards.md`](parts/desktop-cards.md), [`pen.md`](parts/pen.md), [`desktop.md`](parts/desktop.md) |
+| Shell widgets (plasmoids): top bar, drag shelf, live chips, quick settings, launcher, dock, desktop cards, pen menu, desktop and tablet home screen | `packages/plasmoids/org.plasmafusion.*` | plasmashell | [`shell-topbar.md`](parts/shell-topbar.md), [`shell-dragshelf.md`](parts/shell-dragshelf.md), [`shell-livechips.md`](parts/shell-livechips.md), [`shell-quicksettings.md`](parts/shell-quicksettings.md), [`shell-launcher.md`](parts/shell-launcher.md), [`shell-dock.md`](parts/shell-dock.md), [`desktop-cards.md`](parts/desktop-cards.md), [`pen.md`](parts/pen.md), [`desktop.md`](parts/desktop.md) |
 | Shared QML blocks (text scale, motion, tablet posture, glass, accent, icon tile, shadow, app-open zoom) | `packages/common` | copied into each package by `tools/build-lib/shared-qml.sh` | [`shared-blocks.md`](parts/shared-blocks.md), [`text-scale.md`](parts/text-scale.md) |
 | KWin window switcher, snap layouts, attached dialogs, placement memory, opt-in dynamic workspaces, snap outline, tablet window policy | `packages/kwin` | KWin | [`kwin.md`](parts/kwin.md), [`kwin-tablet.md`](parts/kwin-tablet.md) |
 | Lock screen shell | `packages/lockscreen` | kscreenlocker's greeter | [`lockscreen.md`](parts/lockscreen.md) |
@@ -77,6 +77,7 @@ files: icon themes ([`parts/icons.md`](parts/icons.md)), cursor themes
 | Copy Text OCR Bash helper | `packages/copytext` | `plasma-fusion-copytext-overlay`, top bar, quick settings, clipboard sheet | [`copytext-cpp.md`](parts/copytext-cpp.md) |
 | Captive-portal sign-in resolver | `packages/portal-login` | Quick Settings Wi-Fi **Sign in** action (click-initiated only) | [`portal-login.md`](parts/portal-login.md) |
 | Discrete-GPU `.desktop` launcher & plain-text clipboard reader | `packages/gpu-launch`, `packages/clipboard-plain` | Launcher context menu; Quick Settings `Ctrl+Meta+Alt+V` | [`shell-launcher.md`](parts/shell-launcher.md), [`shell-quicksettings.md`](parts/shell-quicksettings.md) |
+| Wayland Drag Shelf helper (URI inspection, Dolphin Service Menus, local ZIP, send targets) | `packages/dragshelf` | Drag Shelf top-bar widget (`org.plasmafusion.dragshelf`) | [`shell-dragshelf.md`](parts/shell-dragshelf.md) |
 
 ### Compiled parts
 

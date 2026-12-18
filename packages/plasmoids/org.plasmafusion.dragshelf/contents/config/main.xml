@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+    SPDX-FileCopyrightText: 2026 Wisbendji Fimerlus <archledger236@gmail.com>
+    SPDX-License-Identifier: GPL-2.0-or-later
+-->
+<kcfg xmlns="http://www.kde.org/standards/kcfg/1.0"
+      xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+      xsi:schemaLocation="http://www.kde.org/standards/kcfg/1.0
+      http://www.kde.org/standards/kcfg/1.0/kcfg.xsd">
+  <kcfgfile name=""/>
+  <group name="General">
+    <entry name="maxItems" type="Int">
+      <label>Maximum number of files staged on the shelf at once.</label>
+      <default>32</default>
+      <min>1</min>
+      <max>64</max>
+    </entry>
+    <entry name="autoClearOnDragOut" type="Bool">
+      <label>Remove staged items automatically after they are dragged out to another application.</label>
+      <default>false</default>
+    </entry>
+    <entry name="openOnDrop" type="Bool">
+      <label>Open the floating shelf pocket automatically when files are dropped onto the top-bar chip.</label>
+      <default>true</default>
+    </entry>
+    <entry name="pocketEdge" type="String">
+      <label>Screen edge where the floating shelf pocket anchors ("left", "right", or "center").</label>
+      <default>right</default>
+    </entry>
+  </group>
+</kcfg>

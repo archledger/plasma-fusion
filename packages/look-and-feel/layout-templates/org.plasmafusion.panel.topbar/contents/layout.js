@@ -139,7 +139,8 @@ if (!add(panel, ["org.plasmafusion.clockpill"])) {
     add(panel, ["org.kde.plasma.digitalclock"]);
 }
 add(panel, ["org.kde.plasma.panelspacer"]);
-// The live chips at the start of the right cluster, right before the tray.
+// The drag shelf and live chips at the start of the right cluster, right before the tray.
+add(panel, ["org.plasmafusion.dragshelf"]);
 var chips = add(panel, ["org.plasmafusion.livechips"]);
 var tray = add(panel, ["org.kde.plasma.systemtray"]);
 if (tray && otherTray) {

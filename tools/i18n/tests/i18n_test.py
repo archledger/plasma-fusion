@@ -63,7 +63,7 @@ def test_repo_extraction() -> None:
         got1 = sorted(p.name for p in out1.iterdir())
         got2 = sorted(p.name for p in out2.iterdir())
         check(got1 == expected_files and got2 == expected_files,
-              "extract.py emits all 18 domain .pot files plus sddm-plasmafusion.ts",
+              f"extract.py emits all {len(extract.PLASMA_FUSION_DOMAINS)} domain .pot files plus sddm-plasmafusion.ts",
               f"missing={sorted(set(expected_files) - set(got1))} extra={sorted(set(got1) - set(expected_files))}")
 
         same_bytes = all((out1 / name).read_bytes() == (out2 / name).read_bytes() for name in expected_files)

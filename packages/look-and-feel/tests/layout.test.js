@@ -315,6 +315,87 @@ test("ensure-topbars: with two screens and no bar, the second screen's bar gets 
     }
 });
 
+// The drag shelf (org.plasmafusion.dragshelf): right before the live chips in the right cluster
+// (or before the system tray when live chips are not installed).
+const DRAGSHELF = "org.plasmafusion.dragshelf";
+function withDragShelf(bar) {
+    const at = bar.widgets.findIndex((w) => w.type === CHIPS || w.type === "org.kde.plasma.systemtray");
+    bar.widgets.splice(at >= 0 ? at : bar.widgets.length, 0, { id: 10, type: DRAGSHELF, config: {} });
+    return bar;
+}
+test("layout: the drag shelf sits right before the live chips on every screen's top bar", () => {
+    const s = shell({ screens: TWO, files: rc() });
+    s.run(LAYOUT);
+    for (const bar of tops(s)) {
+        const t = types(bar);
+        assert.ok(t.includes(DRAGSHELF), "drag shelf missing on screen " + bar.screen + ": " + t.join(" "));
+        assert.strictEqual(t.indexOf(DRAGSHELF), t.indexOf(CHIPS) - 1, "screen " + bar.screen + ": " + t.join(" "));
+        assert.strictEqual(t.indexOf(CHIPS), t.indexOf("org.kde.plasma.systemtray") - 1, "screen " + bar.screen + ": " + t.join(" "));
+    }
+});
+test("layout: without live chips installed, the drag shelf sits right before the system tray", () => {
+    const s = shell({ screens: TWO, files: rc(), without: [CHIPS] });
+    s.run(LAYOUT);
+    for (const bar of tops(s)) {
+        const t = types(bar);
+        assert.strictEqual(t.indexOf(DRAGSHELF), t.indexOf("org.kde.plasma.systemtray") - 1, "screen " + bar.screen + ": " + t.join(" "));
+    }
+});
+test("layout: without the drag shelf installed, fresh top bars skip it cleanly", () => {
+    const s = shell({ screens: TWO, files: rc(), without: [DRAGSHELF] });
+    s.run(LAYOUT);
+    for (const bar of tops(s)) {
+        assert.ok(!has(bar, DRAGSHELF), "screen " + bar.screen);
+        const t = types(bar);
+        assert.strictEqual(t.indexOf(CHIPS), t.indexOf("org.kde.plasma.systemtray") - 1, "screen " + bar.screen + ": " + t.join(" "));
+    }
+});
+test("ensure-topbars: with the main bar's drag shelf and chips, a new screen's bar gets drag shelf right before chips", () => {
+    const s = shell({ screens: TWO, files: rc(), panels: [withDragShelf(withChips(mainBar()))] });
+    s.run(ENSURE);
+    const t = types(tops(s).find((p) => p.screen === 1));
+    assert.strictEqual(t.indexOf(DRAGSHELF), t.indexOf(CHIPS) - 1, t.join(" "));
+    assert.strictEqual(t.indexOf(CHIPS), t.indexOf("org.kde.plasma.systemtray") - 1, t.join(" "));
+});
+test("ensure-topbars: an older bar with its own tray gets drag shelf before chips before tray", () => {
+    const old = { id: 20, type: "org.kde.panel", screen: 1, location: "top", opacity: "adaptive", config: {}, widgets: [
+        { id: 21, type: "org.plasmafusion.appname", config: {} },
+        { id: 22, type: "org.plasmafusion.clockpill", config: {} },
+        { id: 23, type: "org.kde.plasma.systemtray", config: {} }] };
+    const s = shell({ screens: TWO, files: rc(), panels: [withDragShelf(withChips(mainBar())), old] });
+    s.run(ENSURE);
+    const bar = tops(s).find((p) => p.id === 20);
+    assert.deepStrictEqual(types(bar), ["org.plasmafusion.appname", "org.plasmafusion.clockpill", DRAGSHELF, CHIPS,
+                                        "org.kde.plasma.systemtray", "org.plasmafusion.quicksettings"]);
+});
+test("ensure-topbars: an older bar with chips and tray gets drag shelf right before chips", () => {
+    const old = { id: 20, type: "org.kde.panel", screen: 1, location: "top", opacity: "adaptive", config: {}, widgets: [
+        { id: 21, type: "org.plasmafusion.appname", config: {} },
+        { id: 22, type: "org.plasmafusion.clockpill", config: {} },
+        { id: 24, type: CHIPS, config: {} },
+        { id: 23, type: "org.kde.plasma.systemtray", config: {} }] };
+    const s = shell({ screens: TWO, files: rc(), panels: [withDragShelf(withChips(mainBar())), old] });
+    s.run(ENSURE);
+    const bar = tops(s).find((p) => p.id === 20);
+    assert.deepStrictEqual(types(bar), ["org.plasmafusion.appname", "org.plasmafusion.clockpill", DRAGSHELF, CHIPS,
+                                        "org.kde.plasma.systemtray", "org.plasmafusion.quicksettings"]);
+});
+test("ensure-topbars: without drag shelf in the main bar a new bar gets none", () => {
+    const { bar } = screenTwo(rc());
+    assert.ok(!has(bar, DRAGSHELF));
+});
+test("ensure-topbars: founding bars on two screens with no bar get drag shelf before chips", () => {
+    const dock = { id: 30, type: "org.kde.panel", screen: 0, location: "bottom", opacity: "translucent", config: {}, widgets: [] };
+    const s = shell({ screens: TWO, files: rc(), panels: [dock] });
+    s.run(ENSURE);
+    assert.strictEqual(tops(s).length, 2, s.output);
+    for (const bar of tops(s)) {
+        const t = types(bar);
+        assert.strictEqual(t.indexOf(DRAGSHELF), t.indexOf(CHIPS) - 1, "screen " + bar.screen + ": " + t.join(" "));
+        assert.strictEqual(t.indexOf(CHIPS), t.indexOf("org.kde.plasma.systemtray") - 1, "screen " + bar.screen + ": " + t.join(" "));
+    }
+});
+
 // A dock on every screen (plasmafusionrc [Dock] EveryScreen=true): the second screen's dock follows
 // the main one.
 function dockPanel(opts) {
@@ -713,6 +794,23 @@ test("Add Panel: without the live chips installed the copied tray is as the othe
     const bar = tops(s).find((p) => p.id !== 2);
     assert.ok(!has(bar, CHIPS));
     assert.deepStrictEqual(trayOff(bar), { hidden: ["org.kde.kscreen"], disabled: [] });
+});
+
+test("Add Panel: the top bar places drag shelf right before live chips (or tray without chips)", () => {
+    const s = shell({ screens: TWO, files: rc() });
+    s.run(TOPBAR);
+    const t = types(tops(s)[0]);
+    assert.strictEqual(t.indexOf(DRAGSHELF), t.indexOf(CHIPS) - 1, t.join(" "));
+    assert.strictEqual(t.indexOf(CHIPS), t.indexOf("org.kde.plasma.systemtray") - 1, t.join(" "));
+
+    const sNoChips = shell({ screens: TWO, files: rc(), without: [CHIPS] });
+    sNoChips.run(TOPBAR);
+    const tNoChips = types(tops(sNoChips)[0]);
+    assert.strictEqual(tNoChips.indexOf(DRAGSHELF), tNoChips.indexOf("org.kde.plasma.systemtray") - 1, tNoChips.join(" "));
+
+    const sNoShelf = shell({ screens: TWO, files: rc(), without: [DRAGSHELF] });
+    sNoShelf.run(TOPBAR);
+    assert.ok(!has(tops(sNoShelf)[0], DRAGSHELF));
 });
 
 test("Add Panel: the dock and its launcher follow Glass Solid", () => {

@@ -182,6 +182,8 @@ QS_SHORTCUT_TEXT=Meta+A
 PEN_WIDGET=org.plasmafusion.pen
 # Live chips widget (org.plasmafusion.livechips, docs/parts/shell-livechips.md).
 CHIPS_WIDGET=org.plasmafusion.livechips
+# Drag Shelf widget (org.plasmafusion.dragshelf, docs/parts/shell-dragshelf.md).
+DRAGSHELF_WIDGET=org.plasmafusion.dragshelf
 # The desktop containment (TABLET2 H1); the layout migration names it when it is installed.
 DESKTOP_CONTAINMENT=org.plasmafusion.desktop
 PEN_SHORTCUT=$((META + SHIFT + 0x57))
@@ -1469,20 +1471,23 @@ if (best !== null) { var g = screenGeometry(best.screen); print(Math.round(g.wid
 # would change again is the user's (a top bar the settings page made translucent, a tray item set
 # to "Always shown", the pen menu or desktop the user removed or changed). Step 4's Disks & Devices
 # part (0.4.0) runs once, recorded in plasmafusionrc [Setup] TrayDevices; step 7 (the live chips)
-# runs once too, recorded in [Setup] LiveChips.
+# runs once too, recorded in [Setup] LiveChips; step 8 (the drag shelf) runs once, recorded in
+# [Setup] DragShelf.
 migrate_layout() {
-  local out rc=0 solid devices chips
+  local out rc=0 solid devices chips dragshelf
   solid=$(kreadconfig6 --file plasmafusionrc --group TopBar --key SolidNextToWindows 2>/dev/null || true)
   devices=$(kreadconfig6 --file plasmafusionrc --group Setup --key TrayDevices 2>/dev/null || true)
   chips=$(kreadconfig6 --file plasmafusionrc --group Setup --key LiveChips 2>/dev/null || true)
+  dragshelf=$(kreadconfig6 --file plasmafusionrc --group Setup --key DragShelf 2>/dev/null || true)
   out=$(python3 - "$CONFIG" "$DRY" "${1:-}" "$(installed_previews)" "$(package_dir plasma/plasmoids "$PEN_WIDGET" >/dev/null && echo 1 || echo 0)" \
     "${FOLDER_KEYS[*]}" "${TRAY_HIDE[*]}" "$(package_dir plasma/plasmoids "$DESKTOP_CONTAINMENT" >/dev/null && echo 1 || echo 0)" \
     "$PREV_VERSION" "$solid" "$devices" "$(package_dir plasma/plasmoids "$CHIPS_WIDGET" >/dev/null && echo 1 || echo 0)" \
-    "${TRAY_CHIPS[*]}" "$chips" <<'PY'
+    "${TRAY_CHIPS[*]}" "$chips" "$(package_dir plasma/plasmoids "$DRAGSHELF_WIDGET" >/dev/null && echo 1 || echo 0)" \
+    "$dragshelf" <<'PY'
 import re, subprocess, sys
 
 (config, dry, size, previews, pen_installed, folder_keys, tray_hide, desktop_installed, prev, solid, devices,
- chips_installed, tray_chips, chips) = sys.argv[1:15]
+ chips_installed, tray_chips, chips, dragshelf_installed, dragshelf) = sys.argv[1:17]
 dry = dry == "1"
 # The steps that bring a layout up to configuration version 2 (see above).
 first = not prev.isdigit() or int(prev) < 2
@@ -1762,6 +1767,42 @@ elif chips_installed == "1":
             if add:
                 write(APPLETSRC, ["Containments", c, "Applets", trays[0], "General"], key, ",".join(items + add), general.get(key))
 
+# 8. The drag shelf (once, plasmafusionrc [Setup] DragShelf): in every Plasma Fusion top bar,
+#    right before the live chips (or before the system tray when live chips are not present),
+#    recovering a stray entry not in AppletOrder (a run that stopped between writing the widget and
+#    the bar's order). Afterwards what the user does with it (removed or moved) stays.
+if dragshelf_installed == "1" and dragshelf == "done":
+    note("drag shelf: as the user has it (kept)")
+elif dragshelf_installed == "1":
+    for c in tops:
+        have = applets(c)
+        general = rc.get(("Containments", c, "General"), {})
+        order = [i for i in general.get("AppletOrder", "").split(";") if i]
+        if not order:
+            order = sorted(have, key=lambda i: int(i) if i.isdigit() else 0)
+        order = [i for i in order if i in have]
+        there = [a for a, p in sorted(have.items(), key=lambda i: int(i[0]) if i[0].isdigit() else 0) if p == "org.plasmafusion.dragshelf"]
+        if there:
+            if any(i in there for i in order):
+                note("drag shelf in bar %s (unchanged)" % c)
+                continue
+            new = there[0]
+        else:
+            new = fresh_id()
+            write(APPLETSRC, ["Containments", c, "Applets", new], "immutability", "1")
+            write(APPLETSRC, ["Containments", c, "Applets", new], "plugin", "org.plasmafusion.dragshelf")
+        chips_ids = [a for a, p in sorted(have.items(), key=lambda i: int(i[0]) if i[0].isdigit() else 0) if p == "org.plasmafusion.livechips"]
+        trays = [a for a, p in sorted(have.items(), key=lambda i: int(i[0]) if i[0].isdigit() else 0) if p == "org.kde.plasma.systemtray"]
+        qs_ids = [a for a, p in sorted(have.items(), key=lambda i: int(i[0]) if i[0].isdigit() else 0) if p == "org.plasmafusion.quicksettings"]
+        anchors = [a for a in chips_ids + trays + qs_ids if a in order]
+        want = [i for i in order if i != new]
+        at = want.index(anchors[0]) if anchors else len(want)
+        want.insert(at, new)
+        if want == order:
+            note("drag shelf in bar %s (unchanged)" % c)
+        else:
+            write(APPLETSRC, ["Containments", c, "General"], "AppletOrder", ";".join(want), general.get("AppletOrder"))
+
 if not dry:
     for args in cmds:
         r = subprocess.run(args, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
@@ -1776,16 +1817,19 @@ PY
   return $rc
 }
 
-# The trays' Disks & Devices and the live chips are as Plasma Fusion sets them now (migrated, or a
-# new layout): from here on the user's (migrate_layout's once-only steps). Not when a migration
-# stopped part way: the next run tries again. The live chips' mark only once their widget is
-# installed (a later install still gets them). $1 the layout was looked at (1/0), $2 a new layout
-# was built (1/0), $3 the migration failed (1/0).
+# The trays' Disks & Devices, the live chips and the drag shelf are as Plasma Fusion sets them now
+# (migrated, or a new layout): from here on the user's (migrate_layout's once-only steps). Not when
+# a migration stopped part way: the next run tries again. The live chips' and drag shelf's marks
+# only once their widget is installed (a later install still gets them). $1 the layout was looked
+# at (1/0), $2 a new layout was built (1/0), $3 the migration failed (1/0).
 record_layout_marks() {
   { [ "$1" = 1 ] || [ "$2" = 1 ]; } && [ "$3" = 0 ] || return 0
   set_key plasmafusionrc Setup TrayDevices "done"
   if package_dir plasma/plasmoids "$CHIPS_WIDGET" >/dev/null; then
     set_key plasmafusionrc Setup LiveChips "done"
+  fi
+  if package_dir plasma/plasmoids "$DRAGSHELF_WIDGET" >/dev/null; then
+    set_key plasmafusionrc Setup DragShelf "done"
   fi
 }
 

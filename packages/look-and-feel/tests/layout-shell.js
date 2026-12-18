@@ -22,7 +22,7 @@ const KNOWN = [
     "org.plasmafusion.appname", "org.plasmafusion.clockpill", "org.plasmafusion.quicksettings",
     "org.plasmafusion.pen", "org.plasmafusion.launcher", "org.plasmafusion.dock", "org.plasmafusion.meters",
     "org.plasmafusion.weathercard", "org.plasmafusion.calendarcard", "org.plasmafusion.systemcard",
-    "org.plasmafusion.desktop", "org.plasmafusion.livechips", "org.kde.plasma.systemtray", "org.kde.plasma.appmenu",
+    "org.plasmafusion.desktop", "org.plasmafusion.dragshelf", "org.plasmafusion.livechips", "org.kde.plasma.systemtray", "org.kde.plasma.appmenu",
     "org.kde.plasma.panelspacer", "org.kde.plasma.kickoff", "org.kde.plasma.digitalclock",
 ];
 

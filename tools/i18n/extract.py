@@ -75,6 +75,7 @@ PLASMA_FUSION_DOMAINS = (
     "plasma_applet_org.plasmafusion.clockpill",
     "plasma_applet_org.plasmafusion.desktop",
     "plasma_applet_org.plasmafusion.dock",
+    "plasma_applet_org.plasmafusion.dragshelf",
     "plasma_applet_org.plasmafusion.launcher",
     "plasma_applet_org.plasmafusion.livechips",
     "plasma_applet_org.plasmafusion.meters",

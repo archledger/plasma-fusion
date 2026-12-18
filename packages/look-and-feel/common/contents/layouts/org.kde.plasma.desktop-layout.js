@@ -236,8 +236,9 @@ if (!addFirst(topBar, ["org.plasmafusion.clockpill"])) {
 }
 addFirst(topBar, ["org.kde.plasma.panelspacer"]);
 
-// Right: the live chips (LiveChips board: the start of the right cluster), the stock tray for
+// Right: the drag shelf and live chips (the start of the right cluster), the stock tray for
 // application status icons (StatusNotifierItems, shown as usual), then the quick-settings status pill.
+var dragShelf = installed("org.plasmafusion.dragshelf") ? addFirst(topBar, ["org.plasmafusion.dragshelf"]) : null;
 var chips = installed("org.plasmafusion.livechips") ? addFirst(topBar, ["org.plasmafusion.livechips"]) : null;
 var tray = addFirst(topBar, ["org.kde.plasma.systemtray"]);
 // The pen menu (PEN-1), hidden in laptop posture; its Meta+Shift+W is set by fusion-config.sh --pen,
@@ -340,6 +341,9 @@ for (var sc = 1; everyScreen && sc < screenCount; ++sc) {
         addFirst(bar, ["org.kde.plasma.digitalclock"]);
     }
     addFirst(bar, ["org.kde.plasma.panelspacer"]);
+    if (dragShelf) {
+        addFirst(bar, ["org.plasmafusion.dragshelf"]);
+    }
     if (tray) {
         var barChips = chips ? addFirst(bar, ["org.plasmafusion.livechips"]) : null;
         var barTray = addFirst(bar, ["org.kde.plasma.systemtray"]);

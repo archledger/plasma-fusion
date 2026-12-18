@@ -91,6 +91,9 @@ jobs:
       - name: Named Workspace Sets helper (storage, slot presets, KWin IPC, shell-free launch)
         run: python3 packages/workspacesets/tests/workspace_sets_test.py
 
+      - name: Wayland Drag Shelf helper (URI validation, Dolphin Service Menus, ZIP, send targets)
+        run: python3 packages/dragshelf/tests/dragshelf_test.py
+
   rpm:
     name: "plasma-fusion RPM (Fedora 44)"
     runs-on: ubuntu-24.04
@@ -547,6 +550,16 @@ jobs:
           QT_QPA_PLATFORM=offscreen dbus-run-session \
             --config-file=packages/kwin/tests/offscreen/session-bus.conf -- \
             python3 packages/plasmoids/org.plasmafusion.livechips/tests/privacy_hover_test.py "$RUNNER_TEMP/chips-stage" 15.6
+
+      - name: Drag Shelf logic, QML DnD survival, and real-helper integration (node; offscreen Qt on a private bus)
+        run: |
+          set -euo pipefail
+          python3 packages/dragshelf/tests/dragshelf_test.py
+          node packages/plasmoids/org.plasmafusion.dragshelf/tests/shelf.test.js
+          STAGE="$RUNNER_TEMP/dragshelf-stage" tools/build.sh dragshelf
+          QT_QPA_PLATFORM=offscreen dbus-run-session \
+            --config-file=packages/kwin/tests/offscreen/session-bus.conf -- \
+            python3 packages/plasmoids/org.plasmafusion.dragshelf/tests/dragshelf_qml_test.py "$RUNNER_TEMP/dragshelf-stage"
 
       - name: Clipboard sheet on Plasma's clipboard model (offscreen, throw-away HOME)
         run: |

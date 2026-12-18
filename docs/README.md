@@ -72,6 +72,7 @@ Each subsystem carries its own architecture, config-key, and verification page:
 ### Shell & widgets
 
 - [`shell-topbar.md`](parts/shell-topbar.md) — Top Bar, app menu width budget, Clock Pill, calendar, and tiling switcher
+- [`shell-dragshelf.md`](parts/shell-dragshelf.md) — Wayland Drag-and-Drop Staging Shelf (`org.plasmafusion.dragshelf` & `plasma-fusion-dragshelf`)
 - [`shell-livechips.md`](parts/shell-livechips.md) — Live Chips privacy/activity indicators and Dynamic Island
 - [`shell-dock.md`](parts/shell-dock.md) — Floating Dock, magnification, window grouping, and transfer rings
 - [`shell-launcher.md`](parts/shell-launcher.md) — Centered Launcher, pinned/recent apps, Places, and search
