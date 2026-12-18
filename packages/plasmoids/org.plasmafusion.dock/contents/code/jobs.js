@@ -32,6 +32,12 @@ function progressByApp(jobs) {
     return out;
 }
 
+// Merges live Unity LauncherEntry state (org.plasmafusion.launcherentry) with local overrides
+// (the debugAction badge: test hook). Overrides win per desktop id; neither input is changed.
+function mergeEntries(live, overrides) {
+    return Object.assign({}, live || {}, overrides || {});
+}
+
 // The dock's per-app state ({count, countVisible, progress, progressVisible, urgent}, drawn by
 // TaskItem) with the job progress added: an app's own progress (a Unity LauncherEntry) wins, the
 // job progress fills in where it shows none. Neither input is changed.

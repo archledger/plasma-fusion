@@ -49,7 +49,7 @@ subprocess.run(["bash", str(root / "tools/build-lib/shared-qml.sh"), "install", 
 ui = stage / "contents/ui"
 
 import dbus  # noqa: E402
-from PySide6.QtCore import Q_RETURN_ARG, QMetaObject, QPoint, Qt, QUrl  # noqa: E402
+from PySide6.QtCore import Q_ARG, Q_RETURN_ARG, QMetaObject, QPoint, Qt, QUrl  # noqa: E402
 from PySide6.QtGui import QGuiApplication  # noqa: E402
 from PySide6.QtQml import QQmlComponent, QQmlEngine  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
@@ -92,7 +92,28 @@ Item {
     TransferJobs {
         id: transfers
     }
+    Loader {
+        id: launcherEntryLoader
+        asynchronous: true
+        source: "LauncherEntries.qml"
+    }
+    readonly property var liveLauncherEntries: launcherEntryLoader.status === Loader.Ready && launcherEntryLoader.item
+        ? launcherEntryLoader.item.entries : ({})
+    property var launcherEntries: ({})
+    readonly property var dockEntries: Jobs.withJobs(Jobs.mergeEntries(liveLauncherEntries, launcherEntries), transfers.progress)
     function progress() { return JSON.stringify(transfers.progress); }
+    function launcherLoaderState() {
+        return JSON.stringify({ ready: launcherEntryLoader.status === Loader.Ready,
+                                error: launcherEntryLoader.status === Loader.Error,
+                                liveKeys: Object.keys(liveLauncherEntries) });
+    }
+    function setLauncherOverride(appId, count, countVisible, progress, progressVisible) {
+        const next = Object.assign({}, launcherEntries);
+        next[appId] = { count: count, countVisible: countVisible, progress: progress,
+                        progressVisible: progressVisible, urgent: false };
+        launcherEntries = next;
+    }
+    function clearLauncherOverrides() { launcherEntries = ({}); }
 
     // A Dolphin tile as the dock builds it (main.qml: dockEntries = Jobs.withJobs(...)), with
     // `unread` notifications not seen yet.
@@ -113,7 +134,7 @@ Item {
                   IsStartup: false, IsActive: false, IsDemandingAttention: false })
         pal: palette
         motion: motion
-        entry: Jobs.withJobs({}, transfers.progress)["org.kde.dolphin"] ?? null
+        entry: dockEntries["org.kde.dolphin"] ?? null
         notificationCount: unread
     }
     // The dock's tablet tile at its boundary (main.qml: minTaskTile is 44 in tablet posture when
@@ -283,6 +304,9 @@ if bus.name_has_owner("org.kde.plasmashell"):
     raise SystemExit("Run on a fresh private bus; refusing a live desktop bus")
 try:
     engine = QQmlEngine()
+    launcherentry_qml_dir = os.environ.get("PF_LAUNCHERENTRY_QML_DIR")
+    if launcherentry_qml_dir:
+        engine.addImportPath(launcherentry_qml_dir)
     component = QQmlComponent(engine)
     # The harness sits next to TransferJobs.qml, so the type resolves from the folder as in the dock.
     component.setData(HARNESS, QUrl.fromLocalFile(str(ui / "TransfersHarness.qml")))
@@ -296,8 +320,21 @@ try:
     def tile():
         return json.loads(QMetaObject.invokeMethod(item, "tileState", Q_RETURN_ARG("QVariant")))
 
+    def loader_state():
+        return json.loads(QMetaObject.invokeMethod(item, "launcherLoaderState", Q_RETURN_ARG("QVariant")))
+
     def overlap(a, b):
         return a[0] < b[0] + b[2] and b[0] < a[0] + a[2] and a[1] < b[1] + b[3] and b[1] < a[1] + a[3]
+
+    wait_for(lambda: loader_state()["ready"] or loader_state()["error"],
+             "LauncherEntries loader did not settle")
+    ls = loader_state()
+    if launcherentry_qml_dir:
+        check(ls["ready"] and not ls["error"],
+              "LauncherEntries.qml loads cleanly when org.plasmafusion.launcherentry is present (%s)" % ls)
+    else:
+        check((ls["ready"] or ls["error"]) and ls["liveKeys"] == [],
+              "LauncherEntries.qml settles cleanly without breaking the dock (%s)" % ls)
 
     wait_for(lambda: bus.name_has_owner("org.kde.JobViewServer"), "the job server did not start")
     server = dbus.Interface(pumped(bus.get_object, "org.kde.JobViewServer", "/JobViewServer"), "org.kde.JobViewServerV2")
@@ -326,6 +363,50 @@ try:
     check(not overlap(t["ringBox"], t["badgeBox"]) and 0 <= t["ringBox"][0] and t["ringBox"][0] + t["ringBox"][2] <= t["icon"]
           and t["ringBox"][1] + t["ringBox"][3] <= t["icon"], "the ring moves inside the icon, clear of the count (%s)" % t)
     item.setProperty("unread", 0)
+
+    # Unity LauncherEntry merge + TransferJobs precedence on the tile: a Unity unread count merges
+    # beside the KIO transfer ring, and an app's own Unity progress takes precedence over KIO.
+    QMetaObject.invokeMethod(item, "setLauncherOverride",
+                             Q_ARG("QVariant", "org.kde.dolphin"), Q_ARG("QVariant", 5), Q_ARG("QVariant", True),
+                             Q_ARG("QVariant", 0.0), Q_ARG("QVariant", False))
+    QTest.qWait(100)
+    t = tile()
+    check(t["badge"] and t["ring"] and t["progress"] == 0.6,
+          "Unity count merges beside KIO TransferJobs ring at 60 %% (%s)" % t)
+    QMetaObject.invokeMethod(item, "setLauncherOverride",
+                             Q_ARG("QVariant", "org.kde.dolphin"), Q_ARG("QVariant", 5), Q_ARG("QVariant", True),
+                             Q_ARG("QVariant", 0.85), Q_ARG("QVariant", True))
+    QTest.qWait(100)
+    t = tile()
+    check(t["badge"] and t["ring"] and t["progress"] == 0.85,
+          "Unity progress (85 %%) takes precedence over KIO TransferJobs (60 %%) (%s)" % t)
+    QMetaObject.invokeMethod(item, "clearLauncherOverrides")
+    QTest.qWait(100)
+    t = tile()
+    check(not t["badge"] and t["ring"] and t["progress"] == 0.6,
+          "clearing Unity override restores KIO TransferJobs ring alone (%s)" % t)
+
+    if launcherentry_qml_dir:
+        # Live end-to-end signal over the private bus through LauncherEntries.qml onto TaskItem.
+        sig = dbus.lowlevel.SignalMessage("/com/canonical/unity/launcherentry/4242",
+                                          "com.canonical.Unity.LauncherEntry", "Update")
+        sig.append("application://org.kde.dolphin.desktop",
+                   dbus.Dictionary({"progress": dbus.Double(0.82), "progress-visible": dbus.Boolean(True)},
+                                   signature="sv"),
+                   signature="sa{sv}")
+        bus.send_message(sig)
+        wait_for(lambda: abs(tile()["progress"] - 0.82) < 1e-6,
+                 "live Unity LauncherEntry signal did not override KIO job on Dolphin tile")
+        check(True, "live Unity LauncherEntry D-Bus signal drives TaskItem progress ring (82 %)")
+        clear_sig = dbus.lowlevel.SignalMessage("/com/canonical/unity/launcherentry/4242",
+                                                "com.canonical.Unity.LauncherEntry", "Update")
+        clear_sig.append("application://org.kde.dolphin.desktop",
+                         dbus.Dictionary({"progress-visible": dbus.Boolean(False)}, signature="sv"),
+                         signature="sa{sv}")
+        bus.send_message(clear_sig)
+        wait_for(lambda: abs(tile()["progress"] - 0.6) < 1e-6,
+                 "hiding live Unity progress did not restore KIO job progress")
+        check(True, "hiding live Unity progress restores KIO job ring cleanly")
 
     second = start("org.kde.dolphin")
     update(second, percent=dbus.UInt32(21))
