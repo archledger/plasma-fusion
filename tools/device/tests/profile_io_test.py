@@ -2657,5 +2657,249 @@ bash "{cli_bin}" import "{imp2}" --section settings
         self.assertIn("ensure-topbars: ok", calls)
 
 
+class WorkspaceSetsPortabilityTest(unittest.TestCase):
+    def setUp(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("pf_profile_io_ws", PROFILE_IO)
+        assert spec is not None and spec.loader is not None
+        self.mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.mod)
+        self.tmp = tempfile.mkdtemp(prefix="pf-ws-profile-io-")
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.cfg = os.path.join(self.tmp, "config")
+        self.data = os.path.join(self.tmp, "data")
+        self.home = os.path.join(self.tmp, "home")
+        os.makedirs(self.cfg, exist_ok=True)
+        os.makedirs(self.data, exist_ok=True)
+        os.makedirs(os.path.join(self.home, ".local", "libexec", "plasma-fusion"), exist_ok=True)
+        self.helper = os.path.join(self.home, ".local", "libexec", "plasma-fusion", "plasma-fusion-workspace-set")
+        with open(self.helper, "w", encoding="utf-8") as f:
+            f.write("#!/bin/sh\nexit 0\n")
+        os.chmod(self.helper, 0o755)
+
+    def _sample_set(self, set_id="coding", name="Coding Studio", desktop_entry=True):
+        return {
+            "id": set_id,
+            "name": name,
+            "desktopEntry": desktop_entry,
+            "apps": [
+                {"desktopId": "org.kde.konsole.desktop", "desktop": 1, "screen": "DP-1", "x": 0.0, "y": 0.0, "width": 0.3333, "height": 1.0},
+                {"desktopId": "org.kde.kate.desktop", "desktop": 1, "screen": "DP-1", "x": 0.3333, "y": 0.0, "width": 0.3334, "height": 1.0},
+                {"desktopId": "org.mozilla.firefox.desktop", "desktop": 2, "screen": "", "x": 0.6667, "y": 0.0, "width": 0.3333, "height": 1.0},
+            ],
+        }
+
+    def test_section_aliases_and_internal_shortcuts_excluded(self):
+        self.assertIn("workspaceSets", self.mod.ALL_SECTIONS)
+        for alias in ("workspace-sets", "workspacesets", "workspaceSets"):
+            self.assertEqual(self.mod.parse_sections_arg([alias]), ["workspaceSets"])
+        for internal in ("Plasma Fusion: Apply Workspace Set", "Plasma Fusion: Capture Workspace Set"):
+            self.assertNotIn(("kwin", internal), self.mod.MANAGED_SHORTCUT_SET)
+            with self.assertRaises(ValueError):
+                self.mod.validate_shortcuts([{"component": "kwin", "action": internal, "keys": ["Meta+W"]}])
+
+    def test_validate_workspace_sets_accepts_sanitized_and_rejects_invalid(self):
+        good = self._sample_set(name="Coding\u202e\x07 Studio")
+        good["apps"][0]["screen"] = "DP-1\u202e\x07"
+        out = self.mod.validate_workspace_sets([good])
+        self.assertEqual(len(out), 1)
+        self.assertEqual(out[0]["name"], "Coding Studio")
+        self.assertEqual(out[0]["apps"][0]["screen"], "DP-1")
+
+        # Profile with only workspaceSets is valid in v2.
+        v2_only = self.mod.parse_and_validate_profile(json.dumps({
+            "format": "plasma-fusion-settings",
+            "version": 2,
+            "workspaceSets": [self._sample_set()],
+        }).encode("utf-8"))
+        self.assertEqual(len(v2_only["workspaceSets"]), 1)
+
+        base = self._sample_set()
+        bad_cases = [
+            "not-a-list",
+            [self._sample_set(set_id=f"set-{i}") for i in range(33)],
+            [base, base],
+            [{**base, "id": "../evil"}],
+            [{**base, "id": "Upper"}],
+            [{**base, "name": "\x00\u202e"}],
+            [{**base, "name": "x" * 81}],
+            [{**base, "name": "bad\ud800name"}],
+            [{**base, "desktopEntry": "yes"}],
+            [{**base, "Exec": "sh -c id"}],
+            [{**base, "apps": []}],
+            [{**base, "apps": [base["apps"][0]] * 13}],
+            [{**base, "apps": [{**base["apps"][0], "desktopId": "../evil.desktop"}]}],
+            [{**base, "apps": [{**base["apps"][0], "Exec": "id"}]}],
+            [{**base, "apps": [{**base["apps"][0], "desktop": 0}]}],
+            [{**base, "apps": [{**base["apps"][0], "desktop": 26}]}],
+            [{**base, "apps": [{**base["apps"][0], "desktop": True}]}],
+            [{**base, "apps": [{**base["apps"][0], "screen": "s" * 65}]}],
+            [{**base, "apps": [{**base["apps"][0], "screen": "DP-\udc00"}]}],
+            [{**base, "apps": [{**base["apps"][0], "x": 0.7, "width": 0.5}]}],
+            [{**base, "apps": [{**base["apps"][0], "width": 0.04}]}],
+        ]
+        for bad in bad_cases:
+            with self.assertRaises(ValueError, msg=f"must reject {bad!r}"):
+                self.mod.validate_workspace_sets(bad)
+
+    def test_export_import_roundtrip_dry_run_and_symlink_refusal(self):
+        from unittest import mock
+        env_patch = {"HOME": self.home, "XDG_CONFIG_HOME": self.cfg, "XDG_DATA_HOME": self.data}
+        store = os.path.join(self.cfg, "plasmafusion-workspacesets.json")
+        apps_dir = os.path.join(self.data, "applications")
+        os.makedirs(apps_dir, exist_ok=True)
+        pair_file = os.path.join(apps_dir, "org.plasmafusion.pair-keep123.desktop")
+        with open(pair_file, "w", encoding="utf-8") as f:
+            f.write("[Desktop Entry]\nType=Application\nName=Pair\n")
+
+        with mock.patch.dict(os.environ, env_patch, clear=False):
+            # Missing store exports empty list cleanly.
+            self.assertEqual(self.mod.export_workspace_sets(), [])
+
+            # Write source store and export via CLI --section workspace-sets.
+            src_set = self._sample_set()
+            with open(store, "w", encoding="utf-8") as f:
+                json.dump({"version": 1, "sets": [src_set]}, f)
+            exported_path = os.path.join(self.tmp, "ws-profile.json")
+            rc = self.mod.cmd_export([exported_path, "--section", "workspace-sets", "--no-layout"])
+            self.assertEqual(rc, 0)
+            with open(exported_path, encoding="utf-8") as f:
+                exported_doc = json.load(f)
+            self.assertEqual(exported_doc["workspaceSets"], [src_set])
+
+            # Dry-run import on clean config writes nothing.
+            os.unlink(store)
+            rc_dry = self.mod.cmd_import([exported_path, "--dry-run", "--section", "workspace-sets"])
+            self.assertEqual(rc_dry, 0)
+            self.assertFalse(os.path.exists(store))
+
+            # Real import writes 0600 store and desktop entry without touching App Pairs.
+            rc_imp = self.mod.cmd_import([exported_path, "--section", "workspace-sets"])
+            self.assertEqual(rc_imp, 0)
+            self.assertTrue(os.path.isfile(store))
+            self.assertEqual(stat.S_IMODE(os.stat(store).st_mode), 0o600)
+            with open(store, encoding="utf-8") as f:
+                reloaded = json.load(f)
+            self.assertEqual(reloaded, {"version": 1, "sets": [src_set]})
+            ws_desktop = os.path.join(apps_dir, "org.plasmafusion.workspaceset-coding.desktop")
+            self.assertTrue(os.path.isfile(ws_desktop))
+            with open(ws_desktop, encoding="utf-8") as f:
+                de_text = f.read()
+            self.assertIn(f'Exec="{self.helper}" open coding\n', de_text)
+            self.assertTrue(os.path.isfile(pair_file), "App Pair file untouched")
+
+            # Literal backslash sequences in Name= are escaped per Desktop Entry Spec 1.2.
+            esc_set = dict(src_set, id="esc-coding", name=r"Dev\tLab")
+            self.mod.import_workspace_sets([esc_set], dry_run=False)
+            esc_desktop = os.path.join(apps_dir, "org.plasmafusion.workspaceset-esc-coding.desktop")
+            with open(esc_desktop, encoding="utf-8") as f:
+                self.assertIn("Name=Dev\\\\tLab\n", f.read())
+
+            # Symlink store refused on export and import.
+            os.unlink(store)
+            decoy = os.path.join(self.tmp, "decoy.json")
+            with open(decoy, "w", encoding="utf-8") as f:
+                f.write('{"version":1,"sets":[]}\n')
+            os.symlink(decoy, store)
+            with self.assertRaises(ValueError):
+                self.mod.export_workspace_sets()
+            with self.assertRaises(ValueError):
+                self.mod.import_workspace_sets([src_set], dry_run=False)
+            os.unlink(store)
+
+            # Dry-run enforces 1 MiB merged store limit without creating store or lock files.
+            lock_path = os.path.join(self.cfg, "plasmafusion-workspacesets.lock")
+            if os.path.exists(lock_path):
+                os.unlink(lock_path)
+            huge_set = self._sample_set(set_id="huge", desktop_entry=False)
+            huge_set["apps"] = [
+                {
+                    "desktopId": ("a" * (1024 * 1024)) + ".desktop",
+                    "desktop": 1,
+                    "screen": "",
+                    "x": 0.0,
+                    "y": 0.0,
+                    "width": 1.0,
+                    "height": 1.0,
+                }
+            ]
+            with self.assertRaisesRegex(ValueError, "1 MiB"):
+                self.mod.import_workspace_sets([huge_set], dry_run=True)
+            self.assertFalse(os.path.exists(store))
+            self.assertFalse(os.path.exists(lock_path))
+
+            # Store read-merge-write is serialized via plasmafusion-workspacesets.lock.
+            import fcntl
+            import threading
+            import time
+
+            set_a = self._sample_set(set_id="set-a", name="Set A", desktop_entry=False)
+            set_b = self._sample_set(set_id="set-b", name="Set B", desktop_entry=False)
+            set_c = self._sample_set(set_id="set-c", name="Set C", desktop_entry=False)
+            with open(store, "w", encoding="utf-8") as f:
+                json.dump({"version": 1, "sets": [set_a]}, f)
+            lock_fd = os.open(lock_path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+            fcntl.flock(lock_fd, fcntl.LOCK_EX)
+            err_box = []
+
+            def run_import():
+                try:
+                    self.mod.import_workspace_sets([set_b], dry_run=False)
+                except Exception as exc:  # pragma: no cover
+                    err_box.append(exc)
+
+            worker = threading.Thread(target=run_import)
+            worker.start()
+            time.sleep(0.12)
+            # While lock is held, concurrent writer saves set_c; import must wait and merge both.
+            self.assertTrue(worker.is_alive(), "import_workspace_sets must wait for store lock")
+            with open(store, "w", encoding="utf-8") as f:
+                json.dump({"version": 1, "sets": [set_a, set_c]}, f)
+            fcntl.flock(lock_fd, fcntl.LOCK_UN)
+            os.close(lock_fd)
+            worker.join(timeout=5.0)
+            self.assertFalse(worker.is_alive())
+            self.assertEqual(err_box, [])
+            with open(store, encoding="utf-8") as f:
+                merged_ids = [s["id"] for s in json.load(f)["sets"]]
+            self.assertEqual(sorted(merged_ids), ["set-a", "set-b", "set-c"])
+
+            # Symlink store lock file is refused cleanly.
+            os.unlink(lock_path)
+            os.symlink(decoy, lock_path)
+            with self.assertRaisesRegex(ValueError, "symbolic link"):
+                self.mod.import_workspace_sets([set_b], dry_run=False)
+            os.unlink(lock_path)
+
+            # Store lock stays held through desktop-entry synchronization so an overlapping
+            # save or remove cannot interleave between JSON store commit and .desktop updates.
+            lock_held_at_helper = []
+            real_find_helper = self.mod.find_helper
+
+            def probing_find_helper(name):
+                probe_fd = os.open(lock_path, os.O_RDWR | os.O_NOFOLLOW)
+                try:
+                    try:
+                        fcntl.flock(probe_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        fcntl.flock(probe_fd, fcntl.LOCK_UN)
+                        lock_held_at_helper.append(False)
+                    except BlockingIOError:
+                        lock_held_at_helper.append(True)
+                finally:
+                    os.close(probe_fd)
+                return real_find_helper(name)
+
+            set_sync = self._sample_set(set_id="set-sync", name="Set Sync", desktop_entry=True)
+            with mock.patch.object(self.mod, "find_helper", side_effect=probing_find_helper):
+                self.mod.import_workspace_sets([set_sync], dry_run=False)
+            self.assertEqual(lock_held_at_helper, [True], "store lock must remain held during desktop-entry sync")
+            probe_fd = os.open(lock_path, os.O_RDWR | os.O_NOFOLLOW)
+            try:
+                fcntl.flock(probe_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                fcntl.flock(probe_fd, fcntl.LOCK_UN)
+            finally:
+                os.close(probe_fd)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

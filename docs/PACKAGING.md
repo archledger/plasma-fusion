@@ -50,9 +50,9 @@ Fedora 44+ and an opt-in **full-profile metapackage + KWin fork** on Fedora 44 a
   QML resources in `-settings`, `-quicklook`, `-copytext` with source-derived `SOURCE_DATE_EPOCH`)
   so Qt's QML cache invalidates reliably across upgrades without breaking build reproducibility.
 
-### The 11 bundled helpers in `plasma-fusion`
+### The 12 bundled helpers in `plasma-fusion`
 
-`packaging/install-tree.sh` installs all 11 helpers staged by `tools/build.sh` into
+`packaging/install-tree.sh` installs all 12 helpers staged by `tools/build.sh` into
 `<LIBEXECDIR>/plasma-fusion/`:
 
 | Helper | Source | Role |
@@ -68,6 +68,7 @@ Fedora 44+ and an opt-in **full-profile metapackage + KWin fork** on Fedora 44 a
 | `plasma-fusion-libreoffice` | `packages/compat/` | HiDPI scaling launcher wrapper for LibreOffice (`soffice.desktop`) |
 | `plasma-fusion-portal-login` | `packages/portal-login/` | Click-initiated captive-portal sign-in resolver for Quick Settings Wi-Fi |
 | `plasma-fusion-powerfx` | `packages/powerfx/` | User service (`plasma-fusion-powerfx.service`) adjusting effects on battery tiers |
+| `plasma-fusion-workspace-set` | `packages/workspacesets/` | Manages and launches Named Workspace Sets (1–12 apps across desktops/monitors) with KWin placement IPC |
 
 ## Unified build and runtime dependency matrix
 

@@ -12,6 +12,7 @@ import org.kde.plasma.workspace.dbus as DBus
 import "Placement.js" as Placement
 import "Tiling.js" as Tiling
 import "Dwindle.js" as Dwindle
+import "WorkspaceSets.js" as WorkspaceSets
 
 // Plasma Fusion window placement memory (bug 15329 - the desktop's most-duplicated open wish):
 // each app's window is remembered where and how big it was left, and given back when the app
@@ -92,6 +93,237 @@ Item {
         location: String(StandardPaths.writableLocation(StandardPaths.GenericConfigLocation))
                   + "/plasmafusion-layouts.ini"
         category: "DesktopLayouts"
+    }
+
+    Settings {
+        id: wsApplySettings
+
+        location: String(StandardPaths.writableLocation(StandardPaths.GenericConfigLocation))
+                  + "/plasmafusion-workspacesets-apply.ini"
+        category: "Apply"
+    }
+
+    Settings {
+        id: wsCaptureSettings
+
+        location: String(StandardPaths.writableLocation(StandardPaths.GenericConfigLocation))
+                  + "/plasmafusion-workspacesets-capture.ini"
+        category: "Capture"
+    }
+
+    // Armed Named Workspace Set placement plans awaiting newly opened windows.
+    property var pendingWorkspaceSets: []
+
+    function wsEnsureDesktop(oneBasedIndex, plan) {
+        if (going) {
+            return null;
+        }
+        const resolved = WorkspaceSets.resolveDesktopForPlan(
+            plan,
+            oneBasedIndex,
+            () => Workspace.desktops,
+            target => {
+                while (Workspace.desktops.length < target && Workspace.desktops.length < 25) {
+                    if (typeof Workspace.createDesktop !== "function") {
+                        break;
+                    }
+                    const nextPos = Workspace.desktops.length;
+                    Workspace.createDesktop(nextPos, "Desktop " + (nextPos + 1));
+                    if (Workspace.desktops.length <= nextPos) {
+                        break;
+                    }
+                }
+            }
+        );
+        return resolved || Workspace.currentDesktop;
+    }
+
+    function wsResolveScreen(screenName, fallbackOutput) {
+        if (going) {
+            return null;
+        }
+        const liveScreens = Workspace.screens || [];
+        if (typeof screenName === "string" && screenName.length > 0) {
+            for (let i = 0; i < liveScreens.length; ++i) {
+                if (liveScreens[i] && String(liveScreens[i].name || "") === screenName) {
+                    return liveScreens[i];
+                }
+            }
+            if (Workspace.activeScreen && liveScreens.indexOf(Workspace.activeScreen) >= 0) {
+                return Workspace.activeScreen;
+            }
+        }
+        if (fallbackOutput && liveScreens.indexOf(fallbackOutput) >= 0) {
+            return fallbackOutput;
+        }
+        return Workspace.activeScreen || (liveScreens.length > 0 ? liveScreens[0] : null);
+    }
+
+    function wsDesktopIndexFor(w) {
+        const liveDesktops = Workspace.desktops || [];
+        const target = (!w.onAllDesktops && w.desktops && w.desktops.length > 0)
+            ? w.desktops[0] : Workspace.currentDesktop;
+        if (target) {
+            for (let i = 0; i < liveDesktops.length; ++i) {
+                if (Tiling.desktopMatches(liveDesktops[i], target)) {
+                    return i + 1;
+                }
+            }
+        }
+        return 1;
+    }
+
+    function wsApplyRuleToWindow(w, rule, entry, plan) {
+        if (going || !Tiling.alive(w) || !rule) {
+            return false;
+        }
+        const targetDesktop = wsEnsureDesktop(rule.desktop, plan);
+        const targetOutput = wsResolveScreen(rule.screen, w.output);
+        const area = targetOutput && targetDesktop
+            ? Workspace.clientArea(Workspace.MaximizeArea, targetOutput, targetDesktop)
+            : Workspace.clientArea(Workspace.MaximizeArea, w);
+        const rect = WorkspaceSets.slotRect(area, rule);
+        if (!rect) {
+            return false;
+        }
+        // Install placement-memory suppression and automatic-tiling exclusion BEFORE mutating
+        // desktop, output, tile/maximize state, or geometry so synchronous KWin signals cannot
+        // overwrite normal per-app memory or re-enroll the window into automatic tiling.
+        const key = String(w.internalId);
+        const watch = entry || watched[key] || null;
+        const now = Date.now();
+        if (watch) {
+            watch.settleSkip = true;
+            watch.wsPlaced = true;
+            watch.autotileOnSettle = false;
+            watch.quietUntil = now + quietMillis;
+            watch.wsGuardRect = rect;
+            watch.wsGuardUntil = now + quietMillis;
+            watch.wsGuardReapplied = false;
+        }
+        // Unconditionally detach from workspace tiling (do not use detachManualWorkspaceWindow,
+        // which skips windows still sitting at their assigned cell rect before geometry changes).
+        if (tiler.workspaceDwindleOwns(w)) {
+            tiler.removeWorkspaceDwindleWindow(w);
+        }
+        if (tiler.session.active && tiler.manages(w)) {
+            tiler.detachManual(w);
+        }
+        if (targetDesktop) {
+            tiler.manualFloats[key] = String(targetDesktop.id);
+        }
+        if (targetDesktop) {
+            w.desktops = [targetDesktop];
+        }
+        if (targetOutput && w.output !== targetOutput && typeof Workspace.sendClientToScreen === "function") {
+            Workspace.sendClientToScreen(w, targetOutput);
+        }
+        if (w.tile && typeof w.tile.unmanage === "function") {
+            w.tile.unmanage(w);
+        }
+        if (w.maximizeMode !== 0 && typeof w.setMaximize === "function") {
+            w.setMaximize(false, false);
+        }
+        if (w.fullScreen) {
+            w.fullScreen = false;
+        }
+        if (w.minimized) {
+            w.minimized = false;
+        }
+        w.frameGeometry = Qt.rect(rect.x, rect.y, rect.width, rect.height);
+        log("workspace-set: placed " + rule.desktopId + " at " + rect.x + "," + rect.y + " " + rect.width + "x" + rect.height);
+        return true;
+    }
+
+    function wsTryMatchWindow(w, entry) {
+        if (going || !pendingWorkspaceSets || pendingWorkspaceSets.length === 0 || !Tiling.alive(w)) {
+            return false;
+        }
+        const curActivity = String(Workspace.currentActivity || "");
+        if (!WorkspaceSets.isOnActivity(w.activities, curActivity)) {
+            return false;
+        }
+        const now = Date.now();
+        const ids = WorkspaceSets.windowIdentities(String(w.resourceClass || ""), String(w.desktopFileName || ""));
+        const winKey = String(w.internalId);
+        const res = WorkspaceSets.matchAnyPlan(pendingWorkspaceSets, ids, winKey, now);
+        pendingWorkspaceSets = res.plans;
+        if (!res.rule) {
+            return false;
+        }
+        if (!wsApplyRuleToWindow(w, res.rule, entry, res.plan)) {
+            res.rule.matched = false;
+            res.rule.windowId = "";
+            if (res.plan && res.plan.matchedIds) {
+                delete res.plan.matchedIds[winKey];
+            }
+            pendingWorkspaceSets = WorkspaceSets.enqueuePlan(pendingWorkspaceSets, res.plan, now);
+            return false;
+        }
+        return true;
+    }
+
+    function applyWorkspaceSetFromIpc() {
+        if (going) {
+            return;
+        }
+        const now = Date.now();
+        wsApplySettings.sync();
+        const rawPayload = wsApplySettings.value("Payload", "");
+        const plan = WorkspaceSets.parsePlan(typeof rawPayload === "string" ? rawPayload : "");
+        if (!plan || WorkspaceSets.isExpired(plan, now)) {
+            pendingWorkspaceSets = WorkspaceSets.prunePlans(pendingWorkspaceSets, now);
+            return;
+        }
+        const matchedIndices = [];
+        const curActivity = String(Workspace.currentActivity || "");
+        if (plan.reuse) {
+            const windows = Workspace.stackingOrder;
+            for (let i = 0; i < windows.length; ++i) {
+                const w = windows[i];
+                if (!Tiling.alive(w) || !w.normalWindow || w.transient || w.modal
+                        || w.specialWindow || w.skipTaskbar || w.skipSwitcher
+                        || !WorkspaceSets.isOnActivity(w.activities, curActivity)) {
+                    continue;
+                }
+                const winKey = String(w.internalId);
+                const ids = WorkspaceSets.windowIdentities(String(w.resourceClass || ""), String(w.desktopFileName || ""));
+                const rule = WorkspaceSets.matchRule(plan, ids, winKey);
+                if (rule) {
+                    if (wsApplyRuleToWindow(w, rule, watched[winKey] || null, plan)) {
+                        matchedIndices.push(rule.index);
+                    } else {
+                        rule.matched = false;
+                        rule.windowId = "";
+                        delete plan.matchedIds[winKey];
+                    }
+                }
+            }
+        }
+        pendingWorkspaceSets = WorkspaceSets.enqueuePlan(pendingWorkspaceSets, plan, now);
+        wsApplySettings.setValue("AckNonce", plan.nonce);
+        wsApplySettings.setValue("MatchedIndices", JSON.stringify(matchedIndices));
+        wsApplySettings.sync();
+    }
+
+    function captureWorkspaceSetToIpc() {
+        if (going) {
+            return;
+        }
+        wsCaptureSettings.sync();
+        const nonce = String(wsCaptureSettings.value("RequestNonce", "") || "").trim();
+        if (nonce === "") {
+            return;
+        }
+        const captured = WorkspaceSets.captureWindows(
+            Workspace.stackingOrder,
+            w => Workspace.clientArea(Workspace.MaximizeArea, w),
+            w => root.wsDesktopIndexFor(w),
+            String(Workspace.currentActivity || "")
+        );
+        wsCaptureSettings.setValue("ResponseNonce", nonce);
+        wsCaptureSettings.setValue("Payload", JSON.stringify({ apps: captured }));
+        wsCaptureSettings.sync();
     }
 
     function desktopLayout(desktopId: string): string {
@@ -707,6 +939,29 @@ Item {
         if (!entry || !Tiling.alive(entry.w)) {
             return;
         }
+        // Guard one late initial Wayland configure resize (Firefox/Chromium) inside the quiet
+        // window after a Workspace Set placement without fighting user drag/resize.
+        if (entry.dragging || entry.w.move || entry.w.resize) {
+            entry.wsPlaced = false;
+            entry.wsGuardRect = null;
+        }
+        if (entry.wsGuardRect) {
+            const now = Date.now();
+            if (now >= entry.wsGuardUntil) {
+                entry.wsGuardRect = null;
+            } else if (!entry.wsGuardReapplied) {
+                const cur = frameRect(entry.w);
+                const g = entry.wsGuardRect;
+                if (Math.abs(cur.x - g.x) > 4 || Math.abs(cur.y - g.y) > 4
+                        || Math.abs(cur.width - g.width) > 4 || Math.abs(cur.height - g.height) > 4) {
+                    entry.wsGuardReapplied = true;
+                    entry.settleSkip = true;
+                    entry.quietUntil = Math.max(entry.quietUntil, now + quietMillis);
+                    entry.w.frameGeometry = Qt.rect(g.x, g.y, g.width, g.height);
+                    return;
+                }
+            }
+        }
         // The late answer to a cell the tiler took back is neither the window's place nor the
         // end of its way: its float is asked for again (tiler.returnFromStaleCell), in the
         // quiet second or not.
@@ -719,7 +974,7 @@ Item {
             entry.autotileOnSettle = false;
             Qt.callLater(tiler.reconcilePreferred);
         }
-        if (!loaded || Date.now() < entry.quietUntil) {
+        if (!loaded || entry.wsPlaced || Date.now() < entry.quietUntil) {
             return;
         }
         record(entry.w, appIdOf(entry.w));
@@ -740,7 +995,8 @@ Item {
         // maximized frame follows. Only a signal without a usable mode (-1) is settled by
         // maximizedChanged.
         const entry = {
-            w: w, quietUntil: 0, settleSkip: false, held: w.moveable === false,
+            w: w, quietUntil: 0, settleSkip: false, wsPlaced: false, dragging: false,
+            held: w.moveable === false,
             maximizeRequested: w.maximizeMode, autotileOnSettle: restoreAllowed && tiler.canResizeWidth
         };
         const onGeometry = function () {
@@ -815,25 +1071,6 @@ Item {
                 };
                 w.minimizedChanged.connect(entry.onWorkspaceMinimized);
             }
-            if (w.interactiveMoveResizeStarted) {
-                entry.onUserMove = () => {
-                    entry.dragging = true;
-                    if (tiler.session.persistent && tiler.session.master === w) {
-                        entry.userMoveSession = tiler.session;
-                    }
-                };
-                w.interactiveMoveResizeStarted.connect(entry.onUserMove);
-                entry.onDragFinished = () => {
-                    entry.dragging = false;
-                    delete tiler.workspaceFloatingBaselines[key];
-                    tiler.detachManualWorkspaceWindow(w);
-                    if (entry.userMoveSession === tiler.session && !tiler.vacated()) {
-                        entry.userMoveSession = null;
-                    }
-                    tiler.workAreaMayHaveMoved();
-                };
-                w.interactiveMoveResizeFinished.connect(entry.onDragFinished);
-            }
             if (w.transientRestorationCompleted) {
                 entry.onRestored = () => {
                     // A native explicit restore bypasses untoggle(). A compositor-driven
@@ -850,8 +1087,39 @@ Item {
                 w.transientRestorationCompleted.connect(entry.onRestored);
             }
         }
+        if (w.interactiveMoveResizeStarted) {
+            entry.onUserMove = () => {
+                entry.dragging = true;
+                entry.wsPlaced = false;
+                entry.wsGuardRect = null;
+                if (tiler.canResizeWidth && tiler.session.persistent && tiler.session.master === w) {
+                    entry.userMoveSession = tiler.session;
+                }
+            };
+            w.interactiveMoveResizeStarted.connect(entry.onUserMove);
+            entry.onDragFinished = () => {
+                entry.dragging = false;
+                entry.wsPlaced = false;
+                entry.wsGuardRect = null;
+                if (tiler.canResizeWidth) {
+                    delete tiler.workspaceFloatingBaselines[key];
+                    tiler.detachManualWorkspaceWindow(w);
+                    if (entry.userMoveSession === tiler.session && !tiler.vacated()) {
+                        entry.userMoveSession = null;
+                    }
+                    tiler.workAreaMayHaveMoved();
+                }
+            };
+            w.interactiveMoveResizeFinished.connect(entry.onDragFinished);
+        }
         watched[key] = entry;
         trackWithWriter(w);
+
+        // Pending Named Workspace Set rules take precedence over single-app placement memory
+        // and mark settleSkip + quietUntil so the slot geometry never overwrites normal memory.
+        if (restoreAllowed && wsTryMatchWindow(w, entry)) {
+            return;
+        }
 
         const state = stateOf(w, entry);
         // The remembered floating placement, computed once: the tiler path saves it as the
@@ -997,7 +1265,7 @@ Item {
         // The last place before the window went. KWin marks a closing window deleted before
         // windowRemoved (Wayland and X11), so the window is read as it is: its frame geometry,
         // maximize mode and tile stay as they were (requestTile is a no-op once deleted).
-        if (loaded && !entry.held && !wasManaged && !wasReleased && !onStaleCell && Date.now() >= entry.quietUntil) {
+        if (loaded && !entry.held && !entry.wsPlaced && !wasManaged && !wasReleased && !onStaleCell && Date.now() >= entry.quietUntil) {
             record(w, appIdOf(w));
         }
         disconnectHandlers(entry);
@@ -4844,6 +5112,18 @@ Item {
         sequence: ""
         onActivated: tiler.focusPrevious()
     }
+    ShortcutHandler {
+        name: "Plasma Fusion: Apply Workspace Set"
+        text: i18nd("plasmafusion", "Apply a pending Plasma Fusion workspace set layout")
+        sequence: ""
+        onActivated: root.applyWorkspaceSetFromIpc()
+    }
+    ShortcutHandler {
+        name: "Plasma Fusion: Capture Workspace Set"
+        text: i18nd("plasmafusion", "Capture current windows for a Plasma Fusion workspace set")
+        sequence: ""
+        onActivated: root.captureWorkspaceSetToIpc()
+    }
 
     // What the bars' layout controls are told about tiling (LayoutProvider.qml). Capable on the
     // native verdict alone: the writer accepted the registration (nativeWriter stays true only
@@ -4910,6 +5190,7 @@ Item {
         // connections, and only then does the session end (tiler.teardown) - which moves the
         // provider no more.
         going = true;
+        pendingWorkspaceSets = [];
         layoutProvider.retire();
         for (const key in watched) {
             disconnectHandlers(watched[key]);

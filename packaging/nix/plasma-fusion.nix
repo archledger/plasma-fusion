@@ -104,6 +104,11 @@ rec {
       # Discrete-GPU launcher helper (docs/parts/shell-launcher.md): kstart / switcherooctl from profile.
       wrapProgram $out/libexec/plasma-fusion/plasma-fusion-gpu-launch \
         --suffix PATH : ${sw}/bin
+      # Named Workspace Sets helper (docs/parts/apppairs.md): busctl for KWin IPC, kstart/kbuildsycoca6 from profile.
+      wrapProgram $out/libexec/plasma-fusion/plasma-fusion-workspace-set \
+        --set PF_WORKSPACE_SET_BIN ${sw}/libexec/plasma-fusion/plasma-fusion-workspace-set \
+        --prefix PATH : ${lib.makeBinPath [ pkgs.systemd ]} \
+        --suffix PATH : ${sw}/bin
     '';
     meta = {
       description = "Plasma Fusion: a KDE Plasma 6 desktop (themes, widgets, icons, fonts and setup tools)";

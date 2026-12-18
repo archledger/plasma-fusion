@@ -118,7 +118,8 @@ FocusScope {
     }
     readonly property var commandMatches: searching
         ? Commands.matchCommands(
-            search.text, searchScope, launcher ? launcher.parsedQuickKeys : [], actionText.localizedMap)
+            search.text, searchScope, launcher ? launcher.parsedQuickKeys : [],
+            actionText.localizedMap, launcher ? launcher.workspaceSets : [])
         : []
     // Enter was pressed before the first search results arrived: launch the top one when they do.
     property bool launchWhenReady: false
@@ -1042,7 +1043,13 @@ FocusScope {
                 if (!activeFocus && commandCount === 0) {
                     currentIndex = count > 0 ? 0 : -1;
                 }
-                if (card.launchWhenReady && count > 0) {
+                if (card.launchWhenReady && totalCount > 0) {
+                    card.launchWhenReady = false;
+                    launchCurrent();
+                }
+            }
+            onCommandCountChanged: {
+                if (card.launchWhenReady && totalCount > 0) {
                     card.launchWhenReady = false;
                     launchCurrent();
                 }

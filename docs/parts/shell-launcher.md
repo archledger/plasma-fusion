@@ -64,7 +64,7 @@ file manager's places, the removable drives and the recent folders. Plasma 6 app
 | `searchTools` | true | include local utility KRunner providers (calculator, unit converter, date/time, shell, kill, characters, Kate sessions, Konsole profiles) in search |
 | `searchWindows` | true | include open windows (`windows`) in `All` search |
 | `searchBrowserTabs` | false | opt-in open browser tab search (`browsertabs`, via `plasma-browser-integration`); stays off by default to preserve zero-daemon/zero-network defaults |
-| `quickKeys` | "" | JSON array (up to 64 entries) of `{ key, target, label }` Quick Key aliases pinning exact matches (`action:<id>`, `app:<desktop-id>`, `query:<text>`) to the top of search results |
+| `quickKeys` | "" | JSON array (up to 64 entries) of `{ key, target, label }` Quick Key aliases pinning exact matches (`action:<id>`, `app:<desktop-id>`, `workspace-set:<slug>`, `query:<text>`) to the top of search results |
 
 ### API for other parts
 
@@ -540,10 +540,14 @@ packages or background daemons:
   `openRequest` (`toggle-nightlight`, `toggle-darkstyle`, `toggle-dnd`, `toggle-keepawake`)
   without duplicating backend code; popup and screen-capture actions wait briefly after closing the
   launcher so focus and captures stay clean.
-- **Quick Keys (`quickKeys`):** user-defined short aliases (up to 64 entries, editable under
-  Launcher Settings > **Quick keys**) mapping a key alias to `action:<id>`, `app:<desktop-id>`, or
-  `query:<text>`. Exact matches pin to row 0 of search results; `query:` aliases populate the
-  search field in place without closing the launcher.
+- **Quick Keys (`quickKeys`) and Named Workspace Sets:** user-defined short aliases (up to 64
+  entries, editable under Launcher Settings > **Quick keys**) mapping a key alias to `action:<id>`,
+  `app:<desktop-id>`, `workspace-set:<slug>`, or `query:<text>`. Exact matches pin to row 0 of
+  search results; `query:` aliases populate the search field in place without closing the launcher.
+  Saved Named Workspace Sets ([`apppairs.md`](apppairs.md#named-workspace-sets-3-apps)) also match
+  in `All` and `Actions` search scopes and open via the canonical `HELPER_DIRS` lookup for
+  `plasma-fusion-workspace-set open <id>` through the launcher's existing `runExec` (no new QML
+  `executable` DataSource files).
 - **Configurable local KRunner groups:** Launcher Settings > **Search** lets users toggle
   *Files and folders* (`searchFiles`), *Calculators and local tools* (`searchTools`), *Open windows*
   (`searchWindows`), and opt-in *Open browser tabs* (`searchBrowserTabs`, `browsertabs`, default

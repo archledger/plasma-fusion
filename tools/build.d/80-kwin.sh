@@ -67,12 +67,14 @@ test -f "$SRC/scripts/plasmafusion-placement/contents/ui/main.qml"
 test -f "$SRC/scripts/plasmafusion-workspaces/contents/ui/main.qml"
 test -f "$SRC/scripts/plasmafusion-scratchpad/contents/ui/main.qml"
 
-# The placement rules, snap groups, directional keys, legacy snap cycle, ensure-topbars.js's answer,
-# dynamic workspaces, scratchpad, touchpad gestures, the tiling layout and the attached dialogs
-# (Placement.js, Groups.js, Directional.js, Cycle.js, Panels.js, Workspaces.js, Scratchpad.js,
-# Gestures.js, Tiling.js, the attach script's main.js) against their node suites, when node is installed.
+# The placement rules, workspace sets, snap groups, directional keys, legacy snap cycle,
+# ensure-topbars.js's answer, dynamic workspaces, scratchpad, touchpad gestures, the tiling layout
+# and the attached dialogs (Placement.js, WorkspaceSets.js, Groups.js, Directional.js, Cycle.js,
+# Panels.js, Workspaces.js, Scratchpad.js, Gestures.js, Tiling.js, the attach script's main.js)
+# against their node suites, when node is installed.
 if command -v node >/dev/null 2>&1; then
   node "$ROOT/packages/kwin/tests/placement.test.js" >/dev/null
+  node "$ROOT/packages/kwin/tests/workspace-sets.test.js" >/dev/null
   node "$ROOT/packages/kwin/tests/tiling.test.js" >/dev/null
   node "$ROOT/packages/kwin/tests/dwindle.test.js" >/dev/null
   node "$ROOT/packages/kwin/tests/snap-groups.test.js" >/dev/null

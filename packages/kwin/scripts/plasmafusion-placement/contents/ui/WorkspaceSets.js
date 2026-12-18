@@ -1,0 +1,565 @@
+// SPDX-FileCopyrightText: 2026 Wisbendji Fimerlus <archledger236@gmail.com>
+// SPDX-License-Identifier: GPL-2.0-or-later
+.pragma library
+
+// Pure logic for Named Workspace Sets (3+ apps) inside plasmafusion-placement: pending-launch
+// plan parsing and validation, multi-identity one-to-one window matching, clamped fractional
+// slot geometry, and eligible-window capture. No KWin types so packages/kwin/tests/workspace-sets.test.js
+// drives every rule in Node.
+
+const MAX_APPS = 12;
+const MAX_PENDING_PLANS = 8;
+const MIN_DESKTOP = 1;
+const MAX_DESKTOP = 25;
+const MAX_SCREEN_LEN = 64;
+const MAX_WM_CLASS_LEN = 128;
+const MAX_NONCE_LEN = 128;
+const MIN_FRACTION = 0.05;
+const FRACTION_EPS = 0.001;
+const DESKTOP_ID_RE = /^[A-Za-z0-9._-]+\.desktop$/;
+const CONTROL_AND_BIDI_RE = /[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
+
+function isSafeDesktopId(value) {
+    if (typeof value !== "string" || value.length === 0) {
+        return false;
+    }
+    if (value.charAt(0) === "." || value.indexOf("..") >= 0) {
+        return false;
+    }
+    return DESKTOP_ID_RE.test(value);
+}
+
+function sanitizeScreen(raw) {
+    if (raw === undefined || raw === null) {
+        return "";
+    }
+    if (typeof raw !== "string") {
+        return null;
+    }
+    const cleaned = raw.replace(CONTROL_AND_BIDI_RE, "").trim();
+    if (Array.from(cleaned).length > MAX_SCREEN_LEN) {
+        return null;
+    }
+    return cleaned;
+}
+
+function normalizeIdentity(raw) {
+    if (raw === undefined || raw === null) {
+        return "";
+    }
+    let id = String(raw).trim();
+    if (id === "") {
+        return "";
+    }
+    const slash = id.lastIndexOf("/");
+    if (slash >= 0) {
+        id = id.slice(slash + 1);
+    }
+    id = id.replace(/\.desktop$/i, "");
+    return id.toLowerCase();
+}
+
+function dotTail(stem) {
+    const idx = stem.lastIndexOf(".");
+    return idx >= 0 && idx + 1 < stem.length ? stem.slice(idx + 1) : "";
+}
+
+// Builds the deduplicated lowercase identities of a window from its desktopFileName and
+// resourceClass so Firefox, Chromium, Electron, and Flatpak reverse-DNS windows all match.
+function windowIdentities(resourceClass, desktopFileName) {
+    const out = [];
+    const seen = Object.create(null);
+    const df = normalizeIdentity(desktopFileName);
+    const rc = normalizeIdentity(resourceClass);
+    if (df !== "" && !seen[df]) {
+        seen[df] = true;
+        out.push(df);
+    }
+    if (rc !== "" && !seen[rc]) {
+        seen[rc] = true;
+        out.push(rc);
+    }
+    return out;
+}
+
+function validFraction(value, lo, hi, inclusiveHi) {
+    if (typeof value !== "number" || !Number.isFinite(value)) {
+        return false;
+    }
+    if (value < lo) {
+        return false;
+    }
+    return inclusiveHi ? value <= hi : value < hi;
+}
+
+function validateRule(raw, index) {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+        return null;
+    }
+    if (!isSafeDesktopId(raw.desktopId)) {
+        return null;
+    }
+    const desk = raw.desktop;
+    if (typeof desk !== "number" || !Number.isFinite(desk) || Math.floor(desk) !== desk
+            || desk < MIN_DESKTOP || desk > MAX_DESKTOP) {
+        return null;
+    }
+    const screen = sanitizeScreen(raw.screen);
+    if (screen === null) {
+        return null;
+    }
+    let wmClass = "";
+    if (raw.wmClass !== undefined && raw.wmClass !== null) {
+        if (typeof raw.wmClass !== "string") {
+            return null;
+        }
+        wmClass = raw.wmClass.replace(CONTROL_AND_BIDI_RE, "").trim();
+        if (Array.from(wmClass).length > MAX_WM_CLASS_LEN) {
+            return null;
+        }
+    }
+    if (!validFraction(raw.x, 0, 1, false) || !validFraction(raw.y, 0, 1, false)
+            || !validFraction(raw.width, MIN_FRACTION, 1, true)
+            || !validFraction(raw.height, MIN_FRACTION, 1, true)) {
+        return null;
+    }
+    if (raw.x + raw.width > 1 + FRACTION_EPS || raw.y + raw.height > 1 + FRACTION_EPS) {
+        return null;
+    }
+    const stem = normalizeIdentity(raw.desktopId);
+    const wmClassStem = normalizeIdentity(wmClass);
+    return {
+        index: index,
+        desktopId: raw.desktopId,
+        stem: stem,
+        tail: dotTail(stem),
+        wmClassStem: wmClassStem,
+        wmClassTail: dotTail(wmClassStem),
+        desktop: desk,
+        screen: screen,
+        x: raw.x,
+        y: raw.y,
+        width: raw.width,
+        height: raw.height,
+        matched: false,
+        windowId: "",
+    };
+}
+
+// Parses and validates a pending Workspace Set apply plan (JSON string or plain object).
+function parsePlan(raw) {
+    let data = raw;
+    if (typeof raw === "string") {
+        if (raw.trim() === "") {
+            return null;
+        }
+        try {
+            data = JSON.parse(raw);
+        } catch (e) {
+            return null;
+        }
+    }
+    if (!data || typeof data !== "object" || Array.isArray(data)) {
+        return null;
+    }
+    const nonce = typeof data.nonce === "string" ? data.nonce.trim() : "";
+    if (nonce.length === 0 || nonce.length > MAX_NONCE_LEN || CONTROL_AND_BIDI_RE.test(nonce)) {
+        return null;
+    }
+    if (typeof data.expiresAtMs !== "number" || !Number.isFinite(data.expiresAtMs) || data.expiresAtMs <= 0) {
+        return null;
+    }
+    const reuse = data.reuse === undefined ? true : Boolean(data.reuse);
+    if (!Array.isArray(data.apps) || data.apps.length === 0 || data.apps.length > MAX_APPS) {
+        return null;
+    }
+    const rules = [];
+    for (let i = 0; i < data.apps.length; ++i) {
+        const rule = validateRule(data.apps[i], i);
+        if (!rule) {
+            return null;
+        }
+        rules.push(rule);
+    }
+    return {
+        nonce: nonce,
+        id: typeof data.id === "string" ? data.id : "",
+        expiresAtMs: data.expiresAtMs,
+        reuse: reuse,
+        rules: rules,
+        matchedIds: Object.create(null),
+        desktopIds: Object.create(null),
+    };
+}
+
+function isExpired(plan, nowMs) {
+    if (!plan || typeof plan.expiresAtMs !== "number" || !Number.isFinite(plan.expiresAtMs)) {
+        return true;
+    }
+    const now = typeof nowMs === "number" && Number.isFinite(nowMs) ? nowMs : Date.now();
+    return now >= plan.expiresAtMs;
+}
+
+function hasRemaining(plan) {
+    if (!plan || !Array.isArray(plan.rules)) {
+        return false;
+    }
+    for (let i = 0; i < plan.rules.length; ++i) {
+        if (!plan.rules[i].matched) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Removes expired or exhausted plans from a pending queue.
+function prunePlans(plans, nowMs) {
+    if (!Array.isArray(plans) || plans.length === 0) {
+        return [];
+    }
+    const out = [];
+    for (let i = 0; i < plans.length; ++i) {
+        const p = plans[i];
+        if (p && !isExpired(p, nowMs) && hasRemaining(p)) {
+            out.push(p);
+        }
+    }
+    return out;
+}
+
+// Appends a validated plan to the bounded pending queue without discarding still-active
+// plans from overlapping opens (deduplicating by nonce).
+function enqueuePlan(plans, plan, nowMs) {
+    const active = prunePlans(plans, nowMs);
+    if (!plan || isExpired(plan, nowMs) || !hasRemaining(plan)) {
+        return active;
+    }
+    for (let i = 0; i < active.length; ++i) {
+        if (active[i].nonce === plan.nonce) {
+            return active;
+        }
+    }
+    active.push(plan);
+    while (active.length > MAX_PENDING_PLANS) {
+        active.shift();
+    }
+    return active;
+}
+
+// Matches a newly mapped window against the oldest active plan that has a compatible
+// unconsumed rule, returning { rule, plan, plans }.
+function matchAnyPlan(plans, identities, internalId, nowMs) {
+    const active = prunePlans(plans, nowMs);
+    for (let i = 0; i < active.length; ++i) {
+        const plan = active[i];
+        const rule = matchRule(plan, identities, internalId);
+        if (rule) {
+            return {
+                rule: rule,
+                plan: plan,
+                plans: prunePlans(active, nowMs),
+            };
+        }
+    }
+    return { rule: null, plan: null, plans: active };
+}
+
+// Consumes one unconsumed rule matching `identities` (checking exact desktop stem / resourceClass
+// first, then dot-tail fallback for reverse-DNS vs short names like org.mozilla.firefox / firefox).
+// Never matches the same window internalId twice.
+function matchRule(pending, identities, internalId) {
+    if (!pending || !Array.isArray(pending.rules)) {
+        return null;
+    }
+    const winKey = internalId !== undefined && internalId !== null ? String(internalId) : "";
+    if (winKey !== "" && pending.matchedIds && pending.matchedIds[winKey]) {
+        return null;
+    }
+    const rawList = Array.isArray(identities) ? identities : (identities ? [identities] : []);
+    const norms = [];
+    const seen = Object.create(null);
+    for (let i = 0; i < rawList.length; ++i) {
+        const n = normalizeIdentity(rawList[i]);
+        if (n !== "" && !seen[n]) {
+            seen[n] = true;
+            norms.push(n);
+        }
+    }
+    if (norms.length === 0) {
+        return null;
+    }
+
+    // Pass 1: exact stem or StartupWMClass alias match against any window identity.
+    for (let i = 0; i < pending.rules.length; ++i) {
+        const rule = pending.rules[i];
+        if (rule.matched) {
+            continue;
+        }
+        if (seen[rule.stem] || (rule.wmClassStem !== "" && seen[rule.wmClassStem])) {
+            rule.matched = true;
+            rule.windowId = winKey;
+            if (winKey !== "" && pending.matchedIds) {
+                pending.matchedIds[winKey] = true;
+            }
+            return rule;
+        }
+    }
+
+    // Pass 2: dot-tail match (e.g. rule org.mozilla.firefox.desktop vs window identity "firefox",
+    // or rule firefox.desktop vs window identity "org.mozilla.firefox").
+    for (let i = 0; i < pending.rules.length; ++i) {
+        const rule = pending.rules[i];
+        if (rule.matched) {
+            continue;
+        }
+        let hit = false;
+        for (let j = 0; j < norms.length; ++j) {
+            const id = norms[j];
+            const idTail = dotTail(id);
+            if ((rule.tail !== "" && rule.tail === id)
+                    || idTail === rule.stem
+                    || (rule.wmClassTail !== "" && rule.wmClassTail === id)
+                    || (rule.wmClassStem !== "" && idTail === rule.wmClassStem)) {
+                hit = true;
+                break;
+            }
+        }
+        if (hit) {
+            rule.matched = true;
+            rule.windowId = winKey;
+            if (winKey !== "" && pending.matchedIds) {
+                pending.matchedIds[winKey] = true;
+            }
+            return rule;
+        }
+    }
+    return null;
+}
+
+// Converts a validated fractional rule into a pixel rectangle clamped strictly inside `area`.
+function slotRect(area, rule) {
+    if (!area || typeof area !== "object" || !rule || typeof rule !== "object") {
+        return null;
+    }
+    const ax = Math.round(Number(area.x));
+    const ay = Math.round(Number(area.y));
+    const aw = Math.round(Number(area.width));
+    const ah = Math.round(Number(area.height));
+    if (!Number.isFinite(ax) || !Number.isFinite(ay) || !Number.isFinite(aw) || !Number.isFinite(ah)
+            || aw <= 0 || ah <= 0) {
+        return null;
+    }
+    let rx = ax + Math.round(Number(rule.x) * aw);
+    let ry = ay + Math.round(Number(rule.y) * ah);
+    let rw = Math.round(Number(rule.width) * aw);
+    let rh = Math.round(Number(rule.height) * ah);
+    if (!Number.isFinite(rx) || !Number.isFinite(ry) || !Number.isFinite(rw) || !Number.isFinite(rh)) {
+        return null;
+    }
+    if (rx < ax) {
+        rx = ax;
+    }
+    if (ry < ay) {
+        ry = ay;
+    }
+    if (rx >= ax + aw) {
+        rx = ax + aw - 1;
+    }
+    if (ry >= ay + ah) {
+        ry = ay + ah - 1;
+    }
+    if (rw < 1) {
+        rw = 1;
+    }
+    if (rh < 1) {
+        rh = 1;
+    }
+    if (rx + rw > ax + aw) {
+        rw = Math.max(1, (ax + aw) - rx);
+    }
+    if (ry + rh > ay + ah) {
+        rh = Math.max(1, (ay + ah) - ry);
+    }
+    return { x: rx, y: ry, width: rw, height: rh };
+}
+
+function desktopIdForWindow(w) {
+    let raw = String(w.desktopFileName || "").trim();
+    if (raw !== "") {
+        const slash = raw.lastIndexOf("/");
+        if (slash >= 0) {
+            raw = raw.slice(slash + 1);
+        }
+    } else {
+        raw = String(w.resourceClass || "").trim();
+    }
+    if (raw === "") {
+        return "";
+    }
+    if (!raw.endsWith(".desktop")) {
+        raw = raw + ".desktop";
+    }
+    return isSafeDesktopId(raw) ? raw : "";
+}
+
+function clampNumber(value, lo, hi) {
+    return Math.max(lo, Math.min(hi, value));
+}
+
+function round4(value) {
+    return Math.round(value * 10000) / 10000;
+}
+
+function alive(w) {
+    return !!w && w.deleted === false;
+}
+
+// Returns true when a window belongs to `currentActivity` (or spans all activities, i.e. empty list).
+// Accepts both plain JS arrays and Qt QStringList-like collections.
+function isOnActivity(activities, currentActivity) {
+    const cur = currentActivity !== undefined && currentActivity !== null ? String(currentActivity) : "";
+    if (cur === "" || !activities || typeof activities.length !== "number" || activities.length === 0) {
+        return true;
+    }
+    for (let i = 0; i < activities.length; ++i) {
+        if (String(activities[i]) === cur) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Resolves the target KWin VirtualDesktop for `oneBasedIndex` within `plan`, caching each saved
+// desktop number's live desktop id so dynamic-workspaces pruning between arriving windows keeps
+// apps assigned to the same saved desktop together without colliding across distinct saved desktops.
+function resolveDesktopForPlan(plan, oneBasedIndex, getLiveDesktops, ensureDesktopCount) {
+    const target = Math.max(MIN_DESKTOP, Math.min(MAX_DESKTOP, Math.floor(Number(oneBasedIndex) || MIN_DESKTOP)));
+    const key = String(target);
+    const desktopMap = plan && plan.desktopIds ? plan.desktopIds : null;
+    const readLive = function() {
+        return typeof getLiveDesktops === "function" ? (getLiveDesktops() || []) : (getLiveDesktops || []);
+    };
+    const initial = readLive();
+    if (desktopMap && desktopMap[key]) {
+        const pinnedId = desktopMap[key];
+        for (let i = 0; i < initial.length; ++i) {
+            const d = initial[i];
+            if (d && String(d.id || "") === pinnedId) {
+                return d;
+            }
+        }
+    }
+    if (initial.length < target && typeof ensureDesktopCount === "function") {
+        ensureDesktopCount(target);
+    }
+    let live = readLive();
+    if (!live || live.length === 0) {
+        return null;
+    }
+    const claimedByOther = Object.create(null);
+    if (desktopMap) {
+        for (const k in desktopMap) {
+            if (k !== key && desktopMap[k]) {
+                claimedByOther[desktopMap[k]] = true;
+            }
+        }
+    }
+    const baseIdx = Math.min(target, live.length) - 1;
+    let resolved = live[baseIdx] || null;
+    if (resolved && desktopMap && claimedByOther[String(resolved.id || "")]) {
+        let alt = null;
+        for (let i = baseIdx + 1; i < live.length; ++i) {
+            const cand = live[i];
+            if (cand && !claimedByOther[String(cand.id || "")]) {
+                alt = cand;
+                break;
+            }
+        }
+        if (!alt && live.length < MAX_DESKTOP && typeof ensureDesktopCount === "function") {
+            const prevLen = live.length;
+            ensureDesktopCount(prevLen + 1);
+            live = readLive();
+            if (live.length > prevLen && live[prevLen] && !claimedByOther[String(live[prevLen].id || "")]) {
+                alt = live[prevLen];
+            }
+        }
+        if (alt) {
+            resolved = alt;
+        }
+    }
+    if (resolved && desktopMap && resolved.id !== undefined && resolved.id !== null) {
+        const rid = String(resolved.id);
+        if (rid !== "") {
+            desktopMap[key] = rid;
+        }
+    }
+    return resolved;
+}
+
+// Captures eligible normal windows as fractional workspace set entries (max 12), excluding
+// skipTaskbar, skipSwitcher, specialWindow, modal, transient, deleted/destroyed, other-activity,
+// and non-normal windows.
+function captureWindows(windows, areaForWindow, desktopIndexFor, currentActivity) {
+    if (!windows || typeof windows.length !== "number") {
+        return [];
+    }
+    const out = [];
+    for (let i = 0; i < windows.length && out.length < MAX_APPS; ++i) {
+        const w = windows[i];
+        if (!alive(w) || !w.normalWindow || w.specialWindow || w.modal
+                || w.transient || w.skipTaskbar || w.skipSwitcher
+                || !isOnActivity(w.activities, currentActivity)) {
+            continue;
+        }
+        const hasDesktopFile = String(w.desktopFileName || "").trim() !== "";
+        const rawClass = String(w.resourceClass || "").replace(CONTROL_AND_BIDI_RE, "").trim();
+        const desktopId = desktopIdForWindow(w);
+        if (desktopId === "" && rawClass === "") {
+            continue;
+        }
+        const g = w.frameGeometry;
+        const area = typeof areaForWindow === "function" ? areaForWindow(w) : null;
+        if (!g || !area || !Number.isFinite(Number(area.width)) || !Number.isFinite(Number(area.height))
+                || Number(area.width) <= 0 || Number(area.height) <= 0) {
+            continue;
+        }
+        const ax = Number(area.x);
+        const ay = Number(area.y);
+        const aw = Number(area.width);
+        const ah = Number(area.height);
+        const gx = Number(g.x);
+        const gy = Number(g.y);
+        const gw = Number(g.width);
+        const gh = Number(g.height);
+        if (!Number.isFinite(ax) || !Number.isFinite(ay) || !Number.isFinite(gx) || !Number.isFinite(gy)
+                || !Number.isFinite(gw) || !Number.isFinite(gh) || gw <= 0 || gh <= 0) {
+            continue;
+        }
+        const fx = round4(clampNumber((gx - ax) / aw, 0, 1 - MIN_FRACTION));
+        const fy = round4(clampNumber((gy - ay) / ah, 0, 1 - MIN_FRACTION));
+        const fw = round4(clampNumber(gw / aw, MIN_FRACTION, Math.max(MIN_FRACTION, 1 - fx)));
+        const fh = round4(clampNumber(gh / ah, MIN_FRACTION, Math.max(MIN_FRACTION, 1 - fy)));
+        let desk = typeof desktopIndexFor === "function" ? Number(desktopIndexFor(w)) : 1;
+        if (!Number.isFinite(desk) || Math.floor(desk) !== desk) {
+            desk = 1;
+        }
+        desk = Math.max(MIN_DESKTOP, Math.min(MAX_DESKTOP, desk));
+        const rawScreen = w.screen !== undefined ? String(w.screen)
+            : (w.output && w.output.name !== undefined ? String(w.output.name) : "");
+        const screen = sanitizeScreen(rawScreen);
+        const item = {
+            desktopId: desktopId,
+            desktop: desk,
+            screen: screen === null ? "" : screen,
+            x: fx,
+            y: fy,
+            width: fw,
+            height: fh,
+        };
+        if (!hasDesktopFile && rawClass !== "") {
+            item.resourceClass = rawClass;
+        }
+        out.push(item);
+    }
+    return out;
+}
