@@ -134,7 +134,7 @@ KCM.SimpleKCM {
     readonly property int glassFull: 0
     readonly property int glassReduced: 1
     readonly property int glassSolid: 2
-    readonly property var tilingDefaultLayouts: ["floating", "master-stack", "dwindle"]
+    readonly property var tilingDefaultLayouts: ["floating", "master-stack", "dwindle", "columns"]
 
     // A launcher section the launcher widgets differ on (its switch shows it off).
     readonly property string launcherMixedNote: i18nc("@info", "Some launchers show this and some do not. Setting it here sets it for all of them.")
@@ -465,7 +465,8 @@ KCM.SimpleKCM {
                         model: [
                             i18nc("@option:radio workspace layout mode", "Floating"),
                             i18nc("@option:radio workspace layout mode", "Master/Stack"),
-                            i18nc("@option:radio workspace layout mode", "Dwindle")
+                            i18nc("@option:radio workspace layout mode", "Dwindle"),
+                            i18nc("@option:radio workspace layout mode", "Columns")
                         ]
                         currentIndex: Math.max(0, root.tilingDefaultLayouts.indexOf(kcm.tilingDefaultLayout))
                         onActivated: index => {
@@ -515,6 +516,15 @@ KCM.SimpleKCM {
                         note: i18nc("@info", "Removes gaps when only one tiled window is on a workspace.")
                     }
                     ToggleRow {
+                        objectName: "tilingLayoutOsdRow"
+                        Layout.fillWidth: true
+                        pal: fusionPalette
+                        text: i18nc("@option:check", "Layout switch on-screen display")
+                        checked: kcm.tilingLayoutOsd
+                        onToggleRequested: kcm.tilingLayoutOsd = !kcm.tilingLayoutOsd
+                        note: i18nc("@info", "Briefly shows the active layout mode when switching workspace layouts.")
+                    }
+                    ToggleRow {
                         objectName: "activeWindowBorderRow"
                         Layout.fillWidth: true
                         pal: fusionPalette
@@ -555,10 +565,10 @@ KCM.SimpleKCM {
                                 return i18nc("@info", "Needs the full profile (KWin dynamic tiling).");
                             }
                             const base = kcm.tilingShortcutPreset === 1
-                                ? i18nc("@info", "Meta+Shift+Space tiles, F floats, M/D switch layouts, H/J/K/L cycle/width, Return promotes; Ctrl+Meta+H/J/K/L focus and +Shift swap. Custom bindings stay untouched.")
+                                ? i18nc("@info", "Meta+Shift+Space tiles, F floats, Z zooms, M/D/C switch layouts, H/J/K/L cycle/width, Return promotes; Ctrl+Meta+H/J/K/L focus and +Shift swap. Custom bindings stay untouched.")
                                 : kcm.tilingShortcutPreset === 2
-                                    ? i18nc("@info", "Meta+Alt+T tiles, F floats, M/D switch layouts, Return promotes; Ctrl+Meta+Alt+Arrows cycle/width, Meta+Alt+Shift+Arrows focus and +Ctrl swap. Custom bindings stay untouched.")
-                                    : i18nc("@info", "Leaves the 17 dynamic tiling actions unbound or set in System Settings > Keyboard > Shortcuts.");
+                                    ? i18nc("@info", "Meta+Alt+T tiles, F floats, Z zooms, M/D/C switch layouts, Return promotes; Ctrl+Meta+Alt+Arrows cycle/width, Meta+Alt+Shift+Arrows focus and +Ctrl swap. Custom bindings stay untouched.")
+                                    : i18nc("@info", "Leaves the 19 dynamic tiling actions unbound or set in System Settings > Keyboard > Shortcuts.");
                             return kcm.tilingShortcutNote !== "" ? base + " " + kcm.tilingShortcutNote : base;
                         }
                     }

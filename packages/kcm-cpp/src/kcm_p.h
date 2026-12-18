@@ -61,7 +61,7 @@ inline constexpr int s_tilingMasterFractionMax = 75;
 inline constexpr int s_tilingAutoFloatMaxLength = 2048;
 inline constexpr int s_tilingAutoFloatMaxEntries = 64;
 inline constexpr int s_tilingAutoFloatMaxEntryLength = 128;
-inline const QStringList s_tilingDefaultLayouts = {u"floating"_s, u"master-stack"_s, u"dwindle"_s};
+inline const QStringList s_tilingDefaultLayouts = {u"floating"_s, u"master-stack"_s, u"dwindle"_s, u"columns"_s};
 
 // Widgets whose [General] glass key follows the Glass level (EFFECTS.md 2).
 inline const QStringList s_glassWidgets = {

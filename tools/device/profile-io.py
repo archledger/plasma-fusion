@@ -9,7 +9,7 @@ Subcommands (invoked via `plasma-fusion` or directly):
   tiling-shortcuts [status|check <vim|arrows>|apply <vim|arrows> [--dry-run] [--force]|clear [--all] [--dry-run]]
 
 Implements shared JSON profile schema v2 ("format": "plasma-fusion-settings", "version": 2) with
-full backward compatibility for v1 files, plus guided zero-collision presets for the 17 unbound
+full backward compatibility for v1 files, plus guided zero-collision presets for the 19 unbound
 dynamic-tiling KWin actions.
 """
 import errno
@@ -79,7 +79,7 @@ TILING_GAP_MAX = 48
 TILING_MASTER_FRACTION_DEFAULT = 50
 TILING_MASTER_FRACTION_MIN = 25
 TILING_MASTER_FRACTION_MAX = 75
-TILING_DEFAULT_LAYOUTS = ("floating", "master-stack", "dwindle")
+TILING_DEFAULT_LAYOUTS = ("floating", "master-stack", "dwindle", "columns")
 TILING_DEFAULT_LAYOUT_SET = frozenset(TILING_DEFAULT_LAYOUTS)
 TILING_AUTO_FLOAT_MAX_LENGTH = 2048
 TILING_AUTO_FLOAT_MAX_ENTRIES = 64
@@ -112,17 +112,19 @@ KEYBOARD_POLICIES = ("tablet", "touch", "never")
 TILING_PRESET_NAMES = ("off", "vim", "arrows")
 DEFAULT_SYSTEM_CONFIG_DIRS = "/etc/xdg"
 
-# Exact 17 unbound dynamic-tiling KWin actions and zero-collision presets (vim / arrows).
+# Exact 19 unbound dynamic-tiling KWin actions and zero-collision presets (vim / arrows).
 TILING_PRESET_SPECS = (
     ("Plasma Fusion: Tile Workspace", "Meta+Shift+Space", "Meta+Alt+T"),
     ("Plasma Fusion: Use Master/Stack Layout", "Meta+Shift+M", "Meta+Alt+M"),
     ("Plasma Fusion: Use Dwindle Layout", "Meta+Shift+D", "Meta+Alt+D"),
+    ("Plasma Fusion: Use Columns Layout", "Meta+Shift+C", "Meta+Alt+C"),
     ("Plasma Fusion: Toggle Master Column Width", "Meta+Shift+L", "Ctrl+Meta+Alt+Right"),
     ("Plasma Fusion: Promote Window to Master", "Meta+Shift+Return", "Meta+Alt+Return"),
     ("Plasma Fusion: Tile Focus Master", "Meta+Shift+H", "Ctrl+Meta+Alt+Left"),
     ("Plasma Fusion: Tile Focus Next", "Meta+Shift+J", "Ctrl+Meta+Alt+Down"),
     ("Plasma Fusion: Tile Focus Previous", "Meta+Shift+K", "Ctrl+Meta+Alt+Up"),
     ("Plasma Fusion: Toggle Window Floating", "Meta+Shift+F", "Meta+Alt+F"),
+    ("Plasma Fusion: Toggle Tile Zoom", "Meta+Shift+Z", "Meta+Alt+Z"),
     ("Plasma Fusion: Tile Focus Left", "Ctrl+Meta+H", "Meta+Alt+Shift+Left"),
     ("Plasma Fusion: Tile Focus Down", "Ctrl+Meta+J", "Meta+Alt+Shift+Down"),
     ("Plasma Fusion: Tile Focus Up", "Ctrl+Meta+K", "Meta+Alt+Shift+Up"),
@@ -166,12 +168,14 @@ MANAGED_SHORTCUTS = (
     ("kwin", "Plasma Fusion: Tile Workspace"),
     ("kwin", "Plasma Fusion: Use Master/Stack Layout"),
     ("kwin", "Plasma Fusion: Use Dwindle Layout"),
+    ("kwin", "Plasma Fusion: Use Columns Layout"),
     ("kwin", "Plasma Fusion: Toggle Master Column Width"),
     ("kwin", "Plasma Fusion: Promote Window to Master"),
     ("kwin", "Plasma Fusion: Tile Focus Master"),
     ("kwin", "Plasma Fusion: Tile Focus Next"),
     ("kwin", "Plasma Fusion: Tile Focus Previous"),
     ("kwin", "Plasma Fusion: Toggle Window Floating"),
+    ("kwin", "Plasma Fusion: Toggle Tile Zoom"),
     ("kwin", "Plasma Fusion: Tile Focus Left"),
     ("kwin", "Plasma Fusion: Tile Focus Down"),
     ("kwin", "Plasma Fusion: Tile Focus Up"),
@@ -3885,6 +3889,7 @@ def export_settings(online=None):
             )
     settings["tilingMasterFraction"] = master_pct
     settings["tilingSmartGaps"] = parse_bool(kwin.get((PLACEMENT_SCRIPT_GROUP, "SmartGaps")), False)
+    settings["tilingLayoutOsd"] = parse_bool(kwin.get((PLACEMENT_SCRIPT_GROUP, "LayoutSwitchOsd")), True)
     raw_def_layout = (kwin.get((PLACEMENT_SCRIPT_GROUP, "DefaultWorkspaceLayout")) or "").strip().lower()
     settings["tilingDefaultLayout"] = raw_def_layout if raw_def_layout in TILING_DEFAULT_LAYOUT_SET else "floating"
     raw_auto_float = kwin.get((PLACEMENT_SCRIPT_GROUP, "AutoFloatApps")) or ""
@@ -4006,7 +4011,7 @@ _INT_RANGES = {
 }
 _BOOL_SETTINGS = frozenset({
     "magnify", "globalMenu", "hotCorner", "keepAboveBorder", "shadowCsd", "activeWindowBorder", "tilingSmartGaps",
-    "highContrast", "lockNotifications",
+    "tilingLayoutOsd", "highContrast", "lockNotifications",
     "lockNotificationSummaries", "reduceMotion", "groupWindows", "solidTopBar",
     "topBarAutoHide", "alwaysShowIsland", "systemMeters", "everyScreen", "everyDock", "desktopIcons",
     "lighterOnCritical", "fileContentIndexing", "edgeLeft", "edgeRight",
@@ -5028,6 +5033,9 @@ def import_settings_section(settings, dry_run=False, online=None):
     if "tilingSmartGaps" in valid:
         config_write("kwinrc", [PLACEMENT_SCRIPT_GROUP], "SmartGaps", "true" if valid["tilingSmartGaps"] else "false", val_type="bool")
         kwin_reconfig = True
+    if "tilingLayoutOsd" in valid:
+        config_write("kwinrc", [PLACEMENT_SCRIPT_GROUP], "LayoutSwitchOsd", "true" if valid["tilingLayoutOsd"] else "false", val_type="bool")
+        kwin_reconfig = True
     if "tilingDefaultLayout" in valid:
         config_write("kwinrc", [PLACEMENT_SCRIPT_GROUP], "DefaultWorkspaceLayout", valid["tilingDefaultLayout"])
         kwin_reconfig = True
@@ -5988,7 +5996,7 @@ def tiling_usage():
     return (
         "  plasma-fusion tiling-shortcuts [ACTION]\n"
         "\n"
-        "  Manage guided zero-collision shortcut presets for the 17 dynamic-tiling KWin actions.\n"
+        "  Manage guided zero-collision shortcut presets for the 19 dynamic-tiling KWin actions.\n"
         "  Never steals keys held by other actions and preserves user-customized bindings.\n"
         "\n"
         "  Actions:\n"
@@ -5996,7 +6004,7 @@ def tiling_usage():
         "    check <vim|arrows>           check conflicts for a preset (exit 0 clean, 1 conflict)\n"
         "    apply <vim|arrows> [--dry-run] [--force]\n"
         "                                 apply a preset (--force overwrites custom tiling keys)\n"
-        "    clear [--all] [--dry-run]    clear preset-owned keys (--all clears all 17 actions)\n"
+        "    clear [--all] [--dry-run]    clear preset-owned keys (--all clears all 19 actions)\n"
         "    -h, --help                   show this help and exit\n"
     )
 

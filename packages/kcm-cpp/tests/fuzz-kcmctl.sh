@@ -137,7 +137,8 @@ write_config() {
   entry StackGap 0 8 16 48 -5 999
   entry MasterFraction 0.25 0.5 0.75 1.5 -1 nan 1e308
   entry SmartGaps true false
-  entry DefaultWorkspaceLayout floating master-stack dwindle spiral ''
+  entry LayoutSwitchOsd true false
+  entry DefaultWorkspaceLayout floating master-stack dwindle columns spiral ''
   entry AutoFloatApps '' kcalc 'kcalc, org.kde.spectacle'
   group 'Desktops'
   entry Number 1 2 4 9 0
@@ -205,7 +206,7 @@ json_value() {
 }
 # The settings file importSettings reads (settingsfile.cpp): whole, cut short, or not there.
 write_settings_file() {
-  local f=$work/settings.json format version glass corner accent color gesture row qsw tgap tmf tsg tdl taf awb scsd dl lv screen location height mode config type key s
+  local f=$work/settings.json format version glass corner accent color gesture row qsw tgap tmf tsg tlo tdl taf awb scsd dl lv screen location height mode config type key s
   json_value '"plasma-fusion-settings"'; format=$REPLY
   json_value 1 2; version=$REPLY
   json_value 0 1 2; glass=$REPLY
@@ -218,11 +219,12 @@ write_settings_file() {
   json_value -1 0 8 16 48 49; tgap=$REPLY
   json_value 24 25 50 75 76; tmf=$REPLY
   json_value true false; tsg=$REPLY
-  json_value '"floating"' '"master-stack"' '"dwindle"' '"spiral"'; tdl=$REPLY
+  json_value true false; tlo=$REPLY
+  json_value '"floating"' '"master-stack"' '"dwindle"' '"columns"' '"spiral"'; tdl=$REPLY
   json_value '""' '"kcalc, org.kde.spectacle"' '"bad\n[Group]"'; taf=$REPLY
   json_value true false; awb=$REPLY
   json_value true false; scsd=$REPLY
-  json_value '{}' '{"desk-1": "dwindle"}' '{"../bad": "dwindle"}' '{"desk-1": "invalid"}'; dl=$REPLY
+  json_value '{}' '{"desk-1": "dwindle"}' '{"desk-2": "columns"}' '{"../bad": "dwindle"}' '{"desk-1": "invalid"}'; dl=$REPLY
   json_value 1; lv=$REPLY
   json_value 0 1 5; screen=$REPLY
   json_value '"top"' '"bottom"' '"left"'; location=$REPLY
@@ -234,7 +236,7 @@ write_settings_file() {
   s="{\"format\": $format, \"version\": $version, \"settings\": {\"glass\": $glass, \"hotCorner\": $corner, \"accentMode\": $accent,"
   s+=" \"accentColor\": $color, \"gesturePinchIn\": $gesture, \"desktopsInOneRow\": $row, \"quickSettingsWidth\": $qsw,"
   s+=" \"shadowCsd\": $scsd, \"activeWindowBorder\": $awb, \"tilingGap\": $tgap, \"tilingMasterFraction\": $tmf, \"tilingSmartGaps\": $tsg,"
-  s+=" \"tilingDefaultLayout\": $tdl, \"tilingAutoFloatApps\": $taf}, \"desktopLayouts\": $dl,"
+  s+=" \"tilingLayoutOsd\": $tlo, \"tilingDefaultLayout\": $tdl, \"tilingAutoFloatApps\": $taf}, \"desktopLayouts\": $dl,"
   s+=" \"layout\": {\"version\": $lv, \"panels\": [{\"screen\": $screen, \"location\": $location,"
   s+=" \"height\": $height, \"floating\": false, \"lengthMode\": $mode, \"alignment\": \"center\", \"hiding\": \"none\","
   s+=" \"opacity\": \"adaptive\", \"config\": $config, \"widgets\": [{\"type\": $type, \"shortcut\": $key, \"config\": $config}]}]}}"
@@ -247,7 +249,7 @@ write_settings_file() {
 
 ints=(style buttonStyle snapTrigger tilingGap tilingMasterFraction tilingShortcutPreset glass magnifiedSize dockSize dockPosition iconSize dndBehavior tabletMode tabletApps tabletDock keyboardPolicy
   quickSettingsWidth gestureSwipeUp gestureSwipeDown gestureSwipeLeft gestureSwipeRight gesturePinchIn gesturePinchOut)
-bools=(magnify globalMenu hotCorner keepAboveBorder shadowCsd activeWindowBorder tilingSmartGaps highContrast reduceMotion solidTopBar everyScreen everyDock desktopIcons lighterOnCritical
+bools=(magnify globalMenu hotCorner keepAboveBorder shadowCsd activeWindowBorder tilingSmartGaps tilingLayoutOsd highContrast reduceMotion solidTopBar everyScreen everyDock desktopIcons lighterOnCritical
   fileContentIndexing edgeLeft edgeRight homeIndicator systemMeters launcherRecentFiles launcherRecentApps launcherPlaces desktopsInOneRow groupWindows
   topBarAutoHide alwaysShowIsland)
 texts=(tilingDefaultLayout tilingAutoFloatApps)
@@ -296,7 +298,7 @@ write_commands() {
       9)
         pick "${texts[@]}"
         local name=$REPLY
-        pick '' floating master-stack dwindle spiral kcalc 'kcalc, org.kde.spectacle'
+        pick '' floating master-stack dwindle columns spiral kcalc 'kcalc, org.kde.spectacle'
         echo "set $name $REPLY"
         ;;
     esac

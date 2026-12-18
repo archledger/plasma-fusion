@@ -66,31 +66,49 @@ T.AbstractButton {
             color: pill.down ? pill.pal.segmentBackground : pill.hovered ? pill.pal.segmentHover : "transparent"
         }
         // CSS border: 1px dashed (2 px dashes, 1 px gaps), painted like the browser does
-        // (QPainter, antialiased, on the pixel grid inside the box).
+        // (QPainter, antialiased, on the device-pixel grid inside the box).
         Canvas {
             id: edge
+            objectName: "wallpaperPillEdge"
             anchors.fill: parent
             readonly property color strokeColor: pill.selected ? pill.ringColor : pill.pal.pillBorder
             readonly property bool dashed: !pill.selected
+            readonly property real dpr: Window.window && Window.window.devicePixelRatio > 0 ? Window.window.devicePixelRatio : 1
+            readonly property real snappedLineWidth: Math.max(1, Math.floor(dpr + 0.25)) / dpr
+            readonly property real snappedOffset: snappedLineWidth / 2
             onStrokeColorChanged: requestPaint()
             onDashedChanged: requestPaint()
+            onDprChanged: requestPaint()
             onWidthChanged: requestPaint()
             onHeightChanged: requestPaint()
+            Connections {
+                target: edge.Window.window
+                function onDevicePixelRatioChanged(): void {
+                    edge.requestPaint();
+                }
+            }
             onPaint: {
                 const ctx = getContext("2d");
                 ctx.reset();
-                const r = (height - 1) / 2;
-                ctx.lineWidth = 1;
+                const dpr = edge.dpr;
+                const lineW = edge.snappedLineWidth;
+                const offset = edge.snappedOffset;
+                const snappedW = width * dpr >= lineW * dpr ? Math.floor(width * dpr) / dpr : width;
+                const snappedH = height * dpr >= lineW * dpr ? Math.floor(height * dpr) / dpr : height;
+                const r = Math.max(0, Math.min((snappedH - lineW) / 2, (snappedW - lineW) / 2));
+                ctx.lineWidth = lineW;
                 ctx.strokeStyle = strokeColor;
                 if (dashed) {
-                    ctx.setLineDash([2, 1]);
+                    const dashOn = Math.max(1, Math.round(2 * dpr)) / dpr;
+                    const dashOff = Math.max(1, Math.round(1 * dpr)) / dpr;
+                    ctx.setLineDash([dashOn, dashOff]);
                 }
                 ctx.beginPath();
-                ctx.moveTo(0.5 + r, 0.5);
-                ctx.lineTo(width - 0.5 - r, 0.5);
-                ctx.arc(width - 0.5 - r, 0.5 + r, r, -Math.PI / 2, Math.PI / 2, false);
-                ctx.lineTo(0.5 + r, height - 0.5);
-                ctx.arc(0.5 + r, 0.5 + r, r, Math.PI / 2, 3 * Math.PI / 2, false);
+                ctx.moveTo(offset + r, offset);
+                ctx.lineTo(snappedW - offset - r, offset);
+                ctx.arc(snappedW - offset - r, offset + r, r, -Math.PI / 2, Math.PI / 2, false);
+                ctx.lineTo(offset + r, snappedH - offset);
+                ctx.arc(offset + r, offset + r, r, Math.PI / 2, 3 * Math.PI / 2, false);
                 ctx.closePath();
                 ctx.stroke();
             }

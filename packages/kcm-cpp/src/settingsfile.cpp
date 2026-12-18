@@ -2544,6 +2544,7 @@ const QList<PlasmaFusionKcm::FileSetting> &PlasmaFusionKcm::fileSettings()
         {"tilingGap", &State::tilingGap, nullptr},
         {"tilingMasterFraction", &State::tilingMasterFraction, nullptr},
         {"tilingSmartGaps", nullptr, &State::tilingSmartGaps},
+        {"tilingLayoutOsd", nullptr, &State::tilingLayoutOsd},
         {"tilingDefaultLayout", nullptr, nullptr, &State::tilingDefaultLayout},
         {"tilingAutoFloatApps", nullptr, nullptr, &State::tilingAutoFloatApps},
         {"tilingShortcutPreset", &State::tilingShortcutPreset, nullptr},

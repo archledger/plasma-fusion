@@ -33,19 +33,23 @@ def check(ok, what):
     print(("PASS " if ok else "FAIL ") + what)
 
 
-def preview(width, prefix, *extra):
+def preview(width, prefix, *extra, env_extra=None):
+    env = None
+    if env_extra:
+        env = dict(os.environ)
+        env.update(env_extra)
     with tempfile.TemporaryDirectory(prefix="pfkm-layout-") as tmp:
         out = subprocess.run([sys.executable, os.path.join(HERE, "offscreen_preview.py"), os.path.join(tmp, "page.png"), "dark",
                               "--width", str(width), "--height", "700", *extra],
-                             capture_output=True, text=True, timeout=120)
+                             capture_output=True, text=True, timeout=120, env=env)
     for line in out.stdout.splitlines():
         if line.startswith(prefix + " "):
             return json.loads(line[len(prefix) + 1:])
     raise SystemExit("no %s at %d px (rc %d):\n%s%s" % (prefix, width, out.returncode, out.stdout, out.stderr))
 
 
-def report(width):
-    return preview(width, "REPORT", "--report")
+def report(width, env_extra=None):
+    return preview(width, "REPORT", "--report", env_extra=env_extra)
 
 
 def gestures(*extra):
@@ -189,11 +193,15 @@ def main():
     by, k = rows("--section", "2", "--act", "Dynamic tiling shortcuts=1")
     check(k["tilingShortcutPreset"] == 1 and by["Dynamic tiling shortcuts"]["index"] == 1
           and "Meta+Shift+Space" in by["Dynamic tiling shortcuts"]["note"]
-          and "Ctrl+Meta+H/J/K/L" in by["Dynamic tiling shortcuts"]["note"],
+          and "Ctrl+Meta+H/J/K/L" in by["Dynamic tiling shortcuts"]["note"]
+          and "Z zooms" in by["Dynamic tiling shortcuts"]["note"]
+          and "M/D/C" in by["Dynamic tiling shortcuts"]["note"],
           "  activating Vim-style updates tilingShortcutPreset and note (%s)" % k)
     by, k = rows("--section", "2", "--act", "Dynamic tiling shortcuts=2")
     check(k["tilingShortcutPreset"] == 2 and by["Dynamic tiling shortcuts"]["index"] == 2
-          and "Meta+Alt+T" in by["Dynamic tiling shortcuts"]["note"],
+          and "Meta+Alt+T" in by["Dynamic tiling shortcuts"]["note"]
+          and "Z zooms" in by["Dynamic tiling shortcuts"]["note"]
+          and "M/D/C" in by["Dynamic tiling shortcuts"]["note"],
           "  activating Arrow-style updates tilingShortcutPreset and note (%s)" % k)
     by, k = rows("--section", "2", "--state", "dynamicTilingAvailable=false")
     tiling_off = by.get("Dynamic tiling shortcuts")
@@ -208,7 +216,7 @@ def main():
     by, k = rows("--section", "2")
     def_layout = by.get("Default workspace layout")
     check(def_layout is not None and def_layout["objectName"] == "tilingDefaultLayoutRow"
-          and def_layout["labels"] == ["Floating", "Master/Stack", "Dwindle"] and def_layout["index"] == 0,
+          and def_layout["labels"] == ["Floating", "Master/Stack", "Dwindle", "Columns"] and def_layout["index"] == 0,
           "tiling: Default workspace layout shows labels and default Floating (%s)" % def_layout)
     gap_row = by.get("Inner gap")
     check(gap_row is not None and gap_row["objectName"] == "tilingGapRow" and gap_row["value"] == 8
@@ -221,6 +229,9 @@ def main():
     smart_row = by.get("Smart gaps")
     check(smart_row is not None and smart_row["objectName"] == "tilingSmartGapsRow" and smart_row["checked"] is False,
           "tiling: Smart gaps switch defaults off (%s)" % smart_row)
+    osd_row = by.get("Layout switch on-screen display")
+    check(osd_row is not None and osd_row["objectName"] == "tilingLayoutOsdRow" and osd_row["checked"] is True,
+          "tiling: Layout switch on-screen display switch defaults on (%s)" % osd_row)
     border_row = by.get("Active window accent border")
     check(border_row is not None and border_row["objectName"] == "activeWindowBorderRow"
           and border_row["checked"] is False and "Plasma Fusion title bars" in border_row["note"],
@@ -229,13 +240,14 @@ def main():
     check(float_row is not None and float_row["objectName"] == "tilingAutoFloatAppsRow" and float_row["value"] == "",
           "tiling: Auto-float apps text row defaults empty (%s)" % float_row)
 
-    by, k = rows("--section", "2", "--act", "Default workspace layout=2", "--act", "Inner gap=+",
-                 "--act", "Master width=+", "--act", "Smart gaps", "--act", "Active window accent border",
-                 "--act", "Auto-float apps=kcalc, org.kde.spectacle")
-    check(k["tilingDefaultLayout"] == "dwindle" and by["Default workspace layout"]["index"] == 2
+    by, k = rows("--section", "2", "--act", "Default workspace layout=3", "--act", "Inner gap=+",
+                 "--act", "Master width=+", "--act", "Smart gaps", "--act", "Layout switch on-screen display",
+                 "--act", "Active window accent border", "--act", "Auto-float apps=kcalc, org.kde.spectacle")
+    check(k["tilingDefaultLayout"] == "columns" and by["Default workspace layout"]["index"] == 3
           and k["tilingGap"] == 9 and by["Inner gap"]["value"] == 9
           and k["tilingMasterFraction"] == 55 and by["Master width"]["value"] == 55
           and k["tilingSmartGaps"] is True and by["Smart gaps"]["checked"] is True
+          and k["tilingLayoutOsd"] is False and by["Layout switch on-screen display"]["checked"] is False
           and k["activeWindowBorder"] is True and by["Active window accent border"]["checked"] is True
           and k["tilingAutoFloatApps"] == "kcalc, org.kde.spectacle"
           and by["Auto-float apps"]["value"] == "kcalc, org.kde.spectacle",
@@ -245,6 +257,17 @@ def main():
           and by["Auto-float apps"]["height"] >= 44
           and "Needs the Plasma Fusion title bars" not in by["Active window accent border"]["note"],
           "tiling: tablet mode keeps row heights >= 44 px and hides titlebar note when Fusion deco active")
+
+    # WallpaperPill HiDPI snapping & devicePixelRatioChanged repaint hook.
+    for scale, exp_w in (("1", 1.0), ("1.5", 1.0 / 1.5), ("2", 1.0)):
+        r = report(900, env_extra={"QT_SCALE_FACTOR": scale})
+        pill = r.get("wallpaperPill") if r else None
+        check(pill is not None and abs(pill["dpr"] - float(scale)) < 1e-6
+              and abs(pill["snappedLineWidth"] - exp_w) < 1e-6
+              and abs(pill["snappedOffset"] - exp_w / 2.0) < 1e-6
+              and pill["repaintedOnDprSignal"] is True
+              and pill["warnings"] == [],
+              "wallpaper pill HiDPI (scale %s): snapped lineWidth/offset and DPR repaint (%s)" % (scale, pill))
     print("page_layout_test: %s" % ("all passed" if not failed else "%d failed" % failed))
     return 1 if failed else 0
 
