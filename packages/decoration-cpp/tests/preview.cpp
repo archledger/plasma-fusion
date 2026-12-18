@@ -175,6 +175,14 @@ public:
     {
         return st->keepAbove;
     }
+    void setKeepAbove(bool above)
+    {
+        if (st->keepAbove == above) {
+            return;
+        }
+        st->keepAbove = above;
+        Q_EMIT window()->keepAboveChanged(above);
+    }
     bool isKeepBelow() const override
     {
         return st->keepBelow;
@@ -563,8 +571,8 @@ void composite(QPainter &p, Decoration *deco, const QPointF &pos, const QColor &
     }
 }
 
-// snapOnHover: 1 / 0 writes true / false, -1 leaves the key out (the contract's default)
-void writeConfig(const QString &style, int snapOnHover, bool snapScript)
+// snapOnHover / keepAboveBorder: 1 / 0 writes true / false, -1 leaves the key out (the contract's default)
+void writeConfig(const QString &style, int snapOnHover, bool snapScript, int keepAboveBorder = -1)
 {
     KConfig fusion(QStringLiteral("plasmafusionrc"), KConfig::NoGlobals);
     KConfigGroup deco(&fusion, QStringLiteral("Decoration"));
@@ -573,6 +581,11 @@ void writeConfig(const QString &style, int snapOnHover, bool snapScript)
         deco.deleteEntry("SnapLayoutsOnHover");
     } else {
         deco.writeEntry("SnapLayoutsOnHover", snapOnHover == 1);
+    }
+    if (keepAboveBorder < 0) {
+        deco.deleteEntry("KeepAboveBorder");
+    } else {
+        deco.writeEntry("KeepAboveBorder", keepAboveBorder == 1);
     }
     fusion.sync();
     KConfig kwin(QStringLiteral("kwinrc"), KConfig::NoGlobals);
@@ -1013,6 +1026,7 @@ void writeRandomConfig(QRandomGenerator &rng)
     KConfigGroup deco(&fusion, QStringLiteral("Decoration"));
     entry(deco, "ButtonStyle", {QStringLiteral("RightGlyphs"), QStringLiteral("LeftCircles"), QStringLiteral("ShowOnHover"), QStringLiteral(" leftcircles ")});
     entry(deco, "SnapLayoutsOnHover", booleans);
+    entry(deco, "KeepAboveBorder", booleans);
     fusion.sync();
     KConfig kwin(QStringLiteral("kwinrc"), KConfig::NoGlobals);
     KConfigGroup plugins(&kwin, QStringLiteral("Plugins"));
@@ -1369,6 +1383,10 @@ void runFuzz(Harness &h, FakeTabletMode *tablet, int scenes, quint32 seed)
             if (!std::isfinite(pad.left() + pad.top() + pad.right() + pad.bottom()) || shadow->shadow().isNull()) {
                 h.check(false, QStringLiteral("scene %1: shadow image or padding invalid").arg(i));
             }
+        }
+        const BorderOutline outline = in.deco->borderOutline();
+        if (!outline.isNull() && (!std::isfinite(outline.thickness()) || outline.thickness() <= 0)) {
+            h.check(false, QStringLiteral("scene %1: outline thickness %2 invalid").arg(i).arg(outline.thickness()));
         }
         if (shadowOnly) {
             // Whatever happened to it, a shadow-only decoration keeps no borders, no title bar and
@@ -2087,6 +2105,172 @@ int main(int argc, char **argv)
         }
 #endif
 
+        // Always-on-Top highlight border (KeepAboveBorder, default true): thicker device-pixel-
+        // snapped focus border with matching expanded shadow and zero geometry shift.
+        {
+            writeConfig(QStringLiteral("RightGlyphs"), -1, true, -1); // KeepAboveBorder absent -> default true
+            wait(5);
+            auto normal = h.create(base(scale));
+            auto pinnedSt = base(scale);
+            pinnedSt->keepAbove = true;
+            auto pinned = h.create(std::move(pinnedSt));
+            if (normal.deco && pinned.deco) {
+                const QMarginsF normalBorders = normal.deco->borders();
+                const BorderOutline normalOutline = normal.deco->borderOutline();
+                const auto normalShadow = normal.deco->shadow();
+
+                const BorderOutline activeOutline = pinned.deco->borderOutline();
+                const qreal devicePx = 1.0 / scale;
+                const qreal expectedThickness = std::max(std::round(2.0 * scale) / scale, 2.0 * devicePx);
+                const qreal dpxCount = activeOutline.thickness() * scale;
+                const QColor expectedFocus = KColorScheme(QPalette::Active, KColorScheme::Window, h.scheme).decoration(KColorScheme::FocusColor).color();
+
+                h.check(!activeOutline.isNull() && std::abs(activeOutline.thickness() - expectedThickness) < 1e-6
+                            && std::abs(dpxCount - std::round(dpxCount)) < 1e-4 && activeOutline.thickness() >= 2.0 * devicePx - 1e-6
+                            && activeOutline.thickness() > normalOutline.thickness() + 1e-6,
+                        QStringLiteral("keep-above active at scale %1: snapped outline %2 px (%3 dpx, expected %4, normal %5)")
+                            .arg(scale)
+                            .arg(activeOutline.thickness(), 0, 'f', 4)
+                            .arg(dpxCount, 0, 'f', 2)
+                            .arg(expectedThickness, 0, 'f', 4)
+                            .arg(normalOutline.thickness(), 0, 'f', 4));
+                h.check(activeOutline.color().rgb() == expectedFocus.rgb() && activeOutline.color().alpha() >= 235
+                            && activeOutline.color() != normalOutline.color(),
+                        QStringLiteral("keep-above active at scale %1: focus colour %2 (expected RGB %3, alpha >= 235)")
+                            .arg(scale)
+                            .arg(activeOutline.color().name(QColor::HexArgb), expectedFocus.name()));
+                h.check(pinned.deco->borders() == normalBorders,
+                        QStringLiteral("keep-above active at scale %1: borders unchanged (%2 vs %3)")
+                            .arg(scale)
+                            .arg(pinned.deco->borderTop())
+                            .arg(normalBorders.top()));
+
+                // Shadow must use p.outline == activeOutline.thickness() so it expands outside the border.
+                const bool dark = pinned.window->palette().color(QPalette::Window).lightness() < 128;
+                PlasmaFusion::ShadowParams expectedShadowParams;
+                expectedShadowParams.color = dark ? QColor(Qt::black) : QColor(20, 24, 39);
+                expectedShadowParams.opacity = dark ? 0.48 : 0.15;
+                expectedShadowParams.blur = 46;
+                expectedShadowParams.dy = 20;
+                expectedShadowParams.contactBlur = 11;
+                expectedShadowParams.contactDy = 4;
+                expectedShadowParams.contactOpacity = dark ? 0.34 : 0.09;
+                expectedShadowParams.frameRadius = std::round(13.0 * scale) / scale;
+                expectedShadowParams.outline = activeOutline.thickness();
+                const PlasmaFusion::ShadowImage expectedShadow = PlasmaFusion::renderShadow(expectedShadowParams);
+                const auto pinnedShadow = pinned.deco->shadow();
+                h.check(bool(pinnedShadow) && bool(normalShadow) && pinnedShadow->padding() == expectedShadow.padding
+                            && pinnedShadow->shadow() == expectedShadow.image && pinnedShadow->shadow() != normalShadow->shadow(),
+                        QStringLiteral("keep-above active at scale %1: shadow matches outline %2 px (padL %3 vs normal %4)")
+                            .arg(scale)
+                            .arg(activeOutline.thickness(), 0, 'f', 3)
+                            .arg(pinnedShadow ? pinnedShadow->padding().left() : -1)
+                            .arg(normalShadow ? normalShadow->padding().left() : -1));
+
+                h.render(pinned.deco, QStringLiteral("28-keep-above"), scale, h.frame);
+
+                // Inactive pinned window: same focus hue & thickness, softer alpha, still distinct.
+                pinned.state->active = false;
+                Q_EMIT pinned.window->w()->activeChanged(false);
+                const BorderOutline inactiveOutline = pinned.deco->borderOutline();
+                PlasmaFusion::ShadowParams expectedInactiveShadowParams;
+                expectedInactiveShadowParams.color = dark ? QColor(Qt::black) : QColor(20, 24, 39);
+                expectedInactiveShadowParams.opacity = dark ? 0.26 : 0.09;
+                expectedInactiveShadowParams.blur = 28;
+                expectedInactiveShadowParams.dy = 10;
+                expectedInactiveShadowParams.frameRadius = std::round(13.0 * scale) / scale;
+                expectedInactiveShadowParams.outline = inactiveOutline.thickness();
+                const PlasmaFusion::ShadowImage expectedInactiveShadow = PlasmaFusion::renderShadow(expectedInactiveShadowParams);
+                const auto pinnedInactiveShadow = pinned.deco->shadow();
+                h.check(!inactiveOutline.isNull() && std::abs(inactiveOutline.thickness() - activeOutline.thickness()) < 1e-6
+                            && inactiveOutline.color().rgb() == expectedFocus.rgb() && inactiveOutline.color().alpha() < activeOutline.color().alpha()
+                            && inactiveOutline.color().alpha() >= 140 && pinned.deco->borders() == normalBorders && bool(pinnedInactiveShadow)
+                            && pinnedInactiveShadow->padding() == expectedInactiveShadow.padding
+                            && pinnedInactiveShadow->shadow() == expectedInactiveShadow.image,
+                        QStringLiteral("keep-above inactive at scale %1: same hue/thickness %2, softer alpha %3 < active %4, shadow matches")
+                            .arg(scale)
+                            .arg(inactiveOutline.thickness(), 0, 'f', 4)
+                            .arg(inactiveOutline.color().alpha())
+                            .arg(activeOutline.color().alpha()));
+
+                // Maximized pinned window: clears outline & shadow cleanly (no edge bleed).
+                pinned.state->active = true;
+                Q_EMIT pinned.window->w()->activeChanged(true);
+                pinned.state->maximized = true;
+                Q_EMIT pinned.window->w()->maximizedChanged(true);
+                h.check(pinned.deco->borderOutline().isNull() && !pinned.deco->shadow(),
+                        QStringLiteral("keep-above maximized at scale %1: outline and shadow cleared").arg(scale));
+                pinned.state->maximized = false;
+                Q_EMIT pinned.window->w()->maximizedChanged(false);
+                h.check(pinned.deco->borderOutline() == activeOutline && pinned.deco->borderOutline() != normalOutline
+                            && pinned.deco->borders() == normalBorders,
+                        QStringLiteral("keep-above unmaximized at scale %1: highlight outline restored without geometry shift").arg(scale));
+
+                // Live toggle on an existing window via setKeepAbove(true/false) -> keepAboveChanged.
+                normal.window->setKeepAbove(true);
+                h.check(normal.deco->borderOutline() == activeOutline && normal.deco->borderOutline() != normalOutline
+                            && normal.deco->borders() == normalBorders && normal.deco->shadow() && normal.deco->shadow()->shadow() == expectedShadow.image,
+                        QStringLiteral("keep-above live toggle on at scale %1: outline & shadow update, borders unchanged").arg(scale));
+                normal.window->setKeepAbove(false);
+                h.check(normal.deco->borderOutline() == normalOutline && normal.deco->borders() == normalBorders && normal.deco->shadow()
+                            && normal.deco->shadow()->shadow() == normalShadow->shadow(),
+                        QStringLiteral("keep-above live toggle off at scale %1: normal hairline & shadow restored, borders unchanged").arg(scale));
+
+                // KeepAboveBorder=false disables the highlight while preserving the normal hairline.
+                writeConfig(QStringLiteral("RightGlyphs"), -1, true, 0);
+                wait(5);
+                Q_EMIT h.settings->reconfigured();
+                h.check(pinned.deco->borderOutline() == normalOutline && pinned.deco->borders() == normalBorders && pinned.deco->shadow()
+                            && pinned.deco->shadow()->shadow() == normalShadow->shadow(),
+                        QStringLiteral("KeepAboveBorder=false at scale %1: pinned window keeps exact normal hairline").arg(scale));
+                auto disabledSt = base(scale);
+                disabledSt->keepAbove = true;
+                auto disabled = h.create(std::move(disabledSt));
+                if (disabled.deco) {
+                    h.check(disabled.deco->borderOutline() == normalOutline && disabled.deco->borders() == normalBorders,
+                            QStringLiteral("KeepAboveBorder=false new pinned window at scale %1: exact normal hairline").arg(scale));
+                    h.destroy(disabled);
+                }
+
+                // Reconfigure back to default (enabled) restores the highlight border live.
+                writeConfig(QStringLiteral("RightGlyphs"), -1, true, 1);
+                wait(5);
+                Q_EMIT h.settings->reconfigured();
+                h.check(pinned.deco->borderOutline() == activeOutline && pinned.deco->borderOutline() != normalOutline
+                            && pinned.deco->borders() == normalBorders,
+                        QStringLiteral("KeepAboveBorder=true reconfigure at scale %1: highlight border restored live").arg(scale));
+
+#ifdef PFDECO_HAVE_STYLES
+                // Shadow-only decoration ("Only shadow" KWin rule) also shows the KeepAbove border.
+                {
+                    auto shSt = base(scale);
+                    shSt->keepAbove = true;
+                    auto shPinned = h.create(std::move(shSt), false, QRectF(), nullptr, true);
+                    if (shPinned.deco) {
+                        const BorderOutline shOutline = shPinned.deco->borderOutline();
+                        h.check(shOutline == activeOutline && shOutline != normalOutline && shPinned.deco->borders() == QMarginsF(0, 0, 0, 0)
+                                    && shPinned.deco->titleBar().height() == 0 && h.paintsNothing(shPinned.deco, scale),
+                                QStringLiteral("shadow-only keep-above at scale %1: highlight border matches titled, still 0 borders").arg(scale));
+                        shPinned.window->setKeepAbove(false);
+                        h.check(shPinned.deco->borderOutline() == normalOutline && shPinned.deco->borders() == QMarginsF(0, 0, 0, 0),
+                                QStringLiteral("shadow-only keep-above toggle off at scale %1: reverts to normal hairline").arg(scale));
+                        shPinned.window->setKeepAbove(true);
+                        shPinned.state->maximized = true;
+                        Q_EMIT shPinned.window->w()->maximizedChanged(true);
+                        h.check(shPinned.deco->borderOutline().isNull() && !shPinned.deco->shadow(),
+                                QStringLiteral("shadow-only keep-above maximized at scale %1: outline and shadow cleared").arg(scale));
+                        h.destroy(shPinned);
+                    }
+                }
+#endif
+                // Restore default config (key absent).
+                writeConfig(QStringLiteral("RightGlyphs"), -1, true, -1);
+                wait(5);
+            }
+            h.destroy(pinned);
+            h.destroy(normal);
+        }
+
         // State changes on a live decoration: no crash, borders follow.
         {
             writeConfig(QStringLiteral("RightGlyphs"), true, true);
@@ -2515,6 +2699,77 @@ int main(int argc, char **argv)
             }
             fakeTablet.set(false);
             wait(50);
+        }
+    }
+
+    // Always-on-Top highlight border across fractional scales (including 1.325) and scheme changes
+    // (Dark / Light / High Contrast).
+    {
+        writeConfig(QStringLiteral("RightGlyphs"), -1, true, -1);
+        wait(5);
+        for (const qreal s : {1.0, 1.25, 1.325, 4.0 / 3.0, 1.5, 1.75, 2.0}) {
+            auto in = h.create(base(s));
+            if (!in.deco) {
+                continue;
+            }
+            const QMarginsF normalBorders = in.deco->borders();
+            const BorderOutline normalOutline = in.deco->borderOutline();
+            in.window->setKeepAbove(true);
+            const BorderOutline pinOutline = in.deco->borderOutline();
+            const qreal devicePx = 1.0 / s;
+            const qreal expected = std::max(std::round(2.0 * s) / s, 2.0 * devicePx);
+            const qreal dpx = pinOutline.thickness() * s;
+            h.check(!pinOutline.isNull() && std::abs(pinOutline.thickness() - expected) < 1e-6 && std::abs(dpx - std::round(dpx)) < 1e-4
+                        && pinOutline.thickness() >= 2.0 * devicePx - 1e-6 && pinOutline.thickness() > normalOutline.thickness() + 1e-6
+                        && in.deco->borders() == normalBorders,
+                    QStringLiteral("keep-above scale %1: thickness %2 (%3 dpx) > normal %4, borders unchanged")
+                        .arg(s)
+                        .arg(pinOutline.thickness(), 0, 'f', 4)
+                        .arg(dpx, 0, 'f', 2)
+                        .arg(normalOutline.thickness(), 0, 'f', 4));
+            h.destroy(in);
+        }
+
+        if (h.otherScheme) {
+            auto st = base(1);
+            st->keepAbove = true;
+            auto in = h.create(std::move(st));
+            if (in.deco) {
+                const QColor before = in.deco->borderOutline().color();
+                in.state->scheme = h.otherScheme;
+                Q_EMIT in.window->w()->paletteChanged(in.window->palette());
+                const QColor after = in.deco->borderOutline().color();
+                const QColor otherAccent = KColorScheme::createApplicationPalette(h.otherScheme).color(QPalette::Active, QPalette::Highlight);
+                h.check(after.isValid() && after.alpha() >= 235 && after.rgb() == otherAccent.rgb(),
+                        QStringLiteral("keep-above paletteChanged: %1 -> %2 (fallback accent %3)")
+                            .arg(before.name(QColor::HexArgb), after.name(QColor::HexArgb), otherAccent.name()));
+                h.destroy(in);
+            }
+        }
+
+        const QString hcPath = QFileInfo(parser.value(QStringLiteral("scheme"))).dir().filePath(QStringLiteral("PlasmaFusionHighContrast.colors"));
+        if (QFileInfo::exists(hcPath)) {
+            const KSharedConfig::Ptr hcScheme = KSharedConfig::openConfig(hcPath, KConfig::SimpleConfig);
+            const QVariant prevSchemeProp = qApp->property("KDE_COLOR_SCHEME_PATH");
+            qApp->setProperty("KDE_COLOR_SCHEME_PATH", hcPath);
+            auto st = base(1);
+            st->keepAbove = true;
+            auto in = h.create(std::move(st));
+            if (in.deco) {
+                in.state->scheme = hcScheme;
+                Q_EMIT in.window->w()->paletteChanged(in.window->palette());
+                const QColor activeColor = in.deco->borderOutline().color();
+                in.state->active = false;
+                Q_EMIT in.window->w()->activeChanged(false);
+                const QColor inactiveColor = in.deco->borderOutline().color();
+                const QColor hcFocus = KColorScheme(QPalette::Active, KColorScheme::Window, hcScheme).decoration(KColorScheme::FocusColor).color();
+                h.check(activeColor.rgb() == hcFocus.rgb() && activeColor.alpha() >= 245 && inactiveColor.rgb() == hcFocus.rgb()
+                            && inactiveColor.alpha() < activeColor.alpha() && inactiveColor.alpha() >= 200,
+                        QStringLiteral("keep-above High Contrast: active %1, inactive %2 (expected RGB %3)")
+                            .arg(activeColor.name(QColor::HexArgb), inactiveColor.name(QColor::HexArgb), hcFocus.name()));
+                h.destroy(in);
+            }
+            qApp->setProperty("KDE_COLOR_SCHEME_PATH", prevSchemeProp);
         }
     }
 
