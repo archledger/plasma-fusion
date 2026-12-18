@@ -662,10 +662,15 @@ for line in lines:
     out.append(line)
 
 if in_context and not found_fs:
+    if out and not out[-1].endswith("\n"):
+        out[-1] += "\n"
     out.append("filesystems=" + ";".join(to_add) + ";\n")
 elif not found_context:
-    if out and out[-1].strip():
-        out.append("\n")
+    if out:
+        if not out[-1].endswith("\n"):
+            out[-1] += "\n"
+        if out[-1].strip():
+            out.append("\n")
     out.append("[Context]\n")
     out.append("filesystems=" + ";".join(to_add) + ";\n")
 

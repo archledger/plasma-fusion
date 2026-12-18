@@ -49,7 +49,7 @@ printf 'target=libreoffice\nqpa=%s\nargs=%s\n' "${QT_QPA_PLATFORM:-}" "$*"
 EOF
 cat >"$REALBIN/soffice" <<'EOF'
 #!/bin/bash
-printf 'target=soffice\nqpa=%s\nargs=%s\n' "${QT_QPA_PLATFORM:-}" "$*"
+printf 'target=soffice\nqpa=%s\nargv0_env=%s\nargs=%s\n' "${QT_QPA_PLATFORM:-}" "${PF_COMPAT_ARGV0-<unset>}" "$*"
 EOF
 cat >"$REALBIN/kscreen-doctor" <<'EOF'
 #!/bin/bash
@@ -184,6 +184,36 @@ if [ "$rc" = 127 ] && grep -q 'no soffice found in PATH' <<<"$err"; then
   ok "6 missing soffice exits 127 with clear message"
 else
   bad "6 missing soffice: rc=$rc err=$err"
+fi
+
+# 7. Nix wrapProgram layout (.plasma-fusion-libreoffice-wrapped behind a wrapper exporting
+#    PF_COMPAT_ARGV0="$0") preserves soffice dispatch on a host exposing only soffice and does
+#    not leak PF_COMPAT_ARGV0 into the launched binary.
+H=$BASE/h7
+NIXDIR=$BASE/nix-libexec
+NIXUSER=$BASE/nix-userbin
+SOFFICE_ONLY=$BASE/soffice-only
+mkdir -p "$H" "$NIXDIR" "$NIXUSER" "$SOFFICE_ONLY"
+cp -p "$GUARD" "$NIXDIR/.plasma-fusion-libreoffice-wrapped"
+cat >"$NIXDIR/plasma-fusion-libreoffice" <<EOF
+#!/bin/bash
+export PF_COMPAT_ARGV0="\$0"
+exec -a "\$0" "$NIXDIR/.plasma-fusion-libreoffice-wrapped" "\$@"
+EOF
+chmod +x "$NIXDIR/plasma-fusion-libreoffice"
+ln -s "$NIXDIR/plasma-fusion-libreoffice" "$NIXUSER/soffice"
+cp -p "$REALBIN/soffice" "$SOFFICE_ONLY/soffice"
+cp -p "$REALBIN/kscreen-doctor" "$SOFFICE_ONLY/kscreen-doctor"
+out=$(env -i PATH="$NIXUSER:$SOFFICE_ONLY:$SYS" HOME="$H" XDG_STATE_HOME="$H/.local/state" \
+  WAYLAND_DISPLAY=wayland-0 FAKE_KSCREEN="$MIXED" PF_COMPAT_FALLBACK_DIRS="" \
+  "$NIXUSER/soffice" --calc nix.ods)
+if grep -qxF 'target=soffice' <<<"$out" &&
+  grep -qxF 'qpa=xcb' <<<"$out" &&
+  grep -qxF 'argv0_env=<unset>' <<<"$out" &&
+  grep -qxF 'args=--calc nix.ods' <<<"$out"; then
+  ok "7 Nix-wrapped soffice dispatches to real soffice-only host without leaking PF_COMPAT_ARGV0"
+else
+  bad "7 Nix-wrapped soffice: $out"
 fi
 
 echo "libreoffice-guard-unit: $PASS passed, $FAIL failed"

@@ -667,6 +667,25 @@ else
   bad "2j surgical restore: global=$(cat "$GLOBAL" 2>&1 || true) state=$(cat "$STATE_FILE" 2>&1 || true)"
 fi
 
+# 2k. Surgical disable-backup restore into an unterminated [Context] section without a filesystems
+#     key separates filesystems= onto its own line instead of corrupting the previous key.
+C=$BASE/fp-disable-unterminated
+make_fake_flatpak "$C/bin" "$C/fp.log"
+GLOBAL=$C/home/.local/share/flatpak/overrides/global
+STATE_FILE=$C/home/.local/state/plasma-fusion/flatpak-overrides
+run_flatpak_step "$C" enable 0 "$C/bk1" "$C/bin" >/dev/null
+run_flatpak_step "$C" disable 0 "$C/bk2" "$C/bin" >/dev/null
+mkdir -p "$(dirname "$GLOBAL")"
+printf '[Context]\nshared=network;' >"$GLOBAL"
+run_flatpak_restore "$C" 0 "$C/bk2" >/dev/null
+if grep -qxF 'shared=network;' "$GLOBAL" &&
+  grep -q '^filesystems=.*xdg-config/gtk-3\.0:ro;' "$GLOBAL" &&
+  ! grep -q 'shared=network;filesystems=' "$GLOBAL"; then
+  ok "2k surgical restore terminates unterminated [Context] line before appending filesystems="
+else
+  bad "2k unterminated [Context] restore: $(cat "$GLOBAL" 2>&1 || true)"
+fi
+
 # ---------- 3. Opt-in reversible Electron 28-37 Wayland toggle ----------
 
 ELECTRON_LIB=$BASE/electron-lib.sh

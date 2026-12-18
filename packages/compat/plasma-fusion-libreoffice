@@ -21,13 +21,20 @@ set -u
 COMPAT_LOG_MAX_BYTES=65536
 COMPAT_LOG_KEEP_LINES=200
 
-prog=$(basename -- "$0")
+invoked=$0
+case $(basename -- "$0") in
+  .plasma-fusion-libreoffice-wrapped | plasma-fusion-libreoffice)
+    [ -n "${PF_COMPAT_ARGV0:-}" ] && invoked=$PF_COMPAT_ARGV0 ;;
+esac
+unset PF_COMPAT_ARGV0
+
+prog=$(basename -- "$invoked")
 case $prog in
   libreoffice | soffice) ;;
   *) prog=libreoffice ;;
 esac
 
-self=$(readlink -f "$0" 2>/dev/null || printf '%s' "$0")
+self=$(readlink -f "$invoked" 2>/dev/null || printf '%s' "$invoked")
 script_self=$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || printf '%s' "${BASH_SOURCE[0]}")
 real=
 IFS=: read -r -a dirs <<<"${PATH:-}"
