@@ -374,12 +374,34 @@ Item {
             "new scratchpad notes got overlay flags");
 
         // 12. Stale VirtualDesktop protection on unassign: destroy d2 before unassigning notes.
+        // BE-8: Verify skipTaskbar, skipSwitcher, onAllDesktops and live desktops are restored BEFORE
+        // keepAbove clears so plasmafusion-placement sees an eligible window on keepAboveChanged.
+        let unassignStateAtKeepAboveClear = null;
+        const onNotesKeepAbove = function () {
+            if (!notes.keepAbove && unassignStateAtKeepAboveClear === null) {
+                unassignStateAtKeepAboveClear = {
+                    skipTaskbar: notes.skipTaskbar,
+                    skipSwitcher: notes.skipSwitcher,
+                    onAllDesktops: notes.onAllDesktops,
+                    desktopCount: notes.desktops ? notes.desktops.length : 0
+                };
+            }
+        };
+        notes.keepAboveChanged.connect(onNotesKeepAbove);
         env.d2._destroyed = true;
         KWinStubs.Workspace.desktops = [env.d1, env.d3];
         KWinStubs.Workspace.currentDesktop = env.d1;
         KWinStubs.Workspace.outputDesktops = { "eDP-1": env.d1, "DP-1": env.d3 };
         KWinStubs.Workspace.activeWindow = notes;
         assignSc.activated();
+        notes.keepAboveChanged.disconnect(onNotesKeepAbove);
+        expect(unassignStateAtKeepAboveClear !== null
+            && unassignStateAtKeepAboveClear.skipTaskbar === false
+            && unassignStateAtKeepAboveClear.skipSwitcher === false
+            && unassignStateAtKeepAboveClear.onAllDesktops === false
+            && unassignStateAtKeepAboveClear.desktopCount === 1,
+            "BE-8: unassign clears skipTaskbar/skipSwitcher/onAllDesktops and restores desktop BEFORE clearing keepAbove, got "
+            + JSON.stringify(unassignStateAtKeepAboveClear));
         expect(script.scratchpadId === "", "notes unassigned cleanly");
         expect(notes.keepAbove === false && notes.onAllDesktops === false
             && notes.skipTaskbar === false && notes.skipSwitcher === false && notes.skipPager === false,

@@ -1308,12 +1308,12 @@ Item {
             // Only the first skip of a burst is logged, and the give-up once: the answer repeats
             // identically (a laptop logged ~20 skip lines at every session start, 2026-10-12).
             if (next.retry) {
-                askTopBarsAgain(line);
+                askTopBarsAgain(Panels.formatLog(line));
                 return;
             }
             topBarsRetry.stop();
             topBarsRetry.tries = 0;
-            console.info("plasmafusion-snap: " + line);
+            console.info("plasmafusion-snap: " + Panels.formatLog(line));
         }
         // plasmashell not on the bus yet (the session's start): ask again, as above.
         onFailed: askTopBarsAgain("plasmashell did not run the top-bar check")

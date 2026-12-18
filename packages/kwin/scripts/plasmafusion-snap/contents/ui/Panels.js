@@ -30,3 +30,9 @@ function needsRetry(text) {
 function afterAnswer(text) {
     return { powerTier: addedWidgets(text), retry: needsRetry(text) };
 }
+
+// plasmashell's print() joins consecutive prints without a newline ("completed 0docks: one");
+// separate sections cleanly for single-line journal logging.
+function formatLog(text) {
+    return String(text || "").trim().replace(/([^\s;])(docks:)/g, "$1; $2").replace(/\s*\n+\s*/g, "; ");
+}
