@@ -21,6 +21,7 @@ QtObject {
     property var quickTileRequest: null
     property rect maximizeArea: Qt.rect(0, 34, 1440, 866)
     property var outlineScreen: null
+    property var lastRaised: null
     property var outputDesktops: ({})
     property var desktopAreas: ({})
     property var outputAreas: ({})
@@ -62,7 +63,7 @@ QtObject {
         const output = b ? a : (a ? a.output : null);
         return (output && outputAreas[output.name]) || (b && desktopAreas[b.id]) || maximizeArea;
     }
-    function raiseWindow(w) {}
+    function raiseWindow(w) { lastRaised = w; }
     function showOutline(r) { console.log("showOutline", JSON.stringify(r)); }
     function hideOutline() { console.log("hideOutline"); }
     function quickTile(role) { if (quickTileRequest) quickTileRequest(role); }

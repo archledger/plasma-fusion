@@ -419,9 +419,9 @@ QtObject {
     }
 
     // A session started or ended; nothing moves when nothing changed. The policy is the layout
-    // the tiler dispatches: dwindle when named, master/stack otherwise. A caller that names
-    // none is a master/stack session: under enforced signatures the omitted string arrives as
-    // "undefined", not undefined (Qt 6.12).
+    // the tiler dispatches: dwindle or columns when named, master/stack otherwise. A caller that
+    // names none is a master/stack session: under enforced signatures the omitted string arrives
+    // as "undefined", not undefined (Qt 6.12).
     function setSession(on: bool, desktop: string, activity: string, output: string, policyName: string): void {
         setSessionWithViews(on, desktop, activity, output, policyName, "");
     }
@@ -430,7 +430,8 @@ QtObject {
     // emit duplicate revision bumps or leave secondary bars reporting tiled: false.
     function setSessionWithViews(on: bool, desktop: string, activity: string, output: string,
                                  policyName: string, summary: string): void {
-        const selected = !on ? "" : (policyName === "dwindle" ? "dwindle" : "master-stack");
+        const selected = !on ? ""
+            : (policyName === "dwindle" || policyName === "columns" ? policyName : "master-stack");
         if (!online || (active === on && desktopId === desktop && activityId === activity
                         && outputName === output && policy === selected && tiledViewsKey === summary)) {
             return;

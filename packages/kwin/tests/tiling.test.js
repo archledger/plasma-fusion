@@ -22,7 +22,8 @@ const { masterFraction, masterTileRect, stackRects, feasibleInCell, createSessio
         focusOrder, nextInCycle, previousInCycle, saveFloats, onWorkspace, desktopMatches,
         sameView, floatRestores, isOwnCell, cellSlack, onMasterTile, tileFitShort, settleAgain,
         admitAgain, touchesScreen, sameRect, alive, staleCellLanding,
-        planWorkspaceMasterStack, isX11Window, isPictureInPicture, matchesAppList,
+        isDesktopLayout, planWorkspaceMasterStack, planWorkspaceColumns, findDragSwapTarget,
+        isX11Window, isPictureInPicture, matchesAppList,
         effectiveGap, findNeighbor, nextInList, previousInList } = globalThis;
 
 const rect = (x, y, width, height) => ({ x, y, width, height });
@@ -758,6 +759,163 @@ assert.deepStrictEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, -1].filter(admitAgain), [3, 7
     assert.strictEqual(previousInList(["a", "b", "c"], "other"), "c");
     assert.strictEqual(nextInList([], "a"), null);
     assert.strictEqual(previousInList([], "a"), null);
+}
+
+// P2/P3: isDesktopLayout includes "columns", planWorkspaceColumns water-filling & rounding,
+// and findDragSwapTarget center-60% + 24px edge-margin hit-testing.
+{
+    assert.strictEqual(typeof isDesktopLayout, "function", "Tiling.isDesktopLayout must exist");
+    assert.strictEqual(isDesktopLayout("floating"), true);
+    assert.strictEqual(isDesktopLayout("master-stack"), true);
+    assert.strictEqual(isDesktopLayout("dwindle"), true);
+    assert.strictEqual(isDesktopLayout("columns"), true, "columns is a valid 4th desktop layout");
+    assert.strictEqual(isDesktopLayout("grid"), false);
+    assert.strictEqual(isDesktopLayout(""), false);
+    assert.strictEqual(isDesktopLayout(null), false);
+
+    assert.strictEqual(typeof planWorkspaceColumns, "function", "Tiling.planWorkspaceColumns must exist");
+    const area = rect(0, 34, 1440, 866);
+    const defaultMin = () => ({ width: 100, height: 100 });
+
+    // Empty & invalid area handling.
+    assert.deepStrictEqual(planWorkspaceColumns([], "", area, 8, 0, defaultMin), { tree: null, cells: [] });
+    assert.strictEqual(planWorkspaceColumns(["a"], "a", rect(0, 34, 0, 866), 8, 0, defaultMin), null);
+    assert.strictEqual(planWorkspaceColumns(["a"], "a", rect(0, 34, 1440, 0), 8, 0, defaultMin), null);
+    assert.strictEqual(planWorkspaceColumns(["a"], "a", null, 8, 0, defaultMin), null);
+
+    // 1 window fills the entire work area (SmartGaps gap=0 or non-zero gap still fills 100%).
+    const single = planWorkspaceColumns(["a"], "a", area, 0, 0, defaultMin);
+    assert.ok(single && single.tree === null && single.cells.length === 1);
+    assert.deepStrictEqual(single.cells[0], { id: "a", rect: rect(0, 34, 1440, 866) });
+    assert.strictEqual(planWorkspaceColumns(["a"], "a", area, 0, 0, () => ({ width: 1500, height: 100 })), null,
+        "single window wider than area rejected");
+    assert.strictEqual(planWorkspaceColumns(["a"], "a", area, 0, 0, () => ({ width: 100, height: 900 })), null,
+        "single window taller than area rejected");
+
+    // Equal mode (focusFraction <= 0): 2, 3, and 4 columns with flush right edge and exact gaps.
+    const eq2 = planWorkspaceColumns(["a", "b"], "b", area, 8, 0, defaultMin);
+    assert.ok(eq2 && eq2.cells.length === 2);
+    assert.deepStrictEqual(eq2.cells.map(c => c.id), ["a", "b"], "preserves left-to-right column order regardless of focusedId");
+    assert.deepStrictEqual(eq2.cells[0].rect, rect(0, 34, 716, 866));
+    assert.deepStrictEqual(eq2.cells[1].rect, rect(724, 34, 716, 866));
+
+    const eq3 = planWorkspaceColumns(["a", "b", "c"], "", area, 8, 0, defaultMin);
+    assert.ok(eq3 && eq3.cells.length === 3);
+    assert.strictEqual(eq3.cells[0].rect.x, 0);
+    assert.strictEqual(eq3.cells[1].rect.x, eq3.cells[0].rect.x + eq3.cells[0].rect.width + 8);
+    assert.strictEqual(eq3.cells[2].rect.x, eq3.cells[1].rect.x + eq3.cells[1].rect.width + 8);
+    assert.strictEqual(eq3.cells[2].rect.x + eq3.cells[2].rect.width, 1440, "3-column flush right edge");
+    assert.ok(Math.max(...eq3.cells.map(c => c.rect.width)) - Math.min(...eq3.cells.map(c => c.rect.width)) <= 1,
+        "equal columns differ by at most 1px");
+
+    const eq4 = planWorkspaceColumns(["a", "b", "c", "d"], "", rect(10, 34, 1441, 866), 8, 0, defaultMin);
+    assert.ok(eq4 && eq4.cells.length === 4);
+    assert.strictEqual(eq4.cells[0].rect.x, 10);
+    assert.strictEqual(eq4.cells[3].rect.x + eq4.cells[3].rect.width, 1451, "4-column odd-width flush right edge");
+    for (let i = 1; i < eq4.cells.length; ++i) {
+        assert.strictEqual(eq4.cells[i].rect.x - (eq4.cells[i - 1].rect.x + eq4.cells[i - 1].rect.width), 8, "exact gap");
+        assert.strictEqual(eq4.cells[i].rect.y, 34);
+        assert.strictEqual(eq4.cells[i].rect.height, 866);
+    }
+
+    // Equal mode water-filling: wide minimum column (e.g. System Settings 900px) clamps to 900px
+    // while peers split remaining 524px evenly (262px each).
+    const eqWater = planWorkspaceColumns(["a", "b", "c"], "", area, 8, 0,
+        id => id === "b" ? { width: 900, height: 200 } : { width: 200, height: 200 });
+    assert.ok(eqWater && eqWater.cells.length === 3);
+    assert.deepStrictEqual(eqWater.cells.map(c => c.rect.width), [262, 900, 262],
+        "equal mode water-filling honors 900px minW on middle column and splits remainder evenly");
+    assert.strictEqual(eqWater.cells[2].rect.x + eqWater.cells[2].rect.width, 1440);
+
+    // Focused-Wide mode (focusFraction = 0.6): emphasized column gets 60%, peers split 40% equally.
+    const fw3 = planWorkspaceColumns(["a", "b", "c"], "b", area, 8, 0.6, defaultMin);
+    assert.ok(fw3 && fw3.cells.length === 3);
+    assert.deepStrictEqual(fw3.cells.map(c => c.id), ["a", "b", "c"], "focused-wide keeps column order");
+    assert.deepStrictEqual(fw3.cells.map(c => c.rect.width), [285, 854, 285],
+        "focused-wide 0.6 on 1424px avail gives 854px to focused column and 285px to each peer");
+    assert.strictEqual(fw3.cells[2].rect.x + fw3.cells[2].rect.width, 1440);
+
+    // Focused-Wide water-filling: peer with large minW (400px > 284.8px) clamps to 400px and
+    // remaining 1024px splits 0.6:0.2 (3:1 -> 768px and 256px).
+    const fwWater = planWorkspaceColumns(["a", "b", "c"], "a", area, 8, 0.6,
+        id => id === "b" ? { width: 400, height: 200 } : { width: 200, height: 200 });
+    assert.ok(fwWater && fwWater.cells.length === 3);
+    assert.deepStrictEqual(fwWater.cells.map(c => c.rect.width), [768, 400, 256],
+        "focused-wide water-filling clamps wide peer and preserves proportional split on remaining columns");
+    assert.strictEqual(fwWater.cells[2].rect.x + fwWater.cells[2].rect.width, 1440);
+
+    // Focused-Wide water-filling when focused column itself needs MORE than focusFraction (900px).
+    const fwWideFocus = planWorkspaceColumns(["a", "b", "c"], "a", area, 8, 0.6,
+        id => id === "a" ? { width: 900, height: 200 } : { width: 200, height: 200 });
+    assert.ok(fwWideFocus && fwWideFocus.cells.length === 3);
+    assert.deepStrictEqual(fwWideFocus.cells.map(c => c.rect.width), [900, 262, 262]);
+
+    // Fractional minW uses Math.ceil(minW) and exact fit (sum(ceil(minW)) + totalGap === area.width) succeeds.
+    const exactFit = planWorkspaceColumns(["a", "b", "c"], "a", area, 8, 0.6,
+        id => id === "a" ? { width: 600.2, height: 200 } : { width: 411.1, height: 200 });
+    // ceil(600.2)=601, ceil(411.1)=412, 412 -> 601 + 412 + 412 = 1425 > 1424 -> must refuse!
+    assert.strictEqual(exactFit, null, "sum(Math.ceil(minW)) + totalGap > area.width refuses cleanly");
+    const exactFitOk = planWorkspaceColumns(["a", "b", "c"], "a", area, 8, 0.6,
+        id => id === "a" ? { width: 599.2, height: 200 } : { width: 411.1, height: 200 });
+    // 600 + 412 + 412 = 1424 === avail!
+    assert.ok(exactFitOk && exactFitOk.cells.length === 3);
+    assert.deepStrictEqual(exactFitOk.cells.map(c => c.rect.width), [600, 412, 412]);
+    assert.strictEqual(exactFitOk.cells[2].rect.x + exactFitOk.cells[2].rect.width, 1440);
+
+    // Height overflow in multi-column refuses cleanly.
+    assert.strictEqual(planWorkspaceColumns(["a", "b"], "a", area, 8, 0,
+        id => id === "b" ? { width: 200, height: 867 } : { width: 200, height: 200 }), null,
+        "any column with minH > area.height refuses cleanly");
+
+    // Missing/non-finite minimumFor rejects cleanly.
+    assert.strictEqual(planWorkspaceColumns(["a", "b"], "a", area, 8, 0, () => null), null);
+    assert.strictEqual(planWorkspaceColumns(["a", "b"], "a", area, 8, 0, () => ({ width: NaN, height: 100 })), null);
+
+    // ---------------------------------------------------------------- findDragSwapTarget
+    assert.strictEqual(typeof findDragSwapTarget, "function", "Tiling.findDragSwapTarget must exist");
+    const dragCells = [
+        { id: "left", rect: rect(0, 34, 716, 866) },
+        { id: "topRight", rect: rect(724, 34, 716, 429) },
+        { id: "botRight", rect: rect(724, 471, 716, 429) },
+    ];
+    // Center of peer topRight [724, 34, 716, 429] -> center (1082, 248.5), inner 60% is x:[867.2, 1296.8], y:[119.8, 377.2].
+    assert.strictEqual(findDragSwapTarget(dragCells, "left", { x: 1082, y: 248 }, area), "topRight",
+        "drop in peer center 60% returns peer id");
+    assert.strictEqual(findDragSwapTarget(dragCells, "left", { x: 868, y: 120 }, area), "topRight",
+        "drop just inside top-left corner of peer center 60% matches");
+    assert.strictEqual(findDragSwapTarget(dragCells, "left", { x: 1296, y: 377 }, area), "topRight",
+        "drop just inside bottom-right corner of peer center 60% matches");
+    assert.strictEqual(findDragSwapTarget(dragCells, "left", { x: 800, y: 248 }, area), null,
+        "drop in peer outer 20% left border returns null (falls through to float)");
+    assert.strictEqual(findDragSwapTarget(dragCells, "left", { x: 1350, y: 248 }, area), null,
+        "drop in peer outer 20% right border returns null");
+    assert.strictEqual(findDragSwapTarget(dragCells, "left", { x: 1082, y: 80 }, area), null,
+        "drop in peer outer 20% top border returns null");
+    assert.strictEqual(findDragSwapTarget(dragCells, "left", { x: 1082, y: 410 }, area), null,
+        "drop in peer outer 20% bottom border returns null");
+    assert.strictEqual(findDragSwapTarget(dragCells, "left", { x: 720, y: 248 }, area), null,
+        "drop in inter-tile gap returns null");
+    assert.strictEqual(findDragSwapTarget(dragCells, "left", { x: 358, y: 467 }, area), null,
+        "drop on dragged window's own cell returns null");
+    assert.strictEqual(findDragSwapTarget(dragCells, "left", { x: 1082, y: 685 }, area), "botRight",
+        "drop in bottom-right peer center 60% returns botRight");
+
+    // Outer edge margin (24px): even with innerRatio=1.0, drops within 24px of any outer edge of area return null!
+    assert.strictEqual(findDragSwapTarget(dragCells, "topRight", { x: 12, y: 467 }, area, 1.0, 24), null,
+        "left edge within 24px rejected so KWin edge-snap wins");
+    assert.strictEqual(findDragSwapTarget(dragCells, "left", { x: 1425, y: 248 }, area, 1.0, 24), null,
+        "right edge within 24px rejected so KWin edge-snap wins");
+    assert.strictEqual(findDragSwapTarget(dragCells, "left", { x: 1082, y: 50 }, area, 1.0, 24), null,
+        "top edge within 24px (area.y=34 + 24 = 58) rejected so KWin top-edge maximize wins");
+    assert.strictEqual(findDragSwapTarget(dragCells, "left", { x: 1082, y: 885 }, area, 1.0, 24), null,
+        "bottom edge within 24px (900 - 24 = 876) rejected");
+    assert.strictEqual(findDragSwapTarget(dragCells, "left", { x: 1082, y: 59 }, area, 1.0, 24), "topRight",
+        "just outside 24px top edge margin with innerRatio=1.0 matches");
+
+    // Single cell / invalid inputs return null.
+    assert.strictEqual(findDragSwapTarget([{ id: "only", rect: area }], "only", { x: 720, y: 467 }, area), null);
+    assert.strictEqual(findDragSwapTarget(dragCells, "left", null, area), null);
+    assert.strictEqual(findDragSwapTarget(dragCells, "left", { x: 1082, y: 248 }, null), null);
 }
 
 console.log("tiling.test.js: ok");

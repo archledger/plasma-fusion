@@ -43,5 +43,9 @@
       <label>Apps kept floating on tiled desktops (window classes or app ids, comma-separated)</label>
       <default></default>
     </entry>
+    <entry name="LayoutSwitchOsd" type="Bool">
+      <label>Show a brief on-screen indicator when switching layouts or tile zoom with a shortcut</label>
+      <default>true</default>
+    </entry>
   </group>
 </kcfg>
