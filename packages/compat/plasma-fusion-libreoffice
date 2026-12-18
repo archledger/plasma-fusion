@@ -3,8 +3,9 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 #
 # Plasma Fusion's LibreOffice scale guard (HIDPI-1). fusion-config.sh links it as
-# ~/.local/bin/libreoffice, which comes first in the session's PATH, so every start (menus, the
-# dock, opening a file) passes here and then runs the real libreoffice.
+# ~/.local/bin/libreoffice (and ~/.local/bin/soffice when soffice is in PATH), which comes first
+# in the session's PATH, so every start (menus, the dock, opening a file, or direct soffice calls)
+# passes here and then runs the matching real binary.
 #
 # LibreOffice's Qt backends (kf6, qt6) on Wayland draw a window at twice its size on a screen at
 # exactly 100 % once it has been on a fractionally scaled one (tdf#141578; Plasma Fusion private
@@ -17,19 +18,34 @@
 # the bug (re-run build/hidpi scenario hd5).
 set -u
 
+COMPAT_LOG_MAX_BYTES=65536
+COMPAT_LOG_KEEP_LINES=200
+
+prog=$(basename -- "$0")
+case $prog in
+  libreoffice | soffice) ;;
+  *) prog=libreoffice ;;
+esac
+
 self=$(readlink -f "$0" 2>/dev/null || printf '%s' "$0")
+script_self=$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || printf '%s' "${BASH_SOURCE[0]}")
 real=
 IFS=: read -r -a dirs <<<"${PATH:-}"
-for d in "${dirs[@]}" /usr/bin; do
-  c=$d/libreoffice
+IFS=: read -r -a fallback_dirs <<<"${PF_COMPAT_FALLBACK_DIRS-/usr/bin}"
+for d in "${dirs[@]}" "${fallback_dirs[@]}"; do
+  c=$d/$prog
   [ -n "$d" ] && [ -x "$c" ] || continue
-  [ "$(readlink -f "$c" 2>/dev/null)" = "$self" ] && continue
-  [ "$(readlink -f "$c" 2>/dev/null)" = "$(readlink -f "$0" 2>/dev/null)" ] && continue
+  target=$(readlink -f "$c" 2>/dev/null || printf '%s' "$c")
+  [ "$target" = "$self" ] && continue
+  [ "$target" = "$script_self" ] && continue
+  case $target in
+    */plasma-fusion-libreoffice | */.plasma-fusion-libreoffice-wrapped) continue ;;
+  esac
   real=$c
   break
 done
 if [ -z "$real" ]; then
-  echo "plasma-fusion: no libreoffice found in PATH" >&2
+  echo "plasma-fusion: no $prog found in PATH" >&2
   exit 127
 fi
 
@@ -51,6 +67,27 @@ print(" ".join("%s=%g" % (o.get("name", "?"), float(o.get("scale", 1))) for o in
   [ "$one" = 1 ] && [ "$other" = 1 ]
 }
 
+# Append one compat.log line and cap the file to COMPAT_LOG_KEEP_LINES once it exceeds
+# COMPAT_LOG_MAX_BYTES so repeated launches never grow the log unboundedly.
+log_compat_line() {
+  local state log size tmp
+  state=${XDG_STATE_HOME:-$HOME/.local/state}/plasma-fusion
+  log=$state/compat.log
+  mkdir -p "$state" 2>/dev/null || return 0
+  printf '%s %s through XWayland (screens: %s)\n' "$(date -Is)" "$prog" "$SCALES" >>"$log" 2>/dev/null || return 0
+  [ ! -L "$log" ] || return 0
+  size=$(wc -c <"$log" 2>/dev/null) || return 0
+  case $size in '' | *[!0-9]*) return 0 ;; esac
+  if [ "$size" -gt "$COMPAT_LOG_MAX_BYTES" ]; then
+    tmp=$(mktemp "$state/compat.log.XXXXXXXX" 2>/dev/null) || return 0
+    if tail -n "$COMPAT_LOG_KEEP_LINES" "$log" >"$tmp" 2>/dev/null; then
+      mv -f "$tmp" "$log" 2>/dev/null || rm -f "$tmp" 2>/dev/null
+    else
+      rm -f "$tmp" 2>/dev/null
+    fi
+  fi
+}
+
 guard=1
 for a in "$@"; do
   case $a in --headless | --convert-to | --cat | --print-to-file | --terminate_after_init) guard=0 ;; esac
@@ -60,8 +97,6 @@ case ${SAL_USE_VCLPLUGIN:-} in '' | kf6 | qt6 | kf5 | qt5) ;; *) guard=0 ;; esac
 
 if [ "$guard" = 1 ] && mixed_with_unscaled; then
   export QT_QPA_PLATFORM=xcb
-  state=${XDG_STATE_HOME:-$HOME/.local/state}/plasma-fusion
-  mkdir -p "$state" 2>/dev/null &&
-    printf '%s libreoffice through XWayland (screens: %s)\n' "$(date -Is)" "$SCALES" >>"$state/compat.log" 2>/dev/null
+  log_compat_line
 fi
 exec "$real" "$@"

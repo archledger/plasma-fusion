@@ -124,6 +124,11 @@ rec {
       wrapProgram $out/libexec/plasma-fusion/plasma-fusion-presentation \
         --prefix PATH : ${lib.makeBinPath [ pkgs.systemd kdePackages.kconfig ]} \
         --suffix PATH : ${sw}/bin
+      # LibreOffice scale guard (docs/parts/compat.md): python3 parses kscreen-doctor -j; coreutils
+      # for readlink, timeout, date and log trimming; kscreen-doctor and libreoffice from profile.
+      wrapProgram $out/libexec/plasma-fusion/plasma-fusion-libreoffice \
+        --prefix PATH : ${lib.makeBinPath [ pythonRuntime pkgs.coreutils ]} \
+        --suffix PATH : ${sw}/bin
     '';
     meta = {
       description = "Plasma Fusion: a KDE Plasma 6 desktop (themes, widgets, icons, fonts and setup tools)";
