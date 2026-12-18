@@ -813,6 +813,34 @@ class PresentationHelperTests(unittest.TestCase):
         )
         self.fake.effects_loaded["mouseclick"] = False
 
+        # 4. Failed baseline desktop probe must NOT claim or delete a user's existing "Presentation" desktop.
+        user_pres_id = "user-existing-pres-id"
+        self.fake.desktops.append([len(self.fake.desktops), user_pres_id, "Presentation"])
+        try:
+            def fail_desktops_probe(argv, timeout=5.0):
+                if "get-property" in argv and "desktops" in argv:
+                    return subprocess.CompletedProcess(argv, 1, "", "probe failed")
+                return orig_run(argv, timeout=timeout)
+
+            self.fake.run = fail_desktops_probe
+            code_bp1, ent_bp1 = self._run_cli(["enter", "--virtual-desktop"])
+            self.assertEqual(code_bp1, 0)
+            self.assertTrue(ent_bp1.get("partial"))
+            self.assertIn("virtualDesktop", ent_bp1.get("failedEnterSteps", []))
+            self.assertEqual(ent_bp1.get("virtualDesktopId"), "")
+            self.fake.run = orig_run
+            code_bp2, ent_bp2 = self._run_cli(["enter"])
+            self.assertEqual(code_bp2, 0)
+            self.assertFalse(ent_bp2.get("partial", False))
+            new_pres_id = ent_bp2.get("virtualDesktopId", "")
+            self.assertTrue(new_pres_id and new_pres_id != user_pres_id)
+            self.assertEqual(self._run_cli(["exit"])[0], 0)
+            remaining_ids = [d[1] for d in self.fake.desktops]
+            self.assertIn(user_pres_id, remaining_ids, "user's pre-existing Presentation desktop must remain intact")
+            self.assertNotIn(new_pres_id, remaining_ids, "temporary Presentation desktop must be removed on exit")
+        finally:
+            self.fake.desktops = [d for d in self.fake.desktops if d[1] != user_pres_id]
+
         # Process-wide flock serializes overlapping mutations and refuses symlink locks.
         lock_path = self.cfg_dir / "plasmafusion-presentation.lock"
         fd = os.open(str(lock_path), os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)

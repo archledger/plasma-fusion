@@ -469,7 +469,7 @@ class SessionBridge:
             return False
         return _parse_busctl_bool(res.stdout) is True
 
-    def probe_virtual_desktops(self):
+    def probe_virtual_desktops_checked(self):
         cur_res = self.busctl(
             "get-property",
             "org.kde.KWin",
@@ -494,12 +494,16 @@ class SessionBridge:
         )
         current = _parse_busctl_string(cur_res.stdout) if cur_res.returncode == 0 else ""
         count = _parse_busctl_uint(cnt_res.stdout) if cnt_res.returncode == 0 else None
-        desktops = _parse_busctl_json_data(list_res.stdout) if list_res.returncode == 0 else []
-        if not isinstance(desktops, list):
-            desktops = []
+        raw_desktops = _parse_busctl_json_data(list_res.stdout) if list_res.returncode == 0 else None
+        ok = cur_res.returncode == 0 and list_res.returncode == 0 and isinstance(raw_desktops, list)
+        desktops = raw_desktops if isinstance(raw_desktops, list) else []
         if count is None:
             count = len(desktops)
-        return current or "", count, desktops
+        return ok, current or "", count, desktops
+
+    def probe_virtual_desktops(self):
+        _, current, count, desktops = self.probe_virtual_desktops_checked()
+        return current, count, desktops
 
     def probe_effect_loaded_checked(self, name):
         res = self.busctl(
@@ -642,7 +646,10 @@ class SessionBridge:
         if res.returncode != 0:
             self.warnings.append("failed to create Presentation virtual desktop")
             return "", False
-        _, _, after = self.probe_virtual_desktops()
+        after_ok, _, _, after = self.probe_virtual_desktops_checked()
+        if not after_ok:
+            self.warnings.append("could not inspect virtual desktops after creation")
+            return "", False
         created_id = ""
         for entry in after:
             if isinstance(entry, list) and len(entry) >= 3:
@@ -651,15 +658,11 @@ class SessionBridge:
                     created_id = uid
                     break
         if not created_id:
-            for entry in reversed(after):
-                if isinstance(entry, list) and len(entry) >= 3 and str(entry[2]) == "Presentation":
-                    created_id = str(entry[1])
-                    break
-        switched = False
-        if created_id:
-            if on_created is not None:
-                on_created(created_id)
-            switched = self.set_current_desktop(created_id)
+            self.warnings.append("could not identify newly created Presentation virtual desktop")
+            return "", False
+        if on_created is not None:
+            on_created(created_id)
+        switched = self.set_current_desktop(created_id)
         return created_id, switched
 
     def set_current_desktop(self, desktop_id):
@@ -967,24 +970,33 @@ def cmd_enter(args, state_path, bridge):
                     still_failed.append("excludeApps")
             elif step == "virtualDesktop" and applied.get("virtualDesktop"):
                 existing_id = str(applied.get("createdDesktopId") or "")
-                cur_desktop_id, cur_count, cur_desktops = bridge.probe_virtual_desktops()
-                cur_ids = {
-                    str(entry[1]) for entry in cur_desktops if isinstance(entry, list) and len(entry) >= 2
-                }
-                if existing_id and existing_id in cur_ids:
-                    if cur_desktop_id != existing_id and not bridge.set_current_desktop(existing_id):
-                        if "virtualDesktop" not in still_failed:
-                            still_failed.append("virtualDesktop")
-                else:
-                    def _checkpoint_retry_desktop(uid):
-                        applied["createdDesktopId"] = uid
-                        save_state_atomic(state_path, state)
-
-                    created_id, switched = bridge.create_presentation_desktop(
-                        cur_count, cur_ids, on_created=_checkpoint_retry_desktop
-                    )
-                    if (not created_id or not switched) and "virtualDesktop" not in still_failed:
+                vd_ok, cur_desktop_id, cur_count, cur_desktops = bridge.probe_virtual_desktops_checked()
+                if not vd_ok:
+                    bridge.warnings.append("could not read virtual desktop baseline; deferring Presentation desktop")
+                    if "virtualDesktop" not in still_failed:
                         still_failed.append("virtualDesktop")
+                else:
+                    cur_ids = {
+                        str(entry[1]) for entry in cur_desktops if isinstance(entry, list) and len(entry) >= 2
+                    }
+                    if existing_id and existing_id in cur_ids:
+                        if cur_desktop_id != existing_id and not bridge.set_current_desktop(existing_id):
+                            if "virtualDesktop" not in still_failed:
+                                still_failed.append("virtualDesktop")
+                    else:
+                        prev_vd = state.setdefault("previous", {}).setdefault("virtualDesktop", {})
+                        if not prev_vd.get("previousDesktopId") and cur_desktop_id:
+                            prev_vd["previousDesktopId"] = cur_desktop_id
+
+                        def _checkpoint_retry_desktop(uid):
+                            applied["createdDesktopId"] = uid
+                            save_state_atomic(state_path, state)
+
+                        created_id, switched = bridge.create_presentation_desktop(
+                            cur_count, cur_ids, on_created=_checkpoint_retry_desktop
+                        )
+                        if (not created_id or not switched) and "virtualDesktop" not in still_failed:
+                            still_failed.append("virtualDesktop")
             elif step not in ("dnd", "hideIcons", "excludeApps", "virtualDesktop"):
                 if step not in still_failed:
                     still_failed.append(step)
@@ -1010,7 +1022,7 @@ def cmd_enter(args, state_path, bridge):
             exit_code=1,
         )
     prev_script_loaded = bridge.probe_kwin_script_loaded()
-    prev_desktop_id, prev_desktop_count, prev_desktops = bridge.probe_virtual_desktops()
+    vd_baseline_ok, prev_desktop_id, prev_desktop_count, prev_desktops = bridge.probe_virtual_desktops_checked()
     prev_desktop_ids = {
         str(entry[1]) for entry in prev_desktops if isinstance(entry, list) and len(entry) >= 2
     }
@@ -1121,18 +1133,22 @@ def cmd_enter(args, state_path, bridge):
     # Checkpoint the created desktop ID to disk BEFORE switching desktops so an interruption
     # during set_current_desktop still leaves the temporary desktop removable on exit.
     if options["virtualDesktop"]:
-        def _checkpoint_created_desktop(uid):
-            state["applied"]["createdDesktopId"] = uid
-            save_state_atomic(state_path, state)
-
-        created_id, switched = bridge.create_presentation_desktop(
-            prev_desktop_count, prev_desktop_ids, on_created=_checkpoint_created_desktop
-        )
-        state["applied"]["createdDesktopId"] = created_id
-        if created_id:
-            save_state_atomic(state_path, state)
-        if not created_id or not switched:
+        if not vd_baseline_ok:
+            bridge.warnings.append("could not read virtual desktop baseline; skipping temporary Presentation desktop")
             failed_enter.append("virtualDesktop")
+        else:
+            def _checkpoint_created_desktop(uid):
+                state["applied"]["createdDesktopId"] = uid
+                save_state_atomic(state_path, state)
+
+            created_id, switched = bridge.create_presentation_desktop(
+                prev_desktop_count, prev_desktop_ids, on_created=_checkpoint_created_desktop
+            )
+            state["applied"]["createdDesktopId"] = created_id
+            if created_id:
+                save_state_atomic(state_path, state)
+            if not created_id or not switched:
+                failed_enter.append("virtualDesktop")
 
     # 7. Subsystem 5: Cursor spotlight (trackmouse) & click ripples (mouseclick), Reduced-Motion-aware.
     # For mouseclick, only load and toggle when not previously loaded (KWin's MouseClickEffect
