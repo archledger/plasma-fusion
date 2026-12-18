@@ -164,6 +164,7 @@ Colors Colors::fromWindow(const KDecoration3::DecoratedWindow *window)
     const bool highContrast = c.windowActive.rgb() == QColor(Qt::black).rgb() && c.textActive.rgb() == QColor(Qt::white).rgb();
     c.keepAboveOutlineActive = QColor(keepAboveFocus.red(), keepAboveFocus.green(), keepAboveFocus.blue(), highContrast ? 255 : 245);
     c.keepAboveOutlineInactive = QColor(keepAboveFocus.red(), keepAboveFocus.green(), keepAboveFocus.blue(), highContrast ? 210 : 165);
+    c.activeWindowOutline = QColor(c.accent.red(), c.accent.green(), c.accent.blue(), highContrast ? 255 : (c.dark ? 225 : 210));
     c.glyphActive = c.textActive;
     if (c.dark) {
         // Main.dc.html:94-96, 145-147; Windows.dc.html:120, spec 5 & 6

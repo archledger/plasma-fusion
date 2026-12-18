@@ -571,8 +571,8 @@ void composite(QPainter &p, Decoration *deco, const QPointF &pos, const QColor &
     }
 }
 
-// snapOnHover / keepAboveBorder: 1 / 0 writes true / false, -1 leaves the key out (the contract's default)
-void writeConfig(const QString &style, int snapOnHover, bool snapScript, int keepAboveBorder = -1)
+// snapOnHover / keepAboveBorder / activeWindowBorder: 1 / 0 writes true / false, -1 leaves the key out (the contract's default)
+void writeConfig(const QString &style, int snapOnHover, bool snapScript, int keepAboveBorder = -1, int activeWindowBorder = -1)
 {
     KConfig fusion(QStringLiteral("plasmafusionrc"), KConfig::NoGlobals);
     KConfigGroup deco(&fusion, QStringLiteral("Decoration"));
@@ -586,6 +586,11 @@ void writeConfig(const QString &style, int snapOnHover, bool snapScript, int kee
         deco.deleteEntry("KeepAboveBorder");
     } else {
         deco.writeEntry("KeepAboveBorder", keepAboveBorder == 1);
+    }
+    if (activeWindowBorder < 0) {
+        deco.deleteEntry("ActiveWindowBorder");
+    } else {
+        deco.writeEntry("ActiveWindowBorder", activeWindowBorder == 1);
     }
     fusion.sync();
     KConfig kwin(QStringLiteral("kwinrc"), KConfig::NoGlobals);
@@ -1027,6 +1032,7 @@ void writeRandomConfig(QRandomGenerator &rng)
     entry(deco, "ButtonStyle", {QStringLiteral("RightGlyphs"), QStringLiteral("LeftCircles"), QStringLiteral("ShowOnHover"), QStringLiteral(" leftcircles ")});
     entry(deco, "SnapLayoutsOnHover", booleans);
     entry(deco, "KeepAboveBorder", booleans);
+    entry(deco, "ActiveWindowBorder", booleans);
     fusion.sync();
     KConfig kwin(QStringLiteral("kwinrc"), KConfig::NoGlobals);
     KConfigGroup plugins(&kwin, QStringLiteral("Plugins"));
@@ -2271,6 +2277,159 @@ int main(int argc, char **argv)
             h.destroy(normal);
         }
 
+        // Active-window accent highlight border (ActiveWindowBorder, default false): crisp 2 px
+        // device-pixel-snapped accent border on the active non-maximized window with zero geometry
+        // shift, suppressed on inactive/maximized/disabled windows, with KeepAboveBorder precedence.
+        {
+            writeConfig(QStringLiteral("RightGlyphs"), -1, true, -1, -1); // ActiveWindowBorder absent -> default false
+            wait(5);
+            auto baseline = h.create(base(scale));
+            auto inactiveBaselineSt = base(scale);
+            inactiveBaselineSt->active = false;
+            auto inactiveBaseline = h.create(std::move(inactiveBaselineSt));
+            if (baseline.deco && inactiveBaseline.deco) {
+                const QMarginsF normalBorders = baseline.deco->borders();
+                const BorderOutline normalOutline = baseline.deco->borderOutline();
+                const BorderOutline inactiveNormalOutline = inactiveBaseline.deco->borderOutline();
+                const auto normalShadow = baseline.deco->shadow();
+                const auto inactiveNormalShadow = inactiveBaseline.deco->shadow();
+                const qreal devicePx = 1.0 / scale;
+                const qreal expectedThickness = std::max(std::round(2.0 * scale) / scale, 2.0 * devicePx);
+                const QColor expectedAccent = KColorScheme::createApplicationPalette(h.scheme).color(QPalette::Active, QPalette::Highlight);
+                const QColor expectedFocus = KColorScheme(QPalette::Active, KColorScheme::Window, h.scheme).decoration(KColorScheme::FocusColor).color();
+
+                // Default (key absent): active non-pinned window stays on the 1 px hairline.
+                h.check(normalOutline.thickness() < expectedThickness - 1e-6 && normalOutline.color().rgb() != expectedAccent.rgb(),
+                        QStringLiteral("active-border default off at scale %1: stays on normal hairline %2 px (%3)")
+                            .arg(scale)
+                            .arg(normalOutline.thickness(), 0, 'f', 4)
+                            .arg(normalOutline.color().name(QColor::HexArgb)));
+
+                // Enable ActiveWindowBorder=true and reconfigure live.
+                writeConfig(QStringLiteral("RightGlyphs"), -1, true, -1, 1);
+                wait(5);
+                Q_EMIT h.settings->reconfigured();
+                const BorderOutline activeOutline = baseline.deco->borderOutline();
+                const qreal dpxCount = activeOutline.thickness() * scale;
+                h.check(!activeOutline.isNull() && std::abs(activeOutline.thickness() - expectedThickness) < 1e-6
+                            && std::abs(dpxCount - std::round(dpxCount)) < 1e-4 && activeOutline.thickness() >= 2.0 * devicePx - 1e-6
+                            && activeOutline.thickness() > normalOutline.thickness() + 1e-6 && activeOutline.color().rgb() == expectedAccent.rgb()
+                            && activeOutline.color().alpha() >= 200 && activeOutline.color() != normalOutline.color(),
+                        QStringLiteral("active-border on at scale %1: thickness %2 (%3 dpx), colour %4 (expected accent %5)")
+                            .arg(scale)
+                            .arg(activeOutline.thickness(), 0, 'f', 4)
+                            .arg(dpxCount, 0, 'f', 2)
+                            .arg(activeOutline.color().name(QColor::HexArgb), expectedAccent.name()));
+                h.check(baseline.deco->borders() == normalBorders,
+                        QStringLiteral("active-border on at scale %1: 0 px border/geometry shift (%2 vs %3)")
+                            .arg(scale)
+                            .arg(baseline.deco->borderTop())
+                            .arg(normalBorders.top()));
+
+                const bool dark = baseline.window->palette().color(QPalette::Window).lightness() < 128;
+                PlasmaFusion::ShadowParams expectedShadowParams;
+                expectedShadowParams.color = dark ? QColor(Qt::black) : QColor(20, 24, 39);
+                expectedShadowParams.opacity = dark ? 0.48 : 0.15;
+                expectedShadowParams.blur = 46;
+                expectedShadowParams.dy = 20;
+                expectedShadowParams.contactBlur = 11;
+                expectedShadowParams.contactDy = 4;
+                expectedShadowParams.contactOpacity = dark ? 0.34 : 0.09;
+                expectedShadowParams.frameRadius = std::round(13.0 * scale) / scale;
+                expectedShadowParams.outline = activeOutline.thickness();
+                const PlasmaFusion::ShadowImage expectedShadow = PlasmaFusion::renderShadow(expectedShadowParams);
+                const auto activeShadow = baseline.deco->shadow();
+                h.check(bool(activeShadow) && bool(normalShadow) && activeShadow->padding() == expectedShadow.padding
+                            && activeShadow->shadow() == expectedShadow.image && activeShadow->shadow() != normalShadow->shadow(),
+                        QStringLiteral("active-border on at scale %1: shadow expands cleanly for outline %2 px")
+                            .arg(scale)
+                            .arg(activeOutline.thickness(), 0, 'f', 3));
+
+                h.render(baseline.deco, QStringLiteral("29-active-border"), scale, h.frame);
+
+                // Inactive window stays on exact normal inactive hairline (absent when inactive).
+                h.check(inactiveBaseline.deco->borderOutline() == inactiveNormalOutline && inactiveBaseline.deco->borders() == normalBorders
+                            && inactiveBaseline.deco->shadow() && inactiveBaseline.deco->shadow()->shadow() == inactiveNormalShadow->shadow(),
+                        QStringLiteral("active-border inactive window at scale %1: absent (normal hairline & shadow)").arg(scale));
+
+                // Live activation change toggles accent border off on deactivation and back on activation.
+                baseline.state->active = false;
+                Q_EMIT baseline.window->w()->activeChanged(false);
+                h.check(baseline.deco->borderOutline() == inactiveNormalOutline && baseline.deco->borders() == normalBorders,
+                        QStringLiteral("active-border live deactivate at scale %1: reverts to normal inactive hairline").arg(scale));
+                baseline.state->active = true;
+                Q_EMIT baseline.window->w()->activeChanged(true);
+                h.check(baseline.deco->borderOutline() == activeOutline && baseline.deco->borders() == normalBorders,
+                        QStringLiteral("active-border live reactivate at scale %1: accent border returns").arg(scale));
+
+                // Maximized window clears outline and shadow cleanly.
+                baseline.state->maximized = true;
+                Q_EMIT baseline.window->w()->maximizedChanged(true);
+                h.check(baseline.deco->borderOutline().isNull() && !baseline.deco->shadow(),
+                        QStringLiteral("active-border maximized at scale %1: outline and shadow cleared").arg(scale));
+                baseline.state->maximized = false;
+                Q_EMIT baseline.window->w()->maximizedChanged(false);
+                h.check(baseline.deco->borderOutline() == activeOutline && baseline.deco->borders() == normalBorders,
+                        QStringLiteral("active-border unmaximized at scale %1: accent border restored").arg(scale));
+
+                // Precedence: when BOTH KeepAbove and Active apply, KeepAboveBorder keeps distinct precedence.
+                baseline.window->setKeepAbove(true);
+                const BorderOutline bothOutline = baseline.deco->borderOutline();
+                h.check(bothOutline.color().rgb() == expectedFocus.rgb() && bothOutline.color() != activeOutline.color()
+                            && std::abs(bothOutline.thickness() - expectedThickness) < 1e-6 && baseline.deco->borders() == normalBorders,
+                        QStringLiteral("active-border + keep-above precedence at scale %1: keep-above %2 over active %3")
+                            .arg(scale)
+                            .arg(bothOutline.color().name(QColor::HexArgb), activeOutline.color().name(QColor::HexArgb)));
+                // Turning KeepAboveBorder off while ActiveWindowBorder stays on falls back cleanly to active accent border.
+                writeConfig(QStringLiteral("RightGlyphs"), -1, true, 0, 1);
+                wait(5);
+                Q_EMIT h.settings->reconfigured();
+                h.check(baseline.deco->borderOutline() == activeOutline && baseline.deco->borders() == normalBorders,
+                        QStringLiteral("active-border with KeepAboveBorder=false at scale %1: active pinned window uses active accent border").arg(scale));
+                baseline.window->setKeepAbove(false);
+                writeConfig(QStringLiteral("RightGlyphs"), -1, true, -1, 1);
+                wait(5);
+                Q_EMIT h.settings->reconfigured();
+
+#ifdef PFDECO_HAVE_STYLES
+                // Shadow-only decoration ("Only shadow" KWin rule) also shows the active accent border.
+                {
+                    auto shActive = h.create(base(scale), false, QRectF(), nullptr, true);
+                    if (shActive.deco) {
+                        h.check(shActive.deco->borderOutline() == activeOutline && shActive.deco->borders() == QMarginsF(0, 0, 0, 0)
+                                    && shActive.deco->titleBar().height() == 0 && h.paintsNothing(shActive.deco, scale),
+                                QStringLiteral("shadow-only active-border at scale %1: matches titled, 0 borders").arg(scale));
+                        shActive.state->active = false;
+                        Q_EMIT shActive.window->w()->activeChanged(false);
+                        h.check(shActive.deco->borderOutline() == inactiveNormalOutline && shActive.deco->borders() == QMarginsF(0, 0, 0, 0),
+                                QStringLiteral("shadow-only active-border inactive at scale %1: reverts to normal hairline").arg(scale));
+                        shActive.state->active = true;
+                        Q_EMIT shActive.window->w()->activeChanged(true);
+                        shActive.state->maximized = true;
+                        Q_EMIT shActive.window->w()->maximizedChanged(true);
+                        h.check(shActive.deco->borderOutline().isNull() && !shActive.deco->shadow(),
+                                QStringLiteral("shadow-only active-border maximized at scale %1: outline and shadow cleared").arg(scale));
+                        h.destroy(shActive);
+                    }
+                }
+#endif
+
+                // Turning ActiveWindowBorder back off reverts live to the normal 1 px hairline.
+                writeConfig(QStringLiteral("RightGlyphs"), -1, true, -1, 0);
+                wait(5);
+                Q_EMIT h.settings->reconfigured();
+                h.check(baseline.deco->borderOutline() == normalOutline && baseline.deco->borders() == normalBorders && baseline.deco->shadow()
+                            && baseline.deco->shadow()->shadow() == normalShadow->shadow(),
+                        QStringLiteral("ActiveWindowBorder=false reconfigure at scale %1: reverts to exact normal hairline").arg(scale));
+
+                // Restore default config (keys absent).
+                writeConfig(QStringLiteral("RightGlyphs"), -1, true, -1, -1);
+                wait(5);
+            }
+            h.destroy(inactiveBaseline);
+            h.destroy(baseline);
+        }
+
         // State changes on a live decoration: no crash, borders follow.
         {
             writeConfig(QStringLiteral("RightGlyphs"), true, true);
@@ -2771,6 +2930,76 @@ int main(int argc, char **argv)
             }
             qApp->setProperty("KDE_COLOR_SCHEME_PATH", prevSchemeProp);
         }
+    }
+
+    // Active-window highlight border across fractional scales (including 1.325) and scheme changes
+    // (Dark / Light / High Contrast).
+    {
+        writeConfig(QStringLiteral("RightGlyphs"), -1, true, -1, 1);
+        wait(5);
+        for (const qreal s : {1.0, 1.25, 1.325, 4.0 / 3.0, 1.5, 1.75, 2.0}) {
+            auto in = h.create(base(s));
+            if (!in.deco) {
+                continue;
+            }
+            const QMarginsF activeBorders = in.deco->borders();
+            const BorderOutline activeOutline = in.deco->borderOutline();
+            const qreal devicePx = 1.0 / s;
+            const qreal expected = std::max(std::round(2.0 * s) / s, 2.0 * devicePx);
+            const qreal dpx = activeOutline.thickness() * s;
+            in.state->active = false;
+            Q_EMIT in.window->w()->activeChanged(false);
+            const BorderOutline inactiveOutline = in.deco->borderOutline();
+            h.check(!activeOutline.isNull() && std::abs(activeOutline.thickness() - expected) < 1e-6 && std::abs(dpx - std::round(dpx)) < 1e-4
+                        && activeOutline.thickness() >= 2.0 * devicePx - 1e-6 && activeOutline.thickness() > inactiveOutline.thickness() + 1e-6
+                        && in.deco->borders() == activeBorders,
+                    QStringLiteral("active-border scale %1: thickness %2 (%3 dpx) > inactive %4, borders unchanged")
+                        .arg(s)
+                        .arg(activeOutline.thickness(), 0, 'f', 4)
+                        .arg(dpx, 0, 'f', 2)
+                        .arg(inactiveOutline.thickness(), 0, 'f', 4));
+            h.destroy(in);
+        }
+
+        if (h.otherScheme) {
+            auto in = h.create(base(1));
+            if (in.deco) {
+                const QColor before = in.deco->borderOutline().color();
+                in.state->scheme = h.otherScheme;
+                Q_EMIT in.window->w()->paletteChanged(in.window->palette());
+                const QColor after = in.deco->borderOutline().color();
+                const QColor otherAccent = KColorScheme::createApplicationPalette(h.otherScheme).color(QPalette::Active, QPalette::Highlight);
+                h.check(after.isValid() && after.alpha() >= 200 && after.rgb() == otherAccent.rgb(),
+                        QStringLiteral("active-border paletteChanged: %1 -> %2 (expected accent %3)")
+                            .arg(before.name(QColor::HexArgb), after.name(QColor::HexArgb), otherAccent.name()));
+                h.destroy(in);
+            }
+        }
+
+        const QString hcPath = QFileInfo(parser.value(QStringLiteral("scheme"))).dir().filePath(QStringLiteral("PlasmaFusionHighContrast.colors"));
+        if (QFileInfo::exists(hcPath)) {
+            const KSharedConfig::Ptr hcScheme = KSharedConfig::openConfig(hcPath, KConfig::SimpleConfig);
+            const QVariant prevSchemeProp = qApp->property("KDE_COLOR_SCHEME_PATH");
+            qApp->setProperty("KDE_COLOR_SCHEME_PATH", hcPath);
+            auto in = h.create(base(1));
+            if (in.deco) {
+                in.state->scheme = hcScheme;
+                Q_EMIT in.window->w()->paletteChanged(in.window->palette());
+                const QColor activeColor = in.deco->borderOutline().color();
+                const QColor hcAccent = KColorScheme::createApplicationPalette(hcScheme).color(QPalette::Active, QPalette::Highlight);
+                in.window->setKeepAbove(true);
+                const QColor keepAboveColor = in.deco->borderOutline().color();
+                const QColor hcFocus = KColorScheme(QPalette::Active, KColorScheme::Window, hcScheme).decoration(KColorScheme::FocusColor).color();
+                h.check(activeColor.rgb() == hcAccent.rgb() && activeColor.alpha() == 255 && keepAboveColor.rgb() == hcFocus.rgb()
+                            && keepAboveColor.rgb() != activeColor.rgb(),
+                        QStringLiteral("active-border High Contrast: active %1 (accent %2), keep-above %3 (focus %4)")
+                            .arg(activeColor.name(QColor::HexArgb), hcAccent.name(), keepAboveColor.name(QColor::HexArgb), hcFocus.name()));
+                h.destroy(in);
+            }
+            qApp->setProperty("KDE_COLOR_SCHEME_PATH", prevSchemeProp);
+        }
+        writeConfig(QStringLiteral("RightGlyphs"), -1, true, -1, -1);
+        wait(5);
     }
 
     // Motion curve and AnimationDurationFactor=0 checks, plus default SemiBold (600) title font check
