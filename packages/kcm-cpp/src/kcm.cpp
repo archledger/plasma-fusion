@@ -134,12 +134,12 @@ bool PlasmaFusionKcm::State::operator==(const State &other) const
         && tabletMode == other.tabletMode && tabletApps == other.tabletApps && tabletDock == other.tabletDock && edgeLeft == other.edgeLeft
         && edgeRight == other.edgeRight && magnifiedSize == other.magnifiedSize && dockSize == other.dockSize && dockPosition == other.dockPosition
         && groupWindows == other.groupWindows && solidTopBar == other.solidTopBar && topBarAutoHide == other.topBarAutoHide
-        && alwaysShowIsland == other.alwaysShowIsland
-        && systemMeters == other.systemMeters && desktopIcons == other.desktopIcons && iconSize == other.iconSize && keyboardPolicy == other.keyboardPolicy
-        && quickSettingsWidth == other.quickSettingsWidth && homeIndicator == other.homeIndicator && launcherRecentFiles == other.launcherRecentFiles
-        && launcherRecentApps == other.launcherRecentApps && launcherPlaces == other.launcherPlaces && gestureSwipeUp == other.gestureSwipeUp
-        && gestureSwipeDown == other.gestureSwipeDown && gestureSwipeLeft == other.gestureSwipeLeft && gestureSwipeRight == other.gestureSwipeRight
-        && gesturePinchIn == other.gesturePinchIn && gesturePinchOut == other.gesturePinchOut && desktopsInOneRow == other.desktopsInOneRow;
+        && alwaysShowIsland == other.alwaysShowIsland && systemMeters == other.systemMeters && desktopIcons == other.desktopIcons && iconSize == other.iconSize
+        && keyboardPolicy == other.keyboardPolicy && quickSettingsWidth == other.quickSettingsWidth && homeIndicator == other.homeIndicator
+        && launcherRecentFiles == other.launcherRecentFiles && launcherRecentApps == other.launcherRecentApps && launcherPlaces == other.launcherPlaces
+        && gestureSwipeUp == other.gestureSwipeUp && gestureSwipeDown == other.gestureSwipeDown && gestureSwipeLeft == other.gestureSwipeLeft
+        && gestureSwipeRight == other.gestureSwipeRight && gesturePinchIn == other.gesturePinchIn && gesturePinchOut == other.gesturePinchOut
+        && desktopsInOneRow == other.desktopsInOneRow;
 }
 
 PlasmaFusionKcm::PlasmaFusionKcm(QObject *parent, const KPluginMetaData &metaData)
