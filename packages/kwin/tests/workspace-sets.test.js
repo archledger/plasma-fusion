@@ -83,6 +83,23 @@ const bidiPlan = parsePlan({
 assert.ok(bidiPlan);
 assert.strictEqual(bidiPlan.rules[0].screen, "DP-1");
 
+// Screen length counts Unicode codepoints (matching Python writers), not UTF-16 code units.
+const emojiScreen64 = "🖥".repeat(64);
+const emojiPlanOk = parsePlan({
+    ...basePlanObj,
+    apps: [{ desktopId: "org.kde.konsole.desktop", desktop: 1, screen: emojiScreen64, x: 0, y: 0, width: 0.5, height: 1 }],
+});
+assert.ok(emojiPlanOk, "64-codepoint astral-plane screen selector must be accepted");
+assert.strictEqual(emojiPlanOk.rules[0].screen, emojiScreen64);
+assert.strictEqual(
+    parsePlan({
+        ...basePlanObj,
+        apps: [{ desktopId: "org.kde.konsole.desktop", desktop: 1, screen: "🖥".repeat(65), x: 0, y: 0, width: 0.5, height: 1 }],
+    }),
+    null,
+    "65-codepoint astral-plane screen selector must be rejected"
+);
+
 // ---- 2. windowIdentities & multi-identity 1-to-1 matchRule
 assert.deepStrictEqual(
     windowIdentities("firefox", "/usr/share/applications/org.mozilla.firefox.desktop"),

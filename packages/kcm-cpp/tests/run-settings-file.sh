@@ -469,6 +469,47 @@ assert s["components"]["kwin"]["Plasma Fusion: Toggle Sticky Floating Window"] =
 assert s["components"]["org.plasmafusion.notifications.desktop"]["_launch"] == [[268435534, 0, 0, 0]], s
 PY' "$work/kga-v2-dst.json"
 
+# v2 workspaceSets: astral Unicode codepoint limits (41-emoji name, 33-emoji screen) and desktop-entry failure notes.
+python3 - "$work/v2-ws-edge.json" "$work/v2-ws-bad-emoji.json" <<'PY'
+import json, sys
+emoji_name = "🚀" * 41
+emoji_screen = "🖥" * 33
+json.dump({
+    "format": "plasma-fusion-settings",
+    "version": 2,
+    "workspaceSets": [{
+        "id": "emoji-set",
+        "name": emoji_name,
+        "desktopEntry": True,
+        "apps": [{"desktopId": "org.kde.konsole.desktop", "desktop": 1, "screen": emoji_screen, "x": 0.0, "y": 0.0, "width": 1.0, "height": 1.0}],
+    }],
+}, open(sys.argv[1], "w"), ensure_ascii=False)
+json.dump({
+    "format": "plasma-fusion-settings",
+    "version": 2,
+    "workspaceSets": [{
+        "id": "too-long",
+        "name": "🚀" * 81,
+        "desktopEntry": False,
+        "apps": [{"desktopId": "org.kde.konsole.desktop", "desktop": 1, "screen": "", "x": 0.0, "y": 0.0, "width": 1.0, "height": 1.0}],
+    }],
+}, open(sys.argv[2], "w"), ensure_ascii=False)
+PY
+mkdir -p "$work/data/applications"
+ln -sf "$work/good.json" "$work/data/applications/org.plasmafusion.workspaceset-emoji-set.desktop"
+LAYOUT=$work/layout-base.json KGA_STATE=$work/kga-v2-dst.json session v2-ws-edge "call importSettings $work/v2-ws-edge.json"
+check "  v2 workspaceSets accepts 41-emoji name / 33-emoji screen and reports blocked desktop entry" bash -c '
+  grep -q "Workspace set desktop entries could not be updated for: emoji-set." "$0" &&
+  python3 - "$1/plasmafusion-workspacesets.json" <<PY
+import json, sys
+s = json.load(open(sys.argv[1]))
+found = [x for x in s["sets"] if x["id"] == "emoji-set"]
+assert len(found) == 1 and len(found[0]["name"]) == 41 and len(found[0]["apps"][0]["screen"]) == 33, found
+PY' "$work/v2-ws-edge.log" "$XDG_CONFIG_HOME"
+rm -f "$work/data/applications/org.plasmafusion.workspaceset-emoji-set.desktop"
+LAYOUT=$work/layout-base.json KGA_STATE=$work/kga-v2-dst.json session v2-ws-bad-emoji "call importSettings $work/v2-ws-bad-emoji.json"
+check "  v2 workspaceSets rejects 81-emoji name" grep -q "a workspace set name is empty or too long" "$work/v2-ws-bad-emoji.log"
+
 # v2 shortcut conflict preserves existing binding instead of clearing it first.
 cat >"$work/kga-conflict.json" <<'JSON'
 {"components": {

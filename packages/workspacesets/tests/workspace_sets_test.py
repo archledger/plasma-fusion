@@ -9,9 +9,11 @@ Run:
 
 from __future__ import annotations
 
+import fcntl
 import importlib.machinery
 import importlib.util
 import json
+import os
 from pathlib import Path
 import stat
 import subprocess
@@ -584,6 +586,62 @@ ini.write_text("\\n".join(lines) + "\\n", encoding="utf-8")
         res_retry_rm = self.run_cli("remove", "esc-set")
         self.assertEqual(res_retry_rm.returncode, 0, res_retry_rm.stderr)
         self.assertFalse(any(s["id"] == "esc-set" for s in json.loads(self.run_cli("list", "--json").stdout)["sets"]))
+
+    def test_surrogate_rejection_and_store_flock_serialization(self) -> None:
+        mod = load_helper()
+        with self.assertRaises(ValueError):
+            mod.sanitize_name("bad\ud800name")
+        with self.assertRaises(ValueError):
+            mod.sanitize_screen("DP-\udc00")
+
+        # Seed set A, then hold plasmafusion-workspacesets.lock while spawning save B.
+        res_a = self.run_cli("save", "Set A", "--id", "set-a", "--app", "org.kde.konsole.desktop@left")
+        self.assertEqual(res_a.returncode, 0, res_a.stderr)
+        lock_path = self.config_home / "plasmafusion-workspacesets.lock"
+        lock_fd = os.open(str(lock_path), os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+        fcntl.flock(lock_fd, fcntl.LOCK_EX)
+        proc = subprocess.Popen(
+            [sys.executable, str(HELPER_PATH), "save", "Set B", "--id", "set-b", "--app", "org.kde.kate.desktop@right"],
+            env=self.env,
+            text=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+        time.sleep(0.15)
+        self.assertIsNone(proc.poll(), "save must wait for plasmafusion-workspacesets.lock")
+        # Write set C directly while holding the lock; save B must read and preserve set C.
+        store_doc = json.loads(self.store_path.read_text(encoding="utf-8"))
+        store_doc["sets"].append({
+            "id": "set-c",
+            "name": "Set C",
+            "desktopEntry": False,
+            "apps": [{
+                "desktopId": "org.kde.dolphin.desktop",
+                "desktop": 1,
+                "screen": "",
+                "x": 0.0,
+                "y": 0.0,
+                "width": 1.0,
+                "height": 1.0,
+            }],
+        })
+        self.store_path.write_text(json.dumps(store_doc, indent=2) + "\n", encoding="utf-8")
+        fcntl.flock(lock_fd, fcntl.LOCK_UN)
+        os.close(lock_fd)
+        stdout, stderr = proc.communicate(timeout=5.0)
+        self.assertEqual(proc.returncode, 0, stderr)
+        final_ids = sorted(s["id"] for s in json.loads(self.run_cli("list", "--json").stdout)["sets"])
+        self.assertEqual(final_ids, ["set-a", "set-b", "set-c"])
+
+        # Symlink at store lock file is refused.
+        lock_path.unlink()
+        decoy = self.root / "decoy.lock"
+        decoy.write_text("", encoding="utf-8")
+        lock_path.symlink_to(decoy)
+        res_sym = self.run_cli("save", "Set D", "--id", "set-d", "--app", "org.kde.konsole.desktop@left")
+        self.assertNotEqual(res_sym.returncode, 0)
+        self.assertIn("symbolic link", res_sym.stderr)
+        lock_path.unlink()
 
 
 if __name__ == "__main__":

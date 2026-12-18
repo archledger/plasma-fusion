@@ -45,14 +45,14 @@ sources, excluding `tests/`). For the full threat model and known gaps, see
 applet tracked in `packages/notifications-cpp/UPSTREAM-FILES`; the Plasma Fusion delta is the
 banner keyboard triage, version gate, and `gate/` wrapper.)*
 
-### Tier 3 — Network, login gate, user services, parsers, and shell callers (12,803 lines + 12 QML files)
+### Tier 3 — Network, login gate, user services, parsers, and shell callers (12,870 lines + 12 QML files)
 
 | Component | Path | Lines | Exposure |
 |---|---|---|---|
 | Captive-portal sign-in resolver | `packages/portal-login/plasma-fusion-portal-login` | 1,115 | Hostile Wi-Fi DHCP/HTTP/HTML/JS/JSON/gzip (click-initiated only; ClusterFuzzLite fuzzed) |
-| Pre-desktop login compatibility gate | `tools/device/gate/plasma-fusion-gate.sh` | 2,545 | Runs before KWin/plasmashell on every login (`timeout -k 1 4`, always exits 0) |
-| Profile portability & tiling-shortcut CLI | `tools/device/profile-io.py` | 5,402 | Untrusted v1/v2 JSON profile import (8 MiB cap, `O_NOFOLLOW` symlink/FIFO refusal, shortcut allowlist, atomic `0600` writes) |
-| Named Workspace Sets helper | `packages/workspacesets/plasma-fusion-workspace-set` | 1,398 | Local-only `.desktop` parsing, strict `SET_ID_RE`/`DESKTOP_ID_RE` validation, `O_NOFOLLOW` + `0600` atomic JSON/IPC writes (1 MiB / 32 sets / 1..12 apps), zero `shell=True`, zero network |
+| Pre-desktop login compatibility gate | `tools/device/gate/plasma-fusion-gate.sh` | 2,549 | Runs before KWin/plasmashell on every login (`timeout -k 1 4`, always exits 0) |
+| Profile portability & tiling-shortcut CLI | `tools/device/profile-io.py` | 5,451 | Untrusted v1/v2 JSON profile import (8 MiB cap, `O_NOFOLLOW` symlink/FIFO refusal, shortcut allowlist, atomic `0600` writes) |
+| Named Workspace Sets helper | `packages/workspacesets/plasma-fusion-workspace-set` | 1,412 | Local-only `.desktop` parsing, strict `SET_ID_RE`/`DESKTOP_ID_RE` validation, `O_NOFOLLOW` + `0600` atomic JSON/IPC writes (1 MiB / 32 sets / 1..12 apps), zero `shell=True`, zero network |
 | Discrete-GPU `.desktop` launcher helper | `packages/gpu-launch/plasma-fusion-gpu-launch` | 550 | Parses third-party `.desktop` `Exec=`/`Path=` without shell evaluation (strict `DESKTOP_ID_RE`, spawns via `kstart --`) |
 | Wayland plain-text clipboard reader | `packages/clipboard-plain/plasma-fusion-clipboard-plain` | 482 | Raw Wayland `ext_data_control_v1`/`zwlr_data_control_v1` wire reader (honors `x-kde-passwordManagerHint=secret`, 1 MiB / 64 KiB frame caps) |
 | Familiar app icons daemon | `packages/appicons/plasma-fusion-app-icons` | 705 | Reads third-party `.desktop` files and renders untrusted SVGs |
@@ -154,7 +154,7 @@ Start with the code that actually runs as `root` on a user's machine.
       8 MiB portable profile cap), strict shortcut allowlist, snippet bounds (`200` items / `16 KiB`
       body), `Exec` injection refusal on App Pairs, `workspaceSets` bounds (`32` sets / `1..12` apps),
       and `0600` atomic writes.
-    - `packages/workspacesets/plasma-fusion-workspace-set` (1,398 L): verify strict `SET_ID_RE` /
+    - `packages/workspacesets/plasma-fusion-workspace-set` (1,412 L): verify strict `SET_ID_RE` /
       `DESKTOP_ID_RE` validation, `O_NOFOLLOW` + `0600` atomic writes on
       `plasmafusion-workspacesets.json` (1 MiB cap) and separate
       `plasmafusion-workspacesets-apply.ini` / `plasmafusion-workspacesets-capture.ini`

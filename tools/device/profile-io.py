@@ -13,6 +13,7 @@ full backward compatibility for v1 files, plus guided zero-collision presets for
 dynamic-tiling KWin actions.
 """
 import errno
+import fcntl
 import hashlib
 import json
 import math
@@ -26,6 +27,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from contextlib import contextmanager
 from urllib.parse import unquote as _url_unquote
 
 PROFILE_FORMAT = "plasma-fusion-settings"
@@ -2012,10 +2014,43 @@ def _ws_store_path():
     return os.path.join(xdg_config_home(), "plasmafusion-workspacesets.json")
 
 
+def _ws_store_lock_path():
+    return os.path.join(xdg_config_home(), "plasmafusion-workspacesets.lock")
+
+
+@contextmanager
+def _ws_store_lock():
+    lock_path = _ws_store_lock_path()
+    os.makedirs(os.path.dirname(lock_path), exist_ok=True)
+    check_target_not_symlink_or_special(lock_path)
+    flags = os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0)
+    try:
+        fd = os.open(lock_path, flags, 0o600)
+    except OSError as exc:
+        if exc.errno == errno.ELOOP:
+            raise ValueError(f"refusing symbolic link: {lock_path}") from exc
+        raise ValueError(f"cannot open workspace sets lock {lock_path}: {exc}") from exc
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise ValueError(f"refusing non-regular workspace sets lock: {lock_path}")
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+    finally:
+        os.close(fd)
+
+
 def _sanitize_ws_text(raw, max_len, field_label, allow_empty=False):
     if not isinstance(raw, str):
         raise ValueError(f"{field_label} must be a string")
     cleaned = WORKSPACE_SET_CONTROL_BIDI_RE.sub("", raw).strip()
+    try:
+        cleaned.encode("utf-8")
+    except UnicodeEncodeError as exc:
+        raise ValueError(f"{field_label} contains invalid Unicode characters") from exc
     if not allow_empty and not cleaned:
         raise ValueError(f"{field_label} cannot be empty")
     if len(cleaned) > max_len:
@@ -2115,12 +2150,7 @@ def export_workspace_sets():
     return validate_workspace_sets(doc.get("sets"))
 
 
-def import_workspace_sets(sets_in, dry_run=False):
-    notes = []
-    normalized = validate_workspace_sets(sets_in)
-    if not normalized:
-        return 0, notes
-    path = _ws_store_path()
+def _merge_workspace_sets_payload(path, normalized):
     check_target_not_symlink_or_special(path)
     existing = []
     if os.path.lexists(path):
@@ -2136,14 +2166,26 @@ def import_workspace_sets(sets_in, dry_run=False):
                 raise ValueError(f"merged workspace sets exceed maximum of {WORKSPACE_SETS_MAX} entries")
             by_id[sid] = len(merged)
             merged.append(item)
-    if dry_run:
-        return len(normalized), notes
-
-    os.makedirs(os.path.dirname(path), exist_ok=True)
     payload = (json.dumps({"version": 1, "sets": merged}, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
     if len(payload) > WORKSPACE_SET_STORE_MAX_BYTES:
         raise ValueError("workspace sets store exceeds maximum size of 1 MiB")
-    atomic_write_bytes(path, payload, mode=0o600)
+    return payload
+
+
+def import_workspace_sets(sets_in, dry_run=False):
+    notes = []
+    normalized = validate_workspace_sets(sets_in)
+    if not normalized:
+        return 0, notes
+    path = _ws_store_path()
+    if dry_run:
+        _merge_workspace_sets_payload(path, normalized)
+        return len(normalized), notes
+
+    with _ws_store_lock():
+        payload = _merge_workspace_sets_payload(path, normalized)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        atomic_write_bytes(path, payload, mode=0o600)
 
     helper = find_helper("plasma-fusion-workspace-set")
     helper_ok = bool(helper and _safe_exec_helper_path(helper))

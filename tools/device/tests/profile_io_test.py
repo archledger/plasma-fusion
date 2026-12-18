@@ -2723,6 +2723,7 @@ class WorkspaceSetsPortabilityTest(unittest.TestCase):
             [{**base, "id": "Upper"}],
             [{**base, "name": "\x00\u202e"}],
             [{**base, "name": "x" * 81}],
+            [{**base, "name": "bad\ud800name"}],
             [{**base, "desktopEntry": "yes"}],
             [{**base, "Exec": "sh -c id"}],
             [{**base, "apps": []}],
@@ -2733,6 +2734,7 @@ class WorkspaceSetsPortabilityTest(unittest.TestCase):
             [{**base, "apps": [{**base["apps"][0], "desktop": 26}]}],
             [{**base, "apps": [{**base["apps"][0], "desktop": True}]}],
             [{**base, "apps": [{**base["apps"][0], "screen": "s" * 65}]}],
+            [{**base, "apps": [{**base["apps"][0], "screen": "DP-\udc00"}]}],
             [{**base, "apps": [{**base["apps"][0], "x": 0.7, "width": 0.5}]}],
             [{**base, "apps": [{**base["apps"][0], "width": 0.04}]}],
         ]
@@ -2803,6 +2805,71 @@ class WorkspaceSetsPortabilityTest(unittest.TestCase):
                 self.mod.export_workspace_sets()
             with self.assertRaises(ValueError):
                 self.mod.import_workspace_sets([src_set], dry_run=False)
+            os.unlink(store)
+
+            # Dry-run enforces 1 MiB merged store limit without creating store or lock files.
+            lock_path = os.path.join(self.cfg, "plasmafusion-workspacesets.lock")
+            if os.path.exists(lock_path):
+                os.unlink(lock_path)
+            huge_set = self._sample_set(set_id="huge", desktop_entry=False)
+            huge_set["apps"] = [
+                {
+                    "desktopId": ("a" * (1024 * 1024)) + ".desktop",
+                    "desktop": 1,
+                    "screen": "",
+                    "x": 0.0,
+                    "y": 0.0,
+                    "width": 1.0,
+                    "height": 1.0,
+                }
+            ]
+            with self.assertRaisesRegex(ValueError, "1 MiB"):
+                self.mod.import_workspace_sets([huge_set], dry_run=True)
+            self.assertFalse(os.path.exists(store))
+            self.assertFalse(os.path.exists(lock_path))
+
+            # Store read-merge-write is serialized via plasmafusion-workspacesets.lock.
+            import fcntl
+            import threading
+            import time
+
+            set_a = self._sample_set(set_id="set-a", name="Set A", desktop_entry=False)
+            set_b = self._sample_set(set_id="set-b", name="Set B", desktop_entry=False)
+            set_c = self._sample_set(set_id="set-c", name="Set C", desktop_entry=False)
+            with open(store, "w", encoding="utf-8") as f:
+                json.dump({"version": 1, "sets": [set_a]}, f)
+            lock_fd = os.open(lock_path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+            fcntl.flock(lock_fd, fcntl.LOCK_EX)
+            err_box = []
+
+            def run_import():
+                try:
+                    self.mod.import_workspace_sets([set_b], dry_run=False)
+                except Exception as exc:  # pragma: no cover
+                    err_box.append(exc)
+
+            worker = threading.Thread(target=run_import)
+            worker.start()
+            time.sleep(0.12)
+            # While lock is held, concurrent writer saves set_c; import must wait and merge both.
+            self.assertTrue(worker.is_alive(), "import_workspace_sets must wait for store lock")
+            with open(store, "w", encoding="utf-8") as f:
+                json.dump({"version": 1, "sets": [set_a, set_c]}, f)
+            fcntl.flock(lock_fd, fcntl.LOCK_UN)
+            os.close(lock_fd)
+            worker.join(timeout=5.0)
+            self.assertFalse(worker.is_alive())
+            self.assertEqual(err_box, [])
+            with open(store, encoding="utf-8") as f:
+                merged_ids = [s["id"] for s in json.load(f)["sets"]]
+            self.assertEqual(sorted(merged_ids), ["set-a", "set-b", "set-c"])
+
+            # Symlink store lock file is refused cleanly.
+            os.unlink(lock_path)
+            os.symlink(decoy, lock_path)
+            with self.assertRaisesRegex(ValueError, "symbolic link"):
+                self.mod.import_workspace_sets([set_b], dry_run=False)
+            os.unlink(lock_path)
 
 
 if __name__ == "__main__":

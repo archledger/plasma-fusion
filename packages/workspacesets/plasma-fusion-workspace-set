@@ -127,6 +127,10 @@ def capture_ipc_lock_path(env: dict[str, str] | None = None) -> Path:
     return xdg_config_home(env) / "plasmafusion-workspacesets-capture.lock"
 
 
+def store_lock_path(env: dict[str, str] | None = None) -> Path:
+    return xdg_config_home(env) / "plasmafusion-workspacesets.lock"
+
+
 def desktop_entry_path(set_id: str, env: dict[str, str] | None = None) -> Path:
     return xdg_data_home(env) / "applications" / f"org.plasmafusion.workspaceset-{set_id}.desktop"
 
@@ -153,6 +157,10 @@ def sanitize_name(raw: object) -> str:
     if not isinstance(raw, str):
         raise ValueError("workspace set name must be a string")
     cleaned = strip_control_and_bidi(raw).strip()
+    try:
+        cleaned.encode("utf-8")
+    except UnicodeEncodeError as exc:
+        raise ValueError("workspace set name contains invalid Unicode characters") from exc
     if not cleaned:
         raise ValueError("workspace set name cannot be empty")
     if len(cleaned) > MAX_NAME_LEN:
@@ -166,6 +174,10 @@ def sanitize_screen(raw: object) -> str:
     if not isinstance(raw, str):
         raise ValueError("screen must be a string")
     cleaned = strip_control_and_bidi(raw).strip()
+    try:
+        cleaned.encode("utf-8")
+    except UnicodeEncodeError as exc:
+        raise ValueError("screen name contains invalid Unicode characters") from exc
     if len(cleaned) > MAX_SCREEN_LEN:
         raise ValueError(f"screen name exceeds {MAX_SCREEN_LEN} characters")
     return cleaned
@@ -1221,32 +1233,33 @@ def cmd_save(args: argparse.Namespace) -> int:
             "desktopEntry": bool(args.desktop_entry),
             "apps": apps,
         })
-        store = load_store()
-        sets = list(store["sets"])  # type: ignore[arg-type]
-        existing_idx = next((i for i, item in enumerate(sets) if item["id"] == set_id), None)
-        if existing_idx is not None:
-            sets[existing_idx] = ws
-        else:
-            if len(sets) >= MAX_SETS:
-                raise ValueError(f"maximum of {MAX_SETS} workspace sets reached; remove one before adding another")
-            sets.append(ws)
-        # Update or remove the optional desktop entry before committing the store so a
-        # launcher write/unlink failure never leaves the store out of sync.
-        de_dest = desktop_entry_path(set_id)
-        had_de_before = de_dest.exists() or de_dest.is_symlink()
-        if args.desktop_entry:
-            write_desktop_entry(ws)
-        else:
-            remove_desktop_entry(set_id)
-        try:
-            save_store({"version": STORE_VERSION, "sets": sets})
-        except (OSError, ValueError):
-            if args.desktop_entry and not had_de_before:
-                try:
-                    remove_desktop_entry(set_id)
-                except (OSError, ValueError):
-                    pass
-            raise
+        with _ipc_lock(store_lock_path()):
+            store = load_store()
+            sets = list(store["sets"])  # type: ignore[arg-type]
+            existing_idx = next((i for i, item in enumerate(sets) if item["id"] == set_id), None)
+            if existing_idx is not None:
+                sets[existing_idx] = ws
+            else:
+                if len(sets) >= MAX_SETS:
+                    raise ValueError(f"maximum of {MAX_SETS} workspace sets reached; remove one before adding another")
+                sets.append(ws)
+            # Update or remove the optional desktop entry before committing the store so a
+            # launcher write/unlink failure never leaves the store out of sync.
+            de_dest = desktop_entry_path(set_id)
+            had_de_before = de_dest.exists() or de_dest.is_symlink()
+            if args.desktop_entry:
+                write_desktop_entry(ws)
+            else:
+                remove_desktop_entry(set_id)
+            try:
+                save_store({"version": STORE_VERSION, "sets": sets})
+            except (OSError, ValueError):
+                if args.desktop_entry and not had_de_before:
+                    try:
+                        remove_desktop_entry(set_id)
+                    except (OSError, ValueError):
+                        pass
+                raise
     except (OSError, ValueError) as exc:
         sys.stderr.write(f"plasma-fusion-workspace-set: {exc}\n")
         return 1
@@ -1302,16 +1315,17 @@ def cmd_remove(args: argparse.Namespace) -> int:
         sys.stderr.write(f"plasma-fusion-workspace-set: invalid workspace set id: {args.id!r}\n")
         return 2
     try:
-        store = load_store()
-        sets = list(store["sets"])  # type: ignore[arg-type]
-        kept = [s for s in sets if s["id"] != args.id]
-        if len(kept) == len(sets):
-            sys.stderr.write(f"plasma-fusion-workspace-set: workspace set not found: {args.id}\n")
-            return 1
-        # Remove the optional desktop entry first so a failed unlink keeps the set in the store
-        # for clean retry after permissions or target issues are resolved.
-        remove_desktop_entry(args.id)
-        save_store({"version": STORE_VERSION, "sets": kept})
+        with _ipc_lock(store_lock_path()):
+            store = load_store()
+            sets = list(store["sets"])  # type: ignore[arg-type]
+            kept = [s for s in sets if s["id"] != args.id]
+            if len(kept) == len(sets):
+                sys.stderr.write(f"plasma-fusion-workspace-set: workspace set not found: {args.id}\n")
+                return 1
+            # Remove the optional desktop entry first so a failed unlink keeps the set in the store
+            # for clean retry after permissions or target issues are resolved.
+            remove_desktop_entry(args.id)
+            save_store({"version": STORE_VERSION, "sets": kept})
     except (OSError, ValueError) as exc:
         sys.stderr.write(f"plasma-fusion-workspace-set: {exc}\n")
         return 1

@@ -60,6 +60,7 @@
 #include <cstring>
 #include <fcntl.h>
 #include <limits>
+#include <sys/file.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -1390,6 +1391,69 @@ QString workspaceSetStorePath()
     return QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + u"/plasmafusion-workspacesets.json"_s;
 }
 
+QString workspaceSetStoreLockPath()
+{
+    return QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + u"/plasmafusion-workspacesets.lock"_s;
+}
+
+class WorkspaceSetStoreLock
+{
+public:
+    WorkspaceSetStoreLock() = default;
+    WorkspaceSetStoreLock(const WorkspaceSetStoreLock &) = delete;
+    WorkspaceSetStoreLock &operator=(const WorkspaceSetStoreLock &) = delete;
+    ~WorkspaceSetStoreLock()
+    {
+        if (m_fd >= 0) {
+            ::flock(m_fd, LOCK_UN);
+            ::close(m_fd);
+        }
+    }
+
+    QString lock(const QString &lockPath)
+    {
+        const QString lockDir = QFileInfo(lockPath).absolutePath();
+        if (!QDir().mkpath(lockDir)) {
+            return i18nc("@info %1 directory", "could not create %1", lockDir);
+        }
+        const QString targetProblem = checkWritableTarget(lockPath);
+        if (!targetProblem.isEmpty()) {
+            return targetProblem;
+        }
+        const QByteArray encoded = QFile::encodeName(lockPath);
+        const int fd = ::open(encoded.constData(), O_CREAT | O_RDWR | O_NOFOLLOW | O_CLOEXEC, 0600);
+        if (fd < 0) {
+            if (errno == ELOOP) {
+                return i18nc("@info reason", "symbolic links are not supported");
+            }
+            return QString::fromLocal8Bit(std::strerror(errno));
+        }
+        struct stat st{};
+        if (::fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) {
+            ::close(fd);
+            return i18nc("@info reason", "the lock path is not a regular file");
+        }
+        while (::flock(fd, LOCK_EX) != 0) {
+            if (errno == EINTR) {
+                continue;
+            }
+            const int err = errno;
+            ::close(fd);
+            return QString::fromLocal8Bit(std::strerror(err));
+        }
+        m_fd = fd;
+        return {};
+    }
+
+private:
+    int m_fd = -1;
+};
+
+qsizetype unicodeCodepointCount(const QString &text)
+{
+    return text.toUcs4().size();
+}
+
 bool validWorkspaceSetId(const QString &value)
 {
     static const QRegularExpression wsIdRe(u"^[a-z0-9][a-z0-9._-]{0,63}$"_s);
@@ -1487,7 +1551,7 @@ QString workspaceSetsProblem(const QJsonValue &value, QJsonArray *normalizedOut 
         }
         seenIds.insert(setId);
         const QString name = stripWorkspaceSetControlAndBidi(entry.value(u"name"_s).toString());
-        if (name.isEmpty() || name.size() > s_workspaceSetNameMax) {
+        if (name.isEmpty() || unicodeCodepointCount(name) > s_workspaceSetNameMax) {
             return i18nc("@info reason", "a workspace set name is empty or too long");
         }
         bool desktopEntry = false;
@@ -1527,7 +1591,7 @@ QString workspaceSetsProblem(const QJsonValue &value, QJsonArray *normalizedOut 
                     return i18nc("@info reason", "a workspace set app entry has an invalid screen");
                 }
                 screen = stripWorkspaceSetControlAndBidi(app.value(u"screen"_s).toString());
-                if (screen.size() > s_workspaceSetScreenMax) {
+                if (unicodeCodepointCount(screen) > s_workspaceSetScreenMax) {
                     return i18nc("@info reason", "a workspace set app entry screen name is too long");
                 }
             }
@@ -1617,62 +1681,70 @@ void importWorkspaceSetsSection(const QJsonArray &setsIn, QStringList *notes, in
         return;
     }
     const QString storePath = workspaceSetStorePath();
-    const QString targetProblem = checkWritableTarget(storePath);
-    if (!targetProblem.isEmpty()) {
-        notes->append(i18nc("@info %1 reason", "Workspace sets could not be written: %1.", targetProblem));
-        return;
-    }
-    QString existingErr;
-    const QJsonArray existing = exportWorkspaceSetsSection(&existingErr);
-    if (!existingErr.isEmpty()) {
-        notes->append(i18nc("@info %1 reason", "Workspace sets could not be read before merging: %1.", existingErr));
-        return;
-    }
+    {
+        WorkspaceSetStoreLock storeLock;
+        const QString lockErr = storeLock.lock(workspaceSetStoreLockPath());
+        if (!lockErr.isEmpty()) {
+            notes->append(i18nc("@info %1 reason", "Workspace sets could not be locked: %1.", lockErr));
+            return;
+        }
+        const QString targetProblem = checkWritableTarget(storePath);
+        if (!targetProblem.isEmpty()) {
+            notes->append(i18nc("@info %1 reason", "Workspace sets could not be written: %1.", targetProblem));
+            return;
+        }
+        QString existingErr;
+        const QJsonArray existing = exportWorkspaceSetsSection(&existingErr);
+        if (!existingErr.isEmpty()) {
+            notes->append(i18nc("@info %1 reason", "Workspace sets could not be read before merging: %1.", existingErr));
+            return;
+        }
 
-    QList<QJsonObject> merged;
-    QHash<QString, int> indexById;
-    for (const QJsonValue &val : existing) {
-        const QJsonObject obj = val.toObject();
-        indexById.insert(obj.value(u"id"_s).toString(), merged.size());
-        merged.append(obj);
-    }
-    for (const QJsonValue &val : normalized) {
-        const QJsonObject obj = val.toObject();
-        const QString id = obj.value(u"id"_s).toString();
-        if (indexById.contains(id)) {
-            merged[indexById.value(id)] = obj;
-        } else {
-            if (merged.size() >= s_workspaceSetsMax) {
-                notes->append(i18nc("@info %1 limit", "Workspace sets could not be merged: more than %1 workspace sets would result.", s_workspaceSetsMax));
-                return;
-            }
-            indexById.insert(id, merged.size());
+        QList<QJsonObject> merged;
+        QHash<QString, int> indexById;
+        for (const QJsonValue &val : existing) {
+            const QJsonObject obj = val.toObject();
+            indexById.insert(obj.value(u"id"_s).toString(), merged.size());
             merged.append(obj);
         }
-    }
+        for (const QJsonValue &val : normalized) {
+            const QJsonObject obj = val.toObject();
+            const QString id = obj.value(u"id"_s).toString();
+            if (indexById.contains(id)) {
+                merged[indexById.value(id)] = obj;
+            } else {
+                if (merged.size() >= s_workspaceSetsMax) {
+                    notes->append(i18nc("@info %1 limit", "Workspace sets could not be merged: more than %1 workspace sets would result.", s_workspaceSetsMax));
+                    return;
+                }
+                indexById.insert(id, merged.size());
+                merged.append(obj);
+            }
+        }
 
-    QJsonArray mergedArr;
-    for (const QJsonObject &obj : merged) {
-        mergedArr.append(obj);
-    }
-    const QJsonObject storeObj{{u"version"_s, 1}, {u"sets"_s, mergedArr}};
-    const QByteArray bytes = QJsonDocument(storeObj).toJson(QJsonDocument::Indented);
-    if (bytes.size() > s_workspaceSetStoreMaxBytes) {
-        notes->append(i18nc("@info", "Workspace sets could not be written: the store exceeds 1 MiB."));
-        return;
-    }
-    const QString storeDir = QFileInfo(storePath).absolutePath();
-    if (!QDir().mkpath(storeDir)) {
-        notes->append(i18nc("@info %1 directory", "Workspace sets could not be written: could not create %1.", storeDir));
-        return;
-    }
-    QSaveFile out(storePath);
-    constexpr QFileDevice::Permissions ownerMask = QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ReadUser | QFileDevice::WriteUser;
-    if (!out.open(QIODevice::WriteOnly) || !out.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner) || (out.permissions() & ~ownerMask) != 0
-        || !checkWritableTarget(storePath).isEmpty() || out.write(bytes) < 0 || !out.commit()) {
-        out.cancelWriting();
-        notes->append(i18nc("@info %1 reason", "Workspace sets could not be written: %1.", out.errorString()));
-        return;
+        QJsonArray mergedArr;
+        for (const QJsonObject &obj : merged) {
+            mergedArr.append(obj);
+        }
+        const QJsonObject storeObj{{u"version"_s, 1}, {u"sets"_s, mergedArr}};
+        const QByteArray bytes = QJsonDocument(storeObj).toJson(QJsonDocument::Indented);
+        if (bytes.size() > s_workspaceSetStoreMaxBytes) {
+            notes->append(i18nc("@info", "Workspace sets could not be written: the store exceeds 1 MiB."));
+            return;
+        }
+        const QString storeDir = QFileInfo(storePath).absolutePath();
+        if (!QDir().mkpath(storeDir)) {
+            notes->append(i18nc("@info %1 directory", "Workspace sets could not be written: could not create %1.", storeDir));
+            return;
+        }
+        QSaveFile out(storePath);
+        constexpr QFileDevice::Permissions ownerMask = QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ReadUser | QFileDevice::WriteUser;
+        if (!out.open(QIODevice::WriteOnly) || !out.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner) || (out.permissions() & ~ownerMask) != 0
+            || !checkWritableTarget(storePath).isEmpty() || out.write(bytes) < 0 || !out.commit()) {
+            out.cancelWriting();
+            notes->append(i18nc("@info %1 reason", "Workspace sets could not be written: %1.", out.errorString()));
+            return;
+        }
     }
     if (writtenOut) {
         *writtenOut = normalized.size();
@@ -1682,6 +1754,7 @@ void importWorkspaceSetsSection(const QJsonArray &setsIn, QStringList *notes, in
     const QString appsDirPath = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + u"/applications"_s;
     bool sycocaDirty = false;
     bool skippedDesktopEntries = false;
+    QStringList failedDesktopEntries;
     for (const QJsonValue &val : normalized) {
         const QJsonObject obj = val.toObject();
         const QString id = obj.value(u"id"_s).toString();
@@ -1694,6 +1767,7 @@ void importWorkspaceSetsSection(const QJsonArray &setsIn, QStringList *notes, in
                 continue;
             }
             if (!QDir().mkpath(appsDirPath) || !checkWritableTarget(dest).isEmpty()) {
+                failedDesktopEntries.append(id);
                 continue;
             }
             const int appCount = obj.value(u"apps"_s).toArray().size();
@@ -1715,18 +1789,26 @@ void importWorkspaceSetsSection(const QJsonArray &setsIn, QStringList *notes, in
                 sycocaDirty = true;
             } else {
                 deOut.cancelWriting();
+                failedDesktopEntries.append(id);
             }
         } else {
             struct stat destSt{};
-            if (::lstat(QFile::encodeName(dest).constData(), &destSt) == 0 && S_ISREG(destSt.st_mode)) {
-                if (QFile::remove(dest)) {
+            if (::lstat(QFile::encodeName(dest).constData(), &destSt) == 0) {
+                if (S_ISREG(destSt.st_mode) && QFile::remove(dest)) {
                     sycocaDirty = true;
+                } else {
+                    failedDesktopEntries.append(id);
                 }
             }
         }
     }
     if (skippedDesktopEntries) {
         notes->append(i18nc("@info", "The workspace-set helper is not installed on this computer, so workspace set desktop entries were skipped."));
+    }
+    if (!failedDesktopEntries.isEmpty()) {
+        notes->append(i18nc("@info %1 comma-separated workspace set ids",
+                            "Workspace set desktop entries could not be updated for: %1.",
+                            failedDesktopEntries.join(u", "_s)));
     }
     if (sycocaDirty) {
         const QString sycoca = QStandardPaths::findExecutable(u"kbuildsycoca6"_s);

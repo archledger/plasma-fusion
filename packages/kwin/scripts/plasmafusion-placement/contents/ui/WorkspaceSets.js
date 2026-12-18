@@ -36,7 +36,7 @@ function sanitizeScreen(raw) {
         return null;
     }
     const cleaned = raw.replace(CONTROL_AND_BIDI_RE, "").trim();
-    if (cleaned.length > MAX_SCREEN_LEN) {
+    if (Array.from(cleaned).length > MAX_SCREEN_LEN) {
         return null;
     }
     return cleaned;
