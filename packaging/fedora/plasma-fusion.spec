@@ -178,6 +178,12 @@ Recommends:     tesseract
 Recommends:     qt6-qtmultimedia
 Recommends:     /usr/bin/ffmpeg
 Recommends:     /usr/bin/ffprobe
+# GTK 3/4 colour, font and window-button sync (kde-gtk-config), the Breeze GTK base theme that
+# plasma-fusion.css layers over, and the GTK portal backend serving org.freedesktop.appearance
+# contrast (High Contrast).
+Recommends:     kde-gtk-config
+Recommends:     breeze-gtk
+Recommends:     xdg-desktop-portal-gtk
 # The compiled parts of the same build: the window decoration, the settings page, Quick Look,
 # copy text's selection overlay, the widget style and dock LauncherEntry support by default, the
 # tablet gestures for convertibles.
@@ -190,6 +196,11 @@ Recommends:     %{name}-style%{?_isa} = %{version}-%{release}
 Recommends:     %{name}-launcherentry%{?_isa} = %{version}-%{release}
 Suggests:       %{name}-navigation%{?_isa} = %{version}-%{release}
 %endif
+# Qt 5 fallback for applications still built against Qt 5 (plasma-fusion-style is Qt 6 only):
+# Plasma colour schemes, icons, file dialogs and the Qt 5 Breeze style without pulling Qt 5/KF5
+# into pure Qt 6 installs by default.
+Suggests:       plasma-integration-qt5
+Suggests:       plasma-breeze-qt5
 # The design's Code and Notes apps, the terminal whose theme is included, the login screen
 # styled by tools/system/greeter-apply.sh (plasma-login-manager or SDDM).
 Suggests:       kate
