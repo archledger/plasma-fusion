@@ -28,7 +28,7 @@ function masterTileRect(fraction) {
 }
 
 function isDesktopLayout(mode) {
-    return mode === "floating" || mode === "master-stack" || mode === "dwindle";
+    return mode === "floating" || mode === "master-stack" || mode === "dwindle" || mode === "columns";
 }
 
 // Effective inner gap: SmartGaps drops gaps to 0 while at most one window is tiled.
@@ -131,6 +131,131 @@ function planWorkspaceMasterStack(ids, focusedId, area, gap, fraction, minimumFo
         const min = minimumFor(cell.id);
         return !!min && inBounds(cell.rect) && feasibleInCell(min, cell.rect);
     }) ? { tree: null, cells: cells } : null;
+}
+
+// Vertical Columns workspace layout: N full-height columns separated by `gap`.
+// Preserves `ids` left-to-right order. In Equal mode (focusFraction <= 0 or focusedId absent),
+// columns distribute width evenly via water-filling against each column's minimum width. In
+// Focused-Wide mode (focusFraction > 0), the emphasized column targets `focusFraction` and peers
+// split the remainder equally, water-filling any minW clamps with largest-remainder rounding so
+// the rightmost column stays flush with `area`.
+function planWorkspaceColumns(ids, focusedId, area, gap, focusFraction, minimumFor) {
+    if (!area || !Number.isFinite(area.x) || !Number.isFinite(area.y)
+            || !Number.isFinite(area.width) || !Number.isFinite(area.height)
+            || area.width <= 0 || area.height <= 0 || !ids) {
+        return null;
+    }
+    const count = ids.length;
+    if (count === 0) {
+        return { tree: null, cells: [] };
+    }
+    const mins = [];
+    for (let i = 0; i < count; ++i) {
+        const m = minimumFor(ids[i]);
+        if (!m || !Number.isFinite(m.width) || !Number.isFinite(m.height)) {
+            return null;
+        }
+        mins.push(m);
+    }
+    if (count === 1) {
+        const rect = { x: area.x, y: area.y, width: area.width, height: area.height };
+        return feasibleInCell(mins[0], rect) ? { tree: null, cells: [{ id: ids[0], rect: rect }] } : null;
+    }
+    const colGap = Math.max(0, Number(gap) || 0);
+    const totalGap = colGap * (count - 1);
+    const avail = area.width - totalGap;
+    if (avail <= 0) {
+        return null;
+    }
+    const minWidths = [];
+    let sumMin = 0;
+    for (let i = 0; i < count; ++i) {
+        if (mins[i].height > area.height) {
+            return null;
+        }
+        const mw = Math.max(1, Math.ceil(mins[i].width));
+        minWidths.push(mw);
+        sumMin += mw;
+    }
+    if (sumMin > avail) {
+        return null;
+    }
+    const focusedIdx = focusedId ? ids.indexOf(focusedId) : -1;
+    const useFocusedWide = Number.isFinite(focusFraction) && focusFraction > 0 && focusedIdx >= 0;
+    const f = useFocusedWide ? clamp(focusFraction, 0.05, 0.95) : 0;
+    const peerWeight = useFocusedWide ? (1 - f) / (count - 1) : 1 / count;
+    const weights = [];
+    for (let i = 0; i < count; ++i) {
+        weights.push(useFocusedWide && i === focusedIdx ? f : peerWeight);
+    }
+    const widths = new Array(count).fill(0);
+    const active = [];
+    for (let i = 0; i < count; ++i) {
+        active.push(i);
+    }
+    let remaining = avail;
+    while (active.length > 0) {
+        let sumW = 0;
+        for (let k = 0; k < active.length; ++k) {
+            sumW += weights[active[k]];
+        }
+        const roundBudget = remaining;
+        let clampedAny = false;
+        const nextActive = [];
+        for (let k = 0; k < active.length; ++k) {
+            const idx = active[k];
+            const share = sumW > 0 ? roundBudget * (weights[idx] / sumW) : roundBudget / active.length;
+            if (share < minWidths[idx]) {
+                widths[idx] = minWidths[idx];
+                remaining -= minWidths[idx];
+                clampedAny = true;
+            } else {
+                nextActive.push(idx);
+            }
+        }
+        if (!clampedAny) {
+            let floorSum = 0;
+            const fracs = [];
+            for (let k = 0; k < active.length; ++k) {
+                const idx = active[k];
+                const share = sumW > 0 ? remaining * (weights[idx] / sumW) : remaining / active.length;
+                const fl = Math.max(minWidths[idx], Math.floor(share));
+                widths[idx] = fl;
+                floorSum += fl;
+                fracs.push({ idx: idx, frac: share - fl, order: k });
+            }
+            // Distribute only whole pixels that fit within `remaining` so fractional widths
+            // never round up and steal space reserved for the last column.
+            const leftover = Math.max(0, Math.floor(remaining - floorSum));
+            if (leftover > 0) {
+                fracs.sort((a, b) => Math.abs(b.frac - a.frac) > 1e-9 ? b.frac - a.frac : a.order - b.order);
+                for (let k = 0; k < leftover && k < fracs.length; ++k) {
+                    widths[fracs[k].idx] += 1;
+                }
+            }
+            break;
+        }
+        active.length = 0;
+        for (let k = 0; k < nextActive.length; ++k) {
+            active.push(nextActive[k]);
+        }
+    }
+    const cells = [];
+    let cursorX = area.x;
+    for (let i = 0; i < count; ++i) {
+        const w = i === count - 1 ? area.x + area.width - cursorX : widths[i];
+        const rect = { x: cursorX, y: area.y, width: w, height: area.height };
+        if (rect.width <= 0 || rect.height <= 0
+                || rect.x < area.x || rect.y < area.y
+                || rect.x + rect.width > area.x + area.width
+                || rect.y + rect.height > area.y + area.height
+                || !feasibleInCell(mins[i], rect)) {
+            return null;
+        }
+        cells.push({ id: ids[i], rect: rect });
+        cursorX += w + colGap;
+    }
+    return { tree: null, cells: cells };
 }
 
 // The smallest frame KWin lets a window have: its client minimum (minSize) plus its decoration,
@@ -727,6 +852,43 @@ function findNeighbor(cells, activeId, direction) {
         }
     }
     return bestId;
+}
+
+// Drag-to-swap hit test over tiled cells: rejects drops within `edgeMargin` px of any outer edge
+// of `area` so KWin edge-snap and top-maximize gestures always win, then returns the peer `c.id`
+// whose centered `innerRatio` region (default 60%, 20% inset per side) contains `dropPoint`.
+function findDragSwapTarget(cells, draggedId, dropPoint, area, innerRatio = 0.6, edgeMargin = 24) {
+    if (!cells || cells.length < 2 || !dropPoint || !area
+            || !Number.isFinite(dropPoint.x) || !Number.isFinite(dropPoint.y)
+            || !Number.isFinite(area.x) || !Number.isFinite(area.y)
+            || !Number.isFinite(area.width) || !Number.isFinite(area.height)
+            || area.width <= 0 || area.height <= 0) {
+        return null;
+    }
+    const margin = Number.isFinite(edgeMargin) ? Math.max(0, edgeMargin) : 24;
+    if (dropPoint.x < area.x + margin || dropPoint.x > area.x + area.width - margin
+            || dropPoint.y < area.y + margin || dropPoint.y > area.y + area.height - margin) {
+        return null;
+    }
+    const ratio = Number.isFinite(innerRatio) ? clamp(innerRatio, 0, 1) : 0.6;
+    if (ratio <= 0) {
+        return null;
+    }
+    const insetFrac = (1 - ratio) / 2;
+    for (let i = 0; i < cells.length; ++i) {
+        const c = cells[i];
+        if (!c || c.id === draggedId || !c.rect || c.rect.width <= 0 || c.rect.height <= 0) {
+            continue;
+        }
+        const r = c.rect;
+        const insetX = r.width * insetFrac;
+        const insetY = r.height * insetFrac;
+        if (dropPoint.x >= r.x + insetX && dropPoint.x <= r.x + r.width - insetX
+                && dropPoint.y >= r.y + insetY && dropPoint.y <= r.y + r.height - insetY) {
+            return c.id;
+        }
+    }
+    return null;
 }
 
 // ---------------------------------------------------------------- the untoggle

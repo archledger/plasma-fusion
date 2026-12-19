@@ -135,7 +135,7 @@ function plan(desktopIds, occupied, currentIds, keepFirst, savedLayout, desktopN
             continue;
         }
         const layout = savedLayout ? savedLayout(id) : "";
-        if (layout === "master-stack" || layout === "dwindle") {
+        if (layout === "master-stack" || layout === "dwindle" || layout === "columns") {
             continue;
         }
         remove.push(id);

@@ -265,6 +265,7 @@ if len(sys.argv) == 3 and sys.argv[2] == "desktop-layout-regressions":
         ("SmartGaps", "Bool", "false"),
         ("DefaultWorkspaceLayout", "String", "floating"),
         ("AutoFloatApps", "String", ""),
+        ("LayoutSwitchOsd", "Bool", "true"),
     ):
         entry = entries.get(required_key)
         check(entry is not None, f"main.xml defines {required_key}")
@@ -278,8 +279,13 @@ if len(sys.argv) == 3 and sys.argv[2] == "desktop-layout-regressions":
     for required_widget in (
         "kcfg_RememberSize", "kcfg_IgnoreApps", "kcfg_MasterFraction",
         "kcfg_StackGap", "kcfg_SmartGaps", "kcfg_DefaultWorkspaceLayout", "kcfg_AutoFloatApps",
+        "kcfg_LayoutSwitchOsd",
     ):
         check(required_widget in ui_widgets, f"config.ui defines {required_widget}")
+    combo = next((w for w in ui_root.findall(".//widget") if w.attrib.get("name") == "kcfg_DefaultWorkspaceLayout"), None)
+    combo_items = [s.text for s in combo.findall(".//item/property[@name='text']/string")] if combo is not None else []
+    check(combo_items == ["floating", "master-stack", "dwindle", "columns"],
+          f"config.ui kcfg_DefaultWorkspaceLayout items expected ['floating', 'master-stack', 'dwindle', 'columns'], got {combo_items}")
 
     reg_component = QQmlComponent(engine, QUrl.fromLocalFile(os.path.join(here, "workspace-layout-regressions-harness.qml")))
     if reg_component.status() != QQmlComponent.Ready:
@@ -297,7 +303,7 @@ if len(sys.argv) == 3 and sys.argv[2] == "desktop-layout-regressions":
     for problem in list(instance.property("problems").toVariant() or []):
         failures.append(str(problem))
     checks_count = int(instance.property("checks") or 0)
-    check(checks_count >= 30, f"expected >= 30 regression checks, ran {checks_count}")
+    check(checks_count >= 180, f"expected >= 180 regression checks, ran {checks_count}")
     instance.deleteLater()
     QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
     app.processEvents()

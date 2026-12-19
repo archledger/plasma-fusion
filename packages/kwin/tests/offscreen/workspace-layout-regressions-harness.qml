@@ -325,12 +325,13 @@ Item {
                 for (let i = 0; i < cells.length; ++i) {
                     const cell = cells[i];
                     const w = ws.windows.find(item => String(item.internalId) === cell.id);
-                    // Real KWin rejects minimized, X11, and unfit windows in workspace batches.
+                    // Real KWin rejects minimized, X11, and unfit (minSize / maxSize) windows in workspace batches.
                     if (!w || w.deleted || w.minimized || w.x11Client === true
                             || String(w).indexOf("X11Window") >= 0
                             || w.output !== output
                             || !(w.desktops || []).some(d => String(d.id) === String(desktop.id))
-                            || cell.frame.width < w.minSize.width || cell.frame.height < w.minSize.height) {
+                            || cell.frame.width < w.minSize.width || cell.frame.height < w.minSize.height
+                            || (w.maxSize && (cell.frame.width > w.maxSize.width || cell.frame.height > w.maxSize.height))) {
                         return 2;
                     }
                 }
@@ -377,6 +378,124 @@ Item {
         }
     }
 
+    // Transient-only facade (has resizeMasterWidth/createTile/admitTile/restoreWindow, NO applyWorkspaceLayout).
+    QtObject {
+        id: transientOnlyFacade
+        readonly property string grantedToken: "{b2c3d4e5-f6a7-4b8c-9d0e-1f2a3b4c5d6e}"
+        property var entries: ({})
+        property var tracked: ({})
+        property bool treeAlive: false
+        property int nextGeneration: 0
+        property var owned: null
+        property rect masterRect: Qt.rect(0, 34, 720, 866)
+        property var floatings: ({})
+        property int admitBusyCount: 0
+        readonly property var leaf: ({ transient: true })
+
+        signal treeChanged()
+
+        function plain(r) {
+            return { x: r.x, y: r.y, width: r.width, height: r.height };
+        }
+        function registerProvider(item) {
+            return grantedToken;
+        }
+        function trackWindow(w, key) {
+            if (tracked[String(w.internalId)] !== undefined) {
+                return false;
+            }
+            tracked[String(w.internalId)] = key;
+            return true;
+        }
+        function windowBinding(w) {
+            return tracked[String(w.internalId)] || "";
+        }
+        function record(token, rev, w, rect, seq, origin) {
+            const key = tracked[String(w.internalId)];
+            if (key !== undefined) {
+                entries[key] = plain(rect);
+            }
+            return 0;
+        }
+        function snapshot() {
+            return { entries: entries };
+        }
+        function hasTree() {
+            return treeAlive;
+        }
+        function masterWindowRect() {
+            return masterRect;
+        }
+        function floatingFrame(w) {
+            const f = floatings[String(w.internalId)];
+            return f ? Qt.rect(f.x, f.y, f.width, f.height) : Qt.rect(0, 0, 0, 0);
+        }
+        function settleWindow(w, token) {
+            return 1;
+        }
+        function createTile(output, desktop, rect) {
+            nextGeneration += 1;
+            treeAlive = true;
+            return { result: 0, generation: nextGeneration };
+        }
+        function admitTile(gen, w, key, token) {
+            if (admitBusyCount > 0) {
+                admitBusyCount -= 1;
+                return 3; // Busy (admitAgain retries)
+            }
+            floatings[String(w.internalId)] = plain(w.frameGeometry);
+            owned = w;
+            w.tile = leaf;
+            w.requestedGeometry = masterRect;
+            w.frameGeometry = masterRect;
+            return 0;
+        }
+        function releaseTile(gen) {
+            const prev = owned;
+            owned = null;
+            if (prev) {
+                prev.tile = null;
+            }
+            treeAlive = false;
+            treeChanged();
+            return 0;
+        }
+        function restoreWindow(w) {
+            const back = floatings[String(w.internalId)];
+            delete floatings[String(w.internalId)];
+            if (owned === w) {
+                owned = null;
+                w.tile = null;
+            }
+            if (back) {
+                const frame = Qt.rect(back.x, back.y, back.width, back.height);
+                w.requestedGeometry = frame;
+                w.frameGeometry = frame;
+            }
+            KWinStubs.Workspace.activeWindow = w;
+        }
+        function resizeMasterWidth(gen, w, fraction, token) {
+            return { result: 0, target: masterRect };
+        }
+        function placeStackWindow(gen, w, cell, token) {
+            w.requestedGeometry = cell;
+            w.frameGeometry = cell;
+            return 0;
+        }
+        function enableLayoutTransitions(gen, token) {
+            return true;
+        }
+        function restoreLayoutMasterWindow(gen, w, token) {
+            restoreWindow(w);
+            return true;
+        }
+        function restoreLayoutStackWindow(gen, w, frame, token) {
+            w.requestedGeometry = frame;
+            w.frameGeometry = frame;
+            return true;
+        }
+    }
+
     function addWin(id, appId, rect, desktop, output, extra) {
         const ws = KWinStubs.Workspace;
         const props = Object.assign({
@@ -413,6 +532,14 @@ Item {
         return DBusStubs.SessionBus.calls.filter(
             call => call.message.service === "org.freedesktop.Notifications"
                 && call.message.member === "Notify");
+    }
+
+    function osdCalls() {
+        return DBusStubs.SessionBus.calls.filter(
+            call => call.message.service === "org.kde.plasmashell"
+                && call.message.path === "/org/kde/osdService"
+                && call.message.iface === "org.kde.osdService"
+                && call.message.member === "showText");
     }
 
     function loadPlacementScript() {
@@ -540,6 +667,7 @@ Item {
         KWin.writeConfig("DefaultWorkspaceLayout", "floating");
         KWin.writeConfig("AutoFloatApps", "");
         KWin.writeConfig("IgnoreApps", "");
+        KWin.writeConfig("LayoutSwitchOsd", true);
 
         script = loadPlacementScript();
         if (!script) {
@@ -552,6 +680,8 @@ Item {
         const scTileWs = shortcutNamed(script, "Plasma Fusion: Tile Workspace");
         const scUseMs = shortcutNamed(script, "Plasma Fusion: Use Master/Stack Layout");
         const scUseDw = shortcutNamed(script, "Plasma Fusion: Use Dwindle Layout");
+        const scUseCol = shortcutNamed(script, "Plasma Fusion: Use Columns Layout");
+        const scTileZoom = shortcutNamed(script, "Plasma Fusion: Toggle Tile Zoom");
         const scFocusMaster = shortcutNamed(script, "Plasma Fusion: Tile Focus Master");
         const scFocusNext = shortcutNamed(script, "Plasma Fusion: Tile Focus Next");
         const scFocusPrev = shortcutNamed(script, "Plasma Fusion: Tile Focus Previous");
@@ -568,6 +698,10 @@ Item {
         const scSwapDown = shortcutNamed(script, "Plasma Fusion: Tile Swap Down");
 
         expect(scToggleFloat !== null && scToggleFloat.sequence === "", "P1: Toggle Window Floating shortcut registered unbound");
+        expect(scUseCol !== null && scUseCol.sequence === "" && scUseCol.text === "Switch workspace layout to Columns",
+            "P2/P3: Use Columns Layout shortcut registered unbound with exact text");
+        expect(scTileZoom !== null && scTileZoom.sequence === "" && scTileZoom.text === "Toggle zoom for the active tiled window",
+            "P2/P3: Toggle Tile Zoom shortcut registered unbound with exact text");
         expect(scFocusLeft !== null && scFocusRight !== null && scFocusUp !== null && scFocusDown !== null,
             "P1: Spatial focus shortcuts registered");
         expect(scSwapLeft !== null && scSwapRight !== null && scSwapUp !== null && scSwapDown !== null,
@@ -987,6 +1121,785 @@ Item {
         closeWin(wspC);
 
         // =====================================================================
+        // P2 Feature 1: Monocle / Tile Zoom + complete auto-exit matrix
+        // =====================================================================
+        const wz1 = addWin("p2-zm-1", "org.fusion.zoom1", Qt.rect(40, 70, 440, 320), d1, out1);
+        focusWin(wz1);
+        scUseDw.activated();
+        // Single-window view: Tile Zoom is a no-op (no OSD, zoomedId stays empty).
+        DBusStubs.SessionBus.calls = [];
+        scTileZoom.activated();
+        const zmView1 = tilerObj ? tilerObj.activeWorkspaceView() : null;
+        expect(zmView1 && !zmView1.zoomedId && osdCalls().length === 0,
+            "P2 Zoom: single-window view is a no-op with zero OSD calls");
+
+        const wz2 = addWin("p2-zm-2", "org.fusion.zoom2", Qt.rect(520, 70, 440, 320), d1, out1);
+        const wz3 = addWin("p2-zm-3", "org.fusion.zoom3", Qt.rect(240, 420, 440, 320), d1, out1);
+        focusWin(wz1);
+        const zmView = tilerObj.activeWorkspaceView();
+        const treeBeforeZoom = JSON.stringify(zmView.tree);
+        const cellsBeforeZoom = JSON.stringify(zmView.cells);
+        const wz1CellBefore = Qt.rect(wz1.frameGeometry.x, wz1.frameGeometry.y, wz1.frameGeometry.width, wz1.frameGeometry.height);
+        const wz2CellBefore = Qt.rect(wz2.frameGeometry.x, wz2.frameGeometry.y, wz2.frameGeometry.width, wz2.frameGeometry.height);
+
+        // Zoom ON: 1-window batch to MaximizeArea, raised, active, peers untouched, tree/cells preserved.
+        facade.workspaceBatchLog = [];
+        ws.lastRaised = null;
+        DBusStubs.SessionBus.calls = [];
+        scTileZoom.activated();
+        expect(zmView.zoomedId === "p2-zm-1" && sameRect(zmView.zoomedRect, Qt.rect(0, 34, 1440, 866)),
+            "P2 Zoom: zoomedId and zoomedRect set to MaximizeArea");
+        expect(sameRect(wz1.frameGeometry, Qt.rect(0, 34, 1440, 866)),
+            "P2 Zoom: zoomed window fills MaximizeArea (Top Bar stays visible at y=34), got " + wz1.frameGeometry);
+        expect(facade.workspaceBatchLog.length === 1
+                && facade.workspaceBatchLog[0].ids.length === 1
+                && facade.workspaceBatchLog[0].ids[0] === "p2-zm-1"
+                && facade.workspaceBatchLog[0].restoring === false,
+            "P2 Zoom: submits 1-window non-restore batch");
+        expect(ws.lastRaised === wz1 && ws.activeWindow === wz1, "P2 Zoom: raises and keeps active window");
+        expect(!wz1.keepAbove && !wz2.minimized && !wz3.minimized, "P2 Zoom: does not set keepAbove or minimize peers");
+        expect(JSON.stringify(zmView.tree) === treeBeforeZoom && JSON.stringify(zmView.cells) === cellsBeforeZoom,
+            "P2 Zoom: underlying view.tree and view.cells remain unmodified");
+
+        // expectedCellRect false-detach guard: geometry commit & <=2px titlebar click on zoomed window must NOT detach!
+        wz1.frameGeometryChanged();
+        expect(zmView.zoomedId === "p2-zm-1" && !!zmView.windows["p2-zm-1"],
+            "P2 Zoom: expectedCellRect prevents maybeDetachExternalWorkspaceMove on zoomed window");
+        wz1.interactiveMoveResizeStarted();
+        wz1.frameGeometry = Qt.rect(1, 35, 1440, 866);
+        wz1.interactiveMoveResizeFinished();
+        expect(zmView.zoomedId === "p2-zm-1" && !!zmView.windows["p2-zm-1"],
+            "P2 Zoom: expectedCellRect + <=2px wiggle prevents detachManualWorkspaceWindow on zoomed window");
+        wz1.frameGeometry = Qt.rect(0, 34, 1440, 866);
+
+        // Non-member overlays (Launcher/Clock Pill, Scratchpad, floating KCalc) must NOT cancel zoom!
+        const wzOverlay = fakeWindow.createObject(harness, {
+            internalId: "p2-zm-launcher", normalWindow: false, appletPopup: true,
+            desktops: [d1], output: out1, frameGeometry: Qt.rect(500, 34, 400, 300)
+        });
+        focusWin(wzOverlay);
+        expect(zmView.zoomedId === "p2-zm-1", "P2 Zoom: non-normal overlay (Launcher/Clock Pill) does not cancel zoom");
+        const wzScratch = addWin("p2-zm-scratch", "org.kde.yakuake", Qt.rect(200, 34, 800, 400), d1, out1,
+            { skipTaskbar: true, skipSwitcher: true, keepAbove: true });
+        focusWin(wzScratch);
+        expect(zmView.zoomedId === "p2-zm-1", "P2 Zoom: scratchpad overlay does not cancel zoom");
+        KWin.writeConfig("AutoFloatApps", "kcalc");
+        KWinStubs.Options.configChanged();
+        const wzCalc = addWin("p2-zm-kcalc", "org.kde.kcalc", Qt.rect(300, 200, 320, 300), d1, out1);
+        focusWin(wzCalc);
+        expect(zmView.zoomedId === "p2-zm-1", "P2 Zoom: auto-floated KCalc does not cancel zoom");
+        closeWin(wzCalc);
+        closeWin(wzScratch);
+        wzOverlay.destroy();
+        KWin.writeConfig("AutoFloatApps", "");
+        KWinStubs.Options.configChanged();
+
+        // Activating a tiled peer auto-exits zoom cleanly (without OSD).
+        DBusStubs.SessionBus.calls = [];
+        focusWin(wz2);
+        expect(zmView.zoomedId === "" && zmView.zoomedRect === null
+                && sameRect(wz1.frameGeometry, wz1CellBefore) && ws.activeWindow === wz2
+                && osdCalls().length === 0,
+            "P2 Zoom: activating tiled peer auto-exits zoom, returns wz1 to its cell, keeps wz2 focused, no OSD");
+
+        // Re-toggle zoom on/off cleanly.
+        focusWin(wz1);
+        scTileZoom.activated();
+        expect(zmView.zoomedId === "p2-zm-1" && sameRect(wz1.frameGeometry, Qt.rect(0, 34, 1440, 866)),
+            "P2 Zoom: re-zooms wz1");
+        scTileZoom.activated();
+        expect(zmView.zoomedId === "" && sameRect(wz1.frameGeometry, wz1CellBefore),
+            "P2 Zoom: re-toggle unzooms wz1 back to its cell");
+
+        // maxSize refusal aborts zoom cleanly without setting zoomedId or emitting OSD.
+        wz2.maxSize = { width: 800, height: 600 };
+        focusWin(wz2);
+        DBusStubs.SessionBus.calls = [];
+        scTileZoom.activated();
+        expect(zmView.zoomedId === "" && zmView.zoomedRect === null && osdCalls().length === 0
+                && sameRect(wz2.frameGeometry, wz2CellBefore),
+            "P2 Zoom: KWin maxSize refusal aborts zoom cleanly");
+        wz2.maxSize = { width: 2147483647, height: 2147483647 };
+
+        // refitWorkspaceLayouts while zoomed: recomputes underlying cells AND re-submits zoomed window for new area!
+        focusWin(wz1);
+        scTileZoom.activated();
+        expect(zmView.zoomedId === "p2-zm-1", "P2 Zoom refit setup");
+        ws.maximizeArea = Qt.rect(0, 40, 1360, 860);
+        ws.virtualScreenGeometryChanged();
+        expect(zmView.zoomedId === "p2-zm-1"
+                && sameRect(zmView.zoomedRect, Qt.rect(0, 40, 1360, 860))
+                && sameRect(wz1.frameGeometry, Qt.rect(0, 40, 1360, 860))
+                && zmView.area.width === 1360,
+            "P2 Zoom: refitWorkspaceLayouts updates underlying cells and re-submits zoomed window for new area");
+        // Unzooming now lands on the new 1360x860 cells!
+        scTileZoom.activated();
+        expect(zmView.zoomedId === "" && wz1.frameGeometry.width + 8 + wz2.frameGeometry.width === 1360,
+            "P2 Zoom: unzooming after work-area refit lands on refitted 1360px cells");
+        ws.maximizeArea = Qt.rect(0, 34, 1440, 866);
+        ws.virtualScreenGeometryChanged();
+
+        // Peer closes while another is zoomed (3 -> 2): updates view.tree/view.cells in place WITHOUT submitting over zoomed window!
+        focusWin(wz1);
+        scTileZoom.activated();
+        facade.workspaceBatchLog = [];
+        closeWin(wz3);
+        expect(zmView.zoomedId === "p2-zm-1"
+                && sameRect(wz1.frameGeometry, Qt.rect(0, 34, 1440, 866))
+                && facade.workspaceBatchLog.length === 0
+                && zmView.cells.length === 2,
+            "P2 Zoom: closing peer while 2+ windows remain updates underlying cells in place without submitting over zoomed window");
+        // Unzooming then applies the 2-window layout [wz1, wz2] 50/50!
+        scTileZoom.activated();
+        expect(zmView.zoomedId === "" && wz1.frameGeometry.width === 716 && wz2.frameGeometry.width === 716,
+            "P2 Zoom: unzooming after in-place peer close lays out surviving 2 windows 50/50");
+
+        // Review Finding 4: If a peer closes while zoomed leaving needsRefit=true and unzoom refit
+        // fails (surviving tiles do not fit, or KWin returns Busy), zoom state stays preserved and
+        // no unzoom OSD is emitted until refit actually succeeds!
+        const wz3f4 = addWin("p2-zm-3f4", "org.fusion.zm3f4", Qt.rect(320, 420, 420, 300), d1, out1);
+        focusWin(wz1);
+        scTileZoom.activated();
+        expect(zmView.zoomedId === "p2-zm-1", "Finding 4 setup: wz1 zoomed in 3-window view");
+        wz1.minSize = { width: 1000, height: 500 };
+        wz2.minSize = { width: 1000, height: 500 };
+        closeWin(wz3f4);
+        expect(zmView.zoomedId === "p2-zm-1" && zmView.needsRefit === true,
+            "Finding 4: unfit peer close while zoomed keeps zoom active with needsRefit=true");
+        DBusStubs.SessionBus.calls = [];
+        scTileZoom.activated();
+        expect(zmView.zoomedId === "p2-zm-1"
+                && sameRect(zmView.zoomedRect, Qt.rect(0, 34, 1440, 866))
+                && zmView.needsRefit === true
+                && osdCalls().length === 0,
+            "Finding 4: unzoom preserves zoom state and emits 0 OSD when refit cannot fit surviving tiles");
+        wz1.minSize = { width: 1, height: 1 };
+        wz2.minSize = { width: 1, height: 1 };
+        facade.forceNextWorkspaceBusy = true;
+        DBusStubs.SessionBus.calls = [];
+        scTileZoom.activated();
+        expect(zmView.zoomedId === "p2-zm-1"
+                && sameRect(zmView.zoomedRect, Qt.rect(0, 34, 1440, 866))
+                && zmView.needsRefit === true
+                && osdCalls().length === 0,
+            "Finding 4: unzoom preserves zoom state and emits 0 OSD when refit submission returns Busy");
+        DBusStubs.SessionBus.calls = [];
+        scTileZoom.activated();
+        expect(zmView.zoomedId === "" && !zmView.needsRefit
+                && wz1.frameGeometry.width === 716 && wz2.frameGeometry.width === 716
+                && osdCalls().length === 1 && osdCalls()[0].message.arguments[0] === "view-restore"
+                && osdCalls()[0].message.arguments[1] === "Dwindle",
+            "Finding 4: subsequent unzoom refits surviving tiles cleanly and emits unzoom OSD");
+
+        // Review Finding 5: Background peers track their last submitted rect separately from the
+        // in-place plan: benign geometry notifications at the last submitted rect do NOT detach,
+        // while a genuine external snap on a settled background peer DOES detach cleanly!
+        const wz3f5 = addWin("p2-zm-3f5", "org.fusion.zm3f5", Qt.rect(340, 440, 420, 300), d1, out1);
+        const wz2SubmittedBeforeZoom = Qt.rect(wz2.frameGeometry.x, wz2.frameGeometry.y,
+            wz2.frameGeometry.width, wz2.frameGeometry.height);
+        focusWin(wz1);
+        scTileZoom.activated();
+        closeWin(wz3f5); // in-place plan updates wz2 to full height, without re-submitting wz2
+        expect(zmView.zoomedId === "p2-zm-1" && sameRect(wz2.frameGeometry, wz2SubmittedBeforeZoom),
+            "Finding 5 setup: wz2 still sits at its last submitted 3-window rect behind zoomed wz1");
+        wz2.frameGeometryChanged();
+        expect(!!zmView.windows["p2-zm-2"] && zmView.zoomedId === "p2-zm-1",
+            "Finding 5: benign frameGeometryChanged at background peer's last submitted rect does not detach");
+        const bgThird = Qt.rect(0, 34, 475, 866);
+        wz2.requestedGeometry = bgThird;
+        wz2.frameGeometry = bgThird;
+        expect(!zmView.windows["p2-zm-2"] && tilerObj.manualFloats["p2-zm-2"] === "desk-1"
+                && zmView.zoomedId === "" && sameRect(wz1.frameGeometry, Qt.rect(0, 34, 1440, 866)),
+            "Finding 5: external snap on settled background peer detaches it and auto-exits zoom when 1 window remains");
+        focusWin(wz2);
+        scToggleFloat.activated(); // rejoin wz2
+        const wz3f5b = addWin("p2-zm-3f5b", "org.fusion.zm3f5b", Qt.rect(360, 460, 420, 300), d1, out1);
+        focusWin(wz1);
+        scTileZoom.activated();
+        wz3f5b.requestedGeometry = bgThird;
+        wz3f5b.frameGeometry = bgThird;
+        expect(!zmView.windows["p2-zm-3f5b"] && tilerObj.manualFloats["p2-zm-3f5b"] === "desk-1"
+                && zmView.zoomedId === "p2-zm-1" && zmView.cells.length === 2,
+            "Finding 5: external snap on settled background peer with 2+ remaining detaches peer while keeping wz1 zoomed");
+        closeWin(wz3f5b);
+        focusWin(wz1);
+        scTileZoom.activated(); // restore 2-window unzoomed state [wz1, wz2]
+
+        // Peer closes shrinking to 1 window (2 -> 1): zoom auto-exits cleanly!
+        focusWin(wz1);
+        scTileZoom.activated();
+        closeWin(wz2);
+        expect(zmView.zoomedId === "" && zmView.cells.length === 1
+                && sameRect(wz1.frameGeometry, Qt.rect(0, 34, 1440, 866)),
+            "P2 Zoom: shrinking to 1 window auto-exits zoom cleanly");
+
+        // Re-populate 2 windows to verify newcomer open, closing zoomed window, layout switch, context exclusions,
+        // drag, float toggle, and layout mutations all auto-exit zoom cleanly.
+        const wz2b = addWin("p2-zm-2b", "org.kde.dolphin", Qt.rect(520, 70, 440, 320), d1, out1);
+        focusWin(wz1);
+        scTileZoom.activated();
+        expect(zmView.zoomedId === "p2-zm-1", "P2 Zoom newcomer setup");
+        const wzNew = addWin("p2-zm-new", "org.kde.kate", Qt.rect(200, 200, 440, 320), d1, out1);
+        expect(zmView.zoomedId === "" && zmView.cells.length === 3 && wz1.frameGeometry.width === 716,
+            "P2 Zoom: newcomer opening auto-exits zoom and tiles all 3 windows");
+        closeWin(wzNew);
+
+        // Layout switch auto-exits zoom.
+        focusWin(wz1);
+        scTileZoom.activated();
+        scUseMs.activated();
+        const zmMsView = tilerObj.activeWorkspaceView();
+        expect(zmMsView && zmMsView.mode === "master-stack" && !zmMsView.zoomedId && wz1.frameGeometry.width === 716,
+            "P2 Zoom: layout switch auto-exits zoom");
+
+        // Layout mutations (promote, width-toggle, swapDirection) auto-exit zoom.
+        focusWin(wz2b);
+        scTileZoom.activated();
+        expect(zmMsView.zoomedId === "p2-zm-2b", "P2 Zoom promote setup");
+        scPromote.activated();
+        expect(zmMsView.zoomedId === "" && wz2b.frameGeometry.x === 0 && wz2b.frameGeometry.width === 716,
+            "P2 Zoom: promote auto-exits zoom and promotes wz2b to master");
+        scTileZoom.activated();
+        scWidth.activated();
+        expect(zmMsView.zoomedId === "" && wz2b.frameGeometry.width === 860,
+            "P2 Zoom: width-toggle auto-exits zoom and widens master to 60%");
+        scWidth.activated(); // back to 50%
+        scTileZoom.activated();
+        scSwapRight.activated();
+        expect(zmMsView.zoomedId === "" && wz1.frameGeometry.x === 0 && wz2b.frameGeometry.x === 724,
+            "P2 Zoom: swapDirection auto-exits zoom and swaps slots");
+
+        // Toggle Window Floating on zoomed window exits zoom and restores original pre-tiling baseline.
+        focusWin(wz1);
+        scTileZoom.activated();
+        scToggleFloat.activated();
+        expect(zmMsView.zoomedId === "" && sameRect(wz2b.frameGeometry, Qt.rect(0, 34, 1440, 866))
+                && sameRect(wz1.frameGeometry, Qt.rect(40, 70, 440, 320)),
+            "P2 Zoom: Toggle Window Floating on zoomed window exits zoom, restores baseline, and expands peer (got " + wz1.frameGeometry + ")");
+        scToggleFloat.activated(); // rejoin
+
+        // Context exclusions (minimize, maximize, fullscreen, keepAbove, desktop move) on zoomed window auto-exit zoom.
+        focusWin(wz1);
+        scTileZoom.activated();
+        wz1.minimized = true;
+        expect(zmMsView.zoomedId === "" && sameRect(wz2b.frameGeometry, Qt.rect(0, 34, 1440, 866)),
+            "P2 Zoom: minimizing zoomed window auto-exits zoom and expands peer");
+        wz1.minimized = false;
+        focusWin(wz1);
+        scTileZoom.activated();
+        wz1.fullScreen = true;
+        expect(zmMsView.zoomedId === "" && sameRect(wz2b.frameGeometry, Qt.rect(0, 34, 1440, 866)),
+            "P2 Zoom: fullscreen on zoomed window auto-exits zoom and expands peer");
+        wz1.fullScreen = false;
+        focusWin(wz1);
+        scTileZoom.activated();
+        wz1.keepAbove = true;
+        expect(zmMsView.zoomedId === "" && sameRect(wz2b.frameGeometry, Qt.rect(0, 34, 1440, 866)),
+            "P2 Zoom: keepAbove on zoomed window auto-exits zoom and expands peer");
+        wz1.keepAbove = false;
+        if (!zmMsView.windows["p2-zm-1"]) {
+            focusWin(wz1);
+            scToggleFloat.activated();
+        }
+        focusWin(wz1);
+        scTileZoom.activated();
+        wz1.maximizedAboutToChange(3);
+        wz1.maximizeMode = 3;
+        wz1.maximizedChanged();
+        expect(zmMsView.zoomedId === "" && sameRect(wz2b.frameGeometry, Qt.rect(0, 34, 1440, 866)),
+            "P2 Zoom: maximize on zoomed window auto-exits zoom and expands peer");
+        wz1.maximizedAboutToChange(0);
+        wz1.maximizeMode = 0;
+        wz1.maximizedChanged();
+        if (!zmMsView.windows["p2-zm-1"]) {
+            focusWin(wz1);
+            scToggleFloat.activated();
+        }
+        focusWin(wz1);
+        scTileZoom.activated();
+        wz1.desktops = [d2];
+        expect(zmMsView.zoomedId === "" && sameRect(wz2b.frameGeometry, Qt.rect(0, 34, 1440, 866)),
+            "P2 Zoom: moving zoomed window to another desktop auto-exits zoom and expands peer");
+        wz1.desktops = [d1];
+        if (!zmMsView.windows["p2-zm-1"]) {
+            focusWin(wz1);
+            scToggleFloat.activated();
+        }
+
+        // Dragging a zoomed window does NOT drag-swap (zoomed view bails) and detaches to float.
+        focusWin(wz1);
+        scTileZoom.activated();
+        wz1.interactiveMoveResizeStarted();
+        wz1.frameGeometry = Qt.rect(120, 140, 1440, 866);
+        ws.cursorPos = Qt.point(1080, 450);
+        wz1.interactiveMoveResizeFinished();
+        expect(zmMsView.zoomedId === "" && !zmMsView.windows["p2-zm-1"]
+                && sameRect(wz2b.frameGeometry, Qt.rect(0, 34, 1440, 866)),
+            "P2 Zoom: dragging zoomed window bails drag-swap, exits zoom, detaches to float, and expands peer");
+
+        // External third-snap on a zoomed window still detaches cleanly and reflows peer.
+        focusWin(wz1);
+        scToggleFloat.activated(); // rejoin
+        focusWin(wz1);
+        scTileZoom.activated();
+        expect(zmMsView.zoomedId === "p2-zm-1", "P2 Zoom external-snap setup");
+        const zmThird = Qt.rect(0, 34, 475, 866);
+        wz1.requestedGeometry = zmThird;
+        wz1.frameGeometry = zmThird;
+        expect(zmMsView.zoomedId === "" && !zmMsView.windows["p2-zm-1"]
+                && sameRect(wz2b.frameGeometry, Qt.rect(0, 34, 1440, 866)),
+            "P2 Zoom: external third-snap on zoomed window detaches it, exits zoom, and expands peer");
+
+        // Tile Focus Next shortcut while zoomed auto-exits zoom and moves focus to peer.
+        focusWin(wz1);
+        scToggleFloat.activated(); // rejoin
+        focusWin(wz1);
+        scTileZoom.activated();
+        scFocusNext.activated();
+        expect(zmMsView.zoomedId === "" && ws.activeWindow === wz2b && wz1.frameGeometry.width === 716,
+            "P2 Zoom: Tile Focus Next shortcut auto-exits zoom and activates peer");
+
+        // Closing zoomed window itself auto-exits zoom and reflows peer.
+        focusWin(wz1);
+        scTileZoom.activated();
+        closeWin(wz1);
+        expect(zmMsView.zoomedId === "" && sameRect(wz2b.frameGeometry, Qt.rect(0, 34, 1440, 866)),
+            "P2 Zoom: closing zoomed window auto-exits zoom and reflows peer");
+        scTileWs.activated(); // floating
+        closeWin(wz2b);
+
+        // =====================================================================
+        // P2 Feature 2: Drag-to-Swap Tiled Windows + edge-snap & bail-out safety
+        // =====================================================================
+        const wds1 = addWin("p2-ds-1", "org.fusion.ds1", Qt.rect(50, 80, 420, 300), d1, out1);
+        const wds2 = addWin("p2-ds-2", "org.fusion.ds2", Qt.rect(520, 80, 420, 300), d1, out1);
+        const wds3 = addWin("p2-ds-3", "org.fusion.ds3", Qt.rect(250, 420, 420, 300), d1, out1);
+        focusWin(wds1);
+        scUseMs.activated();
+        // Master/Stack: wds1 left [0,34,716,866], wds3 top-right [724,34,716,429], wds2 bot-right [724,471,716,429].
+        const ds1Rect = Qt.rect(wds1.frameGeometry.x, wds1.frameGeometry.y, wds1.frameGeometry.width, wds1.frameGeometry.height);
+        const ds3Rect = Qt.rect(wds3.frameGeometry.x, wds3.frameGeometry.y, wds3.frameGeometry.width, wds3.frameGeometry.height);
+        const ds2Rect = Qt.rect(wds2.frameGeometry.x, wds2.frameGeometry.y, wds2.frameGeometry.width, wds2.frameGeometry.height);
+
+        // Cursor-inside-frame beats frame center: wds1 dragged so frame center is in bot-right (y=650),
+        // while cursorPos (1080, 250) is inside curFrame AND inside top-right wds3's center 60%!
+        wds1.interactiveMoveResizeStarted();
+        wds1.frameGeometry = Qt.rect(720, 210, 716, 866);
+        ws.cursorPos = Qt.point(1080, 250);
+        wds1.interactiveMoveResizeFinished();
+        expect(sameRect(wds1.frameGeometry, ds3Rect) && sameRect(wds3.frameGeometry, ds1Rect),
+            "P2 DragSwap: cursorPos inside curFrame swaps Master wds1 with top-right stack wds3");
+        expect(!tilerObj.manualFloats["p2-ds-1"], "P2 DragSwap: successful swap does not mark window as manualFloat");
+
+        // Cursor outside curFrame falls back to curFrame center: drag wds3 back onto wds1 (center at 1082, 248).
+        wds3.interactiveMoveResizeStarted();
+        wds3.frameGeometry = Qt.rect(724, 34, 716, 866); // center (1082, 467) -> wait, use y so center is in bot-right wds2!
+        wds3.frameGeometry = Qt.rect(724, 250, 716, 866); // center (1082, 683) inside bot-right wds2 [724,471,716,429]
+        ws.cursorPos = Qt.point(10, 10); // outside curFrame -> fallback to curFrame center (1082, 683)!
+        wds3.interactiveMoveResizeFinished();
+        expect(sameRect(wds3.frameGeometry, ds2Rect) && sameRect(wds2.frameGeometry, ds1Rect),
+            "P2 DragSwap: cursorPos outside curFrame falls back to curFrame center and swaps with wds2");
+
+        // Floating baselines preserved across drag-swaps!
+        scTileWs.activated(); // floating
+        expect(sameRect(wds1.frameGeometry, Qt.rect(50, 80, 420, 300))
+                && sameRect(wds2.frameGeometry, Qt.rect(520, 80, 420, 300))
+                && sameRect(wds3.frameGeometry, Qt.rect(250, 420, 420, 300)),
+            "P2 DragSwap: floating baselines preserved intact after drag-swaps");
+
+        // Dwindle Drag-to-Swap + bail-outs (edge-snap 24px, outer 20% border, resize drag, already tiled).
+        focusWin(wds1);
+        scUseDw.activated();
+        const dw1Before = Qt.rect(wds1.frameGeometry.x, wds1.frameGeometry.y, wds1.frameGeometry.width, wds1.frameGeometry.height);
+        const dw3Before = Qt.rect(wds3.frameGeometry.x, wds3.frameGeometry.y, wds3.frameGeometry.width, wds3.frameGeometry.height);
+        wds1.interactiveMoveResizeStarted();
+        wds1.frameGeometry = Qt.rect(724, 34, 716, 866);
+        ws.cursorPos = Qt.point(1082, 248);
+        wds1.interactiveMoveResizeFinished();
+        expect(sameRect(wds1.frameGeometry, dw3Before) && sameRect(wds3.frameGeometry, dw1Before),
+            "P2 DragSwap: Dwindle drag-to-swap exchanges leaf slots");
+
+        // Edge-snap safety: dropping within 24px of outer right edge (cursor at x=1430) must NOT swap (falls through to float).
+        wds3.interactiveMoveResizeStarted();
+        wds3.frameGeometry = Qt.rect(724, 34, 716, 866);
+        ws.cursorPos = Qt.point(1430, 248);
+        wds3.interactiveMoveResizeFinished();
+        expect(tilerObj.manualFloats["p2-ds-3"] === "desk-1",
+            "P2 DragSwap: drop within 24px outer edge falls through to detach so KWin edge-snap wins");
+        focusWin(wds3);
+        scToggleFloat.activated(); // rejoin
+
+        // Resize drag (|dw| > 2 || |dh| > 2) over peer center must NOT swap (falls through to float).
+        const dwViewNow = tilerObj.activeWorkspaceView();
+        const wds3Cell = dwViewNow.cells.find(c => c.id === "p2-ds-3").rect;
+        wds3.interactiveMoveResizeStarted();
+        wds3.frameGeometry = Qt.rect(724, 34, wds3Cell.width + 40, wds3Cell.height);
+        ws.cursorPos = Qt.point(1082, 248);
+        wds3.interactiveMoveResizeFinished();
+        expect(tilerObj.manualFloats["p2-ds-3"] === "desk-1",
+            "P2 DragSwap: resize drag (|dw| > 2) bails out of drag-swap and detaches");
+        focusWin(wds3);
+        scToggleFloat.activated(); // rejoin
+
+        // Outer 20% border drop falls through to drag-to-float: drag wds3 onto the outer 20% border of a peer cell.
+        const peerForBorder = tilerObj.activeWorkspaceView().cells.find(c => c.id !== "p2-ds-3");
+        wds3.interactiveMoveResizeStarted();
+        wds3.frameGeometry = Qt.rect(peerForBorder.rect.x + 25, peerForBorder.rect.y + 40,
+            wds3.frameGeometry.width, wds3.frameGeometry.height);
+        ws.cursorPos = Qt.point(peerForBorder.rect.x + 30, peerForBorder.rect.y + 45);
+        wds3.interactiveMoveResizeFinished();
+        expect(tilerObj.manualFloats["p2-ds-3"] === "desk-1",
+            "P2 DragSwap: drop in outer 20% border falls through to float");
+        focusWin(wds3);
+        scToggleFloat.activated(); // rejoin
+
+        // Already snapped (w.tile != null) bails out of drag-swap cleanly.
+        const peerForTile = tilerObj.activeWorkspaceView().cells.find(c => c.id !== "p2-ds-3");
+        wds3.interactiveMoveResizeStarted();
+        wds3.tile = { quick: true };
+        wds3.frameGeometry = Qt.rect(peerForTile.rect.x, peerForTile.rect.y,
+            wds3.frameGeometry.width, wds3.frameGeometry.height);
+        ws.cursorPos = Qt.point(peerForTile.rect.x + peerForTile.rect.width / 2,
+            peerForTile.rect.y + peerForTile.rect.height / 2);
+        wds3.interactiveMoveResizeFinished();
+        expect(!tilerObj.activeWorkspaceView().windows["p2-ds-3"],
+            "P2 DragSwap: already quick-tiled window bails out of drag-swap cleanly");
+        wds3.tile = null;
+        focusWin(wds3);
+        scToggleFloat.activated(); // rejoin
+
+        // Cross-desktop drag bails out of drag-swap cleanly.
+        const peerForDesk = tilerObj.activeWorkspaceView().cells.find(c => c.id !== "p2-ds-3");
+        wds3.interactiveMoveResizeStarted();
+        wds3.desktops = [d2];
+        wds3.frameGeometry = Qt.rect(peerForDesk.rect.x, peerForDesk.rect.y,
+            wds3.frameGeometry.width, wds3.frameGeometry.height);
+        ws.cursorPos = Qt.point(peerForDesk.rect.x + peerForDesk.rect.width / 2,
+            peerForDesk.rect.y + peerForDesk.rect.height / 2);
+        wds3.interactiveMoveResizeFinished();
+        expect(!tilerObj.activeWorkspaceView().windows["p2-ds-3"],
+            "P2 DragSwap: cross-desktop drag bails out of drag-swap cleanly");
+        wds3.desktops = [d1];
+        scTileWs.activated(); // floating
+        closeWin(wds1);
+        closeWin(wds2);
+        closeWin(wds3);
+
+        // =====================================================================
+        // P3 Feature 4: Columns 4th Layout Mode + Feature 3: Layout Switch OSD
+        // =====================================================================
+        const wcA = addWin("p3-col-a", "org.fusion.colA", Qt.rect(40, 80, 400, 300), d1, out1);
+        const wcB = addWin("p3-col-b", "org.fusion.colB", Qt.rect(480, 80, 400, 300), d1, out1);
+        focusWin(wcA);
+
+        // Switch to Columns via shortcut -> checks layout, provider, and OSD!
+        DBusStubs.SessionBus.calls = [];
+        scUseCol.activated();
+        expect(script.desktopLayout("desk-1") === "columns", "P3 Columns: Use Columns Layout sets desktop layout to columns");
+        expect(provider.policy === "columns", "P3 Columns: LayoutProvider preserves policy === 'columns'");
+        const colFrame = runProviderQuery(provider, "Virtual-1", 50);
+        expect(colFrame && colFrame.tiled === true && colFrame.desktopLayout === "columns",
+            "P3 Columns: LayoutProvider frame reports tiled=true and desktopLayout='columns'");
+        expect(sameRect(wcA.frameGeometry, Qt.rect(0, 34, 716, 866))
+                && sameRect(wcB.frameGeometry, Qt.rect(724, 34, 716, 866)),
+            "P3 Columns: 2 equal full-height columns with 8px gap");
+        let osds = osdCalls();
+        expect(osds.length === 1
+                && osds[0].message.signature === "(ss)"
+                && osds[0].message.arguments[0] === "view-split-left-right"
+                && osds[0].message.arguments[1] === "Columns",
+            "P2 OSD: Use Columns shortcut emits exact showText OSD, got " + JSON.stringify(osds.map(c => c.message)));
+
+        // Re-pressing same layout (unchanged) emits ZERO OSD calls!
+        DBusStubs.SessionBus.calls = [];
+        scUseCol.activated();
+        expect(osdCalls().length === 0, "P2 OSD: unchanged layout shortcut emits 0 OSD calls");
+
+        // Newcomer in Columns inserts RIGHT of active column (wcA is col 0 -> [wcA, wcC, wcB]) with 0 OSD calls!
+        focusWin(wcA);
+        DBusStubs.SessionBus.calls = [];
+        const wcC = addWin("p3-col-c", "org.kde.kwrite", Qt.rect(200, 200, 400, 300), d1, out1);
+        expect(osdCalls().length === 0, "P2 OSD: window open does not emit OSD");
+        expect(wcA.frameGeometry.x === 0
+                && wcC.frameGeometry.x === wcA.frameGeometry.width + 8
+                && wcB.frameGeometry.x === wcC.frameGeometry.x + wcC.frameGeometry.width + 8
+                && wcB.frameGeometry.x + wcB.frameGeometry.width === 1440
+                && wcC.frameGeometry.height === 866,
+            "P3 Columns: newcomer inserts right of active column [wcA, wcC, wcB] flush to 1440px");
+
+        // Focused-Wide toggle via scWidth (MasterFraction=0.5 -> 0.60 anchored on wcA -> 854, 285, 285).
+        focusWin(wcA);
+        scWidth.activated();
+        expect(wcA.frameGeometry.width === 854 && wcC.frameGeometry.width === 285 && wcB.frameGeometry.width === 285,
+            "P3 Columns: Toggle Master Column Width enters Focused-Wide (0.60) on active column wcA, got "
+            + [wcA.frameGeometry.width, wcC.frameGeometry.width, wcB.frameGeometry.width]);
+        // Focusing another column does NOT cause dizzying reflow!
+        focusWin(wcB);
+        expect(wcA.frameGeometry.width === 854 && wcB.frameGeometry.width === 285,
+            "P3 Columns: moving focus/hover to peer does not reflow anchored Focused-Wide column");
+        // Pressing Toggle Width while focused on wcA returns to Equal mode!
+        focusWin(wcA);
+        scWidth.activated();
+        expect(Math.max(wcA.frameGeometry.width, wcC.frameGeometry.width, wcB.frameGeometry.width)
+                - Math.min(wcA.frameGeometry.width, wcC.frameGeometry.width, wcB.frameGeometry.width) <= 1,
+            "P3 Columns: second Toggle Master Column Width on anchored column returns to Equal mode");
+
+        // MasterFraction > 0.5 (e.g. 0.65) uses MasterFraction for Focused-Wide!
+        KWin.writeConfig("MasterFraction", 0.65);
+        KWinStubs.Options.configChanged();
+        focusWin(wcC);
+        scWidth.activated();
+        expect(wcC.frameGeometry.width === 926 && wcA.frameGeometry.width === 249 && wcB.frameGeometry.width === 249,
+            "P3 Columns: MasterFraction=0.65 gives emphasized column 65% (926px), got "
+            + [wcA.frameGeometry.width, wcC.frameGeometry.width, wcB.frameGeometry.width]);
+        scWidth.activated(); // back to equal
+        KWin.writeConfig("MasterFraction", 0.5);
+        KWinStubs.Options.configChanged();
+
+        // Spatial focus & spatial swap & promote & Drag-to-Swap & Tile Zoom in Columns!
+        focusWin(wcA);
+        scFocusRight.activated();
+        expect(ws.activeWindow === wcC, "P3 Columns: Tile Focus Right moves wcA -> wcC");
+        scFocusRight.activated();
+        expect(ws.activeWindow === wcB, "P3 Columns: Tile Focus Right moves wcC -> wcB");
+        scFocusLeft.activated();
+        expect(ws.activeWindow === wcC, "P3 Columns: Tile Focus Left moves wcB -> wcC");
+        scSwapRight.activated();
+        expect(wcB.frameGeometry.x < wcC.frameGeometry.x, "P3 Columns: Tile Swap Right exchanges wcC and wcB -> [wcA, wcB, wcC]");
+        // Promote rightmost wcC moves it to slot 0 -> [wcC, wcA, wcB]!
+        focusWin(wcC);
+        scPromote.activated();
+        expect(wcC.frameGeometry.x === 0 && wcA.frameGeometry.x > 0 && wcB.frameGeometry.x > wcA.frameGeometry.x,
+            "P3 Columns: Promote moves focused column wcC to slot 0 -> [wcC, wcA, wcB]");
+        // Drag-to-Swap in Columns: drag wcC onto center of wcB (rightmost)!
+        const colBStart = Qt.rect(wcB.frameGeometry.x, wcB.frameGeometry.y, wcB.frameGeometry.width, wcB.frameGeometry.height);
+        wcC.interactiveMoveResizeStarted();
+        wcC.frameGeometry = Qt.rect(colBStart.x, colBStart.y, wcC.frameGeometry.width, wcC.frameGeometry.height);
+        ws.cursorPos = Qt.point(colBStart.x + colBStart.width / 2, colBStart.y + colBStart.height / 2);
+        wcC.interactiveMoveResizeFinished();
+        expect(wcB.frameGeometry.x === 0 && wcC.frameGeometry.x > wcA.frameGeometry.x,
+            "P3 Columns: Drag-to-Swap exchanges slot 0 and slot 2 -> [wcB, wcA, wcC]");
+
+        // Tile Zoom + OSD in Columns!
+        DBusStubs.SessionBus.calls = [];
+        focusWin(wcA);
+        scTileZoom.activated();
+        osds = osdCalls();
+        expect(sameRect(wcA.frameGeometry, Qt.rect(0, 34, 1440, 866))
+                && osds.length === 1
+                && osds[0].message.arguments[0] === "window-maximize"
+                && osds[0].message.arguments[1] === "Tile Zoom",
+            "P2 OSD + P3 Columns: Tile Zoom ON emits window-maximize / Tile Zoom");
+        DBusStubs.SessionBus.calls = [];
+        scTileZoom.activated();
+        osds = osdCalls();
+        expect(wcA.frameGeometry.width < 500
+                && osds.length === 1
+                && osds[0].message.arguments[0] === "view-restore"
+                && osds[0].message.arguments[1] === "Columns",
+            "P2 OSD + P3 Columns: Tile Zoom OFF emits view-restore / Columns");
+
+        // Columns minSize refusal (windows-do-not-fit) when adding a window whose minW overflows area.width!
+        wcA.minSize = { width: 300, height: 200 };
+        const wcHuge = addWin("p3-col-huge", "org.fusion.colHuge", Qt.rect(100, 100, 900, 400), d1, out1,
+            { minSize: { width: 1200, height: 200 } });
+        expect(sameRect(wcHuge.frameGeometry, Qt.rect(100, 100, 900, 400)),
+            "P3 Columns: window whose minW exceeds remaining column width is declined cleanly");
+        closeWin(wcHuge);
+        wcA.minSize = { width: 1, height: 1 };
+
+        // Tile Workspace toggle remembers "columns" AND emits OSD for Floating & Columns!
+        DBusStubs.SessionBus.calls = [];
+        scTileWs.activated(); // Columns -> Floating
+        osds = osdCalls();
+        expect(script.desktopLayout("desk-1") === "floating"
+                && osds.length === 1
+                && osds[0].message.arguments[0] === "window-restore"
+                && osds[0].message.arguments[1] === "Floating",
+            "P2 OSD + P3 Columns: Tile Workspace to Floating emits window-restore / Floating");
+        DBusStubs.SessionBus.calls = [];
+        scTileWs.activated(); // Floating -> remembered Columns!
+        osds = osdCalls();
+        expect(script.desktopLayout("desk-1") === "columns"
+                && osds.length === 1
+                && osds[0].message.arguments[0] === "view-split-left-right"
+                && osds[0].message.arguments[1] === "Columns",
+            "P2 OSD + P3 Columns: Tile Workspace re-toggle restores remembered Columns with OSD");
+
+        // OSD exact icons/labels for Master/Stack and Dwindle shortcuts.
+        DBusStubs.SessionBus.calls = [];
+        scUseMs.activated();
+        osds = osdCalls();
+        expect(osds.length === 1 && osds[0].message.arguments[0] === "view-split-left-right"
+                && osds[0].message.arguments[1] === "Master/Stack",
+            "P2 OSD: Use Master/Stack emits view-split-left-right / Master/Stack");
+        DBusStubs.SessionBus.calls = [];
+        scUseDw.activated();
+        osds = osdCalls();
+        expect(osds.length === 1 && osds[0].message.arguments[0] === "view-grid"
+                && osds[0].message.arguments[1] === "Dwindle",
+            "P2 OSD: Use Dwindle emits view-grid / Dwindle");
+
+        // Negative OSD gating: Clock Pill menu click (applyMode), refused switch, desktop switch,
+        // WorkspaceSet apply, and mismatch recovery must emit ZERO OSD calls!
+        DBusStubs.SessionBus.calls = [];
+        let cpDone = false;
+        tilerObj.applyMode({ desktop: d1, activity: "act-1", output: out1, mode: "columns",
+                             window: wcA, scope: "desktop" }, r => { cpDone = r === "done"; });
+        expect(cpDone && script.desktopLayout("desk-1") === "columns" && osdCalls().length === 0,
+            "P2 OSD: Clock Pill menu click (applyMode) emits 0 OSD calls");
+        // Refused layout switch emits 0 OSD calls.
+        wcC.minSize = { width: 1500, height: 100 };
+        DBusStubs.SessionBus.calls = [];
+        scUseMs.activated();
+        expect(osdCalls().length === 0, "P2 OSD: refused layout switch emits 0 OSD calls");
+        wcC.minSize = { width: 1, height: 1 };
+        // Desktop switch emits 0 OSD calls.
+        DBusStubs.SessionBus.calls = [];
+        ws.currentDesktop = d2;
+        ws.currentDesktop = d1;
+        expect(osdCalls().length === 0, "P2 OSD: desktop switch emits 0 OSD calls");
+        // Mismatch recovery preserves Columns settled state AND emits 0 OSD calls (Finding 6:
+        // shortcut OSD waits for settlement, so deferred mismatch emits 0 OSD before AND after)!
+        const colViewPreMismatch = tilerObj.activeWorkspaceView();
+        expect(colViewPreMismatch && colViewPreMismatch.mode === "columns", "P3 Columns mismatch setup");
+        DBusStubs.SessionBus.calls = [];
+        facade.deferNextWorkspaceCommit = true;
+        scUseDw.activated(); // deferred commit on switch to dwindle
+        expect(osdCalls().length === 0,
+            "Finding 6: deferred layout switch stays silent before KWin settlement");
+        facade.workspaceLayoutStatuses[String(facade.deferredWorkspaceRevision)] = 2;
+        facade.workspaceLayoutMismatch(facade.deferredWorkspaceRevision, Qt.rect(0, 0, 100, 100));
+        expect(script.desktopLayout("desk-1") === "columns" && osdCalls().length === 0,
+            "P3 Columns + Finding 6: deferred mismatch recovery restores settled Columns layout with 0 OSD");
+
+        // Finding 6: Deferred layout switch emits OSD once settled, and superseded pending batch stays silent!
+        DBusStubs.SessionBus.calls = [];
+        facade.deferNextWorkspaceCommit = true;
+        scUseDw.activated();
+        const revSettleDw = facade.deferredWorkspaceRevision;
+        expect(osdCalls().length === 0, "Finding 6: deferred Dwindle switch silent while unsettled");
+        facade.workspaceLayoutStatuses[String(revSettleDw)] = 1;
+        facade.workspaceLayoutSettled(revSettleDw);
+        osds = osdCalls();
+        expect(osds.length === 1 && osds[0].message.arguments[0] === "view-grid"
+                && osds[0].message.arguments[1] === "Dwindle",
+            "Finding 6: deferred Dwindle switch emits OSD after settlement");
+
+        DBusStubs.SessionBus.calls = [];
+        facade.deferNextWorkspaceCommit = true;
+        scUseMs.activated(); // pending Master/Stack
+        const revSupersededMs = facade.deferredWorkspaceRevision;
+        expect(osdCalls().length === 0, "Finding 6: pending Master/Stack silent before supersession");
+        scUseCol.activated(); // synchronous Columns supersedes pending Master/Stack
+        facade.workspaceLayoutStatuses[String(revSupersededMs)] = 3;
+        facade.workspaceLayoutSettled(revSupersededMs); // stale late settled must remain silent
+        osds = osdCalls();
+        expect(osds.length === 1 && osds[0].message.arguments[0] === "view-split-left-right"
+                && osds[0].message.arguments[1] === "Columns",
+            "Finding 6: superseded pending Master/Stack stays silent while winning Columns emits once");
+
+        // Finding 6: Deferred Tile Zoom waits for settlement (silent on mismatch, OSD on settle),
+        // and superseded result 6 on unzoomWorkspaceView is NOT treated as success or announced!
+        focusWin(wcA);
+        DBusStubs.SessionBus.calls = [];
+        facade.deferNextWorkspaceCommit = true;
+        scTileZoom.activated();
+        const revZoomMismatch = facade.deferredWorkspaceRevision;
+        expect(osdCalls().length === 0, "Finding 6: deferred Tile Zoom ON silent before settlement");
+        facade.workspaceLayoutStatuses[String(revZoomMismatch)] = 2;
+        facade.workspaceLayoutMismatch(revZoomMismatch, Qt.rect(0, 0, 100, 100));
+        expect(osdCalls().length === 0 && !tilerObj.activeWorkspaceView().zoomedId,
+            "Finding 6: deferred Tile Zoom mismatch stays silent and clears zoom");
+
+        DBusStubs.SessionBus.calls = [];
+        facade.deferNextWorkspaceCommit = true;
+        scTileZoom.activated();
+        const revZoomSettle = facade.deferredWorkspaceRevision;
+        expect(osdCalls().length === 0, "Finding 6: deferred Tile Zoom ON silent until settled");
+        facade.workspaceLayoutStatuses[String(revZoomSettle)] = 1;
+        facade.workspaceLayoutSettled(revZoomSettle);
+        osds = osdCalls();
+        expect(osds.length === 1 && osds[0].message.arguments[0] === "window-maximize"
+                && osds[0].message.arguments[1] === "Tile Zoom",
+            "Finding 6: deferred Tile Zoom ON emits OSD once settled");
+
+        DBusStubs.SessionBus.calls = [];
+        facade.forceNextSuperseded = true;
+        const unzoomSupersededOk = tilerObj.toggleTileZoom();
+        expect(unzoomSupersededOk === false && osdCalls().length === 0,
+            "Finding 6: superseded result 6 in unzoomWorkspaceView returns false and emits 0 OSD");
+        // Restore settled Columns layout before WorkspaceSet test below.
+        scUseDw.activated();
+        scUseCol.activated();
+
+        // WorkspaceSet apply transitions desktop to floating with 0 OSD calls!
+        DBusStubs.SessionBus.calls = [];
+        script.wsApplyRuleToWindow(wcA, { desktopId: "org.fusion.colA", desktop: 1, screen: "Virtual-1", x: 0, y: 0, width: 0.5, height: 1 }, null, null);
+        expect(script.desktopLayout("desk-1") === "floating" && osdCalls().length === 0,
+            "P2 OSD: WorkspaceSet apply emits 0 OSD calls");
+
+        // LayoutSwitchOsd=false live reload suppresses all shortcut OSDs; true re-enables immediately!
+        KWin.writeConfig("LayoutSwitchOsd", false);
+        KWinStubs.Options.configChanged();
+        DBusStubs.SessionBus.calls = [];
+        scUseCol.activated();
+        scTileZoom.activated();
+        scTileZoom.activated();
+        scTileWs.activated();
+        expect(osdCalls().length === 0, "P2 OSD: LayoutSwitchOsd=false suppresses all shortcut OSD calls");
+        KWin.writeConfig("LayoutSwitchOsd", true);
+        KWinStubs.Options.configChanged();
+        DBusStubs.SessionBus.calls = [];
+        scUseCol.activated();
+        expect(osdCalls().length === 1 && osdCalls()[0].message.arguments[1] === "Columns",
+            "P2 OSD: live re-enabling LayoutSwitchOsd=true restores shortcut OSD immediately");
+
+        // DefaultWorkspaceLayout="columns" applies to newly created desktops!
+        KWin.writeConfig("DefaultWorkspaceLayout", "columns");
+        KWinStubs.Options.configChanged();
+        const dColAuto = fakeDesktop.createObject(harness, { id: "desk-col-auto", name: "ColAuto" });
+        ws.desktops = [d1, d2, dColAuto];
+        expect(script.desktopLayout("desk-col-auto") === "columns",
+            "P3 Columns: DefaultWorkspaceLayout=columns applies to newly created virtual desktops");
+        ws.desktops = [d1, d2];
+        dColAuto._destroyed = true;
+        KWin.writeConfig("DefaultWorkspaceLayout", "floating");
+        KWinStubs.Options.configChanged();
+
+        // LayoutProvider.checkedRow accepts scope="desktop", mode="columns" without malformed refusal.
+        const checkedCol = provider.checkedRow({
+            id: 101, consumer: "test-bar", request: 77, version: 1,
+            intent: "set", outputName: "Virtual-1", scope: "desktop", mode: "columns", handle: "h:1:1"
+        });
+        expect(checkedCol !== null && checkedCol.reason === undefined && checkedCol.mode === "columns",
+            "P3 Columns: LayoutProvider.checkedRow accepts desktop-scoped columns set request");
+
+        // Closing the emphasized Focused-Wide column in Columns cleanly resets remaining columns to Equal mode!
+        // Also verify SmartGaps drops gap to 0 at 1 window in Columns.
+        KWin.writeConfig("SmartGaps", true);
+        KWin.writeConfig("StackGap", 16);
+        KWinStubs.Options.configChanged();
+        focusWin(wcC);
+        scWidth.activated(); // wcC emphasized wide
+        const colViewFocused = tilerObj.activeWorkspaceView();
+        expect(colViewFocused && colViewFocused.columnFocusId === "p3-col-c" && colViewFocused.columnFocusFraction > 0,
+            "P3 Columns: wcC anchored as Focused-Wide column");
+        closeWin(wcC);
+        expect(!colViewFocused.columnFocusId && colViewFocused.columnFocusFraction === 0
+                && Math.abs(wcA.frameGeometry.width - wcB.frameGeometry.width) <= 1,
+            "P3 Columns: closing emphasized column cleanly resets remaining columns to Equal widths");
+        closeWin(wcB);
+        expect(colViewFocused.gap === 0 && sameRect(wcA.frameGeometry, Qt.rect(0, 34, 1440, 866)),
+            "P3 Columns + SmartGaps: 1 remaining column fills area with gap 0");
+        KWin.writeConfig("SmartGaps", false);
+        KWin.writeConfig("StackGap", 8);
+        KWinStubs.Options.configChanged();
+
+        scTileWs.activated(); // floating
+        closeWin(wcA);
+
+        // =====================================================================
         // Review Regression 1: Async layout cleanup must not clobber rapid Tiled -> Floating -> Tiled
         // =====================================================================
         const wPrune = addWin("rev1-a", "org.kde.gwenview", Qt.rect(60, 80, 480, 360), d1, out1);
@@ -1069,6 +1982,15 @@ Item {
         let rev4Checked = false;
         let be8AsyncTick = 0;
         let destroyedOldScript = false;
+        let destroyedReloadScript = false;
+        let tScript = null;
+        let tTiler = null;
+        let scTrToggle = null;
+        let wt1 = null;
+        let wt2 = null;
+        let dTrCol = null;
+        let dTrDw = null;
+        let trCancelTick = 0;
         startSteps([
             {
                 name: "BE-8: skipTaskbarChanged re-enrolls unassigned scratchpad window",
@@ -1287,8 +2209,152 @@ Item {
                         "BE-14: reloaded script preserved floating baselines (w8a=" + w8a.frameGeometry + ", w8b=" + w8b.frameGeometry + ")");
                     closeWin(w8a);
                     closeWin(w8b);
+                    script.Component.destruction.connect(() => {
+                        destroyedReloadScript = true;
+                    });
                     script.destroy();
                     script = null;
+                }
+            },
+            {
+                name: "Findings 3 & 7: transient-only backend gates Columns and emits OSD on retried start",
+                until: () => destroyedReloadScript,
+                run: () => {
+                    ws.transientTilingImpl = () => transientOnlyFacade;
+                    KWin.writeConfig("DefaultWorkspaceLayout", "floating");
+                    KWin.writeConfig("LayoutSwitchOsd", true);
+                    tScript = loadPlacementScript();
+                    expect(tScript !== null, "Findings 3 & 7: transient-only placement script loaded");
+                    tTiler = findChildByName(tScript, "tiler");
+                    scTrToggle = shortcutNamed(tScript, "Plasma Fusion: Tile Workspace");
+                    expect(!!tTiler && !tTiler.canPlaceWorkspaceDwindle && tTiler.canResizeWidth,
+                        "Findings 3 & 7 setup: transient-only backend has resizeMasterWidth without applyWorkspaceLayout");
+
+                    // Finding 3a: DefaultWorkspaceLayout="columns" must NOT be inherited on transient-only backend,
+                    // while "dwindle" still works.
+                    KWin.writeConfig("DefaultWorkspaceLayout", "columns");
+                    KWinStubs.Options.configChanged();
+                    dTrCol = fakeDesktop.createObject(harness, { id: "desk-tr-col", name: "TrCol" });
+                    ws.desktops = [d1, d2, dTrCol];
+                    expect(tScript.desktopLayout("desk-tr-col") === "floating",
+                        "Finding 3: transient-only backend does not inherit DefaultWorkspaceLayout=columns");
+
+                    KWin.writeConfig("DefaultWorkspaceLayout", "dwindle");
+                    KWinStubs.Options.configChanged();
+                    dTrDw = fakeDesktop.createObject(harness, { id: "desk-tr-dw", name: "TrDw" });
+                    ws.desktops = [d1, d2, dTrCol, dTrDw];
+                    expect(tScript.desktopLayout("desk-tr-dw") === "dwindle",
+                        "Finding 3: transient-only backend still inherits DefaultWorkspaceLayout=dwindle");
+                    tScript.setDesktopLayout("desk-tr-dw", "floating");
+                    ws.desktops = [d1, d2];
+                    dTrCol._destroyed = true;
+                    dTrDw._destroyed = true;
+                    KWin.writeConfig("DefaultWorkspaceLayout", "floating");
+                    KWinStubs.Options.configChanged();
+
+                    // Finding 3b: desktop-scoped applyMode("columns") is refused with "unavailable" and does NOT
+                    // persist "columns" or fall back to transient Master/Stack, while "master-stack" still succeeds.
+                    ws.currentDesktop = d1;
+                    wt1 = addWin("tr-w1", "org.fusion.tr1", Qt.rect(60, 80, 440, 320), d1, out1);
+                    wt2 = addWin("tr-w2", "org.fusion.tr2", Qt.rect(540, 80, 440, 320), d2, out1);
+                    focusWin(wt1);
+                    let colResult = "";
+                    let colReason = "";
+                    tTiler.applyMode({ desktop: d1, activity: "act-1", output: out1, mode: "columns",
+                                       window: wt1, scope: "desktop" }, (r, why) => {
+                        colResult = r;
+                        colReason = why || "";
+                    });
+                    expect(colResult === "refused" && colReason === "unavailable"
+                            && tScript.desktopLayout("desk-1") === "floating" && !transientOnlyFacade.treeAlive,
+                        "Finding 3: desktop-scoped columns request refused on transient-only backend without fallback");
+
+                    let msResult = "";
+                    tTiler.applyMode({ desktop: d1, activity: "act-1", output: out1, mode: "master-stack",
+                                       window: wt1, scope: "desktop" }, r => { msResult = r; });
+                    expect(msResult === "done" && tScript.desktopLayout("desk-1") === "master-stack",
+                        "Finding 3: desktop-scoped master-stack still works on transient-only backend");
+                    tTiler.applyMode({ desktop: d1, activity: "act-1", output: out1, mode: "floating",
+                                       window: wt1, scope: "desktop" }, () => {});
+                    expect(!transientOnlyFacade.treeAlive && tScript.desktopLayout("desk-1") === "floating",
+                        "Finding 7 setup: returned d1 to floating on transient-only backend");
+
+                    // Finding 7a: transient toggle() hits Busy(3) once -> stays silent -> emits OSD once retry succeeds!
+                    DBusStubs.SessionBus.calls = [];
+                    transientOnlyFacade.admitBusyCount = 1;
+                    focusWin(wt1);
+                    scTrToggle.activated();
+                    expect(!transientOnlyFacade.treeAlive && osdCalls().length === 0,
+                        "Finding 7a: transient toggle stays silent while Busy admission retry is pending");
+                }
+            },
+            {
+                name: "Finding 7a: retried transient start emits OSD on done, then test transfer retry (7b)",
+                until: () => transientOnlyFacade.treeAlive && transientOnlyFacade.owned === wt1,
+                run: () => {
+                    const osds = osdCalls();
+                    expect(osds.length === 1
+                            && osds[0].message.arguments[0] === "view-split-left-right"
+                            && osds[0].message.arguments[1] === "Master/Stack",
+                        "Finding 7a: retried transient toggle emits Master/Stack OSD on done");
+
+                    // Finding 7b: session.active && !same transfer hits Busy(3) once -> stays silent -> emits OSD on retry!
+                    DBusStubs.SessionBus.calls = [];
+                    transientOnlyFacade.admitBusyCount = 1;
+                    ws.currentDesktop = d2;
+                    focusWin(wt2);
+                    scTrToggle.activated();
+                    expect(!transientOnlyFacade.treeAlive && osdCalls().length === 0,
+                        "Finding 7b: transient transfer retry stays silent while Busy retry is pending");
+                }
+            },
+            {
+                name: "Finding 7b: retried transient transfer emits OSD on done, then test cancelled retry (7c)",
+                until: () => transientOnlyFacade.treeAlive && transientOnlyFacade.owned === wt2,
+                run: () => {
+                    const osds = osdCalls();
+                    expect(osds.length === 1
+                            && osds[0].message.arguments[0] === "view-split-left-right"
+                            && osds[0].message.arguments[1] === "Master/Stack",
+                        "Finding 7b: retried transient transfer toggle emits Master/Stack OSD on done");
+
+                    // Untoggle d2, then trigger a retry and cancel it -> must stay silent!
+                    scTrToggle.activated();
+                    expect(!transientOnlyFacade.treeAlive, "Finding 7c setup: untoggled d2 cleanly");
+                    DBusStubs.SessionBus.calls = [];
+                    transientOnlyFacade.admitBusyCount = 10;
+                    scTrToggle.activated();
+                    expect(!!tTiler.pendingStart && osdCalls().length === 0,
+                        "Finding 7c: retry scheduled without premature OSD");
+                    tTiler.cancelPendingStart();
+                    trCancelTick = Date.now();
+                }
+            },
+            {
+                name: "Finding 7c: cancelled retry stays silent, then test exhausted retries (7d)",
+                until: () => Date.now() - trCancelTick >= 150,
+                run: () => {
+                    expect(!transientOnlyFacade.treeAlive && osdCalls().length === 0,
+                        "Finding 7c: cancelled transient retry stays silent");
+                    // Finding 7d: exhausted retries stay silent!
+                    DBusStubs.SessionBus.calls = [];
+                    transientOnlyFacade.admitBusyCount = 20;
+                    scTrToggle.activated();
+                    expect(!!tTiler.pendingStart && osdCalls().length === 0,
+                        "Finding 7d: exhausted-retry test scheduled without premature OSD");
+                }
+            },
+            {
+                name: "Finding 7d: exhausted transient retries emit 0 OSD and clean up",
+                until: () => !tTiler.pendingStart,
+                run: () => {
+                    expect(!transientOnlyFacade.treeAlive && osdCalls().length === 0,
+                        "Finding 7d: exhausted transient retries emit 0 OSD");
+                    transientOnlyFacade.admitBusyCount = 0;
+                    closeWin(wt1);
+                    closeWin(wt2);
+                    tScript.destroy();
+                    tScript = null;
                 }
             }
         ]);

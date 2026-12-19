@@ -146,6 +146,14 @@ assert.deepStrictEqual(plan(ids(4), [true, false, false, false], ["d0"], 0,
                             id => id === "d3" ? "dwindle" : "floating"),
                        { append: false, remove: ["d2"] },
                        "an opted-in desktop stays after the last window closes and the user switches away");
+assert.deepStrictEqual(plan(ids(4), [true, false, false, false], ["d0"], 0,
+                            id => id === "d3" ? "columns" : "floating"),
+                       { append: false, remove: ["d2"] },
+                       "an empty Columns desktop stays with no other exemption while floating peers are removed");
+assert.deepStrictEqual(plan(ids(5), [true, false, false, false, false], ["d0"], 0,
+                            id => id === "d2" ? "master-stack" : (id === "d4" ? "columns" : "floating")),
+                       { append: false, remove: ["d3"] },
+                       "Master/Stack and Columns desktops are retained while empty floating desktops are removed");
 assert.deepStrictEqual(planOf("x", ["d0"]), { append: true, remove: [] }, "the last desktop filled: one is added");
 assert.deepStrictEqual(planOf("x.", ["d0"]), { append: false, remove: [] }, "steady state");
 assert.deepStrictEqual(planOf("x..", ["d0"]), { append: false, remove: ["d2"] }, "a second empty one at the end goes");
