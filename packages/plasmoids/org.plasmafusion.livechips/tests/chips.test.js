@@ -311,14 +311,76 @@ check(() => assert.strictEqual(
     "PA_INVALID_INDEX with target.node and Set collections passes"
 ));
 check(() => assert.strictEqual(
-    isRealMicStream({ virtualStream: false, deviceIndex: PA_INVALID_INDEX, properties: { "target.object": "36" } }, [36], ["fakemic"], []),
+    isRealMicStream({ virtualStream: false, deviceIndex: PA_INVALID_INDEX, properties: { "target.object": "36" } },
+        [36], ["fakemic"], [], { realNodeIds: [158] }),
     true,
-    "PA_INVALID_INDEX with numeric target.object matching a real source index passes"
+    "PA_INVALID_INDEX with numeric target.object matching a real source index/serial passes"
 ));
 check(() => assert.strictEqual(
-    isRealMicStream({ virtualStream: false, deviceIndex: PA_INVALID_INDEX, properties: { "target.object": "@DEFAULT_SOURCE@" } }, [36], ["fakemic"], []),
+    isRealMicStream({ virtualStream: false, deviceIndex: PA_INVALID_INDEX, properties: { "target.object": "158" } },
+        [36], ["fakemic"], [], { realNodeIds: [158] }),
+    false,
+    "PA_INVALID_INDEX with numeric target.object matching only a source object.id (not serial/index) is filtered out"
+));
+check(() => assert.strictEqual(
+    isRealMicStream({ virtualStream: false, deviceIndex: PA_INVALID_INDEX, properties: { "node.target": "158" } },
+        [36], ["fakemic"], [], { realNodeIds: [158] }),
     true,
-    "PA_INVALID_INDEX targeting @DEFAULT_SOURCE@ passes when a real source exists"
+    "PA_INVALID_INDEX with numeric node.target matching a real source object.id passes"
+));
+check(() => assert.strictEqual(
+    isRealMicStream({ virtualStream: false, deviceIndex: PA_INVALID_INDEX, properties: { "node.target": "36" } },
+        [36], ["fakemic"], [], { realNodeIds: [158] }),
+    false,
+    "PA_INVALID_INDEX with numeric node.target matching only a real source serial/index (not object.id) is filtered out"
+));
+check(() => assert.strictEqual(
+    isRealMicStream({ virtualStream: false, deviceIndex: PA_INVALID_INDEX, properties: { "target.node": "36" } },
+        [36], ["fakemic"], [], { realNodeIds: [36] }),
+    false,
+    "PA_INVALID_INDEX with numeric target.node (name-only property) is filtered out"
+));
+check(() => assert.strictEqual(
+    isRealMicStream({ virtualStream: false, deviceIndex: PA_INVALID_INDEX, properties: { "node.target": "128" } },
+        [36], ["fakemic"], ["fakesink.monitor"], { realNodeIds: [158], monitorNodeIds: [128] }),
+    false,
+    "PA_INVALID_INDEX with numeric node.target matching a monitor object.id is filtered out"
+));
+check(() => assert.strictEqual(
+    isRealMicStream({ virtualStream: false, deviceIndex: PA_INVALID_INDEX, properties: { "target.object": "39" } },
+        [36], ["fakemic"], ["fakesink.monitor"], { realNodeIds: [158], monitorIndices: [39] }),
+    false,
+    "PA_INVALID_INDEX with numeric target.object matching a monitor serial/index is filtered out"
+));
+check(() => assert.strictEqual(
+    isRealMicStream({ virtualStream: false, deviceIndex: PA_INVALID_INDEX, properties: { "target.object": "@DEFAULT_SOURCE@" } },
+        [36], ["fakemic"], ["fakesink.monitor"], { defaultSource: "fakemic" }),
+    true,
+    "PA_INVALID_INDEX targeting @DEFAULT_SOURCE@ passes when default source resolves to a real microphone"
+));
+check(() => assert.strictEqual(
+    isRealMicStream({ virtualStream: false, deviceIndex: PA_INVALID_INDEX, properties: { "target.object": "@DEFAULT_AUDIO_SOURCE@" } },
+        [36], ["fakemic"], ["fakesink.monitor"], { defaultSource: "fakemic" }),
+    true,
+    "PA_INVALID_INDEX targeting @DEFAULT_AUDIO_SOURCE@ passes when default source resolves to a real microphone"
+));
+check(() => assert.strictEqual(
+    isRealMicStream({ virtualStream: false, deviceIndex: PA_INVALID_INDEX, properties: { "target.object": "@DEFAULT_SOURCE@" } },
+        [36], ["fakemic"], ["fakesink.monitor"], { defaultSource: "fakesink.monitor" }),
+    false,
+    "PA_INVALID_INDEX targeting @DEFAULT_SOURCE@ is filtered out when default source is a .monitor sink monitor"
+));
+check(() => assert.strictEqual(
+    isRealMicStream({ virtualStream: false, deviceIndex: PA_INVALID_INDEX, properties: { "target.object": "@DEFAULT_SOURCE@" } },
+        [36], ["fakemic"], ["loopback_mon"], { defaultSource: "loopback_mon" }),
+    false,
+    "PA_INVALID_INDEX targeting @DEFAULT_SOURCE@ is filtered out when default source is a monitor source by name"
+));
+check(() => assert.strictEqual(
+    isRealMicStream({ virtualStream: false, deviceIndex: PA_INVALID_INDEX, properties: { "target.object": "@DEFAULT_SOURCE@" } },
+        [36], ["fakemic"], []),
+    false,
+    "PA_INVALID_INDEX targeting @DEFAULT_SOURCE@ is filtered out when default source is unresolved"
 ));
 check(() => assert.strictEqual(
     isRealMicStream({ virtualStream: false, deviceIndex: PA_INVALID_INDEX, properties: { "target.object": "fakemic.monitor" } }, [36], ["fakemic"], []),

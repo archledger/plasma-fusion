@@ -173,10 +173,18 @@ var PA_INVALID_INDEX = 4294967295;
 // STREAM: { virtualStream, deviceIndex, properties }; REAL_SOURCE_INDICES: real source indices
 // from SourceModel; REAL_SOURCE_NAMES / MONITOR_SOURCE_NAMES (optional): source names from
 // SourceModel for validating PipeWire streams whose deviceIndex is PA_INVALID_INDEX.
-function isRealMicStream(stream, realSourceIndices, realSourceNames, monitorSourceNames) {
+// Optional fifth argument `options` supplies { realNodeIds, monitorIndices, monitorNodeIds,
+// defaultSource, defaultSourceIndex } so numeric node.target (object.id) vs target.object
+// (object.serial/index) stay in separate identifier namespaces and @DEFAULT_SOURCE@ aliases
+// resolve against the actual default source before classification.
+function isRealMicStream(stream, realSourceIndices, realSourceNames, monitorSourceNames, options) {
     if (!stream || stream.virtualStream === true) {
         return false;
     }
+    var opts = (options && typeof options === "object") ? options : null;
+    var realNodeIds = opts ? opts.realNodeIds : null;
+    var monitorIndices = opts ? opts.monitorIndices : null;
+    var monitorNodeIds = opts ? opts.monitorNodeIds : null;
     function hasAny(collection) {
         if (Array.isArray(collection)) {
             return collection.length > 0;
@@ -227,6 +235,7 @@ function isRealMicStream(stream, realSourceIndices, realSourceNames, monitorSour
         return false;
     }
     var props = (stream.properties && typeof stream.properties === "object") ? stream.properties : null;
+    var targetKey = "";
     var target = "";
     if (props) {
         if (String(props["stream.capture.sink"] || "").trim().toLowerCase() === "true") {
@@ -242,7 +251,8 @@ function isRealMicStream(stream, realSourceIndices, realSourceNames, monitorSour
         }
         var targetKeys = ["target.object", "node.target", "target.node"];
         for (var k = 0; k < targetKeys.length; ++k) {
-            var tv = String(props[targetKeys[k]] || "").trim().toLowerCase();
+            var tk = targetKeys[k];
+            var tv = String(props[tk] || "").trim().toLowerCase();
             if (tv.length === 0) {
                 continue;
             }
@@ -253,7 +263,17 @@ function isRealMicStream(stream, realSourceIndices, realSourceNames, monitorSour
                     || hasName(monitorSourceNames, tv)) {
                 return false;
             }
+            if (/^[0-9]+$/.test(tv)) {
+                var tvNum = Number(tv);
+                if (tk === "target.object" && hasIndex(monitorIndices, tvNum)) {
+                    return false;
+                }
+                if (tk === "node.target" && hasIndex(monitorNodeIds, tvNum)) {
+                    return false;
+                }
+            }
             if (target.length === 0) {
+                targetKey = tk;
                 target = tv;
             }
         }
@@ -266,13 +286,36 @@ function isRealMicStream(stream, realSourceIndices, realSourceNames, monitorSour
         return false;
     }
     if (target === "@default_source@" || target === "@default_audio_source@") {
-        return true;
+        if (!opts) {
+            return false;
+        }
+        var defName = typeof opts.defaultSource === "string"
+            ? opts.defaultSource.trim().toLowerCase() : "";
+        if (defName.length > 0) {
+            if (isMonitorName(defName)
+                    || defName === "@default_monitor@"
+                    || hasName(monitorSourceNames, defName)) {
+                return false;
+            }
+            return hasName(realSourceNames, defName);
+        }
+        var defIdx = opts.defaultSourceIndex !== undefined && opts.defaultSourceIndex !== null
+            ? Number(opts.defaultSourceIndex) : -1;
+        return isFinite(defIdx) && defIdx >= 0 && defIdx !== PA_INVALID_INDEX
+            && hasIndex(realSourceIndices, defIdx) && !hasIndex(monitorIndices, defIdx);
     }
     if (hasName(realSourceNames, target)) {
         return true;
     }
-    if (/^[0-9]+$/.test(target) && hasIndex(realSourceIndices, Number(target))) {
-        return true;
+    if (/^[0-9]+$/.test(target)) {
+        var numTarget = Number(target);
+        if (targetKey === "target.object") {
+            return hasIndex(realSourceIndices, numTarget) && !hasIndex(monitorIndices, numTarget);
+        }
+        if (targetKey === "node.target") {
+            return hasIndex(realNodeIds, numTarget) && !hasIndex(monitorNodeIds, numTarget);
+        }
+        return false;
     }
     return false;
 }

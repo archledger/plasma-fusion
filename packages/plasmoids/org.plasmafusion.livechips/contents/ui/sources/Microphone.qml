@@ -19,15 +19,42 @@ Item {
     property var apps: []
     readonly property bool inUse: apps.length > 0
 
+    function parsePropInt(props: var, key: string): real {
+        if (!props || typeof props !== "object") {
+            return -1;
+        }
+        const raw = String(props[key] ?? "").trim();
+        if (!/^[0-9]+$/.test(raw)) {
+            return -1;
+        }
+        const n = Number(raw);
+        return isFinite(n) && n >= 0 && n !== Chips.PA_INVALID_INDEX ? n : -1;
+    }
+
     function sourceSnapshot(): var {
         const indices = [];
         const names = [];
+        const nodeIds = [];
         const monitorNames = [];
+        const monitorIndices = [];
+        const monitorNodeIds = [];
+        let defaultSource = "";
+        let defaultSourceIndex = -1;
         const indexRole = sources.role("Index");
         const nameRole = sources.role("Name");
         const propsRole = sources.role("Properties");
+        const defaultRole = sources.role("Default");
         if (indexRole < 0) {
-            return { indices: indices, names: names, monitorNames: monitorNames };
+            return {
+                indices: indices,
+                names: names,
+                nodeIds: nodeIds,
+                monitorNames: monitorNames,
+                monitorIndices: monitorIndices,
+                monitorNodeIds: monitorNodeIds,
+                defaultSource: defaultSource,
+                defaultSourceIndex: defaultSourceIndex
+            };
         }
         const count = sources.rowCount();
         for (let i = 0; i < count; ++i) {
@@ -37,15 +64,44 @@ Item {
             const devClass = props && typeof props === "object"
                 ? String(props["device.class"] || "").trim().toLowerCase() : "";
             const isMonitor = (sname.length >= 8 && sname.slice(-8) === ".monitor") || devClass === "monitor";
+            const isDef = defaultRole >= 0 && sources.data(idx, defaultRole) === true;
+            const devIndex = Number(sources.data(idx, indexRole));
+            const validDevIndex = isFinite(devIndex) && devIndex >= 0 && devIndex !== Chips.PA_INVALID_INDEX;
+            const objId = parsePropInt(props, "object.id");
+            const objSerial = parsePropInt(props, "object.serial");
             if (isMonitor) {
                 if (sname.length > 0) {
                     monitorNames.push(sname);
                 }
+                if (props && typeof props === "object") {
+                    const mnname = String(props["node.name"] || "").trim().toLowerCase();
+                    if (mnname.length > 0 && mnname !== sname) {
+                        monitorNames.push(mnname);
+                    }
+                }
+                if (validDevIndex) {
+                    monitorIndices.push(devIndex);
+                }
+                if (objSerial >= 0 && objSerial !== devIndex) {
+                    monitorIndices.push(objSerial);
+                }
+                if (objId >= 0) {
+                    monitorNodeIds.push(objId);
+                }
+                if (isDef) {
+                    defaultSource = sname.length > 0 ? sname : "@default_monitor@";
+                    defaultSourceIndex = -1;
+                }
                 continue;
             }
-            const devIndex = Number(sources.data(idx, indexRole));
-            if (isFinite(devIndex) && devIndex >= 0 && devIndex !== Chips.PA_INVALID_INDEX) {
+            if (validDevIndex) {
                 indices.push(devIndex);
+                if (objSerial >= 0 && objSerial !== devIndex) {
+                    indices.push(objSerial);
+                }
+                if (objId >= 0) {
+                    nodeIds.push(objId);
+                }
                 if (sname.length > 0) {
                     names.push(sname);
                 }
@@ -56,18 +112,38 @@ Item {
                         names.push(nname);
                     }
                 }
+                if (isDef) {
+                    defaultSource = sname;
+                    defaultSourceIndex = devIndex;
+                }
             }
         }
-        return { indices: indices, names: names, monitorNames: monitorNames };
+        return {
+            indices: indices,
+            names: names,
+            nodeIds: nodeIds,
+            monitorNames: monitorNames,
+            monitorIndices: monitorIndices,
+            monitorNodeIds: monitorNodeIds,
+            defaultSource: defaultSource,
+            defaultSourceIndex: defaultSourceIndex
+        };
     }
 
     function refresh(): void {
         const snap = sourceSnapshot();
+        const opts = {
+            realNodeIds: snap.nodeIds,
+            monitorIndices: snap.monitorIndices,
+            monitorNodeIds: snap.monitorNodeIds,
+            defaultSource: snap.defaultSource,
+            defaultSourceIndex: snap.defaultSourceIndex
+        };
         const list = [];
         if (snap.indices.length > 0) {
             for (let i = 0; i < rows.count; ++i) {
                 const row = rows.objectAt(i);
-                if (row && Chips.isRealMicStream(row, snap.indices, snap.names, snap.monitorNames)) {
+                if (row && Chips.isRealMicStream(row, snap.indices, snap.names, snap.monitorNames, opts)) {
                     list.push(row);
                 }
             }

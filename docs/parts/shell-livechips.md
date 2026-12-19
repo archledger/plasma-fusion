@@ -386,8 +386,10 @@ Live Chips 2.0 extends the top-bar capsule and floating Live Activity island wit
   `.monitor` loopback sources, `stream.capture.sink=true`, and `DSP`/`Test` role streams so screen
   recorders or audio visualizers capturing desktop playback do not trigger false microphone-in-use
   indicators, while matching PipeWire streams with unbound `PA_INVALID_INDEX` (`4294967295`)
-  against real non-monitor `SourceModel` names/indices via `target.object` / `node.target` /
-  `target.node` so virtual sources and early recording streams are still detected.
+  against real non-monitor `SourceModel` names, `object.serial`/index (`target.object`), `object.id`
+  (`node.target`), or a resolved real default source (`@DEFAULT_SOURCE@` / `@DEFAULT_AUDIO_SOURCE@`)
+  so virtual sources and early recording streams are detected without misclassifying monitor defaults
+  or cross-namespace node IDs.
 - **Direct V4L2 camera detection (`plasma-fusion-v4l2-readers`):** alongside PipeWire `pw-dump`,
   `sources/Camera.qml` queries the pure-Python `plasma-fusion-v4l2-readers` helper
   (`packages/livechips-v4l2/plasma-fusion-v4l2-readers`, staged by `tools/build.d/68-livechips-v4l2.sh`)
