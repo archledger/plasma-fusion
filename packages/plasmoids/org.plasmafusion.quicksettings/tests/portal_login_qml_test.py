@@ -168,7 +168,7 @@ def write_fake_helper(home_dir, log_file, response_file):
     helper = Path(home_dir) / ".local/libexec/plasma-fusion/plasma-fusion-portal-login"
     helper.parent.mkdir(parents=True, exist_ok=True)
     helper.write_text(
-        "#!/usr/bin/python3\n"
+        f"#!{sys.executable}\n"
         "import json, pathlib, sys, time\n"
         f"log = pathlib.Path({str(log_file)!r})\n"
         f"resp = json.loads(pathlib.Path({str(response_file)!r}).read_text())\n"

@@ -1975,9 +1975,19 @@ Item {
     Microphone { id: mic }
     function seed() {
         VolProbe.sources.append({ Index: 53, Name: "alsa_input.pci-mic" });
+        VolProbe.sources.append({ Index: 36, Name: "fakemic" });
+        VolProbe.sources.append({ Index: 39, Name: "fakesink.monitor" });
         VolProbe.outputs.append({ Name: "Zoom", Client: null, VirtualStream: false, DeviceIndex: 53,
                                   Properties: ({ "media.role": "Communication" }), Muted: false });
+        VolProbe.outputs.append({ Name: "ZoomVirtual", Client: null, VirtualStream: false, DeviceIndex: 4294967295,
+                                  Properties: ({ "target.object": "fakemic" }), Muted: false });
         VolProbe.outputs.append({ Name: "cava", Client: null, VirtualStream: false, DeviceIndex: 52,
+                                  Properties: ({}), Muted: false });
+        VolProbe.outputs.append({ Name: "CavaUnbound", Client: null, VirtualStream: false, DeviceIndex: 4294967295,
+                                  Properties: ({ "target.object": "fakesink", "stream.capture.sink": "true" }), Muted: false });
+        VolProbe.outputs.append({ Name: "MonitorTarget", Client: null, VirtualStream: false, DeviceIndex: 4294967295,
+                                  Properties: ({ "target.object": "fakesink.monitor" }), Muted: false });
+        VolProbe.outputs.append({ Name: "UnboundNoTarget", Client: null, VirtualStream: false, DeviceIndex: 4294967295,
                                   Properties: ({}), Muted: false });
         VolProbe.outputs.append({ Name: "OBS Desktop", Client: null, VirtualStream: false, DeviceIndex: 53,
                                   Properties: ({ "stream.capture.sink": "true" }), Muted: false });
@@ -2000,7 +2010,8 @@ Item {
         call(h_mic, "seed")
         wait(100)
         got = json.loads(h_mic.property("names"))
-        check(got == ["Zoom"], "Microphone.qml filters monitor-sink/cava/DSP/virtual streams and keeps only Zoom (%s)" % got)
+        check(got == ["Zoom", "ZoomVirtual"],
+              "Microphone.qml keeps bound and PA_INVALID_INDEX real-source streams and filters monitor/DSP/virtual streams (%s)" % got)
         call(h_mic, "dropSources")
         wait(100)
         got2 = json.loads(h_mic.property("names"))

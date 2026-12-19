@@ -608,8 +608,7 @@ class Retention(unittest.TestCase):
         self.assertLessEqual(sum((d / n).stat().st_size for n in left), 1.5 * 1048576)
 
 
-FAKE_COREDUMPCTL = r'''#!/usr/bin/python3
-import json, os, sys, time
+FAKE_COREDUMPCTL = f"#!{sys.executable}\n" + r'''import json, os, sys, time
 # REVEAL: the dumps are listed only from that time on (a slow core dump).
 recs = [json.loads(l) for l in open(os.environ["FAKE_DUMPS"]) if l.strip()]
 recs = recs if time.time() >= float(os.environ.get("REVEAL") or 0) else []
@@ -631,8 +630,7 @@ elif "info" in a:
             print(f"           PID: {pid} ({r['COREDUMP_COMM']})\n       Message: " + r.get("MESSAGE", "").replace("\n", "\n                "))
 '''
 
-FAKE_JOURNALCTL = r'''#!/usr/bin/python3
-import json, os, signal, sys, time
+FAKE_JOURNALCTL = f"#!{sys.executable}\n" + r'''import json, os, signal, sys, time
 a = sys.argv[1:]
 open(os.environ["FAKE_LOG"], "a").write("journalctl " + " ".join(a) + "\n")
 if "-f" in a:
@@ -651,8 +649,7 @@ for l in open(os.environ["FAKE_DUMPS"]):
 
 # A journalctl -f that honours --after-cursor; the first one started writes FAKE_FIRST_N lines and
 # exits (as if killed).
-FAKE_JOURNALCTL_DIES = r'''#!/usr/bin/python3
-import os, signal, sys, time
+FAKE_JOURNALCTL_DIES = f"#!{sys.executable}\n" + r'''import os, signal, sys, time
 a = sys.argv[1:]
 log = os.environ["FAKE_LOG"]
 open(log, "a").write("journalctl " + " ".join(a) + "\n")
@@ -678,8 +675,7 @@ while True:
     time.sleep(1)
 '''
 
-FAKE_SYSTEMCTL = r'''#!/usr/bin/python3
-import os, sys, time
+FAKE_SYSTEMCTL = f"#!{sys.executable}\n" + r'''import os, sys, time
 a = sys.argv[1:]
 open(os.environ["FAKE_LOG"], "a").write("systemctl " + " ".join(a) + "\n")
 if "show" in a:

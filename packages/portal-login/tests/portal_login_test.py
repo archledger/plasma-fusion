@@ -1331,7 +1331,7 @@ class CliAndDbusTest(unittest.TestCase):
             with tempfile.TemporaryDirectory(prefix="pf-portal-busctl-") as tmp:
                 busctl = Path(tmp) / "busctl"
                 busctl.write_text(
-                    "#!/usr/bin/python3\n"
+                    f"#!{sys.executable}\n"
                     "import json, sys\n"
                     "args = sys.argv[1:]\n"
                     "prop = args[-1]\n"
@@ -1374,7 +1374,7 @@ class CliAndDbusTest(unittest.TestCase):
             with tempfile.TemporaryDirectory(prefix="pf-portal-busctl-int-") as tmp:
                 busctl = Path(tmp) / "busctl"
                 busctl.write_text(
-                    "#!/usr/bin/python3\n"
+                    f"#!{sys.executable}\n"
                     "print('{\"type\":\"t\",\"data\":' + ('9' * 4500) + '}')\n",
                     encoding="utf-8",
                 )

@@ -86,7 +86,7 @@ def write_fake_camera_helper(home_dir: Path, state_file: Path, log_file: Path) -
     helper = home_dir / ".local/libexec/plasma-fusion/plasma-fusion-camera-kill"
     helper.parent.mkdir(parents=True, exist_ok=True)
     helper.write_text(
-        "#!/usr/bin/python3\n"
+        f"#!{sys.executable}\n"
         "import json, pathlib, sys\n"
         f"state_p = pathlib.Path({str(state_file)!r})\n"
         f"log_p = pathlib.Path({str(log_file)!r})\n"

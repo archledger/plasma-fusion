@@ -13,9 +13,9 @@ const file = path.join(__dirname, "..", "contents", "code", "chips.js");
 const code = fs.readFileSync(file, "utf8").replace(/^\.pragma library$/m, (line) => " ".repeat(line.length));
 vm.runInThisContext(code, { filename: pathToFileURL(file).href });
 const { capsule, argument, portalKind, remoteLogins, remoteLoginDetail, isValidSessionId, cameraApps, cameraReaders, v4l2Readers,
-        mergeCameraReaders, matchCameraWindow, isRealMicStream, mergePhoneBatteries, screenTopInset, timeLeft, tint, GLYPHS, PRIVACY_ORDER,
-        newReads, readStarted, readForgotten, readCurrent, layoutKey, island, islandRows, iconGuess, ISLAND_COLOURS, fullScreenOf,
-        notice, noticeGlyph, NOTICE_COLOURS, NOTICE_GLYPHS } = globalThis;
+        mergeCameraReaders, matchCameraWindow, PA_INVALID_INDEX, isRealMicStream, mergePhoneBatteries, screenTopInset, timeLeft, tint,
+        GLYPHS, PRIVACY_ORDER, newReads, readStarted, readForgotten, readCurrent, layoutKey, island, islandRows, iconGuess,
+        ISLAND_COLOURS, fullScreenOf, notice, noticeGlyph, NOTICE_COLOURS, NOTICE_GLYPHS } = globalThis;
 
 let checks = 0;
 function check(fn) {
@@ -292,6 +292,77 @@ check(() => assert.strictEqual(isRealMicStream({ virtualStream: false, deviceInd
     "defense-in-depth: node.name ending in .monitor is filtered out"));
 check(() => assert.strictEqual(isRealMicStream({ virtualStream: false, deviceIndex: 53, properties: { "target.object": "sink.monitor" } }, [53]), false,
     "defense-in-depth: target.object ending in .monitor is filtered out"));
+// PipeWire unbound streams (PA_INVALID_INDEX = 4294967295) targeting real vs monitor sources.
+check(() => assert.strictEqual(PA_INVALID_INDEX, 4294967295, "PA_INVALID_INDEX matches UINT32_MAX"));
+check(() => assert.strictEqual(
+    isRealMicStream({ virtualStream: false, deviceIndex: PA_INVALID_INDEX, properties: { "target.object": "fakemic" } }, [36], ["fakemic"], []),
+    true,
+    "PA_INVALID_INDEX with target.object matching a real source passes"
+));
+check(() => assert.strictEqual(
+    isRealMicStream({ virtualStream: false, deviceIndex: PA_INVALID_INDEX, properties: { "node.target": "FakeMic" } }, [36], ["fakemic"], []),
+    true,
+    "PA_INVALID_INDEX with node.target matching a real source (case-insensitive) passes"
+));
+check(() => assert.strictEqual(
+    isRealMicStream({ virtualStream: false, deviceIndex: PA_INVALID_INDEX, properties: { "target.node": "fakemic" } },
+        new Set([36]), new Set(["fakemic"]), new Set()),
+    true,
+    "PA_INVALID_INDEX with target.node and Set collections passes"
+));
+check(() => assert.strictEqual(
+    isRealMicStream({ virtualStream: false, deviceIndex: PA_INVALID_INDEX, properties: { "target.object": "36" } }, [36], ["fakemic"], []),
+    true,
+    "PA_INVALID_INDEX with numeric target.object matching a real source index passes"
+));
+check(() => assert.strictEqual(
+    isRealMicStream({ virtualStream: false, deviceIndex: PA_INVALID_INDEX, properties: { "target.object": "@DEFAULT_SOURCE@" } }, [36], ["fakemic"], []),
+    true,
+    "PA_INVALID_INDEX targeting @DEFAULT_SOURCE@ passes when a real source exists"
+));
+check(() => assert.strictEqual(
+    isRealMicStream({ virtualStream: false, deviceIndex: PA_INVALID_INDEX, properties: { "target.object": "fakemic.monitor" } }, [36], ["fakemic"], []),
+    false,
+    "PA_INVALID_INDEX with .monitor target is filtered out"
+));
+check(() => assert.strictEqual(
+    isRealMicStream({ virtualStream: false, deviceIndex: PA_INVALID_INDEX, properties: { "target.object": "@DEFAULT_MONITOR@" } }, [36], ["fakemic"], []),
+    false,
+    "PA_INVALID_INDEX targeting @DEFAULT_MONITOR@ is filtered out"
+));
+check(() => assert.strictEqual(
+    isRealMicStream({ virtualStream: false, deviceIndex: PA_INVALID_INDEX, properties: { "target.object": "fakesink" } }, [36], ["fakemic"], []),
+    false,
+    "PA_INVALID_INDEX targeting a sink name absent from real sources is filtered out"
+));
+check(() => assert.strictEqual(
+    isRealMicStream({ virtualStream: false, deviceIndex: PA_INVALID_INDEX, properties: { "target.object": "loopback_mon" } },
+        [36], ["fakemic"], ["loopback_mon"]),
+    false,
+    "PA_INVALID_INDEX matching a monitor source name is filtered out"
+));
+check(() => assert.strictEqual(
+    isRealMicStream({ virtualStream: false, deviceIndex: PA_INVALID_INDEX, properties: { "target.object": "fakemic", "stream.capture.sink": "true" } },
+        [36], ["fakemic"], []),
+    false,
+    "PA_INVALID_INDEX with stream.capture.sink=true is filtered out even when target matches"
+));
+check(() => assert.strictEqual(
+    isRealMicStream({ virtualStream: false, deviceIndex: PA_INVALID_INDEX, properties: {} }, [36], ["fakemic"], []),
+    false,
+    "PA_INVALID_INDEX without any target property is filtered out"
+));
+check(() => assert.strictEqual(
+    isRealMicStream({ virtualStream: false, deviceIndex: PA_INVALID_INDEX, properties: { "target.object": "fakemic" } }, [], ["fakemic"], []),
+    false,
+    "PA_INVALID_INDEX with no real source indices is filtered out"
+));
+check(() => assert.strictEqual(
+    isRealMicStream({ virtualStream: false, deviceIndex: 36, properties: { "target.object": "loopback_mon" } },
+        [36], ["fakemic"], ["loopback_mon"]),
+    false,
+    "bound deviceIndex whose target matches a monitor source name is filtered out"
+));
 
 // Enriched PipeWire camera readers + V4L2 readers + mergeCameraReaders deduplication.
 {

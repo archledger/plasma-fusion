@@ -7,10 +7,11 @@ import org.kde.plasma.private.volume
 import "../../code/chips.js" as Chips
 
 // The apps recording from a real microphone: every SourceOutput in SourceOutputModel that is not
-// virtual, whose DeviceIndex belongs to a real (non-monitor) source in SourceModel, and whose
-// PipeWire/PulseAudio properties do not mark it as a sink monitor or DSP/test loopback (catching
-// cava, OBS desktop audio, EasyEffects output monitors, and pw-loopback). main.qml loads this file
-// with a Loader, so a system without plasma-pa's QML module has no microphone chip.
+// virtual, whose DeviceIndex (or PipeWire target property when DeviceIndex is PA_INVALID_INDEX)
+// belongs to a real (non-monitor) source in SourceModel, and whose PipeWire/PulseAudio properties
+// do not mark it as a sink monitor or DSP/test loopback (catching cava, OBS desktop audio,
+// EasyEffects output monitors, and pw-loopback). main.qml loads this file with a Loader, so a
+// system without plasma-pa's QML module has no microphone chip.
 Item {
     id: microphone
 
@@ -18,37 +19,55 @@ Item {
     property var apps: []
     readonly property bool inUse: apps.length > 0
 
-    function realSourceIndices(): var {
-        const out = [];
+    function sourceSnapshot(): var {
+        const indices = [];
+        const names = [];
+        const monitorNames = [];
         const indexRole = sources.role("Index");
         const nameRole = sources.role("Name");
+        const propsRole = sources.role("Properties");
         if (indexRole < 0) {
-            return out;
+            return { indices: indices, names: names, monitorNames: monitorNames };
         }
         const count = sources.rowCount();
         for (let i = 0; i < count; ++i) {
             const idx = sources.index(i, 0);
-            if (nameRole >= 0) {
-                const sname = String(sources.data(idx, nameRole) || "").trim().toLowerCase();
-                if (sname.length >= 8 && sname.slice(-8) === ".monitor") {
-                    continue;
+            const sname = nameRole >= 0 ? String(sources.data(idx, nameRole) || "").trim().toLowerCase() : "";
+            const props = propsRole >= 0 ? sources.data(idx, propsRole) : null;
+            const devClass = props && typeof props === "object"
+                ? String(props["device.class"] || "").trim().toLowerCase() : "";
+            const isMonitor = (sname.length >= 8 && sname.slice(-8) === ".monitor") || devClass === "monitor";
+            if (isMonitor) {
+                if (sname.length > 0) {
+                    monitorNames.push(sname);
                 }
+                continue;
             }
             const devIndex = Number(sources.data(idx, indexRole));
-            if (isFinite(devIndex) && devIndex >= 0) {
-                out.push(devIndex);
+            if (isFinite(devIndex) && devIndex >= 0 && devIndex !== Chips.PA_INVALID_INDEX) {
+                indices.push(devIndex);
+                if (sname.length > 0) {
+                    names.push(sname);
+                }
+                if (props && typeof props === "object") {
+                    const nname = String(props["node.name"] || "").trim().toLowerCase();
+                    if (nname.length > 0 && nname !== sname
+                            && !(nname.length >= 8 && nname.slice(-8) === ".monitor")) {
+                        names.push(nname);
+                    }
+                }
             }
         }
-        return out;
+        return { indices: indices, names: names, monitorNames: monitorNames };
     }
 
     function refresh(): void {
-        const realSources = realSourceIndices();
+        const snap = sourceSnapshot();
         const list = [];
-        if (realSources.length > 0) {
+        if (snap.indices.length > 0) {
             for (let i = 0; i < rows.count; ++i) {
                 const row = rows.objectAt(i);
-                if (row && Chips.isRealMicStream(row, realSources)) {
+                if (row && Chips.isRealMicStream(row, snap.indices, snap.names, snap.monitorNames)) {
                     list.push(row);
                 }
             }
