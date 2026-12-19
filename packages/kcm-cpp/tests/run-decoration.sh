@@ -272,7 +272,7 @@ check "shadowCsd never creates rules= or count=" \
 check "shadowCsd writes decorationpolicy=shadow and Force (2)" \
   bash -c '[ "$(kreadconfig6 --file "$1" --group "$2" --key decorationpolicy)" = shadow ] && [ "$(kreadconfig6 --file "$1" --group "$2" --key decorationpolicyrule)" = 2 ] && [ "$(kreadconfig6 --file "$1" --group "$2" --key hastransientparent)" = false ] && [ "$(kreadconfig6 --file "$1" --group "$2" --key hastransientparentmatch)" = 1 ]' _ "$XDG_CONFIG_HOME/kwinrulesrc" "$SC_CHR"
 check "shadowCsd escapes dots cleanly so kreadconfig6 reads literal \\." \
-  bash -c 'grep -qF "com\\\\.valvesoftware\\\\.Steam" "$1" && [ "$(kreadconfig6 --file "$1" --group "$2" --key wmclass)" = "^(?i)(steam|steamwebhelper|com\\.valvesoftware\\.Steam)\$" ]' _ "$XDG_CONFIG_HOME/kwinrulesrc" "$SC_STM"
+  bash -c 'grep -qF "com\\\\.valvesoftware\\\\.Steam" "$1" && [ "$(kreadconfig6 --file "$1" --group "$2" --key wmclass)" = "(?i)^(steam|steamwebhelper|com\\.valvesoftware\\.Steam)\$" ]' _ "$XDG_CONFIG_HOME/kwinrulesrc" "$SC_STM"
 check "shadowCsd records ShadowCsd=true and state file" \
   bash -c '[ "$(kreadconfig6 --file plasmafusionrc --group Decoration --key ShadowCsd)" = true ] && grep -qxF "$1" "$2" && grep -qxF "$3" "$2"' _ "$SC_CHR" "$XDG_STATE_HOME/plasma-fusion/shadow-csd-rules" "$SC_STM"
 

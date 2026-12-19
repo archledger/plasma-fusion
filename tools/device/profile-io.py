@@ -59,7 +59,7 @@ SHADOW_CSD_RULES = (
     (
         SHADOW_CSD_UUID_CHROMIUM,
         "Plasma Fusion: Drop shadow for Chromium browsers",
-        r"^(?i)(google-chrome(-stable|-beta|-unstable|-dev|-canary)?|com\\.google\\.Chrome"
+        r"(?i)^(google-chrome(-stable|-beta|-unstable|-dev|-canary)?|com\\.google\\.Chrome"
         r"|chromium(-browser|-freeworld|-beta|-dev)?|org\\.chromium\\.Chromium"
         r"|brave-browser(-beta|-nightly)?|com\\.brave\\.Browser"
         r"|microsoft-edge(-stable|-beta|-dev|-canary)?|com\\.microsoft\\.Edge"
@@ -69,7 +69,7 @@ SHADOW_CSD_RULES = (
     (
         SHADOW_CSD_UUID_STEAM,
         "Plasma Fusion: Drop shadow for Steam",
-        r"^(?i)(steam|steamwebhelper|com\\.valvesoftware\\.Steam)$",
+        r"(?i)^(steam|steamwebhelper|com\\.valvesoftware\\.Steam)$",
     ),
 )
 

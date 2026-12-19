@@ -95,8 +95,8 @@ QString expectedAuroraeTheme(bool light, int buttonStyle)
 
 // Logical PCRE patterns for KWin's wmclass regex match (KConfig escapes '\' to '\\' on disk).
 const QString s_shadowCsdChromiumPattern =
-    uR"(^(?i)(google-chrome(-stable|-beta|-unstable|-dev|-canary)?|com\.google\.Chrome|chromium(-browser|-freeworld|-beta|-dev)?|org\.chromium\.Chromium|brave-browser(-beta|-nightly)?|com\.brave\.Browser|microsoft-edge(-stable|-beta|-dev|-canary)?|com\.microsoft\.Edge|vivaldi(-stable|-snapshot)?|com\.vivaldi\.Vivaldi|(chrome|chromium|chromium-browser|brave|msedge|vivaldi)-[a-p]{32}(-[A-Za-z0-9_.-]+)?)$)"_s;
-const QString s_shadowCsdSteamPattern = uR"(^(?i)(steam|steamwebhelper|com\.valvesoftware\.Steam)$)"_s;
+    uR"((?i)^(google-chrome(-stable|-beta|-unstable|-dev|-canary)?|com\.google\.Chrome|chromium(-browser|-freeworld|-beta|-dev)?|org\.chromium\.Chromium|brave-browser(-beta|-nightly)?|com\.brave\.Browser|microsoft-edge(-stable|-beta|-dev|-canary)?|com\.microsoft\.Edge|vivaldi(-stable|-snapshot)?|com\.vivaldi\.Vivaldi|(chrome|chromium|chromium-browser|brave|msedge|vivaldi)-[a-p]{32}(-[A-Za-z0-9_.-]+)?)$)"_s;
+const QString s_shadowCsdSteamPattern = uR"((?i)^(steam|steamwebhelper|com\.valvesoftware\.Steam)$)"_s;
 
 struct ShadowCsdRuleSpec {
     const QString *uuid;

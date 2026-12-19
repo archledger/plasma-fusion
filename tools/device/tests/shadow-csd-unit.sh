@@ -648,7 +648,28 @@ stm_pat=$(kreadconfig6 --file "$KR" --group "$UUID_STEAM" --key wmclass)
 check "7b raw INI uses escaped \\\\. for literal dots" \
   bash -c 'grep -qF "com\\\\.google\\\\.Chrome" "$1" && grep -qF "com\\\\.valvesoftware\\\\.Steam" "$1"' _ "$KR"
 check "7b kreadconfig6 unescapes to single \\. for QRegularExpression" \
-  bash -c '[[ "$1" == *"com\\.google\\.Chrome"* && "$1" != *"com\\\\.google"* && "$2" == *"com\\.valvesoftware\\.Steam"* && "$2" != *"com\\\\.valvesoftware"* ]]' _ "$chr_pat" "$stm_pat"
+  bash -c '[[ "$1" == "(?i)^"*"com\\.google\\.Chrome"* && "$1" != *"com\\\\.google"* && "$2" == "(?i)^"*"com\\.valvesoftware\\.Steam"* && "$2" != *"com\\\\.valvesoftware"* ]]' _ "$chr_pat" "$stm_pat"
+check "7b tablet Rules.regexForQt translates (?i)^ cleanly and rejects org.kde.dolphin" \
+  node -e '
+    const fs = require("fs"), vm = require("vm");
+    const src = fs.readFileSync(process.argv[1], "utf8").replace(/^\.pragma\s+library\s*$/m, "");
+    const ctx = {};
+    vm.runInNewContext(src, ctx);
+    for (const pat of [process.argv[2], process.argv[3]]) {
+      const q = ctx.regexForQt(pat);
+      if (q.flags !== "i" || q.source.includes("(?i)")) process.exit(1);
+      const re = new RegExp(q.source, q.flags);
+      if (re.test("org.kde.dolphin")) process.exit(2);
+    }
+    const rules = [
+      { enabled: "true", decorationpolicy: "shadow", decorationpolicyrule: "2", wmclassmatch: "3", wmclass: process.argv[2] },
+      { enabled: "true", decorationpolicy: "shadow", decorationpolicyrule: "2", wmclassmatch: "3", wmclass: process.argv[3] },
+    ];
+    const match = (p, t) => { const q = ctx.regexForQt(p); return new RegExp(q.source, q.flags).test(t); };
+    if (ctx.keepsNoTitleBar(rules, "org.kde.dolphin", "dolphin", match) !== false) process.exit(3);
+    if (ctx.keepsNoTitleBar(rules, "google-chrome", "google-chrome", match) !== true) process.exit(4);
+    if (ctx.keepsNoTitleBar(rules, "steam", "steam", match) !== true) process.exit(5);
+  ' "$HERE/../../../packages/kwin/scripts/plasmafusion-tablet/contents/ui/Rules.js" "$chr_pat" "$stm_pat"
 
 # Run Qt's real QRegularExpression (PySide6 if installed, else compile a tiny Qt6::Core probe)
 check "7c QRegularExpression positive & negative wmclass matrix (incl. steam_app_730 negative)" \

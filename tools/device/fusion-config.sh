@@ -4362,7 +4362,7 @@ RULES = [
             "hastransientparent=false\n",
             "hastransientparentmatch=1\n",
             "types=1\n",
-            r"wmclass=^(?i)(google-chrome(-stable|-beta|-unstable|-dev|-canary)?|com\\.google\\.Chrome|chromium(-browser|-freeworld|-beta|-dev)?|org\\.chromium\\.Chromium|brave-browser(-beta|-nightly)?|com\\.brave\\.Browser|microsoft-edge(-stable|-beta|-dev|-canary)?|com\\.microsoft\\.Edge|vivaldi(-stable|-snapshot)?|com\\.vivaldi\\.Vivaldi|(chrome|chromium|chromium-browser|brave|msedge|vivaldi)-[a-p]{32}(-[A-Za-z0-9_.-]+)?)$"
+            r"wmclass=(?i)^(google-chrome(-stable|-beta|-unstable|-dev|-canary)?|com\\.google\\.Chrome|chromium(-browser|-freeworld|-beta|-dev)?|org\\.chromium\\.Chromium|brave-browser(-beta|-nightly)?|com\\.brave\\.Browser|microsoft-edge(-stable|-beta|-dev|-canary)?|com\\.microsoft\\.Edge|vivaldi(-stable|-snapshot)?|com\\.vivaldi\\.Vivaldi|(chrome|chromium|chromium-browser|brave|msedge|vivaldi)-[a-p]{32}(-[A-Za-z0-9_.-]+)?)$"
             + "\n",
             "wmclasscomplete=false\n",
             "wmclassmatch=3\n",
@@ -4378,7 +4378,7 @@ RULES = [
             "hastransientparent=false\n",
             "hastransientparentmatch=1\n",
             "types=1\n",
-            r"wmclass=^(?i)(steam|steamwebhelper|com\\.valvesoftware\\.Steam)$" + "\n",
+            r"wmclass=(?i)^(steam|steamwebhelper|com\\.valvesoftware\\.Steam)$" + "\n",
             "wmclasscomplete=false\n",
             "wmclassmatch=3\n",
         ],
