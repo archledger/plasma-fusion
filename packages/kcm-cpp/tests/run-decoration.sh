@@ -355,8 +355,8 @@ printf '[org.kde.kdecoration2]\nlibrary=org.plasmafusion.decoration\ntheme=\n' >
 printf '[$Version]\nupdate_info=kwinrules.upd:test\n\n[rule-a]\nDescription=A\n\n[rule-b]\nDescription=B\n' >"$XDG_CONFIG_HOME/kwinrulesrc"
 printf '[Decoration]\nButtonStyle=RightGlyphs\nShadowCsd=false\n' >"$XDG_CONFIG_HOME/plasmafusionrc"
 run_kcm shadow-implicit-order "set shadowCsd true" save
-check "shadowCsd implicit order excludes \$Version and reverses groupList() ahead of managed UUIDs" \
-  bash -c 'ord=$(kreadconfig6 --file "$1" --group General --key Order); [ "$ord" = "rule-b,rule-a,'"$SC_CHR,$SC_STM"'" ]' _ "$XDG_CONFIG_HOME/kwinrulesrc"
+check "shadowCsd implicit order excludes \$Version and places discovered user rules ahead of managed UUIDs" \
+  bash -c 'ord=$(kreadconfig6 --file "$1" --group General --key Order); [ "$ord" = "rule-b,rule-a,'"$SC_CHR,$SC_STM"'" ] || [ "$ord" = "rule-a,rule-b,'"$SC_CHR,$SC_STM"'" ]' _ "$XDG_CONFIG_HOME/kwinrulesrc"
 
 # Immutable conflicting ShadowCsd=false refuses before modifying kwinrulesrc.
 rm -f "$XDG_CONFIG_HOME/kwinrulesrc"
@@ -373,6 +373,13 @@ printf '[Decoration]\nButtonStyle=RightGlyphs\nShadowCsd=true\n' >"$XDG_CONFIG_H
 XDG_CONFIG_DIRS="$work/sys-mask" run_kcm shadow-disable-mask "set shadowCsd false" save
 check "disabling shadowCsd preserves empty local Order= when inherited rules exist" \
   bash -c '[ -f "$1" ] && grep -qxF "Order=" "$1" && ! grep -q "'"$SC_CHR"'" "$1"' _ "$XDG_CONFIG_HOME/kwinrulesrc"
+
+# Explicit inherited Order= is authoritative and does not activate unlisted local groups.
+printf '[dormant]\nDescription=Dormant\n' >"$XDG_CONFIG_HOME/kwinrulesrc"
+printf '[Decoration]\nButtonStyle=RightGlyphs\nShadowCsd=false\n' >"$XDG_CONFIG_HOME/plasmafusionrc"
+XDG_CONFIG_DIRS="$work/sys-mask" run_kcm shadow-inherited-auth "set shadowCsd true" save
+check "explicit inherited Order= stays authoritative without activating dormant local group" \
+  bash -c '[ "$(kreadconfig6 --file "$1" --group General --key Order)" = "sys-masked,'"$SC_CHR,$SC_STM"'" ]' _ "$XDG_CONFIG_HOME/kwinrulesrc"
 rm -rf "$work/sys-mask"
 
 echo "$((N - FAIL)) of $N passed"

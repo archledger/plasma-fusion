@@ -4476,7 +4476,7 @@ for header, body in sections:
 
 def read_inherited_order():
     if local_order_deleted:
-        return []
+        return (False, [])
     cfg_home = os.path.dirname(os.path.abspath(path))
     dirs = [os.path.join(cfg_home, "kdedefaults")]
     raw_xdg = os.environ.get("XDG_CONFIG_DIRS") or "/etc/xdg"
@@ -4523,10 +4523,12 @@ def read_inherited_order():
                 if rv:
                     fallback_rules = rv
         if layer_deleted:
-            return []
+            return (False, [])
         if layer_order is not None:
-            return layer_order
-    return fallback_rules if fallback_rules else fallback_groups
+            return (True, layer_order)
+    if fallback_rules:
+        return (True, fallback_rules)
+    return (False, fallback_groups)
 
 
 base_order = []
@@ -4535,8 +4537,8 @@ if has_existing_order:
 elif existing_rules:
     seed = list(existing_rules)
 else:
-    inherited = read_inherited_order()
-    seed = inherited + [g for g in other_groups if g not in inherited]
+    inh_explicit, inherited = read_inherited_order()
+    seed = inherited if inh_explicit else (inherited + [g for g in other_groups if g not in inherited])
 for tok in seed:
     if tok not in MANAGED_SET and tok not in base_order:
         base_order.append(tok)

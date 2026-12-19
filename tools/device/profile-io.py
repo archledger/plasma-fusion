@@ -4332,10 +4332,12 @@ def _shadow_csd_edit_kwinrulesrc_unlocked(enable):
                 elif basek == "rules" and rv.strip() and not fallback_rules:
                     fallback_rules = split_csv(rv)
             if layer_deleted:
-                return []
+                return (False, [])
             if layer_order is not None:
-                return layer_order
-        return fallback_rules if fallback_rules else fallback_groups
+                return (True, layer_order)
+        if fallback_rules:
+            return (True, fallback_rules)
+        return (False, fallback_groups)
 
     check_target_not_symlink_or_special(rules_path)
     check_target_not_symlink_or_special(state_file)
@@ -4413,8 +4415,8 @@ def _shadow_csd_edit_kwinrulesrc_unlocked(enable):
                 ],
             ])
         if gen_idx is None:
-            inherited = read_inherited_order()
-            seed = inherited + [x for x in non_gen_names if x not in inherited]
+            inh_explicit, inherited = read_inherited_order()
+            seed = inherited if inh_explicit else (inherited + [x for x in non_gen_names if x not in inherited])
             order_items = [x for x in seed if x not in managed_set] + list(SHADOW_CSD_UUIDS)
             out_sections = kept_sections + new_blocks + [["General", ["[General]", "Order=" + ",".join(order_items)]]]
         else:
@@ -4462,8 +4464,8 @@ def _shadow_csd_edit_kwinrulesrc_unlocked(enable):
                 if legacy_rules_val:
                     seed = split_csv(legacy_rules_val)
                 else:
-                    inherited = [] if order_deleted else read_inherited_order()
-                    seed = inherited + [x for x in non_gen_names if x not in inherited]
+                    inh_explicit, inherited = (False, []) if order_deleted else read_inherited_order()
+                    seed = inherited if inh_explicit else (inherited + [x for x in non_gen_names if x not in inherited])
                 items = [x for x in seed if x not in managed_set] + list(SHADOW_CSD_UUIDS)
                 new_gen.append("Order=" + ",".join(items))
             out_sections = kept_sections[:gen_idx] + new_blocks + [["General", new_gen]] + kept_sections[gen_idx + 1:]
@@ -4490,7 +4492,7 @@ def _shadow_csd_edit_kwinrulesrc_unlocked(enable):
                             continue
                         items = [x for x in raw_items if x not in managed_set]
                         if not items:
-                            if basek == "Order" and read_inherited_order():
+                            if basek == "Order" and read_inherited_order()[1]:
                                 new_gen.append(f"{rk}=")
                                 body_nonblank = True
                             continue

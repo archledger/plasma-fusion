@@ -1385,7 +1385,7 @@ END {
   for (i = 1; i <= plen; i++) if (pre[i] !~ /^[ \t]*\r?$/) has_pre = 1
   existing_non_gen = ""
   for (s = 1; s <= scount; s++) {
-    if (sname[s] != "General") {
+    if (sname[s] != "General" && substr(sname[s], 1, 1) != "$") {
       existing_non_gen = (existing_non_gen == "" ? sname[s] : existing_non_gen "," sname[s])
     }
   }
@@ -1458,8 +1458,9 @@ END {
     if (!saw_order) {
       if (rules_val != "") seed = rules_val
       else {
-        inh = (order_del ? "" : ENVIRON["PF_GATE_INHERITED_ORDER"])
-        seed = (inh != "" && existing_non_gen != "" ? inh "," existing_non_gen : (inh != "" ? inh : existing_non_gen))
+        raw_inh = (order_del ? "" : ENVIRON["PF_GATE_INHERITED_ORDER"])
+        if (substr(raw_inh, 1, 4) == "EXP:") seed = substr(raw_inh, 5)
+        else seed = existing_non_gen
       }
       print "Order=" append_list(seed)
     }
@@ -1472,8 +1473,9 @@ END {
       emitted = 1
     }
   } else {
-    inh = ENVIRON["PF_GATE_INHERITED_ORDER"]
-    seed = (inh != "" && existing_non_gen != "" ? inh "," existing_non_gen : (inh != "" ? inh : existing_non_gen))
+    raw_inh = ENVIRON["PF_GATE_INHERITED_ORDER"]
+    if (substr(raw_inh, 1, 4) == "EXP:") seed = substr(raw_inh, 5)
+    else seed = existing_non_gen
     if (emitted) print ""
     print "[General]"
     print "Order=" append_list(seed)
@@ -1508,6 +1510,7 @@ shadowcsd_off_edit() {
   [ -L "$kr" ] && kr=$(readlink -f "$kr")
   [ -f "$kr" ] && [ -r "$kr" ] || return 0
   inherited=$(shadowcsd_inherited_order)
+  inherited=${inherited#EXP:}
   (
     mkdir -p "$ROOT" "$GATE/saved" 2>/dev/null || exit 1
     if command -v flock >/dev/null 2>&1; then
@@ -1581,11 +1584,11 @@ shadowcsd_inherited_order() {
     ' "$f" 2>/dev/null || true)
     case $line_order in
       DEL) printf ''; return 0 ;;
-      ORD:*) printf '%s' "${line_order#ORD:}"; return 0 ;;
+      ORD:*) printf 'EXP:%s' "${line_order#ORD:}"; return 0 ;;
       RUL:*) [ -n "$fallback_rules" ] || fallback_rules=${line_order#RUL:} ;;
     esac
   done
-  printf '%s' "$fallback_rules"
+  [ -z "$fallback_rules" ] || printf 'EXP:%s' "$fallback_rules"
 }
 shadowcsd_pref_on() {
   local d f val=''

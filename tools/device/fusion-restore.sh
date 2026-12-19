@@ -1264,7 +1264,7 @@ want_set = set(target_ids)
 
 def read_inherited_order():
     if local_order_deleted:
-        return []
+        return (False, [])
     cfg_home = os.path.dirname(os.path.abspath(path))
     dirs = [os.path.join(cfg_home, "kdedefaults")]
     raw_xdg = os.environ.get("XDG_CONFIG_DIRS") or "/etc/xdg"
@@ -1311,10 +1311,12 @@ def read_inherited_order():
                 if rv:
                     fallback_rules = rv
         if layer_deleted:
-            return []
+            return (False, [])
         if layer_order is not None:
-            return layer_order
-    return fallback_rules if fallback_rules else fallback_groups
+            return (True, layer_order)
+    if fallback_rules:
+        return (True, fallback_rules)
+    return (False, fallback_groups)
 
 
 def reinsert_anchored(cur_tokens, targets, ref_order, include_unlisted):
@@ -1350,8 +1352,8 @@ elif existing_rules:
     seed = list(existing_rules)
 else:
     local_groups = current_section_order if replace else other_groups
-    inherited = read_inherited_order()
-    seed = inherited + [g for g in local_groups if g not in inherited]
+    inh_explicit, inherited = read_inherited_order()
+    seed = inherited if inh_explicit else (inherited + [g for g in local_groups if g not in inherited])
 if replace:
     before_ref = before_order if before_order else (before_rules if before_rules else before_section_order)
     new_order = reinsert_anchored(seed, target_ids, before_ref, include_unlisted=(not before_ref))

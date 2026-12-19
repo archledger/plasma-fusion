@@ -842,5 +842,11 @@ XDG_CONFIG_DIRS="$C/sys-xdg" run_shadow_restore "$C" "$C/backup-dis" 0 >/dev/nul
 check "9g surgical disable-restore preserves inherited XDG_CONFIG_DIRS Order= ahead of restored shadow rules" \
   test "$(kreadconfig6 --file "$C/home/.config/kwinrulesrc" --group General --key Order)" = "sys-rule-1,$UUID_CHROMIUM,$UUID_STEAM"
 
+# 9h. Explicit inherited Order= is authoritative and does not activate unlisted local groups.
+printf '[dormant]\nDescription=Dormant local rule\nwmclass=kate\nwmclassmatch=1\n' >"$C/home/.config/kwinrulesrc"
+XDG_CONFIG_DIRS="$C/sys-xdg" run_shadow_step "$C" enable 0 >/dev/null
+check "9h --shadow-csd keeps explicit inherited Order= authoritative without activating dormant local group" \
+  test "$(kreadconfig6 --file "$C/home/.config/kwinrulesrc" --group General --key Order)" = "sys-rule-1,$UUID_CHROMIUM,$UUID_STEAM"
+
 echo "shadow-csd-unit: $PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]

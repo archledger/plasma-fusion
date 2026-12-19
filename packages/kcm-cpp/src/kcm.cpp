@@ -254,8 +254,11 @@ bool localFileHasOrderDeleteMarker(const QString &path)
     return false;
 }
 
-QStringList readInheritedKwinRulesOrder(const QString &userRulesPath, const QStringList &managedUuids)
+QStringList readInheritedKwinRulesOrder(const QString &userRulesPath, const QStringList &managedUuids, bool *hasExplicitOrder = nullptr)
 {
+    if (hasExplicitOrder) {
+        *hasExplicitOrder = false;
+    }
     if (localFileHasOrderDeleteMarker(userRulesPath)) {
         return {};
     }
@@ -277,6 +280,7 @@ QStringList readInheritedKwinRulesOrder(const QString &userRulesPath, const QStr
 
     QStringList inherited;
     bool foundOrder = false;
+    bool orderDeleted = false;
     QStringList fallbackRules;
     QStringList fallbackGroups;
     for (const QString &dir : dirs) {
@@ -285,7 +289,7 @@ QStringList readInheritedKwinRulesOrder(const QString &userRulesPath, const QStr
             continue;
         }
         if (localFileHasOrderDeleteMarker(layerPath)) {
-            foundOrder = true;
+            orderDeleted = true;
             inherited.clear();
             break;
         }
@@ -315,7 +319,10 @@ QStringList readInheritedKwinRulesOrder(const QString &userRulesPath, const QStr
             }
         }
     }
-    QStringList out = foundOrder ? inherited : (!fallbackRules.isEmpty() ? fallbackRules : fallbackGroups);
+    if (hasExplicitOrder) {
+        *hasExplicitOrder = foundOrder || (!orderDeleted && !fallbackRules.isEmpty());
+    }
+    QStringList out = foundOrder ? inherited : (orderDeleted ? QStringList{} : (!fallbackRules.isEmpty() ? fallbackRules : fallbackGroups));
     for (const QString &uid : managedUuids) {
         out.removeAll(uid);
     }
@@ -2939,17 +2946,20 @@ bool PlasmaFusionKcm::applyShadowCsd(bool on)
         } else if (!rawRules.isEmpty()) {
             orderList = parseRuleList(rawRules);
         } else {
-            orderList = readInheritedKwinRulesOrder(rulesPath, managedUuids);
-            QStringList localGroups;
-            for (const QString &grp : kwinRules.groupList()) {
-                if (grp != u"General" && !grp.startsWith(u'$') && !managedUuids.contains(grp)) {
-                    localGroups.append(grp);
+            bool inheritedExplicit = false;
+            orderList = readInheritedKwinRulesOrder(rulesPath, managedUuids, &inheritedExplicit);
+            if (!inheritedExplicit) {
+                QStringList localGroups;
+                for (const QString &grp : kwinRules.groupList()) {
+                    if (grp != u"General" && !grp.startsWith(u'$') && !managedUuids.contains(grp)) {
+                        localGroups.append(grp);
+                    }
                 }
-            }
-            std::reverse(localGroups.begin(), localGroups.end());
-            for (const QString &grp : localGroups) {
-                if (!orderList.contains(grp)) {
-                    orderList.append(grp);
+                std::reverse(localGroups.begin(), localGroups.end());
+                for (const QString &grp : localGroups) {
+                    if (!orderList.contains(grp)) {
+                        orderList.append(grp);
+                    }
                 }
             }
         }

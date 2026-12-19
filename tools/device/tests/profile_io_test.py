@@ -3637,6 +3637,14 @@ class TilingTuningAndDesktopLayoutsProfileTest(unittest.TestCase):
         with open(os.path.join(sys_cfg, "kwinrulesrc"), encoding="utf-8") as f:
             self.assertNotIn(sc_chr, f.read())
 
+        # 6d. Explicit inherited Order= is authoritative and does not activate unlisted local groups.
+        with open(kr_sys, "w", encoding="utf-8") as f:
+            f.write("[dormant]\nDescription=Dormant local rule\nwmclass=kate\n")
+        r_sys_auth = _run_cli(self.pkg, env_sys, "import", prof_only_shadow)
+        self.assertEqual(r_sys_auth.returncode, 0, r_sys_auth.stderr)
+        with open(kr_sys, encoding="utf-8") as f:
+            self.assertIn(f"Order=sys-rule-1,{sc_chr},{sc_stm}", f.read())
+
         # 7. shadowCsd=false leaves unrelated kwinrulesrc byte-identical when no managed UUIDs exist.
         _dnoop, env_noop = make_env("noop", "6.8.4", '["titled","shadow"]')
         kr_noop = os.path.join(env_noop["XDG_CONFIG_HOME"], "kwinrulesrc")
