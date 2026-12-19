@@ -819,5 +819,28 @@ run_shadow_restore "$C" "$C/backup-disable" 0 >/dev/null
 check "9f surgical disable-restore respects explicit empty local Order= without activating excluded-rule" \
   test "$(kreadconfig6 --file "$C/home/.config/kwinrulesrc" --group General --key Order)" = "$UUID_CHROMIUM,$UUID_STEAM"
 
+# 9g. Surgical restore preserves empty Order= masks on enable-undo and merges inherited Order= on disable-undo.
+C=$BASE/case9g-surgical-inherited-symmetry
+setup_case_env "$C" "6.8.4" 1 1 "org.plasmafusion.decoration"
+mkdir -p "$C/sys-xdg" "$C/backup-en" "$C/backup-dis"
+printf '[sys-rule-1]\nDescription=System rule\nwmclass=kcalc\nwmclassmatch=1\n\n[General]\nOrder=sys-rule-1\n' >"$C/sys-xdg/kwinrulesrc"
+printf '[General]\nOrder=\n' >"$C/home/.config/kwinrulesrc"
+XDG_CONFIG_DIRS="$C/sys-xdg" run_shadow_step "$C" enable 0 "$C/backup-en" >/dev/null
+# Append an unrelated comment so restore takes the surgical path instead of exact-match fast path.
+printf '# unrelated post-enable comment\n' >>"$C/home/.config/kwinrulesrc"
+XDG_CONFIG_DIRS="$C/sys-xdg" run_shadow_restore "$C" "$C/backup-en" 0 >/dev/null
+check "9g surgical enable-restore keeps empty local Order= mask when inherited rules exist" \
+  bash -c '[ -f "$1" ] && grep -qxF "Order=" "$1" && ! grep -q "$2" "$1"' _ "$C/home/.config/kwinrulesrc" "$UUID_CHROMIUM"
+
+# Now test surgical disable-undo when local Order= was removed so inherited rules should be preserved.
+rm -f "$C/home/.config/kwinrulesrc"
+XDG_CONFIG_DIRS="$C/sys-xdg" run_shadow_step "$C" enable 0 >/dev/null
+XDG_CONFIG_DIRS="$C/sys-xdg" run_shadow_step "$C" disable 0 "$C/backup-dis" >/dev/null
+# Remove local Order= completely (leave only an unrelated comment) so surgical add sees no local Order=.
+printf '# user dropped local Order override\n' >"$C/home/.config/kwinrulesrc"
+XDG_CONFIG_DIRS="$C/sys-xdg" run_shadow_restore "$C" "$C/backup-dis" 0 >/dev/null
+check "9g surgical disable-restore preserves inherited XDG_CONFIG_DIRS Order= ahead of restored shadow rules" \
+  test "$(kreadconfig6 --file "$C/home/.config/kwinrulesrc" --group General --key Order)" = "sys-rule-1,$UUID_CHROMIUM,$UUID_STEAM"
+
 echo "shadow-csd-unit: $PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]

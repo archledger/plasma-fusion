@@ -900,6 +900,60 @@ for line in lines:
         cur_body.append(line)
 sections.append((cur_header, cur_body))
 
+def has_inherited_order():
+    cfg_home = os.path.dirname(os.path.abspath(path))
+    dirs = [os.path.join(cfg_home, "kdedefaults")]
+    raw_xdg = os.environ.get("XDG_CONFIG_DIRS") or "/etc/xdg"
+    for d in raw_xdg.split(":"):
+        d = d.rstrip("/") or ("/" if d.startswith("/") else "")
+        if d and d != cfg_home and d not in dirs:
+            dirs.append(d)
+    for d in dirs:
+        layer = os.path.join(d, "kwinrulesrc")
+        if not os.path.isfile(layer):
+            continue
+        try:
+            with open(layer, encoding="utf-8", errors="replace") as fh:
+                layer_lines = fh.readlines()
+        except OSError:
+            continue
+        cur_sec = None
+        layer_order = None
+        layer_deleted = False
+        has_group = False
+        has_rules = False
+        for ln in layer_lines:
+            st = ln.strip()
+            if st.startswith("[") and st.endswith("]"):
+                cur_sec = section_name(ln)
+                if cur_sec and cur_sec != "General" and not cur_sec.startswith("$") and cur_sec not in remove_set:
+                    has_group = True
+                continue
+            if cur_sec != "General" or not st or st.startswith("#"):
+                continue
+            k = ln.split("=", 1)[0].strip() if "=" in ln else st
+            if k.startswith("Order[$") and k.endswith("]") and "d" in k[7:-1]:
+                layer_deleted = True
+                layer_order = None
+                continue
+            if "=" not in ln:
+                continue
+            _, v = ln.split("=", 1)
+            if k == "Order":
+                layer_order = [t.strip() for t in v.strip().split(",") if t.strip() and t.strip() not in remove_set]
+                layer_deleted = False
+            elif k == "rules":
+                if any(t.strip() and t.strip() not in remove_set for t in v.strip().split(",")):
+                    has_rules = True
+        if layer_deleted:
+            return False
+        if layer_order is not None:
+            return bool(layer_order)
+        if has_rules or has_group:
+            return True
+    return False
+
+
 removed_ids = []
 new_sections = []
 for header, body in sections:
@@ -931,6 +985,8 @@ for header, body in sections:
                     if len(kept) != len(toks):
                         if kept:
                             new_body.append(f"{k}=" + ",".join(kept) + "\n")
+                        elif k == "Order" and has_inherited_order():
+                            new_body.append(f"{k}=\n")
                         continue
             new_body.append(line)
         if not any(ln.strip() for ln in new_body):
@@ -1161,6 +1217,7 @@ existing_groups = set()
 current_section_order = []
 existing_order = []
 has_existing_order = False
+local_order_deleted = False
 existing_rules = []
 other_groups = []
 for h, b in sections:
@@ -1174,6 +1231,7 @@ for h, b in sections:
                 continue
             key = ln.split("=", 1)[0].strip() if "=" in ln else s
             if key.startswith("Order[$") and key.endswith("]") and "d" in key[7:-1]:
+                local_order_deleted = True
                 has_existing_order = False
                 existing_order = []
                 continue
@@ -1182,6 +1240,7 @@ for h, b in sections:
             _, val = ln.split("=", 1)
             if key == "Order":
                 has_existing_order = True
+                local_order_deleted = False
                 existing_order.extend(split_csv(val))
             elif key == "rules":
                 existing_rules.extend(split_csv(val))
@@ -1201,6 +1260,61 @@ else:
         sys.exit(2)
 
 want_set = set(target_ids)
+
+
+def read_inherited_order():
+    if local_order_deleted:
+        return []
+    cfg_home = os.path.dirname(os.path.abspath(path))
+    dirs = [os.path.join(cfg_home, "kdedefaults")]
+    raw_xdg = os.environ.get("XDG_CONFIG_DIRS") or "/etc/xdg"
+    for d in raw_xdg.split(":"):
+        d = d.rstrip("/") or ("/" if d.startswith("/") else "")
+        if d and d != cfg_home and d not in dirs:
+            dirs.append(d)
+    fallback_rules = []
+    fallback_groups = []
+    for d in dirs:
+        layer = os.path.join(d, "kwinrulesrc")
+        if not os.path.isfile(layer):
+            continue
+        try:
+            with open(layer, encoding="utf-8", errors="replace") as fh:
+                layer_lines = fh.readlines()
+        except OSError:
+            continue
+        cur_sec = None
+        layer_order = None
+        layer_deleted = False
+        for ln in layer_lines:
+            st = ln.strip()
+            if st.startswith("[") and st.endswith("]"):
+                cur_sec = section_name(ln)
+                if cur_sec and cur_sec != "General" and not cur_sec.startswith("$") and cur_sec not in want_set and cur_sec not in fallback_groups:
+                    fallback_groups.append(cur_sec)
+                continue
+            if cur_sec != "General" or not st or st.startswith("#"):
+                continue
+            k = ln.split("=", 1)[0].strip() if "=" in ln else st
+            if k.startswith("Order[$") and k.endswith("]") and "d" in k[7:-1]:
+                layer_deleted = True
+                layer_order = None
+                continue
+            if "=" not in ln:
+                continue
+            _, v = ln.split("=", 1)
+            if k == "Order":
+                layer_order = split_csv(v)
+                layer_deleted = False
+            elif k == "rules" and not fallback_rules:
+                rv = split_csv(v)
+                if rv:
+                    fallback_rules = rv
+        if layer_deleted:
+            return []
+        if layer_order is not None:
+            return layer_order
+    return fallback_rules if fallback_rules else fallback_groups
 
 
 def reinsert_anchored(cur_tokens, targets, ref_order, include_unlisted):
@@ -1235,7 +1349,9 @@ if has_existing_order:
 elif existing_rules:
     seed = list(existing_rules)
 else:
-    seed = current_section_order if replace else other_groups
+    local_groups = current_section_order if replace else other_groups
+    inherited = read_inherited_order()
+    seed = inherited + [g for g in local_groups if g not in inherited]
 if replace:
     before_ref = before_order if before_order else (before_rules if before_rules else before_section_order)
     new_order = reinsert_anchored(seed, target_ids, before_ref, include_unlisted=(not before_ref))
