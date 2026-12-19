@@ -93,6 +93,8 @@ def main():
     ap.add_argument("--act", action="append", default=[], metavar="ROW[=N]",
                     help="first do what a click does on the row with that text: a switch row toggles, a choice row"
                          " picks its Nth choice (repeatable)")
+    ap.add_argument("--act-delay", type=int, default=0,
+                    help="delay each --act step via QTest.qWait by this many ms (regression hook for interaction gates)")
     ap.add_argument("--key-dropdown", nargs=2, metavar=("N", "KEY"),
                     help="first give the Nth drop-down the focus and press KEY in it (Qt's key name: Down, Up, End)")
     args = ap.parse_args()
@@ -637,6 +639,8 @@ QQC2.ApplicationWindow {
         from PySide6.QtTest import QTest
         try:
             for spec in args.act:
+                if args.act_delay > 0:
+                    QTest.qWait(args.act_delay)
                 text, _, index = spec.partition("=")
                 for row in choice_and_switch_rows():
                     cls = row.metaObject().className()

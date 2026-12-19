@@ -188,9 +188,10 @@ Most users should stay on the **Stock** profile (the default). **Every `v0.12.0`
 productivity tool works on Stock**—including Clipboard & Snippets 2.0, Launcher
 2.0, Quick Settings ergonomics, Quick Look archive/Markdown/CSV previews,
 CopyText Pin/Color/QR/OCR, Drag Shelf, Workspace Sets, Scratchpad, Live Chips
-2.0, Presentation Privacy Curtain, v2 profile export/import, and persistent
-Charge Limits. The **Full** profile is opt-in and ships only on Fedora 44 and
-Arch Linux.
+2.0, Presentation Privacy Curtain (full-screen, region, and screenshot capture
+exclusion on Stock; direct single-window PipeWire capture redaction requires
+Full), v2 profile export/import, and persistent Charge Limits. The **Full**
+profile is opt-in and ships only on Fedora 44 and Arch Linux.
 
 | Feature | Stock (default, recommended) | Full (opt-in: Fedora 44 & Arch) |
 |---|---|---|

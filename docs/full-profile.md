@@ -8,8 +8,9 @@
 > - **Most users should stay on Stock** (the default on every distribution). Every `v0.12.0`
 >   productivity tool (Clipboard & Snippets, Launcher 2.0, Quick Settings ergonomics, Quick Look,
 >   CopyText Pin/Color/QR/OCR, Snap Layouts, Drag Shelf, Workspace Sets, Scratchpad, Live Chips 2.0,
->   Presentation Privacy Curtain, v2 profile export/import, and persistent Charge Limits) works on
->   Stock KWin with zero compositor lag.
+>   Presentation Privacy Curtain—full-screen, region, and screenshot capture exclusion on Stock;
+>   direct single-window PipeWire capture redaction requires Full—v2 profile export/import, and
+>   persistent Charge Limits) works on Stock KWin with zero compositor lag.
 > - **Opt into Full only if you are on Fedora 44 or Arch Linux and specifically want** compositor-
 >   native dynamic tiling (`Master/Stack`, `Dwindle`, `Columns`), native tablet swipe gestures
 >   (`plasma-fusion-navigation`, split-pair switcher cards, and `FusionPenFilter`), or bounded

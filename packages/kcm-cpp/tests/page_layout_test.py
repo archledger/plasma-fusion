@@ -21,6 +21,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -257,6 +258,38 @@ def main():
           and by["Auto-float apps"]["height"] >= 44
           and "Needs the Plasma Fusion title bars" not in by["Active window accent border"]["note"],
           "tiling: tablet mode keeps row heights >= 44 px and hides titlebar note when Fusion deco active")
+
+    # Regression test: force act() to stay in flight inside nested Qt event loops past both the
+    # 1000 ms rows_report timer and the 1200 ms grab/quit timer, and verify REPORT_ROWS contains
+    # every completed interaction and the screenshot is still written without early quit.
+    with tempfile.TemporaryDirectory(prefix="pfkm-act-gate-") as tmp:
+        page = os.path.join(tmp, "page.png")
+        started = time.monotonic()
+        out = subprocess.run(
+            [sys.executable, os.path.join(HERE, "offscreen_preview.py"), page, "dark",
+             "--width", "900", "--height", "700", "--section", "2", "--rows",
+             "--act-delay", "450",
+             "--act", "Inner gap=+", "--act", "Smart gaps", "--act", "Layout switch on-screen display"],
+            capture_output=True, text=True, timeout=120, check=False,
+        )
+        elapsed = time.monotonic() - started
+        delayed_report = None
+        for line in out.stdout.splitlines():
+            if line.startswith("REPORT_ROWS "):
+                delayed_report = json.loads(line[len("REPORT_ROWS "):])
+                break
+        delayed_by = {r["text"]: r for r in delayed_report["rows"]} if delayed_report else {}
+        delayed_k = delayed_report["kcm"] if delayed_report else {}
+        shot_ok = os.path.isfile(page) and os.path.getsize(page) > 0
+        check(
+            out.returncode == 0 and shot_ok and elapsed >= 1.8 and delayed_report is not None
+            and delayed_k.get("tilingGap") == 9 and delayed_by.get("Inner gap", {}).get("value") == 9
+            and delayed_k.get("tilingSmartGaps") is True and delayed_by.get("Smart gaps", {}).get("checked") is True
+            and delayed_k.get("tilingLayoutOsd") is False
+            and delayed_by.get("Layout switch on-screen display", {}).get("checked") is False,
+            "preview harness: rows_report and grab wait for slow in-flight act() steps "
+            "(rc=%d, shot=%s, elapsed=%.2fs, k=%s)" % (out.returncode, shot_ok, elapsed, delayed_k),
+        )
 
     # WallpaperPill HiDPI snapping & devicePixelRatioChanged repaint hook.
     for scale, exp_w in (("1", 1.0), ("1.5", 1.0 / 1.5), ("2", 1.0)):

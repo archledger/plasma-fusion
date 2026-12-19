@@ -22,8 +22,10 @@ compositor changes—including **every `v0.12.0` productivity tool**:
 - Launcher 2.0, Quick Look (Markdown, CSV, streaming archives), Copy Text
   4-mode overlay (OCR, Pin-to-Screen, OKLCH color loupe, offline QR), Clipboard
   & Snippets 2.0, Quick Settings (adjustable width, VPN/Tailscale, A2DP lock,
-  Mic & Camera Kill Switch, Presentation Privacy Curtain, Charge Limit), Named
-  Workspace Sets, Drop-down Scratchpad, and v2 JSON profile export/import.
+  Mic & Camera Kill Switch, Presentation Privacy Curtain—with full-screen,
+  region, and screenshot capture exclusion on Stock, while redacting a directly
+  selected single window from PipeWire screencasting requires Full—Charge Limit),
+  Named Workspace Sets, Drop-down Scratchpad, and v2 JSON profile export/import.
 - Snap Layouts (`Meta+Z` and `Meta+Arrows`), window placement memory, tablet
   posture, paged Home screen, borderless split screen with center divider, and
   the Pen menu.
