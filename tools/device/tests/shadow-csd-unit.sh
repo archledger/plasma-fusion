@@ -791,6 +791,29 @@ check "9e failing plasmafusionrc write fails --shadow-csd" test "$rc" -ne 0
 check "9e failing plasmafusionrc write rolls back created kwinrulesrc" test ! -e "$C/home/.config/kwinrulesrc"
 check "9e failing plasmafusionrc write rolls back state file" test ! -e "$C/home/.local/state/plasma-fusion/shadow-csd-rules"
 check "9e failing plasmafusionrc write skips KWin reconfigure" test ! -s "$C/bus-calls.log"
+# Symmetric disable rollback: enable normally, then fail plasmafusionrc write on --no-shadow-csd.
+rm -f "$C/bin/kwriteconfig6"
+run_shadow_step "$C" enable 0 >/dev/null
+: >"$C/bus-calls.log"
+cat >"$C/bin/kwriteconfig6" <<'WRAP'
+#!/bin/bash
+for a in "$@"; do
+  if [[ "$a" == *plasmafusionrc* ]]; then
+    exit 1
+  fi
+done
+exec /usr/bin/kwriteconfig6 "$@"
+WRAP
+chmod +x "$C/bin/kwriteconfig6"
+mkdir -p "$C/backup-dis-fail"
+rc=0
+run_shadow_step "$C" disable 0 "$C/backup-dis-fail" >/dev/null 2>&1 || rc=$?
+check "9e failing plasmafusionrc write fails --no-shadow-csd" test "$rc" -ne 0
+check "9e failing plasmafusionrc write rolls back removed shadow rules" \
+  test "$(kreadconfig6 --file "$C/home/.config/kwinrulesrc" --group General --key Order)" = "$UUID_CHROMIUM,$UUID_STEAM"
+check "9e failing plasmafusionrc write rolls back cleared state file" \
+  grep -qxF "$UUID_CHROMIUM" "$C/home/.local/state/plasma-fusion/shadow-csd-rules"
+check "9e failing plasmafusionrc write skips KWin reconfigure on disable" test ! -s "$C/bus-calls.log"
 
 # 9f. NoPlugin=true with library=org.plasmafusion.decoration refuses --shadow-csd,
 #     and surgical restore of --no-shadow-csd preserves explicit empty Order= without activating excluded rules.

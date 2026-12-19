@@ -5116,9 +5116,31 @@ ensure_shadow_csd_rules() {
       fi
       if [ -f "$kwinrules" ] && [ ! -L "$kwinrules" ]; then
         existed=1
+        mkdir -p "$STATE" 2>/dev/null || true
+        rb_rules=$(mktemp "$STATE/.kwinrulesrc.rb.XXXXXX" 2>/dev/null) || rb_rules=''
+        if [ -z "$rb_rules" ] || ! cp -a "$kwinrules" "$rb_rules"; then
+          rm -f "$rb_rules" 2>/dev/null || true
+          rb_rules=''
+          note "warning: could not snapshot $kwinrules before removal; shadow-only CSD rules state retained"
+          ret=1
+          break
+        fi
         if [ -n "${BACKUP:-}" ] && ! cp -a "$kwinrules" "$BACKUP/kwinrulesrc.before"; then
           rm -f "$BACKUP/kwinrulesrc.before" 2>/dev/null || true
           note "warning: could not snapshot $kwinrules before removal; shadow-only CSD rules state retained"
+          ret=1
+          break
+        fi
+      fi
+      if [ -f "$state_file" ]; then
+        state_existed=1
+        mkdir -p "$STATE" 2>/dev/null || true
+        rb_state=$(mktemp "$STATE/.shadow-csd-rules.rb.XXXXXX" 2>/dev/null) || rb_state=''
+        if [ -z "$rb_state" ] || ! cp -a "$state_file" "$rb_state"; then
+          rm -f "$rb_state" 2>/dev/null || true
+          rb_state=''
+          [ -z "${BACKUP:-}" ] || rm -f "$BACKUP/kwinrulesrc.before" 2>/dev/null || true
+          note "warning: could not snapshot $state_file before removal; shadow-only CSD rules state retained"
           ret=1
           break
         fi
@@ -5134,30 +5156,6 @@ ensure_shadow_csd_rules() {
         fi
         CHANGES=$((CHANGES + 1))
         note "Shadow-only CSD rules: removed ${#removed_actual[@]} managed rule(s) from $kwinrules ($status)"
-        if [ -n "${BACKUP:-}" ]; then
-          snap_ok=1
-          if [ -f "$kwinrules" ] && ! cp -a "$kwinrules" "$BACKUP/kwinrulesrc.after"; then
-            rm -f "$BACKUP/kwinrulesrc.after" 2>/dev/null || true
-            snap_ok=0
-          fi
-          if [ "$snap_ok" = 1 ]; then
-            if ! {
-              printf 'action=disable\n'
-              printf 'existed=%s\n' "$existed"
-              [ -f "$kwinrules" ] || printf 'after_absent=1\n'
-              for entry in "${removed_actual[@]}"; do
-                printf 'removed=%s\n' "$entry"
-              done
-            } >"$BACKUP/shadow-csd-rules.tmp" || ! mv -f "$BACKUP/shadow-csd-rules.tmp" "$BACKUP/shadow-csd-rules"; then
-              rm -f "$BACKUP/shadow-csd-rules.tmp" 2>/dev/null || true
-              snap_ok=0
-            fi
-          fi
-          if [ "$snap_ok" = 0 ]; then
-            note "warning: could not save shadow-only CSD restore metadata in $BACKUP"
-            ret=1
-          fi
-        fi
         if ! shadow_csd_state_update remove "${targets[@]}"; then
           note "warning: removed shadow-only CSD rules from $kwinrules, but failed to update $state_file"
           bus call org.kde.KWin /KWin org.kde.KWin reconfigure >/dev/null 2>&1 || true
@@ -5180,8 +5178,45 @@ ensure_shadow_csd_rules() {
       fi
       read_key plasmafusionrc Decoration ShadowCsd
       case ${REPLY,,} in
-        true | yes | on | 1) set_key plasmafusionrc Decoration ShadowCsd false || ret=1 ;;
+        true | yes | on | 1)
+          if ! set_key plasmafusionrc Decoration ShadowCsd false; then
+            note "warning: failed to persist ShadowCsd=false in plasmafusionrc; rolling back shadow-only CSD removal"
+            if [ "$rules_changed" = 1 ] && [ "$existed" = 1 ] && [ -n "$rb_rules" ] && [ -f "$rb_rules" ]; then
+              cp -a "$rb_rules" "$kwinrules" 2>/dev/null || true
+            fi
+            if [ "$state_existed" = 1 ] && [ -n "$rb_state" ] && [ -f "$rb_state" ]; then
+              cp -a "$rb_state" "$state_file" 2>/dev/null || true
+            fi
+            [ -z "${BACKUP:-}" ] || rm -f "$BACKUP/kwinrulesrc.before" "$BACKUP/kwinrulesrc.after" "$BACKUP/shadow-csd-rules" 2>/dev/null || true
+            ret=1
+            break
+          fi
+          ;;
       esac
+      if [ "$rules_changed" = 1 ] && [ -n "${BACKUP:-}" ]; then
+        snap_ok=1
+        if [ -f "$kwinrules" ] && ! cp -a "$kwinrules" "$BACKUP/kwinrulesrc.after"; then
+          rm -f "$BACKUP/kwinrulesrc.after" 2>/dev/null || true
+          snap_ok=0
+        fi
+        if [ "$snap_ok" = 1 ]; then
+          if ! {
+            printf 'action=disable\n'
+            printf 'existed=%s\n' "$existed"
+            [ -f "$kwinrules" ] || printf 'after_absent=1\n'
+            for entry in "${removed_actual[@]}"; do
+              printf 'removed=%s\n' "$entry"
+            done
+          } >"$BACKUP/shadow-csd-rules.tmp" || ! mv -f "$BACKUP/shadow-csd-rules.tmp" "$BACKUP/shadow-csd-rules"; then
+            rm -f "$BACKUP/shadow-csd-rules.tmp" 2>/dev/null || true
+            snap_ok=0
+          fi
+        fi
+        if [ "$snap_ok" = 0 ]; then
+          note "warning: could not save shadow-only CSD restore metadata in $BACKUP"
+          ret=1
+        fi
+      fi
       if [ "$rules_changed" = 1 ]; then
         bus call org.kde.KWin /KWin org.kde.KWin reconfigure >/dev/null 2>&1 || true
       fi
