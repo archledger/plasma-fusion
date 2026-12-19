@@ -1153,6 +1153,7 @@ def split_csv(val):
 before_blocks = {}
 before_order = []
 has_before_order = False
+before_order_deleted = False
 before_rules = []
 before_section_order = []
 if before_path:
@@ -1175,6 +1176,7 @@ if before_path:
                             key = ln.split("=", 1)[0].strip() if "=" in ln else s
                             if key.startswith("Order[$") and key.endswith("]") and "d" in key[7:-1]:
                                 has_before_order = False
+                                before_order_deleted = True
                                 before_order = []
                                 continue
                             if "=" not in ln:
@@ -1182,6 +1184,7 @@ if before_path:
                             _, val = ln.split("=", 1)
                             if key == "Order":
                                 has_before_order = True
+                                before_order_deleted = False
                                 before_order.extend(split_csv(val))
                             elif key == "rules":
                                 before_rules.extend(split_csv(val))
@@ -1278,8 +1281,8 @@ else:
 want_set = set(target_ids)
 
 
-def read_inherited_order():
-    if local_order_deleted:
+def read_inherited_order(order_deleted=False, exclude_want=True):
+    if order_deleted:
         return (False, [])
     cfg_home = os.path.dirname(os.path.abspath(path))
     dirs = [os.path.join(cfg_home, "kdedefaults")]
@@ -1306,7 +1309,7 @@ def read_inherited_order():
             st = ln.strip()
             if st.startswith("[") and st.endswith("]"):
                 cur_sec = section_name(ln)
-                if cur_sec and cur_sec != "General" and not cur_sec.startswith("$") and cur_sec not in want_set and cur_sec not in fallback_groups:
+                if cur_sec and cur_sec != "General" and not cur_sec.startswith("$") and (not exclude_want or cur_sec not in want_set) and cur_sec not in fallback_groups:
                     fallback_groups.append(cur_sec)
                 continue
             if cur_sec != "General" or not st or st.startswith("#"):
@@ -1368,7 +1371,7 @@ elif existing_rules:
     seed = list(existing_rules)
 else:
     local_groups = current_section_order if replace else other_groups
-    inh_explicit, inherited = read_inherited_order()
+    inh_explicit, inherited = read_inherited_order(local_order_deleted, exclude_want=True)
     seed = inherited if inh_explicit else (inherited + [g for g in local_groups if g not in inherited])
 if replace:
     if has_before_order:
@@ -1378,8 +1381,13 @@ if replace:
         before_ref = before_rules
         include_unlisted = False
     else:
-        before_ref = before_section_order
-        include_unlisted = not before_ref
+        before_inh_explicit, before_inherited = read_inherited_order(before_order_deleted, exclude_want=False)
+        if before_inh_explicit:
+            before_ref = before_inherited
+            include_unlisted = False
+        else:
+            before_ref = before_inherited + [g for g in before_section_order if g not in before_inherited]
+            include_unlisted = not before_ref
     new_order = reinsert_anchored(seed, target_ids, before_ref, include_unlisted=include_unlisted)
 else:
     base_order = []
@@ -1391,8 +1399,12 @@ else:
 new_legacy_rules = None
 if existing_rules:
     if replace:
-        rules_ref = before_rules if before_rules else before_ref
-        rules_include_unlisted = False if (before_rules or has_before_order) else (not rules_ref)
+        if before_rules:
+            rules_ref = before_rules
+            rules_include_unlisted = False
+        else:
+            rules_ref = before_ref
+            rules_include_unlisted = include_unlisted
         new_legacy_rules = reinsert_anchored(existing_rules, target_ids, rules_ref, include_unlisted=rules_include_unlisted)
     else:
         base_rules = []

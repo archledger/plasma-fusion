@@ -917,5 +917,22 @@ run_shadow_restore "$C" "$C/backup-mod" 0 >/dev/null
 check "9j surgical restore keeps previously excluded Chromium UUID out of Order=" \
   bash -c 'grep -qxF "Order=" "$1" && [ "$(kreadconfig6 --file "$1" --group "'"$UUID_CHROMIUM"'" --key wmclass)" = "chrome-old" ]' _ "$C/home/.config/kwinrulesrc"
 
+# 9k. Surgical restore honors inherited explicit Order= when before snapshot has an unlisted managed group and no local Order=/rules=.
+C=$BASE/case9k-inherited-excluded
+setup_case_env "$C" "6.8.4" 1 1 "org.plasmafusion.decoration"
+mkdir -p "$C/sys-xdg" "$C/backup-inh"
+printf '[active]\nDescription=Inherited active rule\nwmclass=kcalc\nwmclassmatch=1\n\n[General]\nOrder=active\n' >"$C/sys-xdg/kwinrulesrc"
+cat >"$C/home/.config/kwinrulesrc" <<EOF
+[$UUID_CHROMIUM]
+Description=Dormant local Chromium rule
+Enabled=false
+wmclass=chrome-dormant
+EOF
+XDG_CONFIG_DIRS="$C/sys-xdg" run_shadow_step "$C" enable 0 "$C/backup-inh" >/dev/null
+printf '# force surgical restore\n' >>"$C/home/.config/kwinrulesrc"
+XDG_CONFIG_DIRS="$C/sys-xdg" run_shadow_restore "$C" "$C/backup-inh" 0 >/dev/null
+check "9k surgical restore honors inherited Order=active without activating unlisted pre-existing Chromium UUID" \
+  bash -c '[ "$(kreadconfig6 --file "$1" --group General --key Order)" = "active" ] && [ "$(kreadconfig6 --file "$1" --group "'"$UUID_CHROMIUM"'" --key wmclass)" = "chrome-dormant" ]' _ "$C/home/.config/kwinrulesrc"
+
 echo "shadow-csd-unit: $PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]
