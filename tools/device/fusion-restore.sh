@@ -1160,6 +1160,7 @@ else:
 existing_groups = set()
 current_section_order = []
 existing_order = []
+has_existing_order = False
 existing_rules = []
 other_groups = []
 for h, b in sections:
@@ -1169,20 +1170,28 @@ for h, b in sections:
     if nm == "General":
         for ln in b:
             s = ln.strip()
-            if s.startswith("#") or "=" not in ln:
+            if s.startswith("#") or not s:
                 continue
-            key, val = ln.split("=", 1)
-            k = key.strip()
-            if k == "Order":
+            key = ln.split("=", 1)[0].strip() if "=" in ln else s
+            if key.startswith("Order[$") and key.endswith("]") and "d" in key[7:-1]:
+                has_existing_order = False
+                existing_order = []
+                continue
+            if "=" not in ln:
+                continue
+            _, val = ln.split("=", 1)
+            if key == "Order":
+                has_existing_order = True
                 existing_order.extend(split_csv(val))
-            elif k == "rules":
+            elif key == "rules":
                 existing_rules.extend(split_csv(val))
     elif nm:
         existing_groups.add(nm)
-        if nm not in current_section_order:
-            current_section_order.append(nm)
-        if nm not in target_ids and nm not in other_groups:
-            other_groups.append(nm)
+        if not nm.startswith("$"):
+            if nm not in current_section_order:
+                current_section_order.append(nm)
+            if nm not in target_ids and nm not in other_groups:
+                other_groups.append(nm)
 
 if replace:
     to_add = list(target_ids)
@@ -1221,11 +1230,12 @@ def reinsert_anchored(cur_tokens, targets, ref_order, include_unlisted):
     return out
 
 
-seed = (
-    list(existing_order) + [r for r in existing_rules if r not in existing_order]
-    if (existing_order or existing_rules)
-    else (current_section_order if replace else other_groups)
-)
+if has_existing_order:
+    seed = list(existing_order)
+elif existing_rules:
+    seed = list(existing_rules)
+else:
+    seed = current_section_order if replace else other_groups
 if replace:
     before_ref = before_order if before_order else (before_rules if before_rules else before_section_order)
     new_order = reinsert_anchored(seed, target_ids, before_ref, include_unlisted=(not before_ref))

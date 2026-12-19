@@ -792,5 +792,32 @@ check "9e failing plasmafusionrc write rolls back created kwinrulesrc" test ! -e
 check "9e failing plasmafusionrc write rolls back state file" test ! -e "$C/home/.local/state/plasma-fusion/shadow-csd-rules"
 check "9e failing plasmafusionrc write skips KWin reconfigure" test ! -s "$C/bus-calls.log"
 
+# 9f. NoPlugin=true with library=org.plasmafusion.decoration refuses --shadow-csd,
+#     and surgical restore of --no-shadow-csd preserves explicit empty Order= without activating excluded rules.
+C=$BASE/case9f-noplugin-and-empty-restore
+setup_case_env "$C" "6.8.4" 1 1 "org.plasmafusion.decoration"
+printf '[org.kde.kdecoration2]\nlibrary=org.plasmafusion.decoration\nNoPlugin=true\n' >"$C/home/.config/kwinrc"
+rc=0
+run_shadow_step "$C" enable 0 >/dev/null 2>&1 || rc=$?
+check "9f NoPlugin=true refuses --shadow-csd" test "$rc" -ne 0
+check "9f NoPlugin=true leaves kwinrulesrc untouched" test ! -e "$C/home/.config/kwinrulesrc"
+
+printf '[org.kde.kdecoration2]\nlibrary=org.plasmafusion.decoration\ntheme=\n' >"$C/home/.config/kwinrc"
+mkdir -p "$C/backup-disable"
+run_shadow_step "$C" enable 0 >/dev/null
+run_shadow_step "$C" disable 0 "$C/backup-disable" >/dev/null
+cat >"$C/home/.config/kwinrulesrc" <<'EOF'
+[excluded-rule]
+Description=Excluded user rule
+wmclass=kcalc
+wmclassmatch=1
+
+[General]
+Order=
+EOF
+run_shadow_restore "$C" "$C/backup-disable" 0 >/dev/null
+check "9f surgical disable-restore respects explicit empty local Order= without activating excluded-rule" \
+  test "$(kreadconfig6 --file "$C/home/.config/kwinrulesrc" --group General --key Order)" = "$UUID_CHROMIUM,$UUID_STEAM"
+
 echo "shadow-csd-unit: $PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]

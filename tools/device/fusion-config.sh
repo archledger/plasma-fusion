@@ -4320,6 +4320,13 @@ shadow_csd_capability_check() {
     SHADOW_CSD_REFUSE_WHY="org.plasmafusion.decoration is not active (current library: $(show "$REPLY"))"
     return 1
   fi
+  read_key kwinrc org.kde.kdecoration2 NoPlugin
+  case ${REPLY,,} in
+    true | yes | on | 1)
+      SHADOW_CSD_REFUSE_WHY="org.plasmafusion.decoration is disabled by [org.kde.kdecoration2] NoPlugin=$REPLY"
+      return 1
+      ;;
+  esac
   if ! plugin=$(shadow_csd_plugin_path); then
     SHADOW_CSD_REFUSE_WHY="org.plasmafusion.decoration.so is not installed"
     return 1
