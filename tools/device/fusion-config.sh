@@ -44,6 +44,9 @@
 #                      legacy Electron 28-37 apps (off by default; persisted across updates)
 #   --no-electron-wayland
 #                      turn off ELECTRON_OZONE_PLATFORM_HINT in the session env
+#   --shadow-csd       opt-in (Plasma 6.8+ with Plasma Fusion title bars): add reversible KWin
+#                      "Only shadow" rules for Chromium browsers and Steam (off by default)
+#   --no-shadow-csd    remove the KWin "Only shadow" rules that Plasma Fusion added
 #   -h, --help
 #
 # By default the layout is rebuilt only when the current panels are not the Plasma Fusion
@@ -269,9 +272,12 @@ FLATPAK_FILESYSTEMS=(
   xdg-config/fontconfig:ro
   xdg-data/icons:ro
 )
+SHADOW_CSD_UUID_CHROMIUM=50467368-6164-4f77-8001-6368726f6d69
+SHADOW_CSD_UUID_STEAM=50467368-6164-4f77-8002-737465616d63
+SHADOW_CSD_UUIDS=("$SHADOW_CSD_UUID_CHROMIUM" "$SHADOW_CSD_UUID_STEAM")
 
 DRY=0 VARIANT='' AUTO='' LAYOUT=auto HOT_CORNER=0 FONTS=0 INSTALL=
-PEN=0 PEN_GARAGE=0 SCREENS=0 SHORTCUTS=auto FLATPAK='' ELECTRON_WAYLAND=''
+PEN=0 PEN_GARAGE=0 SCREENS=0 SHORTCUTS=auto FLATPAK='' ELECTRON_WAYLAND='' SHADOW_CSD=''
 HERE=$(cd "$(dirname "$0")" && pwd)
 usage() {
   local text
@@ -306,6 +312,8 @@ while [ $# -gt 0 ]; do
     --no-flatpak) FLATPAK=disable ;;
     --electron-wayland) ELECTRON_WAYLAND=1 ;;
     --no-electron-wayland) ELECTRON_WAYLAND=0 ;;
+    --shadow-csd) SHADOW_CSD=enable ;;
+    --no-shadow-csd) SHADOW_CSD=disable ;;
     -h|--help) usage; exit 0 ;;
     *) echo "unknown option: $1" >&2; usage >&2; exit 2 ;;
   esac
@@ -4078,6 +4086,1176 @@ else
       note "warning: setup could not complete the login check"
     fi
   fi
+fi
+
+# ---------- 8b. Opt-in Plasma 6.8 Style::Shadow rules (--shadow-csd / --no-shadow-csd) ----------
+
+# Strictly opt-in KWin 6.8 "Only shadow" rules (decorationpolicy=shadow) for Chromium-family
+# browsers and Steam. Runs after the login check so org.plasmafusion.decoration is finalized before
+# capability validation; plain setup/update never modifies kwinrulesrc.
+shadow_csd_kwin_version() {
+  local out
+  command -v kwin_wayland >/dev/null 2>&1 || return 1
+  out=$(kwin_wayland --version 2>/dev/null || true)
+  if [[ $out =~ ([0-9]+\.[0-9]+\.[0-9]+) ]]; then
+    printf '%s\n' "${BASH_REMATCH[1]}"
+    return 0
+  fi
+  return 1
+}
+
+shadow_csd_version_ok() { # VERSION
+  local v=${1:-} maj min patch
+  [[ $v =~ ^([0-9]+)\.([0-9]+)\.([0-9]+) ]] || return 1
+  maj=$((10#${BASH_REMATCH[1]}))
+  min=$((10#${BASH_REMATCH[2]}))
+  patch=$((10#${BASH_REMATCH[3]}))
+  [ "$maj" -gt 6 ] || { [ "$maj" -eq 6 ] && [ "$min" -gt 7 ]; } ||
+    { [ "$maj" -eq 6 ] && [ "$min" -eq 7 ] && [ "$patch" -ge 90 ]; }
+}
+
+shadow_csd_plugin_path() {
+  local d
+  local -a dirs=() sys=()
+  IFS=: read -r -a dirs <<<"${QT_PLUGIN_PATH:-}" || true
+  IFS=: read -r -a sys <<<"${PF_DECO_SYSTEM_PLUGINS-/usr/lib64/qt6/plugins:/usr/lib/qt6/plugins:/usr/lib/x86_64-linux-gnu/qt6/plugins:/usr/lib/aarch64-linux-gnu/qt6/plugins:/run/current-system/sw/lib/qt-6/plugins}" || true
+  for d in "${dirs[@]}" "${sys[@]}"; do
+    [ -n "$d" ] && [ -f "$d/org.kde.kdecoration3/org.plasmafusion.decoration.so" ] && {
+      printf '%s\n' "$d/org.kde.kdecoration3/org.plasmafusion.decoration.so"
+      return 0
+    }
+  done
+  return 1
+}
+
+shadow_csd_plugin_has_shadow() { # PLUGIN_SO
+  python3 - "$1" <<'PY'
+import json
+import shutil
+import struct
+import subprocess
+import sys
+
+so_path = sys.argv[1]
+
+
+def has_shadow_style(meta):
+    if not isinstance(meta, dict):
+        return False
+    deco = meta.get("org.kde.kdecoration3")
+    if not isinstance(deco, dict):
+        return False
+    styles = deco.get("styles")
+    return isinstance(styles, list) and "shadow" in styles
+
+
+qpi = shutil.which("qtplugininfo6") or shutil.which("qtplugininfo")
+if qpi:
+    try:
+        proc = subprocess.run([qpi, "--full-json", so_path], capture_output=True, text=True, timeout=5, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        sys.exit(1)
+    if proc.returncode != 0:
+        sys.exit(1)
+    try:
+        parsed = json.loads(proc.stdout)
+    except ValueError:
+        sys.exit(1)
+    sys.exit(0 if has_shadow_style(parsed.get("MetaData")) else 1)
+
+
+def decode_cbor(buf, pos):
+    if pos >= len(buf):
+        raise ValueError("eof")
+    b = buf[pos]
+    pos += 1
+    major = b >> 5
+    ai = b & 0x1F
+
+    def read_arg(a, p):
+        if a < 24:
+            return a, p
+        if a == 24:
+            return buf[p], p + 1
+        if a == 25:
+            return struct.unpack_from(">H", buf, p)[0], p + 2
+        if a == 26:
+            return struct.unpack_from(">I", buf, p)[0], p + 4
+        if a == 27:
+            return struct.unpack_from(">Q", buf, p)[0], p + 8
+        raise ValueError("bad ai")
+
+    if major == 0:
+        return read_arg(ai, pos)
+    if major == 1:
+        v, pos = read_arg(ai, pos)
+        return -1 - v, pos
+    if major == 2:
+        if ai == 31:
+            parts = []
+            while buf[pos] != 0xFF:
+                c, pos = decode_cbor(buf, pos)
+                parts.append(c)
+            return b"".join(parts), pos + 1
+        n, pos = read_arg(ai, pos)
+        return buf[pos : pos + n], pos + n
+    if major == 3:
+        if ai == 31:
+            parts = []
+            while buf[pos] != 0xFF:
+                c, pos = decode_cbor(buf, pos)
+                parts.append(c)
+            return "".join(parts), pos + 1
+        n, pos = read_arg(ai, pos)
+        return buf[pos : pos + n].decode("utf-8", errors="replace"), pos + n
+    if major == 4:
+        out = []
+        if ai == 31:
+            while buf[pos] != 0xFF:
+                item, pos = decode_cbor(buf, pos)
+                out.append(item)
+            return out, pos + 1
+        n, pos = read_arg(ai, pos)
+        for _ in range(n):
+            item, pos = decode_cbor(buf, pos)
+            out.append(item)
+        return out, pos
+    if major == 5:
+        out = {}
+        if ai == 31:
+            while buf[pos] != 0xFF:
+                k, pos = decode_cbor(buf, pos)
+                v, pos = decode_cbor(buf, pos)
+                out[k] = v
+            return out, pos + 1
+        n, pos = read_arg(ai, pos)
+        for _ in range(n):
+            k, pos = decode_cbor(buf, pos)
+            v, pos = decode_cbor(buf, pos)
+            out[k] = v
+        return out, pos
+    if major == 6:
+        _, pos = read_arg(ai, pos)
+        return decode_cbor(buf, pos)
+    if major == 7:
+        if ai == 20:
+            return False, pos
+        if ai == 21:
+            return True, pos
+        if ai in (22, 23):
+            return None, pos
+        if ai == 24:
+            return buf[pos], pos + 1
+        if ai == 25:
+            return struct.unpack_from(">e", buf, pos)[0], pos + 2
+        if ai == 26:
+            return struct.unpack_from(">f", buf, pos)[0], pos + 4
+        if ai == 27:
+            return struct.unpack_from(">d", buf, pos)[0], pos + 8
+        return None, pos
+    raise ValueError("bad major")
+
+
+try:
+    with open(so_path, "rb") as fh:
+        data = fh.read(16 * 1024 * 1024)
+except OSError:
+    sys.exit(1)
+
+candidates = []
+marker = b"qt-project!\x00"
+start = 0
+while True:
+    idx = data.find(marker, start)
+    if idx < 0:
+        break
+    start = idx + 1
+    if idx >= 12:
+        for endian in ("<", ">"):
+            namesz, descsz, ntype = struct.unpack_from(endian + "III", data, idx - 12)
+            if namesz == 12 and ntype == 0x74510001 and descsz >= 6:
+                desc = data[idx + 12 : idx + 12 + descsz]
+                if len(desc) == descsz and desc[0] == 1:
+                    candidates.append(desc[4:])
+
+legacy = b"QTMETADATA !"
+start = 0
+while True:
+    idx = data.find(legacy, start)
+    if idx < 0:
+        break
+    start = idx + 1
+    if idx + 16 < len(data):
+        candidates.append(data[idx + 16 :])
+
+for payload in candidates:
+    try:
+        root, _ = decode_cbor(payload, 0)
+    except Exception:
+        continue
+    if isinstance(root, dict) and has_shadow_style(root.get(4)):
+        sys.exit(0)
+sys.exit(1)
+PY
+}
+
+shadow_csd_capability_check() {
+  local kver='' plugin=''
+  SHADOW_CSD_REFUSE_WHY=''
+  kver=$(shadow_csd_kwin_version) || kver=''
+  if [ -z "$kver" ]; then
+    SHADOW_CSD_REFUSE_WHY="KWin version could not be determined (needs Plasma 6.8 / KWin >= 6.7.90)"
+    return 1
+  fi
+  if ! shadow_csd_version_ok "$kver"; then
+    SHADOW_CSD_REFUSE_WHY="installed KWin is $kver (needs Plasma 6.8 / KWin >= 6.7.90)"
+    return 1
+  fi
+  if decoration_held; then
+    SHADOW_CSD_REFUSE_WHY="org.plasmafusion.decoration is currently held off by the login check"
+    return 1
+  fi
+  read_key kwinrc org.kde.kdecoration2 library
+  if [ "$REPLY" != org.plasmafusion.decoration ]; then
+    SHADOW_CSD_REFUSE_WHY="org.plasmafusion.decoration is not active (current library: $(show "$REPLY"))"
+    return 1
+  fi
+  read_key kwinrc org.kde.kdecoration2 NoPlugin
+  case ${REPLY,,} in
+    true | yes | on | 1)
+      SHADOW_CSD_REFUSE_WHY="org.plasmafusion.decoration is disabled by [org.kde.kdecoration2] NoPlugin=$REPLY"
+      return 1
+      ;;
+  esac
+  if ! plugin=$(shadow_csd_plugin_path); then
+    SHADOW_CSD_REFUSE_WHY="org.plasmafusion.decoration.so is not installed"
+    return 1
+  fi
+  if ! shadow_csd_plugin_has_shadow "$plugin"; then
+    SHADOW_CSD_REFUSE_WHY="org.plasmafusion.decoration lacks Style::Shadow (\"shadow\") metadata"
+    return 1
+  fi
+  return 0
+}
+
+# Write/update the two managed KWin 6.8 Style::Shadow rules in kwinrulesrc while preserving all
+# user rules ahead of ours. NEVER writes [General] count= and NEVER creates [General] rules= when
+# absent; if a legacy non-empty rules= already exists, appends our UUIDs at the end of both Order=
+# and rules=. Exits 0 on change (prints "created" or "updated"), 2 when unchanged, 1 on error.
+shadow_csd_apply_rules() { # FILE DRY
+  python3 - "$1" "$2" <<'PY'
+import os
+import sys
+import tempfile
+
+path = sys.argv[1]
+dry = sys.argv[2] == "1"
+
+RULES = [
+    (
+        "50467368-6164-4f77-8001-6368726f6d69",
+        [
+            "Description=Plasma Fusion: Drop shadow for Chromium browsers\n",
+            "Enabled=true\n",
+            "decorationpolicy=shadow\n",
+            "decorationpolicyrule=2\n",
+            "hastransientparent=false\n",
+            "hastransientparentmatch=1\n",
+            "types=1\n",
+            r"wmclass=(?i)^(google-chrome(-stable|-beta|-unstable|-dev|-canary)?|com\\.google\\.Chrome|chromium(-browser|-freeworld|-beta|-dev)?|org\\.chromium\\.Chromium|brave-browser(-beta|-nightly)?|com\\.brave\\.Browser|microsoft-edge(-stable|-beta|-dev|-canary)?|com\\.microsoft\\.Edge|vivaldi(-stable|-snapshot)?|com\\.vivaldi\\.Vivaldi|(chrome|chromium|chromium-browser|brave|msedge|vivaldi)-[a-p]{32}(-[A-Za-z0-9_.-]+)?)$"
+            + "\n",
+            "wmclasscomplete=false\n",
+            "wmclassmatch=3\n",
+        ],
+    ),
+    (
+        "50467368-6164-4f77-8002-737465616d63",
+        [
+            "Description=Plasma Fusion: Drop shadow for Steam\n",
+            "Enabled=true\n",
+            "decorationpolicy=shadow\n",
+            "decorationpolicyrule=2\n",
+            "hastransientparent=false\n",
+            "hastransientparentmatch=1\n",
+            "types=1\n",
+            r"wmclass=(?i)^(steam|steamwebhelper|com\\.valvesoftware\\.Steam)$" + "\n",
+            "wmclasscomplete=false\n",
+            "wmclassmatch=3\n",
+        ],
+    ),
+]
+MANAGED_IDS = [u for u, _ in RULES]
+MANAGED_SET = set(MANAGED_IDS)
+
+
+def section_name(header):
+    s = header.strip()
+    if not (s.startswith("[") and s.endswith("]")):
+        return None
+    while s.endswith("]") and "[$" in s:
+        idx = s.rfind("[$")
+        if idx <= 0:
+            break
+        s = s[:idx]
+    if s.startswith("[") and s.endswith("]"):
+        return s[1:-1]
+    return None
+
+
+def split_csv(val):
+    return [t.strip() for t in val.strip().split(",") if t.strip()]
+
+
+if os.path.islink(path):
+    print(f"shadow-csd rules error: {path} is a symbolic link", file=sys.stderr)
+    sys.exit(1)
+existed = os.path.exists(path)
+if existed:
+    if not os.path.isfile(path):
+        print(f"shadow-csd rules error: {path} is not a regular file", file=sys.stderr)
+        sys.exit(1)
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            orig_text = fh.read()
+    except OSError as exc:
+        print(f"shadow-csd rules error: {exc}", file=sys.stderr)
+        sys.exit(1)
+    lines = orig_text.splitlines(keepends=True)
+else:
+    orig_text = ""
+    lines = []
+
+sections = []
+cur_header = None
+cur_body = []
+for line in lines:
+    s = line.strip()
+    if s.startswith("[") and s.endswith("]"):
+        sections.append((cur_header, cur_body))
+        cur_header = line
+        cur_body = []
+    else:
+        cur_body.append(line)
+sections.append((cur_header, cur_body))
+
+existing_order = []
+has_existing_order = False
+existing_rules = []
+local_order_deleted = False
+existing_managed = set()
+other_groups = []
+for header, body in sections:
+    if header is None:
+        continue
+    name = section_name(header)
+    if name == "General":
+        for line in body:
+            s = line.strip()
+            if s.startswith("#") or not s:
+                continue
+            key = line.split("=", 1)[0].strip() if "=" in line else s
+            if key.startswith("Order[$") and key.endswith("]") and "d" in key[7:-1]:
+                local_order_deleted = True
+                has_existing_order = False
+                existing_order = []
+                continue
+            if "=" not in line:
+                continue
+            _, val = line.split("=", 1)
+            if key == "Order":
+                has_existing_order = True
+                local_order_deleted = False
+                existing_order.extend(split_csv(val))
+            elif key == "rules":
+                existing_rules.extend(split_csv(val))
+    elif name in MANAGED_SET:
+        existing_managed.add(name)
+    elif name and not name.startswith("$") and name not in other_groups:
+        other_groups.append(name)
+
+
+def read_inherited_order():
+    if local_order_deleted:
+        return (False, [])
+    cfg_home = os.path.dirname(os.path.abspath(path))
+    dirs = [os.path.join(cfg_home, "kdedefaults")]
+    raw_xdg = os.environ.get("XDG_CONFIG_DIRS") or "/etc/xdg"
+    for d in raw_xdg.split(":"):
+        d = d.rstrip("/") or ("/" if d.startswith("/") else "")
+        if d and d != cfg_home and d not in dirs:
+            dirs.append(d)
+    fallback_rules = []
+    fallback_groups = []
+    for d in dirs:
+        layer = os.path.join(d, "kwinrulesrc")
+        if not os.path.isfile(layer):
+            continue
+        try:
+            with open(layer, encoding="utf-8", errors="replace") as fh:
+                layer_lines = fh.readlines()
+        except OSError:
+            continue
+        cur_sec = None
+        layer_order = None
+        layer_deleted = False
+        for ln in layer_lines:
+            st = ln.strip()
+            if st.startswith("[") and st.endswith("]"):
+                cur_sec = section_name(ln)
+                if cur_sec and cur_sec != "General" and not cur_sec.startswith("$") and cur_sec not in MANAGED_SET and cur_sec not in fallback_groups:
+                    fallback_groups.append(cur_sec)
+                continue
+            if cur_sec != "General" or not st or st.startswith("#"):
+                continue
+            k = ln.split("=", 1)[0].strip() if "=" in ln else st
+            if k.startswith("Order[$") and k.endswith("]") and "d" in k[7:-1]:
+                layer_deleted = True
+                layer_order = None
+                continue
+            if "=" not in ln:
+                continue
+            _, v = ln.split("=", 1)
+            if k == "Order":
+                layer_order = split_csv(v)
+                layer_deleted = False
+            elif k == "rules" and not fallback_rules:
+                rv = split_csv(v)
+                if rv:
+                    fallback_rules = rv
+        if layer_deleted:
+            return (False, [])
+        if layer_order is not None:
+            return (True, layer_order)
+    if fallback_rules:
+        return (True, fallback_rules)
+    return (False, fallback_groups)
+
+
+base_order = []
+if has_existing_order:
+    seed = list(existing_order)
+elif existing_rules:
+    seed = list(existing_rules)
+else:
+    inh_explicit, inherited = read_inherited_order()
+    seed = inherited if inh_explicit else (inherited + [g for g in other_groups if g not in inherited])
+for tok in seed:
+    if tok not in MANAGED_SET and tok not in base_order:
+        base_order.append(tok)
+new_order = base_order + MANAGED_IDS
+
+new_legacy_rules = None
+if existing_rules:
+    base_rules = []
+    for tok in existing_rules:
+        if tok not in MANAGED_SET and tok not in base_rules:
+            base_rules.append(tok)
+    new_legacy_rules = base_rules + MANAGED_IDS
+
+kept_sections = []
+general_index = None
+for header, body in sections:
+    if header is None:
+        if body:
+            kept_sections.append((header, body))
+        continue
+    name = section_name(header)
+    if name in MANAGED_SET:
+        continue
+    if name == "General":
+        new_body = []
+        wrote_order = False
+        wrote_rules = False
+        for line in body:
+            s = line.strip()
+            if not s.startswith("#") and "=" in line:
+                key, _ = line.split("=", 1)
+                k = key.strip()
+                if k == "Order":
+                    if not wrote_order:
+                        new_body.append("Order=" + ",".join(new_order) + "\n")
+                        wrote_order = True
+                    continue
+                if k == "rules" and new_legacy_rules is not None:
+                    if not wrote_rules:
+                        new_body.append("rules=" + ",".join(new_legacy_rules) + "\n")
+                        wrote_rules = True
+                    continue
+            new_body.append(line)
+        if not wrote_order:
+            # Insert Order= before trailing blank lines inside [General]
+            trail = []
+            while new_body and not new_body[-1].strip():
+                trail.append(new_body.pop())
+            if new_body and not new_body[-1].endswith("\n"):
+                new_body[-1] += "\n"
+            elif not new_body and not header.endswith("\n"):
+                header += "\n"
+            new_body.append("Order=" + ",".join(new_order) + "\n")
+            new_body.extend(reversed(trail))
+        if general_index is None:
+            general_index = len(kept_sections)
+        kept_sections.append((header, new_body))
+    else:
+        kept_sections.append((header, body))
+
+managed_blocks = [(f"[{uuid}]\n", list(body)) for uuid, body in RULES]
+if general_index is not None:
+    final_sections = kept_sections[:general_index] + managed_blocks + kept_sections[general_index:]
+else:
+    final_sections = kept_sections + managed_blocks + [("[General]\n", ["Order=" + ",".join(new_order) + "\n"])]
+
+out_lines = []
+for idx, (header, body) in enumerate(final_sections):
+    if idx > 0 and header is not None:
+        if out_lines and not out_lines[-1].endswith("\n"):
+            out_lines[-1] += "\n"
+        if out_lines and out_lines[-1].strip():
+            out_lines.append("\n")
+    if header is not None:
+        out_lines.append(header)
+    out_lines.extend(body)
+
+while out_lines and not out_lines[0].strip():
+    out_lines.pop(0)
+while len(out_lines) >= 2 and not out_lines[-1].strip() and not out_lines[-2].strip():
+    out_lines.pop()
+if out_lines and not out_lines[-1].endswith("\n"):
+    out_lines[-1] += "\n"
+
+new_text = "".join(out_lines)
+if existed and new_text == orig_text:
+    sys.exit(2)
+
+if not dry:
+    try:
+        parent = os.path.dirname(path) or "."
+        os.makedirs(parent, exist_ok=True)
+        mode = (os.stat(path).st_mode & 0o7777) if existed else 0o600
+        fd, tmp = tempfile.mkstemp(prefix=".kwinrulesrc.", dir=parent)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fh.write(new_text)
+            os.chmod(tmp, mode)
+            os.replace(tmp, path)
+        except Exception:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+            raise
+    except OSError as exc:
+        print(f"shadow-csd rules error: {exc}", file=sys.stderr)
+        sys.exit(1)
+
+print("updated" if existed else "created")
+for uid in MANAGED_IDS:
+    if uid in existing_managed:
+        print(f"modified={uid}")
+    else:
+        print(f"added={uid}")
+sys.exit(0)
+PY
+}
+
+# Surgically remove specified managed UUIDs from kwinrulesrc while preserving all user rules.
+# Prints "removed-file" or "updated" on line 1 followed by the UUIDs actually removed.
+# Exits 0 on change, 2 when unchanged/absent, 1 on error.
+shadow_csd_remove_rules() { # FILE DRY UUID...
+  python3 - "$@" <<'PY'
+import os
+import sys
+import tempfile
+
+path = sys.argv[1]
+dry = sys.argv[2] == "1"
+remove_set = set(u for u in sys.argv[3:] if u)
+if not remove_set:
+    sys.exit(2)
+if os.path.islink(path):
+    print(f"shadow-csd rules error: {path} is a symbolic link", file=sys.stderr)
+    sys.exit(1)
+if not os.path.exists(path):
+    sys.exit(2)
+if not os.path.isfile(path):
+    print(f"shadow-csd rules error: {path} is not a regular file", file=sys.stderr)
+    sys.exit(1)
+
+try:
+    with open(path, encoding="utf-8", errors="replace") as fh:
+        lines = fh.readlines()
+except OSError as exc:
+    print(f"shadow-csd rules error: {exc}", file=sys.stderr)
+    sys.exit(1)
+
+
+def section_name(header):
+    s = header.strip()
+    if not (s.startswith("[") and s.endswith("]")):
+        return None
+    while s.endswith("]") and "[$" in s:
+        idx = s.rfind("[$")
+        if idx <= 0:
+            break
+        s = s[:idx]
+    if s.startswith("[") and s.endswith("]"):
+        return s[1:-1]
+    return None
+
+
+sections = []
+cur_header = None
+cur_body = []
+for line in lines:
+    s = line.strip()
+    if s.startswith("[") and s.endswith("]"):
+        sections.append((cur_header, cur_body))
+        cur_header = line
+        cur_body = []
+    else:
+        cur_body.append(line)
+sections.append((cur_header, cur_body))
+
+def has_inherited_order():
+    cfg_home = os.path.dirname(os.path.abspath(path))
+    dirs = [os.path.join(cfg_home, "kdedefaults")]
+    raw_xdg = os.environ.get("XDG_CONFIG_DIRS") or "/etc/xdg"
+    for d in raw_xdg.split(":"):
+        d = d.rstrip("/") or ("/" if d.startswith("/") else "")
+        if d and d != cfg_home and d not in dirs:
+            dirs.append(d)
+    for d in dirs:
+        layer = os.path.join(d, "kwinrulesrc")
+        if not os.path.isfile(layer):
+            continue
+        try:
+            with open(layer, encoding="utf-8", errors="replace") as fh:
+                layer_lines = fh.readlines()
+        except OSError:
+            continue
+        cur_sec = None
+        layer_order = None
+        layer_deleted = False
+        has_group = False
+        has_rules = False
+        for ln in layer_lines:
+            st = ln.strip()
+            if st.startswith("[") and st.endswith("]"):
+                cur_sec = section_name(ln)
+                if cur_sec and cur_sec != "General" and not cur_sec.startswith("$") and cur_sec not in remove_set:
+                    has_group = True
+                continue
+            if cur_sec != "General" or not st or st.startswith("#"):
+                continue
+            k = ln.split("=", 1)[0].strip() if "=" in ln else st
+            if k.startswith("Order[$") and k.endswith("]") and "d" in k[7:-1]:
+                layer_deleted = True
+                layer_order = None
+                continue
+            if "=" not in ln:
+                continue
+            _, v = ln.split("=", 1)
+            if k == "Order":
+                layer_order = [t.strip() for t in v.strip().split(",") if t.strip() and t.strip() not in remove_set]
+                layer_deleted = False
+            elif k == "rules":
+                if any(t.strip() and t.strip() not in remove_set for t in v.strip().split(",")):
+                    has_rules = True
+        if layer_deleted:
+            return False
+        if layer_order is not None:
+            return bool(layer_order)
+        if has_rules or has_group:
+            return True
+    return False
+
+
+has_remaining_local = any(
+    header is not None
+    and (nm := section_name(header))
+    and nm != "General"
+    and not nm.startswith("$")
+    and nm not in remove_set
+    for header, _ in sections
+)
+removed_ids = []
+new_sections = []
+for header, body in sections:
+    if header is None:
+        if body:
+            new_sections.append((header, body))
+        continue
+    name = section_name(header)
+    if name in remove_set:
+        if name not in removed_ids:
+            removed_ids.append(name)
+        continue
+    if name == "General":
+        new_body = []
+        for line in body:
+            s = line.strip()
+            if not s.startswith("#") and "=" in line:
+                key, val = line.split("=", 1)
+                k = key.strip()
+                if k in ("Order", "rules"):
+                    toks = [t.strip() for t in val.strip().split(",") if t.strip()]
+                    kept = []
+                    for tok in toks:
+                        if tok in remove_set:
+                            if tok not in removed_ids:
+                                removed_ids.append(tok)
+                        else:
+                            kept.append(tok)
+                    if len(kept) != len(toks):
+                        if kept:
+                            new_body.append(f"{k}=" + ",".join(kept) + "\n")
+                        elif k == "Order" and (has_remaining_local or has_inherited_order()):
+                            new_body.append(f"{k}=\n")
+                        continue
+            new_body.append(line)
+        if not any(ln.strip() for ln in new_body):
+            continue
+        new_sections.append((header, new_body))
+    else:
+        new_sections.append((header, body))
+
+if not removed_ids:
+    sys.exit(2)
+
+out = []
+for idx, (header, body) in enumerate(new_sections):
+    if idx > 0 and header is not None:
+        if out and not out[-1].endswith("\n"):
+            out[-1] += "\n"
+        if out and out[-1].strip():
+            out.append("\n")
+    if header is not None:
+        out.append(header)
+    out.extend(body)
+
+while out and not out[0].strip():
+    out.pop(0)
+while len(out) >= 2 and not out[-1].strip() and not out[-2].strip():
+    out.pop()
+
+if not any(ln.strip() for ln in out):
+    if not dry:
+        try:
+            os.remove(path)
+        except OSError as exc:
+            print(f"shadow-csd rules error: {exc}", file=sys.stderr)
+            sys.exit(1)
+    print("removed-file")
+    for uid in removed_ids:
+        print(uid)
+    sys.exit(0)
+
+if not dry:
+    try:
+        mode = os.stat(path).st_mode & 0o7777
+        fd, tmp = tempfile.mkstemp(prefix=".kwinrulesrc.", dir=os.path.dirname(path) or ".")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fh.writelines(out)
+            os.chmod(tmp, mode)
+            os.replace(tmp, path)
+        except Exception:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+            raise
+    except OSError as exc:
+        print(f"shadow-csd rules error: {exc}", file=sys.stderr)
+        sys.exit(1)
+
+print("updated")
+for uid in removed_ids:
+    print(uid)
+sys.exit(0)
+PY
+}
+
+shadow_csd_state_update() { # add|remove UUID...
+  local op=$1 state_file=$STATE/shadow-csd-rules entry tmp
+  shift
+  local -a cur=() next=()
+  if [ -L "$state_file" ] || { [ -e "$state_file" ] && [ ! -f "$state_file" ]; }; then
+    return 1
+  fi
+  if [ -f "$state_file" ]; then
+    mapfile -t cur <"$state_file" || return 1
+  fi
+  if [ "$op" = add ]; then
+    for entry in "${cur[@]}" "$@"; do
+      [ -n "$entry" ] || continue
+      case " ${next[*]} " in *" $entry "*) ;; *) next+=("$entry") ;; esac
+    done
+  else
+    local drop target
+    for entry in "${cur[@]}"; do
+      [ -n "$entry" ] || continue
+      drop=0
+      for target in "$@"; do
+        [ "$entry" = "$target" ] && { drop=1; break; }
+      done
+      [ "$drop" = 0 ] && next+=("$entry")
+    done
+  fi
+  if [ ${#next[@]} -eq 0 ]; then
+    rm -f "$state_file" && [ ! -e "$state_file" ] && [ ! -L "$state_file" ]
+  else
+    mkdir -p "$STATE" || return 1
+    tmp=$(mktemp "$STATE/.shadow-csd-rules.XXXXXXXX") || return 1
+    if printf '%s\n' "${next[@]}" >"$tmp" && mv -fT "$tmp" "$state_file"; then
+      return 0
+    fi
+    rm -f "$tmp" 2>/dev/null || true
+    return 1
+  fi
+}
+
+ensure_shadow_csd_rules() {
+  [ -n "${SHADOW_CSD:-}" ] || return 0
+  local kwinrules=$CONFIG/kwinrulesrc state_file=$STATE/shadow-csd-rules
+  local -a targets=() owned=() removed_actual=() added_actual=() modified_actual=() apply_lines=()
+  local entry rc=0 res='' status='' existed=0 lock_fd='' ret=0 rules_changed=0 snap_ok=1
+  local rb_rules='' rb_state='' state_existed=0
+  if [ "${SHADOW_CSD:-}" = enable ]; then
+    if ! shadow_csd_capability_check; then
+      note "Shadow-only CSD rules: refused (${SHADOW_CSD_REFUSE_WHY:-unknown reason})"
+      return 1
+    fi
+  fi
+  if [ "$DRY" = 0 ] && command -v flock >/dev/null 2>&1; then
+    mkdir -p "$STATE" || { note "warning: could not prepare $STATE; shadow-only CSD rules were not updated"; return 1; }
+    if exec {lock_fd}>"$STATE/shadow-csd-rules.lock"; then
+      if ! flock -x "$lock_fd"; then
+        exec {lock_fd}>&-
+        note "warning: could not lock $STATE/shadow-csd-rules.lock; shadow-only CSD rules were not updated"
+        return 1
+      fi
+    else
+      note "warning: could not open $STATE/shadow-csd-rules.lock; shadow-only CSD rules were not updated"
+      return 1
+    fi
+  fi
+  while true; do
+    if [ "${SHADOW_CSD:-}" = enable ]; then
+      if [ "$DRY" = 1 ]; then
+        rc=0
+        res=$(shadow_csd_apply_rules "$kwinrules" 1) || rc=$?
+        if [ "$rc" = 0 ]; then
+          status=${res%%$'\n'*}
+          note "Shadow-only CSD rules: would update $kwinrules ($status)"
+          CHANGES=$((CHANGES + 1))
+        elif [ "$rc" = 2 ]; then
+          note "Shadow-only CSD rules: $kwinrules (unchanged)"
+        else
+          note "warning: could not prepare shadow-only CSD rules in $kwinrules (exit $rc)"
+          ret=1
+          break
+        fi
+        set_key plasmafusionrc Decoration ShadowCsd true || ret=1
+        break
+      fi
+      if [ -L "$state_file" ] || { [ -e "$state_file" ] && [ ! -f "$state_file" ]; }; then
+        note "warning: $state_file is not a regular file; refusing to leave shadow-only CSD rules untracked"
+        ret=1
+        break
+      fi
+      if [ -f "$kwinrules" ] && [ ! -L "$kwinrules" ]; then
+        existed=1
+        mkdir -p "$STATE" 2>/dev/null || true
+        rb_rules=$(mktemp "$STATE/.kwinrulesrc.rb.XXXXXX" 2>/dev/null) || rb_rules=''
+        if [ -z "$rb_rules" ] || ! cp -a "$kwinrules" "$rb_rules"; then
+          rm -f "$rb_rules" 2>/dev/null || true
+          rb_rules=''
+          note "warning: could not snapshot $kwinrules before update; shadow-only CSD rules were not updated"
+          ret=1
+          break
+        fi
+        if [ -n "${BACKUP:-}" ] && ! cp -a "$kwinrules" "$BACKUP/kwinrulesrc.before"; then
+          rm -f "$BACKUP/kwinrulesrc.before" 2>/dev/null || true
+          note "warning: could not snapshot $kwinrules before update; shadow-only CSD rules were not updated"
+          ret=1
+          break
+        fi
+      fi
+      if [ -f "$state_file" ]; then
+        state_existed=1
+        mkdir -p "$STATE" 2>/dev/null || true
+        rb_state=$(mktemp "$STATE/.shadow-csd-rules.rb.XXXXXX" 2>/dev/null) || rb_state=''
+        if [ -z "$rb_state" ] || ! cp -a "$state_file" "$rb_state"; then
+          rm -f "$rb_state" 2>/dev/null || true
+          rb_state=''
+          [ -z "${BACKUP:-}" ] || rm -f "$BACKUP/kwinrulesrc.before" 2>/dev/null || true
+          note "warning: could not snapshot $state_file before update; shadow-only CSD rules were not updated"
+          ret=1
+          break
+        fi
+      fi
+      rc=0
+      res=$(shadow_csd_apply_rules "$kwinrules" 0) || rc=$?
+      if [ "$rc" = 0 ]; then
+        rules_changed=1
+        status=${res%%$'\n'*}
+        added_actual=()
+        modified_actual=()
+        if [[ $res == *$'\n'* ]]; then
+          mapfile -t apply_lines <<<"${res#*$'\n'}"
+          for entry in "${apply_lines[@]}"; do
+            case $entry in
+              added=*) added_actual+=("${entry#added=}") ;;
+              modified=*) modified_actual+=("${entry#modified=}") ;;
+            esac
+          done
+        fi
+        CHANGES=$((CHANGES + 1))
+        note "Shadow-only CSD rules: $kwinrules ($status)"
+      elif [ "$rc" = 2 ]; then
+        [ -z "${BACKUP:-}" ] || rm -f "$BACKUP/kwinrulesrc.before" 2>/dev/null || true
+        note "Shadow-only CSD rules: $kwinrules (unchanged)"
+      else
+        [ -z "${BACKUP:-}" ] || rm -f "$BACKUP/kwinrulesrc.before" 2>/dev/null || true
+        note "warning: failed to update $kwinrules (exit $rc)"
+        ret=1
+        break
+      fi
+      if ! shadow_csd_state_update add "${SHADOW_CSD_UUIDS[@]}"; then
+        note "warning: failed to record shadow-only CSD rule ownership in $state_file; rolling back"
+        if [ "$rules_changed" = 1 ]; then
+          if [ "$existed" = 1 ] && [ -n "$rb_rules" ] && [ -f "$rb_rules" ]; then
+            cp -a "$rb_rules" "$kwinrules" 2>/dev/null || true
+          elif [ "$existed" = 0 ]; then
+            rm -f "$kwinrules" 2>/dev/null || true
+          elif [ ${#added_actual[@]} -gt 0 ]; then
+            shadow_csd_remove_rules "$kwinrules" 0 "${added_actual[@]}" >/dev/null 2>&1 || true
+          fi
+        fi
+        if [ "$state_existed" = 1 ] && [ -n "$rb_state" ] && [ -f "$rb_state" ]; then
+          cp -a "$rb_state" "$state_file" 2>/dev/null || true
+        fi
+        [ -z "${BACKUP:-}" ] || rm -f "$BACKUP/kwinrulesrc.before" "$BACKUP/kwinrulesrc.after" "$BACKUP/shadow-csd-rules" 2>/dev/null || true
+        ret=1
+        break
+      fi
+      if ! set_key plasmafusionrc Decoration ShadowCsd true; then
+        note "warning: failed to persist ShadowCsd=true in plasmafusionrc; rolling back shadow-only CSD rules"
+        if [ "$rules_changed" = 1 ]; then
+          if [ "$existed" = 1 ] && [ -n "$rb_rules" ] && [ -f "$rb_rules" ]; then
+            cp -a "$rb_rules" "$kwinrules" 2>/dev/null || true
+          elif [ "$existed" = 0 ]; then
+            rm -f "$kwinrules" 2>/dev/null || true
+          elif [ ${#added_actual[@]} -gt 0 ]; then
+            shadow_csd_remove_rules "$kwinrules" 0 "${added_actual[@]}" >/dev/null 2>&1 || true
+          fi
+        fi
+        if [ "$state_existed" = 1 ] && [ -n "$rb_state" ] && [ -f "$rb_state" ]; then
+          cp -a "$rb_state" "$state_file" 2>/dev/null || true
+        else
+          rm -f "$state_file" 2>/dev/null || true
+        fi
+        [ -z "${BACKUP:-}" ] || rm -f "$BACKUP/kwinrulesrc.before" "$BACKUP/kwinrulesrc.after" "$BACKUP/shadow-csd-rules" 2>/dev/null || true
+        ret=1
+        break
+      fi
+      if [ "$rules_changed" = 1 ] && [ -n "${BACKUP:-}" ]; then
+        snap_ok=1
+        if [ -f "$kwinrules" ] && ! cp -a "$kwinrules" "$BACKUP/kwinrulesrc.after"; then
+          rm -f "$BACKUP/kwinrulesrc.after" 2>/dev/null || true
+          snap_ok=0
+        fi
+        if [ "$snap_ok" = 1 ]; then
+          if ! {
+            printf 'action=enable\n'
+            printf 'existed=%s\n' "$existed"
+            for entry in "${added_actual[@]}"; do
+              printf 'added=%s\n' "$entry"
+            done
+            for entry in "${modified_actual[@]}"; do
+              printf 'modified=%s\n' "$entry"
+            done
+          } >"$BACKUP/shadow-csd-rules.tmp" || ! mv -f "$BACKUP/shadow-csd-rules.tmp" "$BACKUP/shadow-csd-rules"; then
+            rm -f "$BACKUP/shadow-csd-rules.tmp" 2>/dev/null || true
+            snap_ok=0
+          fi
+        fi
+        if [ "$snap_ok" = 0 ]; then
+          note "warning: could not save shadow-only CSD restore metadata in $BACKUP"
+          ret=1
+        fi
+      fi
+      if [ "$rules_changed" = 1 ]; then
+        bus call org.kde.KWin /KWin org.kde.KWin reconfigure >/dev/null 2>&1 || true
+      fi
+    elif [ "${SHADOW_CSD:-}" = disable ]; then
+      if [ -L "$state_file" ] || { [ -e "$state_file" ] && [ ! -f "$state_file" ]; }; then
+        note "warning: $state_file is not a regular file; shadow-only CSD rules were not updated"
+        ret=1
+        break
+      fi
+      targets=("${SHADOW_CSD_UUIDS[@]}")
+      if [ -f "$state_file" ]; then
+        if ! mapfile -t owned <"$state_file"; then
+          note "warning: could not read $state_file; shadow-only CSD rules were not updated"
+          ret=1
+          break
+        fi
+        for entry in "${owned[@]}"; do
+          [ -n "$entry" ] || continue
+          case " ${targets[*]} " in *" $entry "*) ;; *) targets+=("$entry") ;; esac
+        done
+      fi
+      if [ "$DRY" = 1 ]; then
+        rc=0
+        res=$(shadow_csd_remove_rules "$kwinrules" 1 "${targets[@]}") || rc=$?
+        if [ "$rc" = 0 ]; then
+          status=${res%%$'\n'*}
+          note "Shadow-only CSD rules: would remove managed rules from $kwinrules ($status)"
+          CHANGES=$((CHANGES + 1))
+        elif [ "$rc" = 2 ]; then
+          note "Shadow-only CSD rules: none present in $kwinrules (unchanged)"
+        else
+          note "warning: could not read $kwinrules (exit $rc)"
+          ret=1
+          break
+        fi
+        read_key plasmafusionrc Decoration ShadowCsd
+        case ${REPLY,,} in
+          true | yes | on | 1) set_key plasmafusionrc Decoration ShadowCsd false || ret=1 ;;
+        esac
+        break
+      fi
+      if [ -f "$kwinrules" ] && [ ! -L "$kwinrules" ]; then
+        existed=1
+        mkdir -p "$STATE" 2>/dev/null || true
+        rb_rules=$(mktemp "$STATE/.kwinrulesrc.rb.XXXXXX" 2>/dev/null) || rb_rules=''
+        if [ -z "$rb_rules" ] || ! cp -a "$kwinrules" "$rb_rules"; then
+          rm -f "$rb_rules" 2>/dev/null || true
+          rb_rules=''
+          note "warning: could not snapshot $kwinrules before removal; shadow-only CSD rules state retained"
+          ret=1
+          break
+        fi
+        if [ -n "${BACKUP:-}" ] && ! cp -a "$kwinrules" "$BACKUP/kwinrulesrc.before"; then
+          rm -f "$BACKUP/kwinrulesrc.before" 2>/dev/null || true
+          note "warning: could not snapshot $kwinrules before removal; shadow-only CSD rules state retained"
+          ret=1
+          break
+        fi
+      fi
+      if [ -f "$state_file" ]; then
+        state_existed=1
+        mkdir -p "$STATE" 2>/dev/null || true
+        rb_state=$(mktemp "$STATE/.shadow-csd-rules.rb.XXXXXX" 2>/dev/null) || rb_state=''
+        if [ -z "$rb_state" ] || ! cp -a "$state_file" "$rb_state"; then
+          rm -f "$rb_state" 2>/dev/null || true
+          rb_state=''
+          [ -z "${BACKUP:-}" ] || rm -f "$BACKUP/kwinrulesrc.before" 2>/dev/null || true
+          note "warning: could not snapshot $state_file before removal; shadow-only CSD rules state retained"
+          ret=1
+          break
+        fi
+      fi
+      rc=0
+      res=$(shadow_csd_remove_rules "$kwinrules" 0 "${targets[@]}") || rc=$?
+      if [ "$rc" = 0 ]; then
+        rules_changed=1
+        status=${res%%$'\n'*}
+        removed_actual=()
+        if [[ $res == *$'\n'* ]]; then
+          mapfile -t removed_actual <<<"${res#*$'\n'}"
+        fi
+        CHANGES=$((CHANGES + 1))
+        note "Shadow-only CSD rules: removed ${#removed_actual[@]} managed rule(s) from $kwinrules ($status)"
+        if ! shadow_csd_state_update remove "${targets[@]}"; then
+          note "warning: failed to update $state_file; rolling back shadow-only CSD removal"
+          if [ "$existed" = 1 ] && [ -n "$rb_rules" ] && [ -f "$rb_rules" ]; then
+            cp -a "$rb_rules" "$kwinrules" 2>/dev/null || true
+          fi
+          if [ "$state_existed" = 1 ] && [ -n "$rb_state" ] && [ -f "$rb_state" ]; then
+            cp -a "$rb_state" "$state_file" 2>/dev/null || true
+          fi
+          [ -z "${BACKUP:-}" ] || rm -f "$BACKUP/kwinrulesrc.before" "$BACKUP/kwinrulesrc.after" "$BACKUP/shadow-csd-rules" 2>/dev/null || true
+          ret=1
+          break
+        fi
+      elif [ "$rc" = 2 ]; then
+        [ -z "${BACKUP:-}" ] || rm -f "$BACKUP/kwinrulesrc.before" 2>/dev/null || true
+        if [ -f "$state_file" ] && ! shadow_csd_state_update remove "${targets[@]}"; then
+          if [ "$state_existed" = 1 ] && [ -n "$rb_state" ] && [ -f "$rb_state" ]; then
+            cp -a "$rb_state" "$state_file" 2>/dev/null || true
+          fi
+          note "warning: could not clear $state_file"
+          ret=1
+          break
+        fi
+        note "Shadow-only CSD rules: none present in $kwinrules (unchanged)"
+      else
+        [ -z "${BACKUP:-}" ] || rm -f "$BACKUP/kwinrulesrc.before" 2>/dev/null || true
+        note "warning: failed to update $kwinrules (exit $rc); shadow-only CSD state retained so --no-shadow-csd can be retried"
+        ret=1
+        break
+      fi
+      read_key plasmafusionrc Decoration ShadowCsd
+      case ${REPLY,,} in
+        true | yes | on | 1)
+          if ! set_key plasmafusionrc Decoration ShadowCsd false; then
+            note "warning: failed to persist ShadowCsd=false in plasmafusionrc; rolling back shadow-only CSD removal"
+            if [ "$rules_changed" = 1 ] && [ "$existed" = 1 ] && [ -n "$rb_rules" ] && [ -f "$rb_rules" ]; then
+              cp -a "$rb_rules" "$kwinrules" 2>/dev/null || true
+            fi
+            if [ "$state_existed" = 1 ] && [ -n "$rb_state" ] && [ -f "$rb_state" ]; then
+              cp -a "$rb_state" "$state_file" 2>/dev/null || true
+            fi
+            [ -z "${BACKUP:-}" ] || rm -f "$BACKUP/kwinrulesrc.before" "$BACKUP/kwinrulesrc.after" "$BACKUP/shadow-csd-rules" 2>/dev/null || true
+            ret=1
+            break
+          fi
+          ;;
+      esac
+      if [ "$rules_changed" = 1 ] && [ -n "${BACKUP:-}" ]; then
+        snap_ok=1
+        if [ -f "$kwinrules" ] && ! cp -a "$kwinrules" "$BACKUP/kwinrulesrc.after"; then
+          rm -f "$BACKUP/kwinrulesrc.after" 2>/dev/null || true
+          snap_ok=0
+        fi
+        if [ "$snap_ok" = 1 ]; then
+          if ! {
+            printf 'action=disable\n'
+            printf 'existed=%s\n' "$existed"
+            [ -f "$kwinrules" ] || printf 'after_absent=1\n'
+            for entry in "${removed_actual[@]}"; do
+              printf 'removed=%s\n' "$entry"
+            done
+          } >"$BACKUP/shadow-csd-rules.tmp" || ! mv -f "$BACKUP/shadow-csd-rules.tmp" "$BACKUP/shadow-csd-rules"; then
+            rm -f "$BACKUP/shadow-csd-rules.tmp" 2>/dev/null || true
+            snap_ok=0
+          fi
+        fi
+        if [ "$snap_ok" = 0 ]; then
+          note "warning: could not save shadow-only CSD restore metadata in $BACKUP"
+          ret=1
+        fi
+      fi
+      if [ "$rules_changed" = 1 ]; then
+        bus call org.kde.KWin /KWin org.kde.KWin reconfigure >/dev/null 2>&1 || true
+      fi
+    fi
+    break
+  done
+  [ -z "$rb_rules" ] || rm -f "$rb_rules" 2>/dev/null || true
+  [ -z "$rb_state" ] || rm -f "$rb_state" 2>/dev/null || true
+  if [ -n "$lock_fd" ]; then
+    exec {lock_fd}>&-
+  fi
+  return "$ret"
+}
+
+if [ -n "${SHADOW_CSD:-}" ]; then
+  say "Shadow-only CSD rules"
+  ensure_shadow_csd_rules || STEP_FAILED=1
 fi
 
 notifications_unit_arg() {

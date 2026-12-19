@@ -8,6 +8,7 @@
 #include "kcm.h"
 #include "kcm_p.h"
 
+#include <KConfig>
 #include <KConfigGroup>
 #include <KLocalizedString>
 #include <KPluginFactory>
@@ -20,15 +21,28 @@
 #include <QDBusPendingReply>
 #include <QDBusServiceWatcher>
 #include <QDBusVariant>
+#include <QDateTime>
+#include <QDir>
+#include <QFile>
 #include <QFileInfo>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QProcess>
+#include <QRegularExpression>
+#include <QSaveFile>
 #include <QStandardPaths>
+#include <QThread>
 
 #include <algorithm>
+#include <cerrno>
 #include <cmath>
+#include <cstring>
+#include <fcntl.h>
 #include <memory>
+#include <sys/file.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 using namespace Qt::StringLiterals;
 using namespace PlasmaFusion;
@@ -77,6 +91,242 @@ QString expectedAuroraeTheme(bool light, int buttonStyle)
         theme += u"-Left"_s;
     }
     return theme;
+}
+
+// Logical PCRE patterns for KWin's wmclass regex match (KConfig escapes '\' to '\\' on disk).
+const QString s_shadowCsdChromiumPattern =
+    uR"((?i)^(google-chrome(-stable|-beta|-unstable|-dev|-canary)?|com\.google\.Chrome|chromium(-browser|-freeworld|-beta|-dev)?|org\.chromium\.Chromium|brave-browser(-beta|-nightly)?|com\.brave\.Browser|microsoft-edge(-stable|-beta|-dev|-canary)?|com\.microsoft\.Edge|vivaldi(-stable|-snapshot)?|com\.vivaldi\.Vivaldi|(chrome|chromium|chromium-browser|brave|msedge|vivaldi)-[a-p]{32}(-[A-Za-z0-9_.-]+)?)$)"_s;
+const QString s_shadowCsdSteamPattern = uR"((?i)^(steam|steamwebhelper|com\.valvesoftware\.Steam)$)"_s;
+
+struct ShadowCsdRuleSpec {
+    const QString *uuid;
+    const QString *description;
+    const QString *wmclass;
+};
+
+QString shadowCsdStateDir()
+{
+    return QStandardPaths::writableLocation(QStandardPaths::GenericStateLocation) + u"/plasma-fusion"_s;
+}
+
+bool probeKWinSupportsShadowStyle(const QString &kwinBinary)
+{
+    if (kwinBinary.isEmpty()) {
+        return false;
+    }
+    QProcess proc;
+    proc.start(kwinBinary, {u"--version"_s});
+    if (!proc.waitForStarted(2000) || !proc.waitForFinished(3000)) {
+        proc.kill();
+        proc.waitForFinished(500);
+        return false;
+    }
+    if (proc.exitStatus() != QProcess::NormalExit || proc.exitCode() != 0) {
+        return false;
+    }
+    // Parse stdout only: Qt/locale warnings may be printed to stderr.
+    const QString out = QString::fromLocal8Bit(proc.readAllStandardOutput());
+    static const QRegularExpression versionRe(uR"((\d+)\.(\d+)(?:\.(\d+))?)"_s);
+    const QRegularExpressionMatch m = versionRe.match(out);
+    if (!m.hasMatch()) {
+        return false;
+    }
+    bool okMajor = false;
+    bool okMinor = false;
+    const int major = m.captured(1).toInt(&okMajor);
+    const int minor = m.captured(2).toInt(&okMinor);
+    const int patch = m.captured(3).isEmpty() ? 0 : m.captured(3).toInt();
+    if (!okMajor || !okMinor) {
+        return false;
+    }
+    return major > 6 || (major == 6 && (minor > 7 || (minor == 7 && patch >= 90)));
+}
+
+class ShadowCsdLock
+{
+public:
+    ShadowCsdLock() = default;
+    ShadowCsdLock(const ShadowCsdLock &) = delete;
+    ShadowCsdLock &operator=(const ShadowCsdLock &) = delete;
+    ~ShadowCsdLock()
+    {
+        if (m_fd >= 0) {
+            ::flock(m_fd, LOCK_UN);
+            ::close(m_fd);
+        }
+    }
+
+    QString lock(const QString &lockPath)
+    {
+        const QString dir = QFileInfo(lockPath).absolutePath();
+        if (!QDir().mkpath(dir)) {
+            return i18nc("@info %1 directory", "could not create %1", dir);
+        }
+        const QByteArray encoded = QFile::encodeName(lockPath);
+        struct stat lst{};
+        if (::lstat(encoded.constData(), &lst) == 0) {
+            if (S_ISLNK(lst.st_mode)) {
+                return i18nc("@info reason", "symbolic links are not supported");
+            }
+            if (!S_ISREG(lst.st_mode)) {
+                return i18nc("@info reason", "the lock path is not a regular file");
+            }
+        }
+        const int fd = ::open(encoded.constData(), O_CREAT | O_RDWR | O_NOFOLLOW | O_CLOEXEC, 0600);
+        if (fd < 0) {
+            if (errno == ELOOP) {
+                return i18nc("@info reason", "symbolic links are not supported");
+            }
+            return QString::fromLocal8Bit(std::strerror(errno));
+        }
+        struct stat st{};
+        if (::fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) {
+            ::close(fd);
+            return i18nc("@info reason", "the lock path is not a regular file");
+        }
+        QDeadlineTimer lockDeadline(1000);
+        while (::flock(fd, LOCK_EX | LOCK_NB) != 0) {
+            if (errno == EINTR) {
+                continue;
+            }
+            if (errno == EWOULDBLOCK) {
+                if (lockDeadline.hasExpired()) {
+                    ::close(fd);
+                    return i18nc("@info reason", "window rules configuration is busy; try again");
+                }
+                QThread::msleep(20);
+                continue;
+            }
+            const int err = errno;
+            ::close(fd);
+            return QString::fromLocal8Bit(std::strerror(err));
+        }
+        m_fd = fd;
+        return {};
+    }
+
+private:
+    int m_fd = -1;
+};
+
+QStringList parseRuleList(const QString &raw)
+{
+    QStringList out;
+    for (const QString &part : raw.split(u',')) {
+        const QString trimmed = part.trimmed();
+        if (!trimmed.isEmpty() && !out.contains(trimmed)) {
+            out.append(trimmed);
+        }
+    }
+    return out;
+}
+
+bool localFileHasOrderDeleteMarker(const QString &path)
+{
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly | QIODevice::Text)) {
+        return false;
+    }
+    bool inGeneral = false;
+    while (!f.atEnd()) {
+        const QString line = QString::fromUtf8(f.readLine()).trimmed();
+        if (line.startsWith(u'[')) {
+            QString hdr = line;
+            while (hdr.endsWith(u']') && hdr.contains(u"[$"_s)) {
+                const int idx = hdr.lastIndexOf(u"[$"_s);
+                if (idx <= 0) {
+                    break;
+                }
+                hdr = hdr.left(idx);
+            }
+            inGeneral = (hdr == u"[General]");
+            continue;
+        }
+        if (!inGeneral || line.isEmpty() || line.startsWith(u'#')) {
+            continue;
+        }
+        const int eq = line.indexOf(u'=');
+        const QString key = (eq >= 0 ? line.left(eq) : line).trimmed();
+        if (key.startsWith(u"Order[$"_s) && key.endsWith(u']') && key.mid(7, key.size() - 8).contains(u'd')) {
+            return true;
+        }
+    }
+    return false;
+}
+
+QStringList readInheritedKwinRulesOrder(const QString &userRulesPath, const QStringList &managedUuids, bool *hasExplicitOrder = nullptr)
+{
+    if (hasExplicitOrder) {
+        *hasExplicitOrder = false;
+    }
+    if (localFileHasOrderDeleteMarker(userRulesPath)) {
+        return {};
+    }
+    const QString configHome = QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation);
+    QStringList dirs;
+    if (!configHome.isEmpty()) {
+        dirs.append(configHome + u"/kdedefaults"_s);
+    }
+    const QString xdgDirs = qEnvironmentVariable("XDG_CONFIG_DIRS");
+    const QStringList rawDirs = xdgDirs.isEmpty() ? QStringList{u"/etc/xdg"_s} : xdgDirs.split(u':', Qt::SkipEmptyParts);
+    for (QString d : rawDirs) {
+        while (d.size() > 1 && d.endsWith(u'/')) {
+            d.chop(1);
+        }
+        if (!d.isEmpty() && d != configHome && !dirs.contains(d)) {
+            dirs.append(d);
+        }
+    }
+
+    QStringList inherited;
+    bool foundOrder = false;
+    bool orderDeleted = false;
+    QStringList fallbackRules;
+    QStringList fallbackGroups;
+    for (const QString &dir : dirs) {
+        const QString layerPath = dir + u"/kwinrulesrc"_s;
+        if (!QFileInfo::exists(layerPath)) {
+            continue;
+        }
+        if (localFileHasOrderDeleteMarker(layerPath)) {
+            orderDeleted = true;
+            inherited.clear();
+            break;
+        }
+        KConfig layer(layerPath, KConfig::SimpleConfig);
+        const KConfigGroup gen(&layer, u"General"_s);
+        if (gen.hasKey("Order")) {
+            inherited = parseRuleList(gen.readEntry("Order", QString()));
+            foundOrder = true;
+            break;
+        }
+        if (fallbackRules.isEmpty() && gen.hasKey("rules")) {
+            const QString raw = gen.readEntry("rules", QString()).trimmed();
+            if (!raw.isEmpty()) {
+                fallbackRules = parseRuleList(raw);
+            }
+        }
+        QStringList layerGroups;
+        for (const QString &grp : layer.groupList()) {
+            if (grp != u"General" && !grp.startsWith(u'$') && !managedUuids.contains(grp)) {
+                layerGroups.append(grp);
+            }
+        }
+        std::reverse(layerGroups.begin(), layerGroups.end());
+        for (const QString &grp : layerGroups) {
+            if (!fallbackGroups.contains(grp)) {
+                fallbackGroups.append(grp);
+            }
+        }
+    }
+    if (hasExplicitOrder) {
+        *hasExplicitOrder = foundOrder || (!orderDeleted && !fallbackRules.isEmpty());
+    }
+    QStringList out = foundOrder ? inherited : (orderDeleted ? QStringList{} : (!fallbackRules.isEmpty() ? fallbackRules : fallbackGroups));
+    for (const QString &uid : managedUuids) {
+        out.removeAll(uid);
+    }
+    return out;
 }
 } // namespace
 
@@ -179,21 +429,21 @@ bool PlasmaFusionKcm::State::operator==(const State &other) const
 {
     return style == other.style && sameAccent(other) && buttonStyle == other.buttonStyle && fusionDecoration == other.fusionDecoration
         && magnify == other.magnify && globalMenu == other.globalMenu && hotCorner == other.hotCorner && snapTrigger == other.snapTrigger
-        && keepAboveBorder == other.keepAboveBorder && activeWindowBorder == other.activeWindowBorder && tilingGap == other.tilingGap
-        && tilingMasterFraction == other.tilingMasterFraction && tilingSmartGaps == other.tilingSmartGaps && tilingDefaultLayout == other.tilingDefaultLayout
-        && tilingAutoFloatApps == other.tilingAutoFloatApps && tilingShortcutPreset == other.tilingShortcutPreset && glass == other.glass
-        && highContrast == other.highContrast && reduceMotion == other.reduceMotion && everyScreen == other.everyScreen && everyDock == other.everyDock
-        && dndBehavior == other.dndBehavior && lighterOnCritical == other.lighterOnCritical && fileContentIndexing == other.fileContentIndexing
-        && iconsMode == other.iconsMode && lockNotifications == other.lockNotifications && lockNotificationSummaries == other.lockNotificationSummaries
-        && tabletMode == other.tabletMode && tabletApps == other.tabletApps && tabletDock == other.tabletDock && edgeLeft == other.edgeLeft
-        && edgeRight == other.edgeRight && magnifiedSize == other.magnifiedSize && dockSize == other.dockSize && dockPosition == other.dockPosition
-        && groupWindows == other.groupWindows && solidTopBar == other.solidTopBar && topBarAutoHide == other.topBarAutoHide
-        && alwaysShowIsland == other.alwaysShowIsland && systemMeters == other.systemMeters && desktopIcons == other.desktopIcons && iconSize == other.iconSize
-        && keyboardPolicy == other.keyboardPolicy && quickSettingsWidth == other.quickSettingsWidth && homeIndicator == other.homeIndicator
-        && launcherRecentFiles == other.launcherRecentFiles && launcherRecentApps == other.launcherRecentApps && launcherPlaces == other.launcherPlaces
-        && gestureSwipeUp == other.gestureSwipeUp && gestureSwipeDown == other.gestureSwipeDown && gestureSwipeLeft == other.gestureSwipeLeft
-        && gestureSwipeRight == other.gestureSwipeRight && gesturePinchIn == other.gesturePinchIn && gesturePinchOut == other.gesturePinchOut
-        && desktopsInOneRow == other.desktopsInOneRow;
+        && keepAboveBorder == other.keepAboveBorder && shadowCsd == other.shadowCsd && activeWindowBorder == other.activeWindowBorder
+        && tilingGap == other.tilingGap && tilingMasterFraction == other.tilingMasterFraction && tilingSmartGaps == other.tilingSmartGaps
+        && tilingDefaultLayout == other.tilingDefaultLayout && tilingAutoFloatApps == other.tilingAutoFloatApps
+        && tilingShortcutPreset == other.tilingShortcutPreset && glass == other.glass && highContrast == other.highContrast
+        && reduceMotion == other.reduceMotion && everyScreen == other.everyScreen && everyDock == other.everyDock && dndBehavior == other.dndBehavior
+        && lighterOnCritical == other.lighterOnCritical && fileContentIndexing == other.fileContentIndexing && iconsMode == other.iconsMode
+        && lockNotifications == other.lockNotifications && lockNotificationSummaries == other.lockNotificationSummaries && tabletMode == other.tabletMode
+        && tabletApps == other.tabletApps && tabletDock == other.tabletDock && edgeLeft == other.edgeLeft && edgeRight == other.edgeRight
+        && magnifiedSize == other.magnifiedSize && dockSize == other.dockSize && dockPosition == other.dockPosition && groupWindows == other.groupWindows
+        && solidTopBar == other.solidTopBar && topBarAutoHide == other.topBarAutoHide && alwaysShowIsland == other.alwaysShowIsland
+        && systemMeters == other.systemMeters && desktopIcons == other.desktopIcons && iconSize == other.iconSize && keyboardPolicy == other.keyboardPolicy
+        && quickSettingsWidth == other.quickSettingsWidth && homeIndicator == other.homeIndicator && launcherRecentFiles == other.launcherRecentFiles
+        && launcherRecentApps == other.launcherRecentApps && launcherPlaces == other.launcherPlaces && gestureSwipeUp == other.gestureSwipeUp
+        && gestureSwipeDown == other.gestureSwipeDown && gestureSwipeLeft == other.gestureSwipeLeft && gestureSwipeRight == other.gestureSwipeRight
+        && gesturePinchIn == other.gesturePinchIn && gesturePinchOut == other.gesturePinchOut && desktopsInOneRow == other.desktopsInOneRow;
 }
 
 PlasmaFusionKcm::PlasmaFusionKcm(QObject *parent, const KPluginMetaData &metaData)
@@ -225,8 +475,12 @@ PlasmaFusionKcm::PlasmaFusionKcm(QObject *parent, const KPluginMetaData &metaDat
             state.fusionDecoration = m_saved.fusionDecoration;
             state.highContrast = m_saved.highContrast;
         }
+        const bool beforeFusionDeco = m_current.fusionDecoration;
         copyConfigState(state, m_current);
         copyConfigState(state, m_saved);
+        if (beforeFusionDeco != m_current.fusionDecoration) {
+            Q_EMIT environmentChanged();
+        }
         if (state.accentMode == WallpaperAccent && state.accentColor.isValid()) {
             // Plasma stores the colour it took from the (possibly new) wallpaper.
             m_wallpaperColor = state.accentColor;
@@ -473,6 +727,7 @@ void PlasmaFusionKcm::useFusionDecoration()
     }
     m_current.fusionDecoration = true;
     Q_EMIT buttonStyleChanged();
+    Q_EMIT environmentChanged();
     settingsChanged();
 }
 
@@ -506,6 +761,22 @@ bool PlasmaFusionKcm::keepAboveBorder() const
 void PlasmaFusionKcm::setKeepAboveBorder(bool value)
 {
     setField(&State::keepAboveBorder, value);
+}
+
+bool PlasmaFusionKcm::shadowCsd() const
+{
+    return m_current.shadowCsd;
+}
+
+void PlasmaFusionKcm::setShadowCsd(bool value)
+{
+    if (value == m_current.shadowCsd) {
+        return;
+    }
+    if (value && !shadowCsdAvailable()) {
+        return;
+    }
+    setField(&State::shadowCsd, value);
 }
 
 bool PlasmaFusionKcm::activeWindowBorder() const
@@ -1138,6 +1409,11 @@ bool PlasmaFusionKcm::dynamicTilingAvailable() const
     return m_dynamicTilingAvailable;
 }
 
+bool PlasmaFusionKcm::shadowCsdAvailable() const
+{
+    return m_kwinSupportsShadowStyle && m_decorationInstalled && m_decorationSupportsShadow && m_current.fusionDecoration;
+}
+
 bool PlasmaFusionKcm::fusionLookAndFeel() const
 {
     return m_saved.style != OtherStyle;
@@ -1255,15 +1531,34 @@ void PlasmaFusionKcm::busyMayHaveChanged(bool before)
 
 void PlasmaFusionKcm::updateDecorationInstalled()
 {
-    const bool installed = KPluginMetaData::findPluginById(s_decorationNamespace, s_decorationId).isValid();
-    if (installed != m_decorationInstalled) {
-        m_decorationInstalled = installed;
+    const KPluginMetaData meta = KPluginMetaData::findPluginById(s_decorationNamespace, s_decorationId);
+    const bool installed = meta.isValid();
+    bool supportsShadow = false;
+    if (installed) {
+        const QJsonArray styles = meta.rawData().value(s_decorationNamespace).toObject().value(u"styles"_s).toArray();
+        for (const QJsonValue &entry : styles) {
+            if (entry.toString().compare(u"shadow"_s, Qt::CaseInsensitive) == 0) {
+                supportsShadow = true;
+                break;
+            }
+        }
+    }
+    const bool installedChanged = installed != m_decorationInstalled;
+    const bool shadowChanged = supportsShadow != m_decorationSupportsShadow;
+    m_decorationInstalled = installed;
+    m_decorationSupportsShadow = supportsShadow;
+    if (installedChanged) {
         Q_EMIT decorationInstalledChanged();
+    }
+    if (installedChanged || shadowChanged) {
+        Q_EMIT environmentChanged();
     }
 }
 
 void PlasmaFusionKcm::updateEnvironment()
 {
+    updateDecorationInstalled();
+
     const bool highContrast =
         !QStandardPaths::locate(QStandardPaths::GenericDataLocation, u"color-schemes/%1.colors"_s.arg(s_highContrastScheme)).isEmpty();
     const bool previous =
@@ -1289,14 +1584,41 @@ void PlasmaFusionKcm::updateEnvironment()
     const bool fullProfile = !QStandardPaths::locate(QStandardPaths::GenericDataLocation, s_fullProfileMarker).isEmpty();
     const bool dynamicTiling = fullProfile || m_kwinTilingShortcutsRegistered;
 
+    QString kwinBinary = QStandardPaths::findExecutable(u"kwin_wayland"_s);
+    if (kwinBinary.isEmpty()) {
+        kwinBinary = QStandardPaths::findExecutable(u"kwin"_s);
+    }
+    bool kwinSupportsShadow = false;
+    if (!kwinBinary.isEmpty()) {
+        const QFileInfo fi(kwinBinary);
+        const QString canonical = fi.canonicalFilePath();
+        const qint64 mtimeMs = fi.lastModified().toMSecsSinceEpoch();
+        const qint64 size = fi.size();
+        if (kwinBinary == m_kwinBinaryPath && canonical == m_kwinBinaryCanonical && mtimeMs == m_kwinBinaryMtimeMs && size == m_kwinBinarySize) {
+            kwinSupportsShadow = m_kwinSupportsShadowStyle;
+        } else {
+            kwinSupportsShadow = probeKWinSupportsShadowStyle(kwinBinary);
+            m_kwinBinaryPath = kwinBinary;
+            m_kwinBinaryCanonical = canonical;
+            m_kwinBinaryMtimeMs = mtimeMs;
+            m_kwinBinarySize = size;
+        }
+    } else {
+        m_kwinBinaryPath.clear();
+        m_kwinBinaryCanonical.clear();
+        m_kwinBinaryMtimeMs = -1;
+        m_kwinBinarySize = -1;
+    }
+
     m_fullProfileMarkerPresent = fullProfile;
     if (highContrast != m_highContrastAvailable || previous != m_previousDesktopAvailable || critical != m_powerCritical || snapOn != m_snapScriptOn
-        || dynamicTiling != m_dynamicTilingAvailable) {
+        || dynamicTiling != m_dynamicTilingAvailable || kwinSupportsShadow != m_kwinSupportsShadowStyle) {
         m_highContrastAvailable = highContrast;
         m_previousDesktopAvailable = previous;
         m_powerCritical = critical;
         m_snapScriptOn = snapOn;
         m_dynamicTilingAvailable = dynamicTiling;
+        m_kwinSupportsShadowStyle = kwinSupportsShadow;
         Q_EMIT environmentChanged();
     }
 
@@ -1431,14 +1753,15 @@ void PlasmaFusionKcm::loadConfigState(State &state) const
     const KConfigGroup decoration(kwin, s_kwinDecorationGroup);
     const QString library = decoration.readEntry("library", QString());
     const QString theme = decoration.readEntry("theme", QString());
+    const bool noPlugin = decoration.readEntry("NoPlugin", false);
     KSharedConfig::Ptr fusion = KSharedConfig::openConfig(s_fusionConfig, KConfig::NoGlobals);
     fusion->reparseConfiguration();
     const KConfigGroup fusionDecoration(fusion, s_decorationConfigGroup);
     const int chosen = buttonStyleFromName(fusionDecoration.readEntry("ButtonStyle", QString()));
-    state.fusionDecoration = library == s_decorationId;
-    if (library == s_decorationId) {
+    state.fusionDecoration = !noPlugin && library == s_decorationId;
+    if (!noPlugin && library == s_decorationId) {
         state.buttonStyle = chosen >= 0 ? chosen : RightGlyphs;
-    } else if (library.startsWith(u"org.kde.kwin.aurorae"_s) && theme.startsWith(s_auroraeThemePrefix + u"PlasmaFusion"_s)) {
+    } else if (!noPlugin && library.startsWith(u"org.kde.kwin.aurorae"_s) && theme.startsWith(s_auroraeThemePrefix + u"PlasmaFusion"_s)) {
         // The Aurorae fallback has no show-on-hover mode; the choice is kept in plasmafusionrc.
         state.buttonStyle = theme.endsWith(u"-Left"_s) ? LeftCircles : (chosen == ShowOnHover ? ShowOnHover : RightGlyphs);
     } else {
@@ -1448,6 +1771,7 @@ void PlasmaFusionKcm::loadConfigState(State &state) const
     // decoration 1.0-2 still reads a missing key as hover.
     state.snapTrigger = fusionDecoration.readEntry("SnapLayoutsOnHover", false) ? SnapHover : SnapHold;
     state.keepAboveBorder = fusionDecoration.readEntry("KeepAboveBorder", true);
+    state.shadowCsd = fusionDecoration.readEntry(s_shadowCsdKey, false);
     state.activeWindowBorder = fusionDecoration.readEntry("ActiveWindowBorder", false);
 
     // Tiling tuning (kwinrc [Script-plasmafusion-placement]).
@@ -1529,6 +1853,7 @@ void PlasmaFusionKcm::copyConfigState(const State &from, State &to) const
     to.hotCorner = from.hotCorner;
     to.snapTrigger = from.snapTrigger;
     to.keepAboveBorder = from.keepAboveBorder;
+    to.shadowCsd = from.shadowCsd;
     to.activeWindowBorder = from.activeWindowBorder;
     to.tilingGap = from.tilingGap;
     to.tilingMasterFraction = from.tilingMasterFraction;
@@ -1760,7 +2085,11 @@ bool PlasmaFusionKcm::isDefaults() const
 void PlasmaFusionKcm::defaults()
 {
     KQuickManagedConfigModule::defaults();
+    const bool beforeFusionDeco = m_current.fusionDecoration;
     m_current = defaultState();
+    if (beforeFusionDeco != m_current.fusionDecoration) {
+        Q_EMIT environmentChanged();
+    }
     emitAll();
     settingsChanged();
 }
@@ -1771,6 +2100,7 @@ void PlasmaFusionKcm::save()
     m_saving = true;
     setErrorText(QString());
     setInfoText(QString());
+    const bool shadowCsdAvailBefore = shadowCsdAvailable();
     updateEnvironment();
     const State before = m_saved;
     const State after = m_current;
@@ -1827,6 +2157,13 @@ void PlasmaFusionKcm::save()
     if (after.keepAboveBorder != before.keepAboveBorder) {
         applyKeepAboveBorder(after.keepAboveBorder);
         reconfigure = true;
+    }
+    if (after.shadowCsd != before.shadowCsd) {
+        if (applyShadowCsd(after.shadowCsd)) {
+            reconfigure = true;
+        } else {
+            m_current.shadowCsd = before.shadowCsd;
+        }
     }
     if (after.activeWindowBorder != before.activeWindowBorder) {
         applyActiveWindowBorder(after.activeWindowBorder);
@@ -2072,6 +2409,9 @@ void PlasmaFusionKcm::save()
         m_shellStateDeferred = true;
     }
     updateEnvironment();
+    if (before.fusionDecoration != m_current.fusionDecoration || shadowCsdAvailBefore != shadowCsdAvailable()) {
+        Q_EMIT environmentChanged();
+    }
     emitAll();
     m_saving = false;
     settingsChanged();
@@ -2487,6 +2827,290 @@ void PlasmaFusionKcm::applyKeepAboveBorder(bool on)
     fusion->reparseConfiguration();
     KConfigGroup(fusion, s_decorationConfigGroup).writeEntry("KeepAboveBorder", on, KConfig::Notify);
     fusion->sync();
+}
+
+bool PlasmaFusionKcm::applyShadowCsd(bool on)
+{
+    if (on) {
+        updateEnvironment();
+        KSharedConfig::Ptr kwin = KSharedConfig::openConfig(u"kwinrc"_s);
+        kwin->reparseConfiguration();
+        const KConfigGroup decorationGroup(kwin, s_kwinDecorationGroup);
+        const QString library = decorationGroup.readEntry("library", QString());
+        const bool noPlugin = decorationGroup.readEntry("NoPlugin", false);
+        if (!m_kwinSupportsShadowStyle || !m_decorationInstalled || !m_decorationSupportsShadow || noPlugin || library != s_decorationId) {
+            addError(i18nc("@info", "Drop shadows for Chromium and Steam require Plasma 6.8 and the Plasma Fusion window decoration."));
+            return false;
+        }
+    }
+
+    const QString stateDir = shadowCsdStateDir();
+    ShadowCsdLock lock;
+    const QString lockErr = lock.lock(stateDir + u"/shadow-csd-rules.lock"_s);
+    if (!lockErr.isEmpty()) {
+        addError(i18nc("@info %1 reason", "Could not lock window rules configuration: %1", lockErr));
+        return false;
+    }
+
+    // Refuse before touching kwinrulesrc if ShadowCsd is locked to a conflicting value by policy,
+    // while still allowing repair when an immutable preference already matches the requested state.
+    KSharedConfig::Ptr fusion = KSharedConfig::openConfig(s_fusionConfig, KConfig::NoGlobals);
+    fusion->reparseConfiguration();
+    KConfigGroup fusionDeco(fusion, s_decorationConfigGroup);
+    if (fusionDeco.isEntryImmutable(s_shadowCsdKey) && fusionDeco.readEntry(s_shadowCsdKey, false) != on) {
+        addError(i18nc("@info", "Could not save the drop shadow preference."));
+        return false;
+    }
+
+    const QString rulesPath = QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + u"/kwinrulesrc"_s;
+    const QString stateFilePath = stateDir + u"/shadow-csd-rules"_s;
+    const QStringList managedUuids = {s_shadowCsdChromiumUuid, s_shadowCsdSteamUuid};
+
+    struct FileSnapshot {
+        bool ok = false;
+        bool existed = false;
+        QByteArray data;
+        QFileDevice::Permissions perms{};
+    };
+    const auto captureSnapshot = [](const QString &path) -> FileSnapshot {
+        FileSnapshot snap;
+        const QFileInfo fi(path);
+        if (fi.isSymLink()) {
+            return snap;
+        }
+        if (!fi.exists()) {
+            snap.ok = true;
+            return snap;
+        }
+        if (!fi.isFile()) {
+            return snap;
+        }
+        QFile f(path);
+        if (!f.open(QIODevice::ReadOnly)) {
+            return snap;
+        }
+        snap.existed = true;
+        snap.perms = fi.permissions();
+        snap.data = f.readAll();
+        snap.ok = (f.error() == QFileDevice::NoError);
+        return snap;
+    };
+    const auto restoreSnapshot = [](const QString &path, const FileSnapshot &snap) -> bool {
+        if (!snap.existed) {
+            if (!QFileInfo::exists(path) && !QFileInfo(path).isSymLink()) {
+                return true;
+            }
+            return QFile::remove(path);
+        }
+        QSaveFile out(path);
+        if (!out.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+            return false;
+        }
+        if (out.write(snap.data) != snap.data.size()) {
+            out.cancelWriting();
+            return false;
+        }
+        out.setPermissions(snap.perms);
+        return out.commit();
+    };
+
+    const FileSnapshot rulesSnap = captureSnapshot(rulesPath);
+    if (!rulesSnap.ok) {
+        addError(i18nc("@info", "Could not update the KWin rules file."));
+        return false;
+    }
+    const FileSnapshot stateSnap = captureSnapshot(stateFilePath);
+    if (!stateSnap.ok) {
+        addError(i18nc("@info", "Could not update the KWin rules file."));
+        return false;
+    }
+
+    if (on) {
+        const QString descChromium = u"Plasma Fusion: Drop shadow for Chromium browsers"_s;
+        const QString descSteam = u"Plasma Fusion: Drop shadow for Steam"_s;
+        const ShadowCsdRuleSpec specs[] = {
+            {&s_shadowCsdChromiumUuid, &descChromium, &s_shadowCsdChromiumPattern},
+            {&s_shadowCsdSteamUuid, &descSteam, &s_shadowCsdSteamPattern},
+        };
+
+        // SimpleConfig edits only the user's kwinrulesrc without global cascade or [$d] tombstones.
+        KConfig kwinRules(u"kwinrulesrc"_s, KConfig::SimpleConfig);
+        KConfigGroup general(&kwinRules, u"General"_s);
+        const bool hasOrder = general.hasKey("Order");
+        const bool hasRules = general.hasKey("rules");
+        const QString rawRules = hasRules ? general.readEntry("rules", QString()).trimmed() : QString();
+
+        QStringList orderList;
+        if (hasOrder) {
+            orderList = parseRuleList(general.readEntry("Order", QString()));
+        } else if (!rawRules.isEmpty()) {
+            orderList = parseRuleList(rawRules);
+        } else {
+            bool inheritedExplicit = false;
+            orderList = readInheritedKwinRulesOrder(rulesPath, managedUuids, &inheritedExplicit);
+            if (!inheritedExplicit) {
+                QStringList localGroups;
+                for (const QString &grp : kwinRules.groupList()) {
+                    if (grp != u"General" && !grp.startsWith(u'$') && !managedUuids.contains(grp)) {
+                        localGroups.append(grp);
+                    }
+                }
+                std::reverse(localGroups.begin(), localGroups.end());
+                for (const QString &grp : localGroups) {
+                    if (!orderList.contains(grp)) {
+                        orderList.append(grp);
+                    }
+                }
+            }
+        }
+        for (const QString &uid : managedUuids) {
+            orderList.removeAll(uid);
+        }
+        // Always append managed rules to the END so user window rules always take precedence.
+        orderList.append(managedUuids);
+        general.writeEntry("Order", orderList.join(u','));
+
+        // Never create [General] rules= when absent (in KWin 6.8 writing rules= triggers a
+        // destructive migration). If a legacy non-empty rules= key already exists, append ours
+        // to the end so KWin's one-time migration preserves both user rules and ours.
+        if (hasRules && !rawRules.isEmpty()) {
+            QStringList rulesList = parseRuleList(rawRules);
+            for (const QString &uid : managedUuids) {
+                rulesList.removeAll(uid);
+            }
+            rulesList.append(managedUuids);
+            general.writeEntry("rules", rulesList.join(u','));
+        }
+
+        for (const ShadowCsdRuleSpec &spec : specs) {
+            kwinRules.deleteGroup(*spec.uuid);
+            KConfigGroup rule(&kwinRules, *spec.uuid);
+            rule.writeEntry("Description", *spec.description);
+            rule.writeEntry("Enabled", true);
+            rule.writeEntry("decorationpolicy", u"shadow"_s);
+            rule.writeEntry("decorationpolicyrule", 2);
+            rule.writeEntry("hastransientparent", false);
+            rule.writeEntry("hastransientparentmatch", 1);
+            rule.writeEntry("types", 1);
+            rule.writeEntry("wmclass", *spec.wmclass);
+            rule.writeEntry("wmclasscomplete", false);
+            rule.writeEntry("wmclassmatch", 3);
+        }
+
+        if (!kwinRules.sync()) {
+            kwinRules.markAsClean();
+            addError(i18nc("@info", "Could not save the KWin shadow rules."));
+            return false;
+        }
+
+        bool stateCommitted = false;
+        QSaveFile stateFile(stateFilePath);
+        if (stateFile.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+            const QByteArray body = (s_shadowCsdChromiumUuid + u'\n' + s_shadowCsdSteamUuid + u'\n').toUtf8();
+            if (stateFile.write(body) == body.size()) {
+                stateCommitted = stateFile.commit();
+            } else {
+                stateFile.cancelWriting();
+            }
+        }
+        if (!stateCommitted) {
+            const bool rulesRestored = restoreSnapshot(rulesPath, rulesSnap);
+            if (!rulesRestored) {
+                addError(i18nc("@info", "Could not save the KWin shadow rules, and could not restore the previous KWin rules."));
+            } else {
+                addError(i18nc("@info", "Could not save the KWin shadow rules."));
+            }
+            return false;
+        }
+    } else {
+        if (rulesSnap.existed) {
+            KConfig kwinRules(u"kwinrulesrc"_s, KConfig::SimpleConfig);
+            for (const QString &uid : managedUuids) {
+                kwinRules.deleteGroup(uid);
+            }
+            if (kwinRules.hasGroup(u"General"_s)) {
+                KConfigGroup general(&kwinRules, u"General"_s);
+                if (general.hasKey("Order")) {
+                    const QStringList rawOrder = parseRuleList(general.readEntry("Order", QString()));
+                    QStringList orderList = rawOrder;
+                    for (const QString &uid : managedUuids) {
+                        orderList.removeAll(uid);
+                    }
+                    if (orderList.isEmpty()) {
+                        bool hasRemainingLocalGroups = false;
+                        for (const QString &grp : kwinRules.groupList()) {
+                            if (grp != u"General" && !grp.startsWith(u'$')) {
+                                hasRemainingLocalGroups = true;
+                                break;
+                            }
+                        }
+                        if (rawOrder.isEmpty() || hasRemainingLocalGroups || !readInheritedKwinRulesOrder(rulesPath, managedUuids).isEmpty()) {
+                            general.writeEntry("Order", QString());
+                        } else {
+                            general.deleteEntry("Order");
+                        }
+                    } else {
+                        general.writeEntry("Order", orderList.join(u','));
+                    }
+                }
+                if (general.hasKey("rules")) {
+                    QStringList rulesList = parseRuleList(general.readEntry("rules", QString()));
+                    for (const QString &uid : managedUuids) {
+                        rulesList.removeAll(uid);
+                    }
+                    if (rulesList.isEmpty()) {
+                        general.deleteEntry("rules");
+                    } else {
+                        general.writeEntry("rules", rulesList.join(u','));
+                    }
+                }
+                if (general.keyList().isEmpty()) {
+                    kwinRules.deleteGroup(u"General"_s);
+                }
+            }
+            if (kwinRules.groupList().isEmpty()) {
+                kwinRules.markAsClean();
+                if (!QFile::remove(rulesPath) && QFileInfo::exists(rulesPath)) {
+                    addError(i18nc("@info", "Could not remove the emptied KWin rules file."));
+                    return false;
+                }
+            } else if (!kwinRules.sync()) {
+                kwinRules.markAsClean();
+                addError(i18nc("@info", "Could not update the KWin rules file."));
+                return false;
+            }
+        }
+        if (stateSnap.existed && !QFile::remove(stateFilePath) && QFileInfo::exists(stateFilePath)) {
+            const bool rulesRestored = restoreSnapshot(rulesPath, rulesSnap);
+            if (!rulesRestored) {
+                addError(i18nc("@info", "Could not update the KWin rules file, and could not restore the previous KWin rules."));
+            } else {
+                addError(i18nc("@info", "Could not update the KWin rules file."));
+            }
+            return false;
+        }
+    }
+
+    fusion->reparseConfiguration();
+    KConfigGroup fusionGroup(fusion, s_decorationConfigGroup);
+    fusionGroup.writeEntry(s_shadowCsdKey, on, KConfig::Notify);
+    const bool synced = fusion->sync();
+    if (!synced) {
+        fusion->markAsClean();
+    }
+    fusion->reparseConfiguration();
+    const bool effective = KConfigGroup(fusion, s_decorationConfigGroup).readEntry(s_shadowCsdKey, false);
+    if (!synced || effective != on) {
+        const bool rulesRestored = restoreSnapshot(rulesPath, rulesSnap);
+        const bool stateRestored = restoreSnapshot(stateFilePath, stateSnap);
+        if (!rulesRestored || !stateRestored) {
+            addError(i18nc("@info", "Could not save the drop shadow preference, and could not restore the previous KWin rules."));
+        } else {
+            addError(i18nc("@info", "Could not save the drop shadow preference."));
+        }
+        return false;
+    }
+    return true;
 }
 
 void PlasmaFusionKcm::applyActiveWindowBorder(bool on)

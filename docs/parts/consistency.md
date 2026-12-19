@@ -147,9 +147,20 @@ profiles or binaries:
   frame clip, the Always-on-Top highlight border (`KeepAboveBorder`), or maximize-button hover/hold
   Snap Layouts (`Meta+Z` and screen-edge snapping still work). Enabling "Use system title bar and
   borders" (SSD) restores the full `org.plasmafusion.decoration` frame (including `KeepAboveBorder`
-  and hover/hold Snap) at the cost of a system title bar above the tab strip; KWin 6.8's
-  `Style::Shadow` ("Only shadow" window rule, [`decoration-cpp.md`](decoration-cpp.md)) fits
-  frameless/CEF windows that do not paint their own CSD shadow margin.
+  and hover/hold Snap) at the cost of a system title bar above the tab strip.
+- **Opt-in Plasma 6.8 `Style::Shadow` rules for Chromium and Steam:** On Plasma 6.8 (`>= 6.7.90`)
+  with `org.plasmafusion.decoration` active (advertising `"shadow"` in `org.kde.kdecoration3`
+  `styles`), users can opt in via `plasma-fusion setup --shadow-csd` (`--no-shadow-csd` to undo) or
+  System Settings > Plasma Fusion > Windows > **Drop shadows for Chromium and Steam**. This writes
+  two deterministic `kwinrulesrc` rule groups (`decorationpolicy=shadow`, `Force`, guarding
+  transient Wayland child dialogs with `hastransientparent=false`) appended to the end of
+  `[General] Order=` so user rules take precedence: one for Chromium-family browsers and PWAs
+  (Google Chrome, Chromium, Brave, Edge, Vivaldi) and one for Steam (`steam`, `steamwebhelper`,
+  `com.valvesoftware.Steam`; game windows such as `steam_app_*` are excluded). Two caveats apply:
+  forcing `decorationpolicy=shadow` overrides Chrome's "Use system title bar and borders" (SSD)
+  while enabled, and turning the option off drops the shadow after reopening affected windows
+  because KWin creates a new decoration when the style changes. Switching to another Global Theme
+  or decoration automatically holds the managed rules aside at login ([`gate.md`](gate.md)).
 
 ## GTK 3 and GTK 4 visual and motion alignment
 

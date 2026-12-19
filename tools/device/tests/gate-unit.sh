@@ -3617,6 +3617,395 @@ check "g7: readable retry restores indented gtk-3.0 and unterminated final line 
   cmp -s "$H/.config/gtk-3.0/gtk.css" "$BASE/g7.gtk3.orig"
 check "g7: retry clears gtkcss hold after restore" bash -c '! grep -q "^gtkcss" "$1" 2>/dev/null' _ "$S/off"
 
+# ---------- shadowcsd: opt-in Plasma 6.8 Style::Shadow rules ----------
+
+SC_CHR=50467368-6164-4f77-8001-6368726f6d69
+SC_STM=50467368-6164-4f77-8002-737465616d63
+write_sc_versions() { # VER
+  cat >"$BASE/versions" <<EOF
+plasma-workspace=$1
+plasma-desktop=$1
+kwin=$1
+kscreenlocker=$1
+libplasma=$1
+kdecoration=$1
+qt6-qtbase=6.11.2
+qt6-qtdeclarative=6.11.2
+EOF
+}
+write_sc_rules() { # FILE [MODE: migrated|only|legacy]
+  local file=$1 mode=${2:-migrated}
+  if [ "$mode" = only ]; then
+    cat >"$file" <<EOF
+[$SC_CHR]
+Description=Plasma Fusion: Drop shadow for Chromium browsers
+Enabled=true
+decorationpolicy=shadow
+decorationpolicyrule=2
+wmclass=^(?i)(google-chrome|com\\\\.google\\\\.Chrome)\$
+wmclassmatch=3
+
+[$SC_STM]
+Description=Plasma Fusion: Drop shadow for Steam
+Enabled=true
+decorationpolicy=shadow
+decorationpolicyrule=2
+wmclass=^(?i)(steam|com\\\\.valvesoftware\\\\.Steam)\$
+wmclassmatch=3
+
+[General]
+Order=$SC_CHR,$SC_STM
+EOF
+  elif [ "$mode" = legacy ]; then
+    cat >"$file" <<EOF
+[1]
+Description=Legacy user rule
+noborder=true
+noborderrule=3
+wmclass=kcalc
+wmclassmatch=2
+
+[$SC_CHR]
+Description=Plasma Fusion: Drop shadow for Chromium browsers
+Enabled=true
+decorationpolicy=shadow
+decorationpolicyrule=2
+wmclass=^(?i)(google-chrome|com\\\\.google\\\\.Chrome)\$
+wmclassmatch=3
+
+[$SC_STM]
+Description=Plasma Fusion: Drop shadow for Steam
+Enabled=true
+decorationpolicy=shadow
+decorationpolicyrule=2
+wmclass=^(?i)(steam|com\\\\.valvesoftware\\\\.Steam)\$
+wmclassmatch=3
+
+[General]
+count=1
+rules=1,$SC_CHR,$SC_STM
+Order=1,$SC_CHR,$SC_STM
+EOF
+  else
+    cat >"$file" <<EOF
+[user-1]
+Description=User custom rule
+wmclass=kcalc
+wmclassmatch=1
+
+[$SC_CHR]
+# Custom user comment kept verbatim
+Description=Plasma Fusion: Drop shadow for Chromium browsers
+Enabled=true
+decorationpolicy=shadow
+decorationpolicyrule=2
+wmclass=^(?i)(google-chrome|com\\\\.google\\\\.Chrome)\$
+wmclassmatch=3
+
+[$SC_STM]
+Description=Plasma Fusion: Drop shadow for Steam
+Enabled=true
+decorationpolicy=shadow
+decorationpolicyrule=2
+wmclass=^(?i)(steam|com\\\\.valvesoftware\\\\.Steam)\$
+wmclassmatch=3
+
+[General]
+Order=user-1,$SC_CHR,$SC_STM
+EOF
+  fi
+}
+
+make_sc_home() { # DIR VER
+  write_sc_versions "$2"
+  make_home "$1"
+  decoration_build "$2" 6.11.2
+  navigation_build "$2"
+}
+
+cp "$BASE/versions" "$BASE/versions.pre-sc"
+cp "$DECO_RECORD" "$BASE/deco.pre-sc"
+cp "$NAV_RECORD" "$BASE/nav.pre-sc"
+
+# sc1: Plasma 6.8 + Breeze switch saves verbatim blocks, strips cleanly, preserves user rule added
+#      under Breeze, and restores at END of Order= on return to Plasma Fusion.
+make_sc_home "$BASE/sc1" 6.8.4
+S=$H/.local/state/plasma-fusion/gate
+kw plasmafusionrc Decoration ShadowCsd true
+write_sc_rules "$H/.config/kwinrulesrc" migrated
+gate deploy >/dev/null 2>&1
+gate login
+check "sc1: Plasma 6.8 Fusion login keeps shadowcsd rules intact" \
+  test "$(kread kwinrulesrc General Order)" = "user-1,$SC_CHR,$SC_STM"
+kw kdeglobals KDE LookAndFeelPackage org.kde.breeze.desktop
+kw kwinrc org.kde.kdecoration2 library org.kde.breeze
+gate login
+check "sc1: Breeze switch holds shadowcsd in gate/off" grep -q "^shadowcsd	theme	shadowcsd	$SC_CHR" "$S/off"
+check "sc1: Breeze saves verbatim Chromium block with backslashes" \
+  bash -c 'grep -qF "# Custom user comment kept verbatim" "$1" && grep -qF "com\\\\.google\\\\.Chrome" "$1"' _ "$S/saved/shadowcsd-$SC_CHR.ini"
+check "sc1: Breeze saves verbatim Steam block" test -f "$S/saved/shadowcsd-$SC_STM.ini"
+check "sc1: Breeze strips managed rules from kwinrulesrc and keeps user-1" \
+  bash -c '[ "$(kreadconfig6 --file "$1" --group General --key Order)" = "user-1" ] && ! grep -q "$2" "$1" && ! grep -q "$3" "$1"' _ "$H/.config/kwinrulesrc" "$SC_CHR" "$SC_STM"
+check "sc1: Breeze never creates rules= or count=" bash -c '! grep -qE "^(rules|count)=" "$1"' _ "$H/.config/kwinrulesrc"
+# User adds a second rule while on Breeze
+cat >"$H/.config/kwinrulesrc" <<'EOF'
+[user-1]
+Description=User custom rule
+wmclass=kcalc
+wmclassmatch=1
+
+[user-2]
+Description=Added under Breeze
+wmclass=konsole
+wmclassmatch=1
+
+[General]
+Order=user-1,user-2
+EOF
+kw kdeglobals KDE LookAndFeelPackage org.plasmafusion.dark.desktop
+kw kwinrc org.kde.kdecoration2 library org.plasmafusion.decoration
+gate login
+check "sc1: return to Plasma Fusion restores managed UUIDs at END of Order= after user-2" \
+  test "$(kread kwinrulesrc General Order)" = "user-1,user-2,$SC_CHR,$SC_STM"
+check "sc1: return preserves verbatim comment and escaped regex" \
+  bash -c 'grep -qF "# Custom user comment kept verbatim" "$1" && grep -qF "com\\\\.google\\\\.Chrome" "$1"' _ "$H/.config/kwinrulesrc"
+check "sc1: return never creates rules= or count=" bash -c '! grep -qE "^(rules|count)=" "$1"' _ "$H/.config/kwinrulesrc"
+check "sc1: return clears shadowcsd hold and saved files" \
+  bash -c '! grep -q "^shadowcsd" "$1" 2>/dev/null && [ ! -e "$2" ] && [ ! -e "$3" ]' _ "$S/off" "$S/saved/shadowcsd-$SC_CHR.ini" "$S/saved/shadowcsd-$SC_STM.ini"
+
+# sc2: Return to Plasma Fusion with ShadowCsd=false clears hold WITHOUT restoring rules.
+make_sc_home "$BASE/sc2" 6.8.4
+S=$H/.local/state/plasma-fusion/gate
+kw plasmafusionrc Decoration ShadowCsd true
+write_sc_rules "$H/.config/kwinrulesrc" migrated
+gate deploy >/dev/null 2>&1
+kw kdeglobals KDE LookAndFeelPackage org.kde.breeze.desktop
+gate login
+check "sc2: Breeze switch holds shadowcsd" grep -q "^shadowcsd	" "$S/off"
+kw plasmafusionrc Decoration ShadowCsd false
+kw kdeglobals KDE LookAndFeelPackage org.plasmafusion.dark.desktop
+gate login
+check "sc2: return with ShadowCsd=false does NOT restore managed rules" \
+  bash -c '[ "$(kreadconfig6 --file "$1" --group General --key Order)" = "user-1" ] && ! grep -q "$2" "$1"' _ "$H/.config/kwinrulesrc" "$SC_CHR"
+check "sc2: return with ShadowCsd=false clears hold and saved copies" \
+  bash -c '! grep -q "^shadowcsd" "$1" 2>/dev/null && [ ! -e "$2" ]' _ "$S/off" "$S/saved/shadowcsd-$SC_CHR.ini"
+
+# sc3: Plasma 6.7 (< 6.8 via plasma_series) holds shadowcsd off and removes emptied kwinrulesrc;
+#      upgrading to 6.8 + deploy restores cleanly.
+make_sc_home "$BASE/sc3" 6.7.5
+S=$H/.local/state/plasma-fusion/gate
+kw plasmafusionrc Decoration ShadowCsd true
+write_sc_rules "$H/.config/kwinrulesrc" only
+gate deploy >/dev/null 2>&1
+gate login
+check "sc3: Plasma 6.7 holds shadowcsd off" grep -q "^shadowcsd	" "$S/off"
+check "sc3: Plasma 6.7 removes emptied kwinrulesrc" not test -e "$H/.config/kwinrulesrc"
+gate login
+check "sc3: second Plasma 6.7 login keeps shadowcsd held" bash -c 'grep -q "^shadowcsd	" "$1" && [ ! -e "$2" ]' _ "$S/off" "$H/.config/kwinrulesrc"
+write_sc_versions 6.8.4
+decoration_build 6.8.4 6.11.2
+navigation_build 6.8.4
+gate deploy >/dev/null 2>&1
+check "sc3: upgrade to 6.8 + deploy restores kwinrulesrc with Order=" \
+  test "$(kread kwinrulesrc General Order)" = "$SC_CHR,$SC_STM"
+check "sc3: restored kwinrulesrc has no rules= or count=" bash -c '! grep -qE "^(rules|count)=" "$1"' _ "$H/.config/kwinrulesrc"
+
+# sc4: Decoration held (missing plugin or ABI mismatch) or switched to Breeze holds shadowcsd
+#      in the same login, and restores together when decoration returns.
+make_sc_home "$BASE/sc4" 6.8.4
+S=$H/.local/state/plasma-fusion/gate
+kw plasmafusionrc Decoration ShadowCsd true
+write_sc_rules "$H/.config/kwinrulesrc" migrated
+gate deploy >/dev/null 2>&1
+rm -f "$PLUGINS/org.kde.kdecoration3/org.plasmafusion.decoration.so"
+gate login
+check "sc4: missing decoration plugin holds both decoration and shadowcsd in one login" \
+  bash -c 'grep -q "^decoration	" "$1" && grep -q "^shadowcsd	" "$1" && [ "$(kreadconfig6 --file "$2" --group General --key Order)" = "user-1" ]' _ "$S/off" "$H/.config/kwinrulesrc"
+: >"$PLUGINS/org.kde.kdecoration3/org.plasmafusion.decoration.so"
+gate login
+check "sc4: reinstalling decoration restores both decoration and shadowcsd in one login" \
+  bash -c '! grep -q "^decoration	" "$1" 2>/dev/null && ! grep -q "^shadowcsd	" "$1" 2>/dev/null && [ "$(kreadconfig6 --file "$2" --group General --key Order)" = "user-1,'"$SC_CHR,$SC_STM"'" ]' _ "$S/off" "$H/.config/kwinrulesrc"
+# Decoration ABI mismatch keeps shadowcsd held even across deploy
+decoration_build 6.8.3 6.11.2
+gate login
+check "sc4: decoration ABI mismatch holds shadowcsd" grep -q "^shadowcsd	" "$S/off"
+gate deploy >/dev/null 2>&1
+check "sc4: deploy with decoration ABI mismatch keeps shadowcsd held" grep -q "^shadowcsd	" "$S/off"
+decoration_build 6.8.4 6.11.2
+gate login
+check "sc4: matching decoration ABI restores shadowcsd" \
+  test "$(kread kwinrulesrc General Order)" = "user-1,$SC_CHR,$SC_STM"
+# Switching decoration to Breeze while staying on Fusion theme holds shadowcsd
+kw kwinrc org.kde.kdecoration2 library org.kde.breeze
+gate login
+check "sc4: Breeze decoration under Fusion theme holds shadowcsd" \
+  bash -c 'grep -q "^shadowcsd	" "$1" && [ "$(kreadconfig6 --file "$2" --group General --key Order)" = "user-1" ]' _ "$S/off" "$H/.config/kwinrulesrc"
+kw kwinrc org.kde.kdecoration2 library org.plasmafusion.decoration
+gate login
+check "sc4: switching back to Fusion decoration restores shadowcsd" \
+  test "$(kread kwinrulesrc General Order)" = "user-1,$SC_CHR,$SC_STM"
+
+# sc5: Legacy rules= + count= preserved cleanly across hold/restore, with ZERO Python at login.
+make_sc_home "$BASE/sc5" 6.8.4
+S=$H/.local/state/plasma-fusion/gate
+kw plasmafusionrc Decoration ShadowCsd true
+write_sc_rules "$H/.config/kwinrulesrc" legacy
+gate deploy >/dev/null 2>&1
+mkdir -p "$BASE/nopy"
+printf '#!/bin/sh\necho "PYTHON CALLED AT LOGIN" >&2\nexit 99\n' >"$BASE/nopy/python3"
+chmod +x "$BASE/nopy/python3"
+FAKEBIN=$BASE/nopy
+kw kdeglobals KDE LookAndFeelPackage org.kde.breeze.desktop
+gate login
+check "sc5: legacy hold strips ours from Order= and rules= without calling Python" \
+  bash -c '[ "$(kreadconfig6 --file "$1" --group General --key Order)" = "1" ] && [ "$(kreadconfig6 --file "$1" --group General --key rules)" = "1" ] && grep -qxF "count=1" "$1"' _ "$H/.config/kwinrulesrc"
+kw kdeglobals KDE LookAndFeelPackage org.plasmafusion.dark.desktop
+gate login
+check "sc5: legacy restore puts ours at END of both Order= and rules= without calling Python" \
+  bash -c '[ "$(kreadconfig6 --file "$1" --group General --key Order)" = "1,'"$SC_CHR,$SC_STM"'" ] && [ "$(kreadconfig6 --file "$1" --group General --key rules)" = "1,'"$SC_CHR,$SC_STM"'" ] && grep -qxF "count=1" "$1"' _ "$H/.config/kwinrulesrc"
+FAKEBIN=
+
+# sc6: Tampered shadowcsd UUID in gate/off is ignored by allowlist.
+make_sc_home "$BASE/sc6" 6.8.4
+S=$H/.local/state/plasma-fusion/gate
+gate deploy >/dev/null 2>&1
+mkdir -p "$S"
+printf 'shadowcsd\ttheme\tshadowcsd\t../evil\t-\t-\t=present\t=removed\t-\n' >"$S/off"
+gate login
+check "sc6: tampered shadowcsd UUID in gate/off is ignored and pruned" \
+  bash -c '! grep -q "evil" "$1" 2>/dev/null' _ "$S/off"
+
+# sc7: Restoring a pre-shadow backup that omits ShadowCsd (default false) does NOT re-enable held
+#      shadow rules on the next eligible login; and when ShadowCsd=true, restoring held rules into
+#      an absent local kwinrulesrc preserves inherited kdedefaults Order= ahead of managed UUIDs.
+make_sc_home "$BASE/sc7a" 6.8.4
+S=$H/.local/state/plasma-fusion/gate
+kw plasmafusionrc Decoration ShadowCsd true
+write_sc_rules "$H/.config/kwinrulesrc" migrated
+gate deploy >/dev/null 2>&1
+kw kdeglobals KDE LookAndFeelPackage org.kde.breeze.desktop
+gate login
+check "sc7a: Breeze switch holds shadowcsd" grep -q "^shadowcsd	" "$S/off"
+# Simulate restoring an older backup whose plasmafusionrc omits ShadowCsd altogether.
+printf '[Decoration]\nButtonStyle=RightGlyphs\n' >"$H/.config/plasmafusionrc"
+kw kdeglobals KDE LookAndFeelPackage org.plasmafusion.dark.desktop
+gate login
+check "sc7a: unset ShadowCsd (default false) does NOT restore held rules" \
+  bash -c '[ "$(kreadconfig6 --file "$1" --group General --key Order)" = "user-1" ] && ! grep -q "$2" "$1"' _ "$H/.config/kwinrulesrc" "$SC_CHR"
+check "sc7a: unset ShadowCsd clears shadowcsd hold and saved copies" \
+  bash -c '! grep -q "^shadowcsd" "$1" 2>/dev/null && [ ! -e "$2" ]' _ "$S/off" "$S/saved/shadowcsd-$SC_CHR.ini"
+
+make_sc_home "$BASE/sc7b" 6.8.4
+S=$H/.local/state/plasma-fusion/gate
+kw plasmafusionrc Decoration ShadowCsd true
+write_sc_rules "$H/.config/kwinrulesrc" only
+gate deploy >/dev/null 2>&1
+kw kdeglobals KDE LookAndFeelPackage org.kde.breeze.desktop
+gate login
+check "sc7b: Breeze switch removes emptied local kwinrulesrc when no inherited rules exist" not test -e "$H/.config/kwinrulesrc"
+mkdir -p "$H/.config/kdedefaults"
+printf '[kd-1]\nDescription=Inherited\nwmclass=kcalc\nwmclassmatch=1\n\n[General]\nOrder=kd-1\n' >"$H/.config/kdedefaults/kwinrulesrc"
+kw kdeglobals KDE LookAndFeelPackage org.plasmafusion.dark.desktop
+gate login
+check "sc7b: return restores held shadow rules after inherited kdedefaults Order=" \
+  test "$(kread kwinrulesrc General Order)" = "kd-1,$SC_CHR,$SC_STM"
+
+# sc7c: Holding shadow rules off when an inherited Order= exists preserves an empty local Order=
+#       rather than deleting kwinrulesrc and unmasking the excluded inherited rules.
+make_sc_home "$BASE/sc7c" 6.8.4
+S=$H/.local/state/plasma-fusion/gate
+kw plasmafusionrc Decoration ShadowCsd true
+write_sc_rules "$H/.config/kwinrulesrc" only
+mkdir -p "$H/.config/kdedefaults"
+printf '[kd-1]\nDescription=Inherited\nwmclass=kcalc\nwmclassmatch=1\n\n[General]\nOrder=kd-1\n' >"$H/.config/kdedefaults/kwinrulesrc"
+gate deploy >/dev/null 2>&1
+kw kdeglobals KDE LookAndFeelPackage org.kde.breeze.desktop
+gate login
+check "sc7c: Breeze switch keeps empty Order= instead of unmasking inherited kdedefaults rules" \
+  bash -c '[ -f "$1" ] && grep -qxF "Order=" "$1" && ! grep -q "$2" "$1"' _ "$H/.config/kwinrulesrc" "$SC_CHR"
+kw kdeglobals KDE LookAndFeelPackage org.plasmafusion.dark.desktop
+gate login
+check "sc7c: return restores only managed rules without activating masked kdedefaults rule" \
+  test "$(kread kwinrulesrc General Order)" = "$SC_CHR,$SC_STM"
+
+# sc8: Annotated [General][$i] and comments survive stripping the last managed UUID,
+#      and an unreadable saved block retains the shadowcsd hold for retry.
+make_sc_home "$BASE/sc8" 6.8.4
+S=$H/.local/state/plasma-fusion/gate
+kw plasmafusionrc Decoration ShadowCsd true
+cat >"$H/.config/kwinrulesrc" <<EOF
+[$SC_CHR]
+Description=Plasma Fusion: Drop shadow for Chromium browsers
+Enabled=true
+
+[General][\$i]
+# keep general comment
+Order=$SC_CHR
+EOF
+gate deploy >/dev/null 2>&1
+kw kdeglobals KDE LookAndFeelPackage org.kde.breeze.desktop
+gate login
+check "sc8: stripping last managed UUID preserves [General][\$i] and comment" \
+  bash -c 'grep -qxF "[General][\$i]" "$1" && grep -qxF "# keep general comment" "$1" && ! grep -q "$2" "$1"' _ "$H/.config/kwinrulesrc" "$SC_CHR"
+block_read "$S/saved/shadowcsd-$SC_CHR.ini"
+kw kdeglobals KDE LookAndFeelPackage org.plasmafusion.dark.desktop
+gate login || true
+check "sc8: unreadable saved block retains shadowcsd hold and saved file for retry" \
+  bash -c 'grep -q "^shadowcsd	" "$1" && { [ -e "$2" ] || [ -L "$2" ]; }' _ "$S/off" "$S/saved/shadowcsd-$SC_CHR.ini"
+unblock_read "$S/saved/shadowcsd-$SC_CHR.ini"
+gate login
+check "sc8: once saved block is readable again, shadowcsd restores cleanly" \
+  bash -c '! grep -q "^shadowcsd	" "$1" 2>/dev/null && grep -q "$2" "$3"' _ "$S/off" "$SC_CHR" "$H/.config/kwinrulesrc"
+
+# sc8b: NoPlugin=true keeps shadowcsd held even when library=org.plasmafusion.decoration.
+kw kwinrc org.kde.kdecoration2 NoPlugin true
+gate login
+check "sc8b: NoPlugin=true holds shadowcsd off even when Fusion library is configured" \
+  bash -c 'grep -q "^shadowcsd	" "$1" && ! grep -q "$2" "$3"' _ "$S/off" "$SC_CHR" "$H/.config/kwinrulesrc"
+gate login
+check "sc8b: subsequent login with NoPlugin=true keeps shadowcsd held" grep -q "^shadowcsd	" "$S/off"
+kw kwinrc org.kde.kdecoration2 NoPlugin false
+gate login
+check "sc8b: clearing NoPlugin restores shadowcsd cleanly" \
+  bash -c '! grep -q "^shadowcsd	" "$1" 2>/dev/null && grep -q "$2" "$3"' _ "$S/off" "$SC_CHR" "$H/.config/kwinrulesrc"
+
+# sc8c: Excluded managed group stays out of Order= across gate hold and restore.
+cat >"$H/.config/kwinrulesrc" <<EOF
+[active]
+Description=Active user rule
+wmclass=kcalc
+wmclassmatch=1
+
+[$SC_CHR]
+Description=Plasma Fusion: Drop shadow for Chromium browsers
+Enabled=true
+decorationpolicy=shadow
+decorationpolicyrule=2
+wmclass=google-chrome
+
+[$SC_STM]
+Description=Plasma Fusion: Drop shadow for Steam
+Enabled=true
+decorationpolicy=shadow
+decorationpolicyrule=2
+wmclass=steam
+
+[General]
+Order=active,$SC_STM
+EOF
+kw kdeglobals KDE LookAndFeelPackage org.kde.breeze.desktop
+gate login
+check "sc8c: Breeze hold strips both managed sections and leaves Order=active" \
+  bash -c '[ "$1" = "active" ] && ! grep -q "$2" "$4" && ! grep -q "$3" "$4"' _ "$(kread kwinrulesrc General Order)" "$SC_CHR" "$SC_STM" "$H/.config/kwinrulesrc"
+kw kdeglobals KDE LookAndFeelPackage org.plasmafusion.dark.desktop
+gate login
+check "sc8c: Fusion restore restores both sections while keeping excluded Chromium UUID out of Order=" \
+  bash -c '[ "$1" = "active,'"$SC_STM"'" ] && grep -qF "[$2]" "$4" && grep -qF "[$3]" "$4" && ! grep -q "pf-gate-ordered" "$4"' _ "$(kread kwinrulesrc General Order)" "$SC_CHR" "$SC_STM" "$H/.config/kwinrulesrc"
+
+mv "$BASE/versions.pre-sc" "$BASE/versions"
+mv "$BASE/deco.pre-sc" "$DECO_RECORD"
+mv "$BASE/nav.pre-sc" "$NAV_RECORD"
+
 t=${EPOCHREALTIME/[.,]/}
 gate login
 echo "timing (first login after an rpm transaction, cache rebuilt): $(((${EPOCHREALTIME/[.,]/} - t) / 1000)) ms"

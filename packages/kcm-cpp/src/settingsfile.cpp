@@ -2539,6 +2539,7 @@ const QList<PlasmaFusionKcm::FileSetting> &PlasmaFusionKcm::fileSettings()
         {"hotCorner", nullptr, &State::hotCorner},
         {"snapTrigger", &State::snapTrigger, nullptr},
         {"keepAboveBorder", nullptr, &State::keepAboveBorder},
+        {"shadowCsd", nullptr, &State::shadowCsd},
         {"activeWindowBorder", nullptr, &State::activeWindowBorder},
         {"tilingGap", &State::tilingGap, nullptr},
         {"tilingMasterFraction", &State::tilingMasterFraction, nullptr},
@@ -2628,7 +2629,24 @@ QJsonObject PlasmaFusionKcm::settingsToFile(const State &state) const
 int PlasmaFusionKcm::settingsFromFile(const QJsonObject &settings, QStringList *notes)
 {
     int notTaken = 0;
+
+    // Handle fusionDecoration first so shadowCsdAvailable() reflects whether this import selects
+    // the Plasma Fusion decoration (and so shadowCsd: true stays off when the file switches away).
+    const QJsonValue fusionDecoration = settings.value(u"fusionDecoration"_s);
+    if (fusionDecoration.toBool()) {
+        if (m_decorationInstalled) {
+            useFusionDecoration();
+        } else {
+            notes->append(i18nc("@info", "The Plasma Fusion window decoration is not installed on this computer."));
+        }
+    } else if (!fusionDecoration.isUndefined() && !fusionDecoration.isBool()) {
+        ++notTaken;
+    }
+
     for (const FileSetting &setting : fileSettings()) {
+        if (setting.flag == &State::shadowCsd) {
+            continue;
+        }
         const QJsonValue value = settings.value(QString::fromLatin1(setting.name));
         if (value.isUndefined()) {
             continue;
@@ -2683,6 +2701,32 @@ int PlasmaFusionKcm::settingsFromFile(const QJsonObject &settings, QStringList *
         ++notTaken;
     }
 
+    // Resolve shadowCsd after style and buttonStyle so imports that switch back to the Fusion
+    // decoration implicitly via buttonStyle/style can enable shadowCsd in the same save().
+    const QJsonValue shadowCsdValue = settings.value(u"shadowCsd"_s);
+    if (!shadowCsdValue.isUndefined()) {
+        if (!shadowCsdValue.isBool()) {
+            ++notTaken;
+        } else if (shadowCsdValue.toBool()) {
+            const bool fileDisablesFusionDeco = fusionDecoration == QJsonValue(false);
+            const bool decorationWillApply =
+                m_current.buttonStyle != m_saved.buttonStyle || (m_current.style != m_saved.style && m_current.style != OtherStyle);
+            if (!fileDisablesFusionDeco && decorationWillApply && m_decorationInstalled && !m_current.fusionDecoration) {
+                useFusionDecoration();
+            }
+            if (fileDisablesFusionDeco || !shadowCsdAvailable()) {
+                notes->append(
+                    i18nc("@info", "Drop shadows for Chromium and Steam require Plasma 6.8 and the Plasma Fusion window decoration, so they stay off."));
+            } else {
+                setProperty("shadowCsd", true);
+                notTaken += m_current.shadowCsd ? 0 : 1;
+            }
+        } else {
+            setProperty("shadowCsd", false);
+            notTaken += !m_current.shadowCsd ? 0 : 1;
+        }
+    }
+
     const QJsonValue accent = settings.value(u"accentMode"_s);
     int mode = -1;
     if (!accent.isUndefined() && wholeNumber(accent, &mode)) {
@@ -2697,17 +2741,6 @@ int PlasmaFusionKcm::settingsFromFile(const QJsonObject &settings, QStringList *
             ++notTaken;
         }
     } else if (!accent.isUndefined()) {
-        ++notTaken;
-    }
-
-    const QJsonValue fusionDecoration = settings.value(u"fusionDecoration"_s);
-    if (fusionDecoration.toBool()) {
-        if (m_decorationInstalled) {
-            useFusionDecoration();
-        } else {
-            notes->append(i18nc("@info", "The Plasma Fusion window decoration is not installed on this computer."));
-        }
-    } else if (!fusionDecoration.isUndefined() && !fusionDecoration.isBool()) {
         ++notTaken;
     }
     return notTaken;
@@ -2757,6 +2790,7 @@ int PlasmaFusionKcm::applyFileDecoration(const QJsonObject &settings, QStringLis
     m_current.fusionDecoration = false;
     m_saved.fusionDecoration = false;
     Q_EMIT buttonStyleChanged();
+    Q_EMIT environmentChanged();
     return 0;
 }
 

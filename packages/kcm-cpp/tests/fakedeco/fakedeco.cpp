@@ -12,7 +12,7 @@
 class FakeDecorationPlugin : public QObject
 {
     Q_OBJECT
-    Q_PLUGIN_METADATA(IID "org.kde.kdecoration3" FILE "fakedeco.json")
+    Q_PLUGIN_METADATA(IID "org.kde.kdecoration3" FILE "fakedeco_shadow.json")
 };
 
 #include "fakedeco.moc"

@@ -26,7 +26,7 @@ private-session records remain below.
 | Installed at | `/usr/lib64/qt6/plugins/org.kde.kdecoration3/org.plasmafusion.decoration.so` (RPM); metadata (generated from `src/plasmafusion.json.in`) is embedded in the .so |
 | Package | `plasma-fusion-decoration` (x86_64), GPL-2.0-or-later, licence text in `/usr/share/licenses/plasma-fusion-decoration/` |
 | kwinrc | `[org.kde.kdecoration2] library=org.plasmafusion.decoration`, `theme=` (empty) |
-| Options | `~/.config/plasmafusionrc [Decoration]`: `ButtonStyle`, `SnapLayoutsOnHover`, `KeepAboveBorder`, `ActiveWindowBorder` (contract below) |
+| Options | `~/.config/plasmafusionrc [Decoration]`: `ButtonStyle`, `SnapLayoutsOnHover`, `KeepAboveBorder`, `ShadowCsd`, `ActiveWindowBorder` (contract below) |
 | Reads (never writes) | KWin's tablet mode (`org.kde.KWin.TabletModeManager.tabletMode` on `org.kde.KWin /org/kde/KWin`), the window's screen height (`window.output.geometry`), `kwinrc [Plugins] plasmafusion-snapEnabled`, `kdeglobals [KDE] AnimationDurationFactor` |
 
 It replaces the phase 1 Aurorae themes where the board needs code: 14 px corners on all four sides
@@ -120,6 +120,7 @@ package while it is selected makes KWin fall back to its default decoration (see
 | | `ShowOnHover` | as RightGlyphs, buttons fade in while the pointer is over the title bar; standalone factory buttons (as instantiated offscreen by `kde-gtk-config` to export GTK 3 title-button SVGs, or by System Settings) always paint at full opacity and reflect press state for active assets, while live KWin title bars keep the hover fade |
 | `SnapLayoutsOnHover` | `false` (default since 1.0-3, owner decision 4 "hold") / `true` | **Hold:** holding the maximize button of the active window pressed for 600 ms (mouse, pen or a finger's long press) invokes the KWin global shortcut `Plasma Fusion: Snap Layouts` (`org.kde.kglobalaccel /component/kwin org.kde.kglobalaccel.Component.invokeShortcut`, asynchronous, never waited for); after the hold the release does not toggle maximize, and a click maximizes on the first click. **`true` adds hover:** resting 600 ms on maximize opens the snap layouts too (laptop mode only, never in tablet mode; see the deviation on the first click after it) |
 | `KeepAboveBorder` | `true` (default) / `false` | Draws a thicker focus-coloured outer `BorderOutline` around non-maximized windows pinned Always on Top (in both `Style::Titled` and `Style::Shadow` decorations) using the window's matching `[Colors:Window] DecorationFocus` token (fallback: the window's own accent when a per-window colour scheme differs or leaves `FocusColor` unset; active alpha 245 / 255 High Contrast, inactive alpha 165 / 210 High Contrast). The highlight thickness snaps to whole device pixels (`>= 2` device px) without changing `setBorders()`, so toggling Always on Top causes zero client or frame geometry shift, while `updateShadow()` expands the shadow outside the thicker outline and the internal top specular hairline stays 1 px. Maximized windows clear the outline and shadow; updates live on `keepAboveChanged`, reconfigure, activation, scale and palette changes. Pure client-side decorated windows that receive no KWin decoration plugin (neither titled nor shadow-only) do not draw this outline |
+| `ShadowCsd` | `false` (default) / `true` | Canonical opt-in preference for Plasma Fusion's managed KWin 6.8 `decorationpolicy=shadow` window rules (Chromium-family browsers/PWAs and Steam). Managed by `fusion-config.sh --shadow-csd` / `--no-shadow-csd` ([`device.md`](device.md)), the settings module's "Drop shadows for Chromium and Steam" switch ([`kcm-cpp.md`](kcm-cpp.md)), and `profile-io.py`; guarded at login by the `shadowcsd` gate part ([`gate.md`](gate.md)) |
 | `ActiveWindowBorder` | `false` (default) / `true` | Draws a crisp accent-coloured outer `BorderOutline` around the currently active non-maximized window (in both `Style::Titled` and `Style::Shadow` decorations) using the window's accent token (`[Colors:Selection] BackgroundNormal`, alpha 225 dark / 210 light / 255 High Contrast). The outline thickness snaps to whole device pixels (`>= 2` device px) without changing `setBorders()`, causing zero client or frame geometry shift, while `updateShadow()` expands the shadow outside the thicker outline and the internal top specular hairline stays 1 px. Suppressed on inactive and maximized windows; when both `KeepAboveBorder` and `ActiveWindowBorder` apply to a window, `KeepAboveBorder` keeps precedence. Updates live on activation, reconfigure, scale and palette changes. Pure client-side decorated windows that receive no KWin decoration plugin do not draw this outline |
 
 Both triggers are active only when `kwinrc [Plugins] plasmafusion-snapEnabled=true` (without the
@@ -218,6 +219,14 @@ take effect (cause not investigated); the one-rule file works on both window typ
   reconfigure, maximized without shadow or outline, and no title bar in tablet mode (scene
   `27-shadow-only`). Every fourth random scene of `pfdeco-fuzz` is shadow-only and must end without
   borders, title bar or buttons and paint nothing.
+- Opt-in managed rules for Chromium-family browsers (including PWAs) and Steam are available on
+  Plasma 6.8+ (`>= 6.7.90`) through `plasma-fusion setup --shadow-csd` ([`device.md`](device.md))
+  and System Settings > Appearance & Style > Plasma Fusion > Windows ([`kcm-cpp.md`](kcm-cpp.md)).
+  They write two deterministic RFC-4122 UUID groups using `decorationpolicy=shadow`,
+  `decorationpolicyrule=2` (`Force`), `hastransientparent=false` (`hastransientparentmatch=1`), and
+  `types=1` appended to the end of `[General] Order=` so user rules always win, and are held off
+  automatically by [`gate.md`](gate.md) when switching away from Plasma Fusion or when the compiled
+  decoration is inactive.
 
 [kdeco-style]: https://invent.kde.org/plasma/kdecoration/-/commit/64cf54686f5547e1faa03f24a3ba90a60e82f6d1
 [kwin-style]: https://invent.kde.org/plasma/kwin/-/commit/b70fc02bbb1e433a974a26a6da6ca3df00dc3cfc

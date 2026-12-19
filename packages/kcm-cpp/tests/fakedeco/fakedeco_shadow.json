@@ -1,0 +1,12 @@
+{
+  "KPlugin": {
+    "Id": "org.plasmafusion.decoration",
+    "Name": "Plasma Fusion"
+  },
+  "org.kde.kdecoration3": {
+    "styles": [
+      "titled",
+      "shadow"
+    ]
+  }
+}

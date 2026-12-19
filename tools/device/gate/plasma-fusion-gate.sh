@@ -118,7 +118,10 @@ KWIN_SWITCHER=thumbnail_grid
 DESKTOP=org.plasmafusion.desktop
 FOLDER=org.kde.plasma.folder
 APPLETSRC=plasma-org.kde.plasma.desktop-appletsrc
-PARTS=(lockscreen decoration style navigation desktop snap attach placement workspaces scratchpad presentation outline switcher tablet inputmethod powerfx pengarage gtkcss)
+PARTS=(lockscreen decoration shadowcsd style navigation desktop snap attach placement workspaces scratchpad presentation outline switcher tablet inputmethod powerfx pengarage gtkcss)
+SHADOW_CSD_UUID_CHROMIUM=50467368-6164-4f77-8001-6368726f6d69
+SHADOW_CSD_UUID_STEAM=50467368-6164-4f77-8002-737465616d63
+SHADOW_CSD_UUIDS=("$SHADOW_CSD_UUID_CHROMIUM" "$SHADOW_CSD_UUID_STEAM")
 GTKCSS_FILES=(gtk-3.0/gtk.css gtk-4.0/gtk.css)
 # The on-screen keyboard values the Fusion keyboard policy writes (quick settings, fusion-config.sh):
 # empty (keyboard off in laptop posture) and plasma-keyboard's desktop file in a system data
@@ -192,10 +195,12 @@ KDE|widgetStyle
 General|ColorScheme
 Colors:Window|BackgroundNormal
 Decoration|ButtonStyle
+Decoration|ShadowCsd
 org.kde.kdecoration2|library
 org.kde.kdecoration2|theme
 org.kde.kdecoration2|ButtonsOnLeft
 org.kde.kdecoration2|ButtonsOnRight
+org.kde.kdecoration2|NoPlugin
 Plugins|plasmafusion-snapEnabled
 Plugins|plasmafusion-attachEnabled
 Plugins|plasmafusion-placementEnabled
@@ -467,7 +472,7 @@ RECS=() RESTORING=()
 declare -A RETRY=() PENDING=()
 RECS_CHANGED=0 SAVED_PENDING='' NAV_UNWRITTEN=0
 valid_part() {
-  case $1 in lockscreen | decoration | style | navigation | desktop | snap | attach | placement | workspaces | scratchpad | presentation | outline | switcher | tablet | inputmethod | powerfx | pengarage | gtkcss) return 0 ;; esac
+  case $1 in lockscreen | decoration | shadowcsd | style | navigation | desktop | snap | attach | placement | workspaces | scratchpad | presentation | outline | switcher | tablet | inputmethod | powerfx | pengarage | gtkcss) return 0 ;; esac
   return 1
 }
 read_pending() {
@@ -499,9 +504,10 @@ load_recs() {
       '#'* | '') continue ;;
     esac
     IFS=$'\t' read -r -a f <<<"$line"
-    if [ ${#f[@]} -eq 9 ] && valid_part "${f[0]}" && [[ ${f[2]} =~ ^(key|dropin|link|gtkcss|kept)$ ]] &&
+    if [ ${#f[@]} -eq 9 ] && valid_part "${f[0]}" && [[ ${f[2]} =~ ^(key|dropin|link|gtkcss|shadowcsd|kept)$ ]] &&
       { [ "${f[2]}" != link ] || [ "${f[3]}" = "$WANTS_REL/${UNIT[${f[0]}]-}" ]; } &&
-      { [ "${f[2]}" != gtkcss ] || [ "${f[3]}" = gtk-3.0/gtk.css ] || [ "${f[3]}" = gtk-4.0/gtk.css ]; }; then
+      { [ "${f[2]}" != gtkcss ] || [ "${f[3]}" = gtk-3.0/gtk.css ] || [ "${f[3]}" = gtk-4.0/gtk.css ]; } &&
+      { [ "${f[2]}" != shadowcsd ] || [ "${f[3]}" = "$SHADOW_CSD_UUID_CHROMIUM" ] || [ "${f[3]}" = "$SHADOW_CSD_UUID_STEAM" ]; }; then
       RECS+=("$line")
     else
       bad=$((bad + 1))
@@ -1150,13 +1156,584 @@ gtkcss_edit() { # FILE off|on
   mv -f "$css.pf-gate.tmp" "$css"
 }
 
+# Pure-awk helpers for opt-in Plasma 6.8 Style::Shadow (decorationpolicy=shadow) rules in
+# kwinrulesrc: zero Python at login, verbatim block preservation (including KConfig \\ escapes),
+# never writes [General] count= and never creates [General] rules= when absent.
+SHADOWCSD_SCAN_AWK='
+BEGIN {
+  u1 = ENVIRON["PF_GATE_SC1"]
+  u2 = ENVIRON["PF_GATE_SC2"]
+  cur = ""
+}
+{
+  t = $0
+  sub(/\r$/, "", t); sub(/^[ \t]+/, "", t); sub(/[ \t]+$/, "", t)
+  if (t == "" || substr(t, 1, 1) == "#") next
+  if (substr(t, 1, 1) == "[") {
+    g = t
+    while (g ~ /\[\$[a-zA-Z]*\]$/) sub(/\[\$[a-zA-Z]*\]$/, "", g)
+    cur = substr(g, 2, length(g) - 2)
+    if (cur == u1) found[u1] = 1
+    if (cur == u2) found[u2] = 1
+    next
+  }
+  if (cur == "General") {
+    eq = index(t, "=")
+    if (eq > 0) {
+      k = substr(t, 1, eq - 1); sub(/[ \t]+$/, "", k)
+      sub(/\[\$[a-zA-Z]*\]$/, "", k)
+      if (k == "Order" || k == "rules") {
+        v = substr(t, eq + 1); sub(/^[ \t]+/, "", v)
+        n = split(v, a, ",")
+        for (i = 1; i <= n; i++) {
+          x = a[i]; sub(/^[ \t]+/, "", x); sub(/[ \t]+$/, "", x)
+          if (x == u1) found[u1] = 1
+          if (x == u2) found[u2] = 1
+        }
+      }
+    }
+  }
+}
+END {
+  if (found[u1]) print u1
+  if (found[u2]) print u2
+  exit((found[u1] || found[u2]) ? 0 : 1)
+}'
+SHADOWCSD_EXTRACT_AWK='
+function list_has(val, target,   n, a, i, x) {
+  n = split(val, a, ",")
+  for (i = 1; i <= n; i++) {
+    x = a[i]; sub(/^[ \t]+/, "", x); sub(/[ \t]+$/, "", x)
+    if (x == target) return 1
+  }
+  return 0
+}
+BEGIN {
+  uid = ENVIRON["PF_GATE_UID"]
+  in_sec = 0; cur = ""; n = 0
+  has_ord = 0; ord_del = 0; ord_val = ""; rules_val = ""
+}
+{
+  t = $0
+  sub(/\r$/, "", t); sub(/^[ \t]+/, "", t); sub(/[ \t]+$/, "", t)
+  if (substr(t, 1, 1) == "[") {
+    g = t
+    while (g ~ /\[\$[a-zA-Z]*\]$/) sub(/\[\$[a-zA-Z]*\]$/, "", g)
+    cur = substr(g, 2, length(g) - 2)
+    in_sec = (cur == uid)
+  } else if (cur == "General" && t != "" && substr(t, 1, 1) != "#") {
+    eq = index($0, "=")
+    k = (eq > 0 ? substr($0, 1, eq - 1) : t); sub(/^[ \t]+/, "", k); sub(/[ \t]+$/, "", k)
+    bk = k; sub(/\[\$[a-zA-Z]*\]$/, "", bk)
+    is_del = (k ~ /\[\$[a-zA-Z]*d[a-zA-Z]*\]$/)
+    if (is_del && bk == "Order") { ord_del = 1; has_ord = 0; ord_val = "" }
+    else if (!is_del && eq > 0 && bk == "Order") {
+      v = substr($0, eq + 1); sub(/\r$/, "", v)
+      has_ord = 1; ord_del = 0; ord_val = v
+    } else if (!is_del && eq > 0 && bk == "rules") {
+      v = substr($0, eq + 1); sub(/\r$/, "", v); sub(/^[ \t]+/, "", v); sub(/[ \t]+$/, "", v)
+      if (v != "") rules_val = v
+    }
+  }
+  if (in_sec) lines[++n] = $0
+}
+END {
+  while (n > 0 && lines[n] ~ /^[ \t]*\r?$/) n--
+  if (n == 0) exit 2
+  if (has_ord) ordered = list_has(ord_val, uid)
+  else if (rules_val != "") ordered = list_has(rules_val, uid)
+  else if (ord_del) ordered = 1
+  else {
+    raw_inh = ENVIRON["PF_GATE_INHERITED_ORDER"]
+    if (substr(raw_inh, 1, 4) == "EXP:") ordered = list_has(substr(raw_inh, 5), uid)
+    else ordered = 1
+  }
+  if (!ordered) print "# pf-gate-ordered=0"
+  for (i = 1; i <= n; i++) print lines[i]
+}'
+SHADOWCSD_STRIP_AWK='
+function header(t,   g) {
+  g = t
+  while (g ~ /\[\$[a-zA-Z]*\]$/) sub(/\[\$[a-zA-Z]*\]$/, "", g)
+  return substr(g, 2, length(g) - 2)
+}
+function strip_list(val,   n, a, i, x, out) {
+  n = split(val, a, ",")
+  out = ""
+  for (i = 1; i <= n; i++) {
+    x = a[i]; sub(/^[ \t]+/, "", x); sub(/[ \t]+$/, "", x)
+    if (x == "" || (x in drop)) continue
+    out = (out == "" ? x : out "," x)
+  }
+  return out
+}
+BEGIN {
+  n = split(ENVIRON["PF_GATE_UIDS"], u, " ")
+  for (i = 1; i <= n; i++) if (u[i] != "") drop[u[i]] = 1
+  scount = 0; plen = 0
+}
+{
+  t = $0
+  sub(/\r$/, "", t); sub(/^[ \t]+/, "", t); sub(/[ \t]+$/, "", t)
+  if (substr(t, 1, 1) == "[") {
+    scount++
+    sname[scount] = header(t)
+    slen[scount] = 1
+    slines[scount, 1] = $0
+  } else if (scount == 0) {
+    pre[++plen] = $0
+  } else {
+    slen[scount]++
+    slines[scount, slen[scount]] = $0
+  }
+}
+END {
+  while (plen > 0 && pre[plen] ~ /^[ \t]*\r?$/) plen--
+  has_pre = 0
+  for (i = 1; i <= plen; i++) if (pre[i] !~ /^[ \t]*\r?$/) has_pre = 1
+  has_local_rule = 0
+  for (s = 1; s <= scount; s++) {
+    if (!(sname[s] in drop) && sname[s] != "General" && substr(sname[s], 1, 1) != "$") has_local_rule = 1
+  }
+  kept = 0
+  for (s = 1; s <= scount; s++) {
+    if (sname[s] in drop) continue
+    if (sname[s] == "General") {
+      on = 0; body_nonblank = 0
+      has_hdr_flags = (slines[s, 1] ~ /\[\$[a-zA-Z]*\]/)
+      out[++on] = slines[s, 1]
+      for (i = 2; i <= slen[s]; i++) {
+        line = slines[s, i]
+        t = line
+        sub(/\r$/, "", t); sub(/^[ \t]+/, "", t); sub(/[ \t]+$/, "", t)
+        eq = index(line, "=")
+        if (eq > 0 && substr(t, 1, 1) != "#") {
+          rawk = substr(line, 1, eq - 1)
+          k = rawk; sub(/^[ \t]+/, "", k); sub(/[ \t]+$/, "", k)
+          basek = k; sub(/\[\$[a-zA-Z]*\]$/, "", basek)
+          is_del = (k ~ /\[\$[a-zA-Z]*d[a-zA-Z]*\]$/)
+          if (!is_del && (basek == "Order" || basek == "rules")) {
+            v = substr(line, eq + 1); sub(/\r$/, "", v)
+            tv = v; sub(/^[ \t]+/, "", tv); sub(/[ \t]+$/, "", tv)
+            nv = strip_list(v)
+            if (nv == "") {
+              if (tv == "" || (basek == "Order" && (has_local_rule || ENVIRON["PF_GATE_INHERITED_ORDER"] != ""))) {
+                out[++on] = rawk "="
+                body_nonblank = 1
+              }
+              continue
+            }
+            line = rawk "=" nv
+            out[++on] = line
+            body_nonblank = 1
+            continue
+          }
+        }
+        out[++on] = line
+        if (t != "") body_nonblank = 1
+      }
+      while (on > 1 && out[on] ~ /^[ \t]*\r?$/) on--
+      if (!body_nonblank && !has_hdr_flags) continue
+      kept++
+      klen[kept] = on
+      for (i = 1; i <= on; i++) klines[kept, i] = out[i]
+    } else {
+      en = slen[s]
+      while (en > 1 && slines[s, en] ~ /^[ \t]*\r?$/) en--
+      kept++
+      klen[kept] = en
+      for (i = 1; i <= en; i++) klines[kept, i] = slines[s, i]
+    }
+  }
+  if (kept == 0 && !has_pre) exit 0
+  emitted = 0
+  if (has_pre) {
+    for (i = 1; i <= plen; i++) print pre[i]
+    emitted = 1
+  }
+  for (k = 1; k <= kept; k++) {
+    if (emitted) print ""
+    for (i = 1; i <= klen[k]; i++) print klines[k, i]
+    emitted = 1
+  }
+}'
+SHADOWCSD_RESTORE_AWK='
+function header(t,   g) {
+  g = t
+  while (g ~ /\[\$[a-zA-Z]*\]$/) sub(/\[\$[a-zA-Z]*\]$/, "", g)
+  return substr(g, 2, length(g) - 2)
+}
+function append_list(val,   n, a, i, x, seen, out) {
+  out = ""
+  n = split(val, a, ",")
+  for (i = 1; i <= n; i++) {
+    x = a[i]; sub(/^[ \t]+/, "", x); sub(/[ \t]+$/, "", x)
+    if (x == "" || (x in seen)) continue
+    seen[x] = 1
+    out = (out == "" ? x : out "," x)
+  }
+  for (i = 1; i <= rcount; i++) {
+    if (!rordered[i]) continue
+    x = ruid[i]
+    if (x in seen) continue
+    seen[x] = 1
+    out = (out == "" ? x : out "," x)
+  }
+  return out
+}
+BEGIN {
+  rcount = 0
+  n = split(ENVIRON["PF_GATE_RESTORE"], R, "\n")
+  for (i = 1; i <= n; i++) {
+    if (R[i] == "") continue
+    split(R[i], p, "\t")
+    if (p[1] == "" || p[2] == "") continue
+    rcount++
+    ruid[rcount] = p[1]
+    rordered[rcount] = 1
+    rlen[rcount] = 0
+    first_ln = 1
+    while ((getline l < p[2]) > 0) {
+      if (first_ln) {
+        first_ln = 0
+        if (l ~ /^# pf-gate-ordered=0\r?$/) {
+          rordered[rcount] = 0
+          continue
+        }
+      }
+      rlen[rcount]++
+      rblock[rcount, rlen[rcount]] = l
+    }
+    close(p[2])
+    while (rlen[rcount] > 0 && rblock[rcount, rlen[rcount]] ~ /^[ \t]*\r?$/) rlen[rcount]--
+    if (rlen[rcount] == 0) rcount--
+  }
+  scount = 0; plen = 0; gen_idx = 0
+}
+{
+  t = $0
+  sub(/\r$/, "", t); sub(/^[ \t]+/, "", t); sub(/[ \t]+$/, "", t)
+  if (substr(t, 1, 1) == "[") {
+    scount++
+    sname[scount] = header(t)
+    has_sec[sname[scount]] = 1
+    if (sname[scount] == "General" && gen_idx == 0) gen_idx = scount
+    slen[scount] = 1
+    slines[scount, 1] = $0
+  } else if (scount == 0) {
+    pre[++plen] = $0
+  } else {
+    slen[scount]++
+    slines[scount, slen[scount]] = $0
+  }
+}
+END {
+  if (rcount == 0) exit 1
+  while (plen > 0 && pre[plen] ~ /^[ \t]*\r?$/) plen--
+  has_pre = 0
+  for (i = 1; i <= plen; i++) if (pre[i] !~ /^[ \t]*\r?$/) has_pre = 1
+  existing_non_gen = ""
+  for (s = 1; s <= scount; s++) {
+    if (sname[s] != "General" && substr(sname[s], 1, 1) != "$") {
+      existing_non_gen = (existing_non_gen == "" ? sname[s] : existing_non_gen "," sname[s])
+    }
+  }
+  emitted = 0
+  if (has_pre) {
+    for (i = 1; i <= plen; i++) print pre[i]
+    emitted = 1
+  }
+  before_end = (gen_idx > 0 ? gen_idx - 1 : scount)
+  for (s = 1; s <= before_end; s++) {
+    en = slen[s]
+    while (en > 1 && slines[s, en] ~ /^[ \t]*\r?$/) en--
+    if (emitted) print ""
+    for (i = 1; i <= en; i++) print slines[s, i]
+    emitted = 1
+  }
+  for (r = 1; r <= rcount; r++) {
+    if (ruid[r] in has_sec) continue
+    if (emitted) print ""
+    for (i = 1; i <= rlen[r]; i++) print rblock[r, i]
+    emitted = 1
+  }
+  if (gen_idx > 0) {
+    saw_order = 0; order_del = 0; rules_val = ""
+    en = slen[gen_idx]
+    while (en > 1 && slines[gen_idx, en] ~ /^[ \t]*\r?$/) en--
+    for (i = 2; i <= en; i++) {
+      line = slines[gen_idx, i]
+      t = line; sub(/\r$/, "", t); sub(/^[ \t]+/, "", t); sub(/[ \t]+$/, "", t)
+      eq = index(line, "=")
+      if (t != "" && substr(t, 1, 1) != "#") {
+        k = (eq > 0 ? substr(line, 1, eq - 1) : t); sub(/^[ \t]+/, "", k); sub(/[ \t]+$/, "", k)
+        basek = k; sub(/\[\$[a-zA-Z]*\]$/, "", basek)
+        is_del = (k ~ /\[\$[a-zA-Z]*d[a-zA-Z]*\]$/)
+        if (is_del && basek == "Order") { order_del = 1; saw_order = 0 }
+        else if (!is_del && eq > 0 && basek == "Order") { saw_order = 1; order_del = 0 }
+        else if (!is_del && eq > 0 && basek == "rules") {
+          rv = substr(line, eq + 1); sub(/\r$/, "", rv); sub(/^[ \t]+/, "", rv); sub(/[ \t]+$/, "", rv)
+          if (rv != "") rules_val = rv
+        }
+      }
+    }
+    if (emitted) print ""
+    print slines[gen_idx, 1]
+    for (i = 2; i <= en; i++) {
+      line = slines[gen_idx, i]
+      t = line; sub(/\r$/, "", t); sub(/^[ \t]+/, "", t); sub(/[ \t]+$/, "", t)
+      eq = index(line, "=")
+      if (eq > 0 && substr(t, 1, 1) != "#") {
+        rawk = substr(line, 1, eq - 1)
+        k = rawk; sub(/^[ \t]+/, "", k); sub(/[ \t]+$/, "", k)
+        basek = k; sub(/\[\$[a-zA-Z]*\]$/, "", basek)
+        is_del = (k ~ /\[\$[a-zA-Z]*d[a-zA-Z]*\]$/)
+        if (!is_del && basek == "Order") {
+          v = substr(line, eq + 1); sub(/\r$/, "", v)
+          print rawk "=" append_list(v)
+          continue
+        }
+        if (!is_del && basek == "rules") {
+          v = substr(line, eq + 1); sub(/\r$/, "", v)
+          tv = v; sub(/^[ \t]+/, "", tv); sub(/[ \t]+$/, "", tv)
+          if (tv != "") {
+            print rawk "=" append_list(v)
+            continue
+          }
+        }
+      }
+      print line
+    }
+    if (!saw_order) {
+      if (rules_val != "") seed = rules_val
+      else {
+        raw_inh = (order_del ? "" : ENVIRON["PF_GATE_INHERITED_ORDER"])
+        if (substr(raw_inh, 1, 4) == "EXP:") seed = substr(raw_inh, 5)
+        else seed = existing_non_gen
+      }
+      print "Order=" append_list(seed)
+    }
+    emitted = 1
+    for (s = gen_idx + 1; s <= scount; s++) {
+      en = slen[s]
+      while (en > 1 && slines[s, en] ~ /^[ \t]*\r?$/) en--
+      if (emitted) print ""
+      for (i = 1; i <= en; i++) print slines[s, i]
+      emitted = 1
+    }
+  } else {
+    raw_inh = ENVIRON["PF_GATE_INHERITED_ORDER"]
+    if (substr(raw_inh, 1, 4) == "EXP:") seed = substr(raw_inh, 5)
+    else seed = existing_non_gen
+    if (emitted) print ""
+    print "[General]"
+    print "Order=" append_list(seed)
+  }
+}'
+shadowcsd_scan() {
+  local kr=$CONFIG/kwinrulesrc
+  [ -f "$kr" ] && [ -r "$kr" ] || return 1
+  PF_GATE_SC1=$SHADOW_CSD_UUID_CHROMIUM PF_GATE_SC2=$SHADOW_CSD_UUID_STEAM \
+    LC_ALL=C awk "$SHADOWCSD_SCAN_AWK" "$kr" 2>/dev/null
+}
+# Plasma >= 6.8 (6.7.90+) is required for KDecoration3 Style::Shadow / decorationpolicy=shadow.
+shadowcsd_plasma_ok() {
+  local installed=${CUR[kwin]-} v major minor patch smaj smin
+  local -a vs=()
+  [ "$VERS_STATE" = ok ] && [ -n "$installed" ] && [ "$installed" != absent ] || return 1
+  IFS=, read -r -a vs <<<"$installed"
+  for v in "${vs[@]}"; do
+    [[ $v =~ ^([0-9]+)\.([0-9]+)(\.([0-9]+))? ]] || return 1
+    major=${BASH_REMATCH[1]} minor=${BASH_REMATCH[2]} patch=${BASH_REMATCH[4]:-0}
+    plasma_series "$v" || return 1
+    smaj=${REPLY%%.*} smin=${REPLY#*.}
+    if [ "$((10#$smaj))" -lt 6 ]; then return 1; fi
+    if [ "$((10#$smaj))" -eq 6 ] && [ "$((10#$smin))" -lt 8 ]; then return 1; fi
+    # 6.7.80 maps to series 6.8 as Beta 1, before decorationpolicy=shadow landed in 6.7.90.
+    if [ "$((10#$major))" -eq 6 ] && [ "$((10#$minor))" -eq 7 ] && [ "$((10#$patch))" -lt 90 ]; then return 1; fi
+  done
+  return 0
+}
+shadowcsd_off_edit() {
+  local kr=$CONFIG/kwinrulesrc uids uid saved tmp rc raw_inherited='' inherited=''
+  [ -L "$kr" ] && kr=$(readlink -f "$kr")
+  [ -f "$kr" ] && [ -r "$kr" ] || return 0
+  raw_inherited=$(shadowcsd_inherited_order)
+  inherited=${raw_inherited#EXP:}
+  (
+    mkdir -p "$ROOT" "$GATE/saved" 2>/dev/null || exit 1
+    if command -v flock >/dev/null 2>&1; then
+      exec 9>"$ROOT/shadow-csd-rules.lock" 2>/dev/null || exit 1
+      flock -x -w 1 9 || exit 1
+    fi
+    uids=$(PF_GATE_SC1=$SHADOW_CSD_UUID_CHROMIUM PF_GATE_SC2=$SHADOW_CSD_UUID_STEAM \
+      LC_ALL=C awk "$SHADOWCSD_SCAN_AWK" "$kr" 2>/dev/null) || exit 0
+    while IFS= read -r uid; do
+      [ -n "$uid" ] || continue
+      saved=$GATE/saved/shadowcsd-$uid.ini
+      if [ ! -f "$saved" ]; then
+        tmp=$(mktemp "$saved.XXXXXXXX" 2>/dev/null) || exit 1
+        rc=0
+        PF_GATE_UID=$uid PF_GATE_INHERITED_ORDER=$raw_inherited LC_ALL=C awk "$SHADOWCSD_EXTRACT_AWK" "$kr" >"$tmp" 2>/dev/null || rc=$?
+        if [ "$rc" = 0 ] && [ -s "$tmp" ]; then
+          mv -nT "$tmp" "$saved" 2>/dev/null && [ ! -e "$tmp" ] || { rm -f "$tmp" 2>/dev/null; exit 1; }
+        elif [ "$rc" = 2 ]; then
+          rm -f "$tmp" 2>/dev/null
+        else
+          rm -f "$tmp" 2>/dev/null
+          exit 1
+        fi
+      fi
+    done <<<"$uids"
+    PF_GATE_UIDS="${SHADOW_CSD_UUIDS[*]}" PF_GATE_INHERITED_ORDER=$inherited LC_ALL=C awk "$SHADOWCSD_STRIP_AWK" "$kr" >"$kr.pf-gate.tmp" 2>/dev/null || {
+      rm -f "$kr.pf-gate.tmp" 2>/dev/null
+      exit 1
+    }
+    if [ ! -s "$kr.pf-gate.tmp" ]; then
+      rm -f "$kr.pf-gate.tmp" "$kr" 2>/dev/null || exit 1
+    else
+      chmod --reference="$kr" "$kr.pf-gate.tmp" 2>/dev/null
+      mv -f "$kr.pf-gate.tmp" "$kr" 2>/dev/null || { rm -f "$kr.pf-gate.tmp" 2>/dev/null; exit 1; }
+    fi
+  )
+}
+shadowcsd_inherited_order() {
+  local d f line_order='' fallback_rules=''
+  local -a dirs=("$CONFIG/kdedefaults") xdg_dirs=()
+  IFS=: read -r -a xdg_dirs <<<"${XDG_CONFIG_DIRS:-/etc/xdg}"
+  for d in "${xdg_dirs[@]}"; do
+    d=${d%/}
+    [ -n "$d" ] && [ "$d" != "$CONFIG" ] && [ "$d" != "$CONFIG/kdedefaults" ] || continue
+    dirs+=("$d")
+  done
+  for d in "${dirs[@]}"; do
+    f=$d/kwinrulesrc
+    [ -f "$f" ] && [ -r "$f" ] || continue
+    line_order=$(LC_ALL=C awk '
+      function hdr(t,   g) { g = t; while (g ~ /\[\$[a-zA-Z]*\]$/) sub(/\[\$[a-zA-Z]*\]$/, "", g); return substr(g, 2, length(g) - 2) }
+      BEGIN { sec = ""; ord = ""; has_ord = 0; del_ord = 0; rul = "" }
+      {
+        t = $0; sub(/\r$/, "", t); sub(/^[ \t]+/, "", t); sub(/[ \t]+$/, "", t)
+        if (substr(t, 1, 1) == "[") { sec = hdr(t); next }
+        if (sec != "General" || t == "" || substr(t, 1, 1) == "#") next
+        eq = index($0, "=")
+        k = (eq > 0 ? substr($0, 1, eq - 1) : t); sub(/^[ \t]+/, "", k); sub(/[ \t]+$/, "", k)
+        bk = k; sub(/\[\$[a-zA-Z]*\]$/, "", bk)
+        if (k ~ /\[\$[a-zA-Z]*d[a-zA-Z]*\]$/) { if (bk == "Order") { del_ord = 1; has_ord = 0; ord = "" }; next }
+        if (eq == 0) next
+        v = substr($0, eq + 1); sub(/\r$/, "", v); sub(/^[ \t]+/, "", v); sub(/[ \t]+$/, "", v)
+        if (bk == "Order") { ord = v; has_ord = 1; del_ord = 0 }
+        else if (bk == "rules" && v != "" && rul == "") { rul = v }
+      }
+      END {
+        if (del_ord) print "DEL"
+        else if (has_ord) print "ORD:" ord
+        else if (rul != "") print "RUL:" rul
+      }
+    ' "$f" 2>/dev/null || true)
+    case $line_order in
+      DEL) printf ''; return 0 ;;
+      ORD:*) printf 'EXP:%s' "${line_order#ORD:}"; return 0 ;;
+      RUL:*) [ -n "$fallback_rules" ] || fallback_rules=${line_order#RUL:} ;;
+    esac
+  done
+  [ -z "$fallback_rules" ] || printf 'EXP:%s' "$fallback_rules"
+}
+shadowcsd_pref_on() {
+  local d f val=''
+  local -a dirs=("$CONFIG" "$CONFIG/kdedefaults") xdg_dirs=()
+  IFS=: read -r -a xdg_dirs <<<"${XDG_CONFIG_DIRS:-/etc/xdg}"
+  for d in "${xdg_dirs[@]}"; do
+    d=${d%/}
+    [ -n "$d" ] && [ "$d" != "$CONFIG" ] && [ "$d" != "$CONFIG/kdedefaults" ] || continue
+    dirs+=("$d")
+  done
+  for d in "${dirs[@]}"; do
+    f=$d/plasmafusionrc
+    [ -f "$f" ] && [ -r "$f" ] || continue
+    val=$(LC_ALL=C awk '
+      function hdr(t,   g) { g = t; while (g ~ /\[\$[a-zA-Z]*\]$/) sub(/\[\$[a-zA-Z]*\]$/, "", g); return substr(g, 2, length(g) - 2) }
+      BEGIN { sec = ""; found = 0; del = 0; out = "" }
+      {
+        t = $0; sub(/\r$/, "", t); sub(/^[ \t]+/, "", t); sub(/[ \t]+$/, "", t)
+        if (substr(t, 1, 1) == "[") { sec = hdr(t); next }
+        if (sec != "Decoration" || t == "" || substr(t, 1, 1) == "#") next
+        eq = index($0, "=")
+        k = (eq > 0 ? substr($0, 1, eq - 1) : t); sub(/^[ \t]+/, "", k); sub(/[ \t]+$/, "", k)
+        bk = k; sub(/\[\$[a-zA-Z]*\]$/, "", bk)
+        if (bk != "ShadowCsd") next
+        if (k ~ /\[\$[a-zA-Z]*d[a-zA-Z]*\]$/) { del = 1; found = 0; out = ""; next }
+        if (eq == 0) next
+        v = substr($0, eq + 1); sub(/\r$/, "", v); sub(/^[ \t]+/, "", v); sub(/[ \t]+$/, "", v)
+        out = v; found = 1; del = 0
+      }
+      END {
+        if (del) print "DEL"
+        else if (found) print "VAL:" out
+      }
+    ' "$f" 2>/dev/null || true)
+    case $val in
+      DEL) return 1 ;;
+      VAL:*)
+        case ${val#VAL:} in
+          [Tt][Rr][Uu][Ee] | [Yy][Ee][Ss] | [Oo][Nn] | 1) return 0 ;;
+          *) return 1 ;;
+        esac ;;
+    esac
+  done
+  return 1
+}
+shadowcsd_on_edit() {
+  local kr=$CONFIG/kwinrulesrc src uid saved spec='' inherited=''
+  for uid in "${SHADOW_CSD_UUIDS[@]}"; do
+    rec_has_file shadowcsd shadowcsd "$uid" || continue
+    saved=$GATE/saved/shadowcsd-$uid.ini
+    if [ -f "$saved" ] && [ -r "$saved" ]; then
+      spec+="$uid"$'\t'"$saved"$'\n'
+    elif [ -e "$saved" ] || [ -L "$saved" ]; then
+      return 1
+    fi
+  done
+  [ -n "$spec" ] || return 0
+  inherited=$(shadowcsd_inherited_order)
+  [ -L "$kr" ] && kr=$(readlink -f "$kr")
+  (
+    mkdir -p "$ROOT" "$CONFIG" 2>/dev/null || exit 1
+    if command -v flock >/dev/null 2>&1; then
+      exec 9>"$ROOT/shadow-csd-rules.lock" 2>/dev/null || exit 1
+      flock -x -w 1 9 || exit 1
+    fi
+    shadowcsd_pref_on || exit 0
+    if [ -f "$kr" ]; then
+      [ -r "$kr" ] || exit 1
+      src=$kr
+    else
+      src=/dev/null
+    fi
+    PF_GATE_RESTORE=$spec PF_GATE_INHERITED_ORDER=$inherited LC_ALL=C awk "$SHADOWCSD_RESTORE_AWK" "$src" >"$kr.pf-gate.tmp" 2>/dev/null || {
+      rm -f "$kr.pf-gate.tmp" 2>/dev/null
+      exit 1
+    }
+    [ "$src" = /dev/null ] || chmod --reference="$src" "$kr.pf-gate.tmp" 2>/dev/null
+    mv -f "$kr.pf-gate.tmp" "$kr" 2>/dev/null || { rm -f "$kr.pf-gate.tmp" 2>/dev/null; exit 1; }
+  )
+}
+
+deco_noplugin_on() {
+  eff kwinrc org.kde.kdecoration2 NoPlugin || return 1
+  case ${REPLY,,} in
+    true | yes | on | 1) return 0 ;;
+    *) return 1 ;;
+  esac
+}
 part_on() {
   local g
   case $1 in
     lockscreen)
       [ -f "$DROPIN" ] || { [ "${PENDING[lockscreen]-}" = 1 ] &&
         { [ -e "$DROPIN" ] || [ -e "$DBSVC" ]; }; } ;;
-    decoration) eff kwinrc org.kde.kdecoration2 library && [ "$REPLY" = "$CPP_DECO" ] ;;
+    decoration) ! deco_noplugin_on && eff kwinrc org.kde.kdecoration2 library && [ "$REPLY" = "$CPP_DECO" ] ;;
+    shadowcsd) shadowcsd_scan >/dev/null ;;
     style) eff kdeglobals KDE widgetStyle && [ "$REPLY" = "$CPP_STYLE" ] ;;
     snap) eff kwinrc Plugins plasmafusion-snapEnabled && [ "$REPLY" = true ] ;;
     attach) eff kwinrc Plugins plasmafusion-attachEnabled && [ "$REPLY" = true ] ;;
@@ -1274,7 +1851,18 @@ off_decoration() {
     set_rec decoration "$1" kwinrc org.kde.kdecoration2 ButtonsOnLeft =XIA
     set_rec decoration "$1" kwinrc org.kde.kdecoration2 ButtonsOnRight =_
   fi
+  DECO_HELD_NOW=1
   DID+=("decoration: $CPP_DECO -> $theme")
+}
+off_shadowcsd() {
+  local uids uid
+  uids=$(shadowcsd_scan) || return 0
+  while IFS= read -r uid; do
+    [ -n "$uid" ] || continue
+    rec_has_file shadowcsd shadowcsd "$uid" || rec_add shadowcsd "$1" shadowcsd "$uid" - - =present =removed -
+  done <<<"$uids"
+  FILEOPS+=(shadowcsd-off)
+  DID+=("shadow-only CSD rules off")
 }
 off_style() {
   local before defstyle=''
@@ -1383,6 +1971,8 @@ restore_keys() { # PART [relaxed]
       deco_fallback_label
       say "  decoration: $CPP_DECO (${DECO_ABI_WHY:-ABI mismatch}); $REPLY stay"
       return 0
+    else
+      DECO_RESTORED_OK=1
     fi
   elif [ "${2:-}" = relaxed ] && [ "$1" = style ]; then
     eff kdeglobals KDE widgetStyle; lib=$REPLY
@@ -1495,20 +2085,57 @@ restore_gtkcss() {
   done
   RESTORING+=(gtkcss)
 }
+restore_shadowcsd() {
+  local uid saved any=0 unreadable=0 enabled=0
+  if eff plasmafusionrc Decoration ShadowCsd; then
+    case ${REPLY,,} in
+      true | yes | on | 1) enabled=1 ;;
+    esac
+  fi
+  if [ "$enabled" != 1 ]; then
+    say "  shadowcsd: ShadowCsd is not enabled in plasmafusionrc; leaving rules off"
+    FILEOPS+=(shadowcsd-forget)
+    RESTORING+=(shadowcsd)
+    return 0
+  fi
+  for uid in "${SHADOW_CSD_UUIDS[@]}"; do
+    rec_has_file shadowcsd shadowcsd "$uid" || continue
+    saved=$GATE/saved/shadowcsd-$uid.ini
+    if [ -f "$saved" ] && [ -r "$saved" ]; then
+      any=1
+    elif [ -e "$saved" ] || [ -L "$saved" ]; then
+      unreadable=1
+    fi
+  done
+  if [ "$unreadable" = 1 ]; then
+    say "  error: saved shadow-only CSD rule block is unreadable; kept shadowcsd record for retry"
+    RETRY[shadowcsd]=1
+    RESTORING+=(shadowcsd)
+    return 0
+  fi
+  if [ "$any" = 1 ]; then
+    FILEOPS+=(shadowcsd-on)
+  else
+    say "  shadowcsd: no saved rule blocks; stays off"
+  fi
+  FILEOPS+=(shadowcsd-forget)
+  RESTORING+=(shadowcsd)
+}
 restore_part() {
   local n=${#WRITES[@]} nops=${#FILEOPS[@]}
   case $1 in
     lockscreen) restore_lockscreen ;;
     decoration | style) restore_keys "$1" relaxed ;;
+    shadowcsd) restore_shadowcsd ;;
     powerfx | pengarage) restore_link "$1" ;;
     gtkcss) restore_gtkcss ;;
     *) restore_keys "$1" ;;
   esac
   if [ ${#WRITES[@]} -gt "$n" ] ||
-    { [[ $1 =~ ^(lockscreen|powerfx|pengarage)$ ]] && [ ${#FILEOPS[@]} -gt $((nops + 1)) ]; } ||
+    { [[ $1 =~ ^(lockscreen|shadowcsd|powerfx|pengarage)$ ]] && [ ${#FILEOPS[@]} -gt $((nops + 1)) ]; } ||
     { [ "$1" = gtkcss ] && [ ${#FILEOPS[@]} -gt "$nops" ]; }; then
     DID+=("$1 back on")
-  elif [ "$1" = gtkcss ] && [ "${RETRY[gtkcss]-}" = 1 ]; then
+  elif { [ "$1" = gtkcss ] || [ "$1" = shadowcsd ]; } && [ "${RETRY[$1]-}" = 1 ]; then
     DID+=("$1 kept for retry")
   else
     DID+=("$1 record cleared")
@@ -1644,6 +2271,37 @@ do_fileops() {
             fi
             ;;
         esac
+        ;;
+      shadowcsd-off)
+        if [ "$DRY" = 1 ]; then say "  would strip managed shadow-only CSD rules from $CONFIG/kwinrulesrc"; continue; fi
+        if shadowcsd_off_edit; then
+          say "  stripped managed shadow-only CSD rules from $CONFIG/kwinrulesrc"
+        else
+          say "  error: could not strip managed shadow-only CSD rules from $CONFIG/kwinrulesrc"
+          RETRY[shadowcsd]=1
+        fi
+        ;;
+      shadowcsd-on)
+        if [ "$DRY" = 1 ]; then say "  would restore saved shadow-only CSD rules into $CONFIG/kwinrulesrc"; continue; fi
+        if [ "${RETRY[decoration]:-0}" = 1 ]; then
+          say "  shadowcsd: decoration restore failed; keeping shadow-only CSD rules held for retry"
+          RETRY[shadowcsd]=1
+          continue
+        fi
+        if shadowcsd_on_edit; then
+          say "  restored saved shadow-only CSD rules into $CONFIG/kwinrulesrc"
+        else
+          say "  error: could not restore saved shadow-only CSD rules into $CONFIG/kwinrulesrc"
+          RETRY[shadowcsd]=1
+        fi
+        ;;
+      shadowcsd-forget)
+        if [ "$DRY" != 1 ] && [ "${RETRY[shadowcsd]:-0}" != 1 ]; then
+          for rel in "${SHADOW_CSD_UUIDS[@]}"; do
+            saved=$GATE/saved/shadowcsd-$rel.ini
+            [ ! -e "$saved" ] || rm -f "$saved" || say "  error: could not remove $saved"
+          done
+        fi
         ;;
     esac
   done
@@ -2265,8 +2923,8 @@ hold_part() {
 }
 
 evaluate() { # [protect]: only independent fallbacks, never a theme change or a restore
-  local p need_upd need_theme missing risky=0 navigation=0 deploying=0
-  DECO_OK=1
+  local p need_upd need_theme missing risky=0 navigation=0 deploying=0 deco_will_be_on=0
+  DECO_OK=1 DECO_HELD_NOW=0 DECO_RESTORED_OK=0
   DECO_ABI_WHY='' DECO_ABI_NAME='' DECO_ABI_BUILT='' DECO_ABI_LIVE='' DECO_FALLBACK=''
   STYLE_OK=1
   STYLE_ABI_WHY=''
@@ -2284,7 +2942,7 @@ evaluate() { # [protect]: only independent fallbacks, never a theme change or a 
     deploying=1 UPDATE_OK=1 LOCK_OK=1
     if [ "$VERS_STATE" != ok ] || [ -n "$UNTESTED" ]; then UPDATE_OK=0 LOCK_OK=0; fi
   else
-    for p in lockscreen decoration style desktop; do part_on "$p" || rec_has "$p" && risky=1; done
+    for p in lockscreen decoration shadowcsd style desktop; do part_on "$p" || rec_has "$p" && risky=1; done
     [ "$risky" = 1 ] && check_versions
     if [ "$MODE" = deploy ] && [ -n "$(untested_series)" ]; then UPDATE_OK=0; fi
     { [ -f "$DROPIN" ] || rec_has lockscreen; } && check_lock
@@ -2293,7 +2951,7 @@ evaluate() { # [protect]: only independent fallbacks, never a theme change or a 
     need_upd=0 need_theme=0
     case $p in
       lockscreen) [ "${LOCK_OK:-1}" = 1 ] || need_upd=1 ;;
-      decoration | style | navigation | desktop) [ "${UPDATE_OK:-1}" = 1 ] || need_upd=1 ;;
+      decoration | shadowcsd | style | navigation | desktop) [ "${UPDATE_OK:-1}" = 1 ] || need_upd=1 ;;
     esac
     # Count earlier holds under each part's own update rule, without probing inactive styles.
     if [ "${1:-}" = protect ] && [ "$p" != navigation ] && ! part_on "$p"; then
@@ -2347,6 +3005,26 @@ evaluate() { # [protect]: only independent fallbacks, never a theme change or a 
       if [ "$MODE" = deploy ] && [ -n "$DECO_ABI_BUILT" ]; then
         deco_way
         say "  $DECO_ABI_WHY; stays off until $REPLY"
+      fi
+    elif [ "$p" = shadowcsd ] && [ "$need_upd" = 0 ] && [ "$need_theme" = 0 ] && { part_on shadowcsd || rec_has shadowcsd; }; then
+      deco_will_be_on=0
+      if ! deco_noplugin_on && { [ "$DECO_RESTORED_OK" = 1 ] || { [ "$DECO_HELD_NOW" = 0 ] && part_on decoration; }; }; then
+        deco_will_be_on=1
+      fi
+      if ! shadowcsd_plasma_ok; then
+        if part_on shadowcsd; then
+          missing=1
+        elif rec_has shadowcsd; then
+          say "  shadowcsd: Plasma < 6.8; shadow-only CSD rules stay off"
+          continue
+        fi
+      elif [ "$deco_will_be_on" = 0 ]; then
+        if part_on shadowcsd; then
+          missing=1
+        elif rec_has shadowcsd; then
+          say "  shadowcsd: $CPP_DECO is not active; shadow-only CSD rules stay off"
+          continue
+        fi
       fi
     elif [ "$p" = style ] && [ "$need_upd" = 0 ] && { part_on style || rec_has style; }; then
       if ! cpp_style_installed; then
@@ -2409,10 +3087,10 @@ evaluate() { # [protect]: only independent fallbacks, never a theme change or a 
     elif [ "$need_upd" = 1 ]; then
       if part_on "$p"; then
         hold_part "$p" update
-        { [ "$p" = decoration ] || [ "$p" = style ] || [ "$FUSION" = 1 ]; } && UPD_OFF+=("$p")
+        [ "$p" = shadowcsd ] || { { [ "$p" = decoration ] || [ "$p" = style ] || [ "$FUSION" = 1 ]; } && UPD_OFF+=("$p"); }
       elif rec_has "$p"; then
         # Held off from an earlier login: still worth one notification per change.
-        { [ "$p" = decoration ] || [ "$p" = style ] || [ "$FUSION" = 1 ]; } && UPD_OFF+=("$p")
+        [ "$p" = shadowcsd ] || { { [ "$p" = decoration ] || [ "$p" = style ] || [ "$FUSION" = 1 ]; } && UPD_OFF+=("$p"); }
         if [ "$p" = decoration ] && [ "$DECO_OK" = 0 ]; then
           deco_fallback_label
           say "  decoration: $CPP_DECO (${DECO_ABI_WHY:-ABI mismatch}); $REPLY stay"
