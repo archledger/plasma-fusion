@@ -189,7 +189,7 @@ public:
             if (errno == EINTR) {
                 continue;
             }
-            if (errno == EWOULDBLOCK || errno == EAGAIN) {
+            if (errno == EWOULDBLOCK) {
                 if (lockDeadline.hasExpired()) {
                     ::close(fd);
                     return i18nc("@info reason", "window rules configuration is busy; try again");
