@@ -365,6 +365,16 @@ run_kcm shadow-immutable "set shadowCsd true" save "get errorText"
 check "immutable ShadowCsd=false refuses without creating kwinrulesrc" \
   bash -c '! grep -q "^kcmctl: errorText=$" "$1" && [ ! -e "$2" ]' _ "$work/shadow-immutable.log" "$XDG_CONFIG_HOME/kwinrulesrc"
 
+# Disabling shadowCsd preserves an empty local Order= when inherited rules exist so they stay masked.
+mkdir -p "$work/sys-mask"
+printf '[sys-masked]\nDescription=Masked\n\n[General]\nOrder=sys-masked\n' >"$work/sys-mask/kwinrulesrc"
+printf '[%s]\nDescription=C\n\n[General]\nOrder=%s\n' "$SC_CHR" "$SC_CHR" >"$XDG_CONFIG_HOME/kwinrulesrc"
+printf '[Decoration]\nButtonStyle=RightGlyphs\nShadowCsd=true\n' >"$XDG_CONFIG_HOME/plasmafusionrc"
+XDG_CONFIG_DIRS="$work/sys-mask" run_kcm shadow-disable-mask "set shadowCsd false" save
+check "disabling shadowCsd preserves empty local Order= when inherited rules exist" \
+  bash -c '[ -f "$1" ] && grep -qxF "Order=" "$1" && ! grep -q "'"$SC_CHR"'" "$1"' _ "$XDG_CONFIG_HOME/kwinrulesrc"
+rm -rf "$work/sys-mask"
+
 echo "$((N - FAIL)) of $N passed"
 [ "$FAIL" = 0 ]
 EOF2

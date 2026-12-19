@@ -3020,12 +3020,17 @@ bool PlasmaFusionKcm::applyShadowCsd(bool on)
             if (kwinRules.hasGroup(u"General"_s)) {
                 KConfigGroup general(&kwinRules, u"General"_s);
                 if (general.hasKey("Order")) {
-                    QStringList orderList = parseRuleList(general.readEntry("Order", QString()));
+                    const QStringList rawOrder = parseRuleList(general.readEntry("Order", QString()));
+                    QStringList orderList = rawOrder;
                     for (const QString &uid : managedUuids) {
                         orderList.removeAll(uid);
                     }
                     if (orderList.isEmpty()) {
-                        general.deleteEntry("Order");
+                        if (rawOrder.isEmpty() || !readInheritedKwinRulesOrder(rulesPath, managedUuids).isEmpty()) {
+                            general.writeEntry("Order", QString());
+                        } else {
+                            general.deleteEntry("Order");
+                        }
                     } else {
                         general.writeEntry("Order", orderList.join(u','));
                     }

@@ -761,10 +761,36 @@ check "9d explicit empty local Order= does not pull in inherited XDG_CONFIG_DIRS
   test "$(kreadconfig6 --file "$C/home/.config/kwinrulesrc" --group General --key Order)" = "$UUID_CHROMIUM,$UUID_STEAM"
 for spelling in yes ON 1 True; do
   printf '[Decoration]\nButtonStyle=RightGlyphs\nShadowCsd=%s\n' "$spelling" >"$C/home/.config/plasmafusionrc"
-  run_shadow_step "$C" disable 0 >/dev/null
+  XDG_CONFIG_DIRS="$C/sys-xdg" run_shadow_step "$C" disable 0 >/dev/null
   check "9d --no-shadow-csd persists ShadowCsd=false from spelling=$spelling" \
     test "$(kreadconfig6 --file "$C/home/.config/plasmafusionrc" --group Decoration --key ShadowCsd)" = "false"
 done
+check "9d --no-shadow-csd keeps empty local Order= when inherited XDG_CONFIG_DIRS rules exist" \
+  bash -c '[ -f "$1" ] && grep -qxF "Order=" "$1" && ! grep -q "$2" "$1"' _ "$C/home/.config/kwinrulesrc" "$UUID_CHROMIUM"
+
+# 9e. If saving ShadowCsd=true in plasmafusionrc fails, fusion-config.sh rolls back kwinrulesrc & state.
+C=$BASE/case9e-pref-write-rollback
+setup_case_env "$C" "6.8.4" 1 1 "org.plasmafusion.decoration"
+printf '[Decoration]\nButtonStyle=RightGlyphs\nShadowCsd=false\n' >"$C/home/.config/plasmafusionrc"
+chmod 444 "$C/home/.config/plasmafusionrc"
+# Make kwriteconfig6 fail on plasmafusionrc to simulate unwritable preference file (works even under root/unusual FS).
+cat >"$C/bin/kwriteconfig6" <<'WRAP'
+#!/bin/bash
+for a in "$@"; do
+  if [[ "$a" == *plasmafusionrc* ]]; then
+    exit 1
+  fi
+done
+exec /usr/bin/kwriteconfig6 "$@"
+WRAP
+chmod +x "$C/bin/kwriteconfig6"
+rc=0
+run_shadow_step "$C" enable 0 "$C/backup-fail" >/dev/null 2>&1 || rc=$?
+chmod 644 "$C/home/.config/plasmafusionrc"
+check "9e failing plasmafusionrc write fails --shadow-csd" test "$rc" -ne 0
+check "9e failing plasmafusionrc write rolls back created kwinrulesrc" test ! -e "$C/home/.config/kwinrulesrc"
+check "9e failing plasmafusionrc write rolls back state file" test ! -e "$C/home/.local/state/plasma-fusion/shadow-csd-rules"
+check "9e failing plasmafusionrc write skips KWin reconfigure" test ! -s "$C/bus-calls.log"
 
 echo "shadow-csd-unit: $PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]

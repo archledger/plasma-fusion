@@ -1275,8 +1275,15 @@ END {
           is_del = (k ~ /\[\$[a-zA-Z]*d[a-zA-Z]*\]$/)
           if (!is_del && (basek == "Order" || basek == "rules")) {
             v = substr(line, eq + 1); sub(/\r$/, "", v)
+            tv = v; sub(/^[ \t]+/, "", tv); sub(/[ \t]+$/, "", tv)
             nv = strip_list(v)
-            if (nv == "") continue
+            if (nv == "") {
+              if (tv == "" || (basek == "Order" && ENVIRON["PF_GATE_INHERITED_ORDER"] != "")) {
+                out[++on] = rawk "="
+                body_nonblank = 1
+              }
+              continue
+            }
             line = rawk "=" nv
             out[++on] = line
             body_nonblank = 1
@@ -1497,9 +1504,10 @@ shadowcsd_plasma_ok() {
   return 0
 }
 shadowcsd_off_edit() {
-  local kr=$CONFIG/kwinrulesrc uids uid saved tmp rc
+  local kr=$CONFIG/kwinrulesrc uids uid saved tmp rc inherited=''
   [ -L "$kr" ] && kr=$(readlink -f "$kr")
   [ -f "$kr" ] && [ -r "$kr" ] || return 0
+  inherited=$(shadowcsd_inherited_order)
   (
     mkdir -p "$ROOT" "$GATE/saved" 2>/dev/null || exit 1
     if command -v flock >/dev/null 2>&1; then
@@ -1525,7 +1533,7 @@ shadowcsd_off_edit() {
         fi
       fi
     done <<<"$uids"
-    PF_GATE_UIDS="${SHADOW_CSD_UUIDS[*]}" LC_ALL=C awk "$SHADOWCSD_STRIP_AWK" "$kr" >"$kr.pf-gate.tmp" 2>/dev/null || {
+    PF_GATE_UIDS="${SHADOW_CSD_UUIDS[*]}" PF_GATE_INHERITED_ORDER=$inherited LC_ALL=C awk "$SHADOWCSD_STRIP_AWK" "$kr" >"$kr.pf-gate.tmp" 2>/dev/null || {
       rm -f "$kr.pf-gate.tmp" 2>/dev/null
       exit 1
     }

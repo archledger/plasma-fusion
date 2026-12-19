@@ -3899,16 +3899,34 @@ make_sc_home "$BASE/sc7b" 6.8.4
 S=$H/.local/state/plasma-fusion/gate
 kw plasmafusionrc Decoration ShadowCsd true
 write_sc_rules "$H/.config/kwinrulesrc" only
+gate deploy >/dev/null 2>&1
+kw kdeglobals KDE LookAndFeelPackage org.kde.breeze.desktop
+gate login
+check "sc7b: Breeze switch removes emptied local kwinrulesrc when no inherited rules exist" not test -e "$H/.config/kwinrulesrc"
+mkdir -p "$H/.config/kdedefaults"
+printf '[kd-1]\nDescription=Inherited\nwmclass=kcalc\nwmclassmatch=1\n\n[General]\nOrder=kd-1\n' >"$H/.config/kdedefaults/kwinrulesrc"
+kw kdeglobals KDE LookAndFeelPackage org.plasmafusion.dark.desktop
+gate login
+check "sc7b: return restores held shadow rules after inherited kdedefaults Order=" \
+  test "$(kread kwinrulesrc General Order)" = "kd-1,$SC_CHR,$SC_STM"
+
+# sc7c: Holding shadow rules off when an inherited Order= exists preserves an empty local Order=
+#       rather than deleting kwinrulesrc and unmasking the excluded inherited rules.
+make_sc_home "$BASE/sc7c" 6.8.4
+S=$H/.local/state/plasma-fusion/gate
+kw plasmafusionrc Decoration ShadowCsd true
+write_sc_rules "$H/.config/kwinrulesrc" only
 mkdir -p "$H/.config/kdedefaults"
 printf '[kd-1]\nDescription=Inherited\nwmclass=kcalc\nwmclassmatch=1\n\n[General]\nOrder=kd-1\n' >"$H/.config/kdedefaults/kwinrulesrc"
 gate deploy >/dev/null 2>&1
 kw kdeglobals KDE LookAndFeelPackage org.kde.breeze.desktop
 gate login
-check "sc7b: Breeze switch removes emptied local kwinrulesrc" not test -e "$H/.config/kwinrulesrc"
+check "sc7c: Breeze switch keeps empty Order= instead of unmasking inherited kdedefaults rules" \
+  bash -c '[ -f "$1" ] && grep -qxF "Order=" "$1" && ! grep -q "$2" "$1"' _ "$H/.config/kwinrulesrc" "$SC_CHR"
 kw kdeglobals KDE LookAndFeelPackage org.plasmafusion.dark.desktop
 gate login
-check "sc7b: return restores held shadow rules after inherited kdedefaults Order=" \
-  test "$(kread kwinrulesrc General Order)" = "kd-1,$SC_CHR,$SC_STM"
+check "sc7c: return restores only managed rules without activating masked kdedefaults rule" \
+  test "$(kread kwinrulesrc General Order)" = "$SC_CHR,$SC_STM"
 
 # sc8: Annotated [General][$i] and comments survive stripping the last managed UUID,
 #      and an unreadable saved block retains the shadowcsd hold for retry.

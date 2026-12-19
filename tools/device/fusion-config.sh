@@ -4705,6 +4705,60 @@ for line in lines:
         cur_body.append(line)
 sections.append((cur_header, cur_body))
 
+def has_inherited_order():
+    cfg_home = os.path.dirname(os.path.abspath(path))
+    dirs = [os.path.join(cfg_home, "kdedefaults")]
+    raw_xdg = os.environ.get("XDG_CONFIG_DIRS") or "/etc/xdg"
+    for d in raw_xdg.split(":"):
+        d = d.rstrip("/") or ("/" if d.startswith("/") else "")
+        if d and d != cfg_home and d not in dirs:
+            dirs.append(d)
+    for d in dirs:
+        layer = os.path.join(d, "kwinrulesrc")
+        if not os.path.isfile(layer):
+            continue
+        try:
+            with open(layer, encoding="utf-8", errors="replace") as fh:
+                layer_lines = fh.readlines()
+        except OSError:
+            continue
+        cur_sec = None
+        layer_order = None
+        layer_deleted = False
+        has_group = False
+        has_rules = False
+        for ln in layer_lines:
+            st = ln.strip()
+            if st.startswith("[") and st.endswith("]"):
+                cur_sec = section_name(ln)
+                if cur_sec and cur_sec != "General" and not cur_sec.startswith("$") and cur_sec not in remove_set:
+                    has_group = True
+                continue
+            if cur_sec != "General" or not st or st.startswith("#"):
+                continue
+            k = ln.split("=", 1)[0].strip() if "=" in ln else st
+            if k.startswith("Order[$") and k.endswith("]") and "d" in k[7:-1]:
+                layer_deleted = True
+                layer_order = None
+                continue
+            if "=" not in ln:
+                continue
+            _, v = ln.split("=", 1)
+            if k == "Order":
+                layer_order = [t.strip() for t in v.strip().split(",") if t.strip() and t.strip() not in remove_set]
+                layer_deleted = False
+            elif k == "rules":
+                if any(t.strip() and t.strip() not in remove_set for t in v.strip().split(",")):
+                    has_rules = True
+        if layer_deleted:
+            return False
+        if layer_order is not None:
+            return bool(layer_order)
+        if has_rules or has_group:
+            return True
+    return False
+
+
 removed_ids = []
 new_sections = []
 for header, body in sections:
@@ -4736,6 +4790,8 @@ for header, body in sections:
                     if len(kept) != len(toks):
                         if kept:
                             new_body.append(f"{k}=" + ",".join(kept) + "\n")
+                        elif k == "Order" and has_inherited_order():
+                            new_body.append(f"{k}=\n")
                         continue
             new_body.append(line)
         if not any(ln.strip() for ln in new_body):
@@ -4845,6 +4901,7 @@ ensure_shadow_csd_rules() {
   local kwinrules=$CONFIG/kwinrulesrc state_file=$STATE/shadow-csd-rules
   local -a targets=() owned=() removed_actual=() added_actual=() modified_actual=() apply_lines=()
   local entry rc=0 res='' status='' existed=0 lock_fd='' ret=0 rules_changed=0 snap_ok=1
+  local rb_rules='' rb_state='' state_existed=0
   if [ "${SHADOW_CSD:-}" = enable ]; then
     if ! shadow_csd_capability_check; then
       note "Shadow-only CSD rules: refused (${SHADOW_CSD_REFUSE_WHY:-unknown reason})"
@@ -4890,9 +4947,31 @@ ensure_shadow_csd_rules() {
       fi
       if [ -f "$kwinrules" ] && [ ! -L "$kwinrules" ]; then
         existed=1
+        mkdir -p "$STATE" 2>/dev/null || true
+        rb_rules=$(mktemp "$STATE/.kwinrulesrc.rb.XXXXXX" 2>/dev/null) || rb_rules=''
+        if [ -z "$rb_rules" ] || ! cp -a "$kwinrules" "$rb_rules"; then
+          rm -f "$rb_rules" 2>/dev/null || true
+          rb_rules=''
+          note "warning: could not snapshot $kwinrules before update; shadow-only CSD rules were not updated"
+          ret=1
+          break
+        fi
         if [ -n "${BACKUP:-}" ] && ! cp -a "$kwinrules" "$BACKUP/kwinrulesrc.before"; then
           rm -f "$BACKUP/kwinrulesrc.before" 2>/dev/null || true
           note "warning: could not snapshot $kwinrules before update; shadow-only CSD rules were not updated"
+          ret=1
+          break
+        fi
+      fi
+      if [ -f "$state_file" ]; then
+        state_existed=1
+        mkdir -p "$STATE" 2>/dev/null || true
+        rb_state=$(mktemp "$STATE/.shadow-csd-rules.rb.XXXXXX" 2>/dev/null) || rb_state=''
+        if [ -z "$rb_state" ] || ! cp -a "$state_file" "$rb_state"; then
+          rm -f "$rb_state" 2>/dev/null || true
+          rb_state=''
+          [ -z "${BACKUP:-}" ] || rm -f "$BACKUP/kwinrulesrc.before" 2>/dev/null || true
+          note "warning: could not snapshot $state_file before update; shadow-only CSD rules were not updated"
           ret=1
           break
         fi
@@ -4927,13 +5006,35 @@ ensure_shadow_csd_rules() {
       if ! shadow_csd_state_update add "${SHADOW_CSD_UUIDS[@]}"; then
         note "warning: failed to record shadow-only CSD rule ownership in $state_file; rolling back"
         if [ "$rules_changed" = 1 ]; then
-          if [ "$existed" = 1 ] && [ -n "${BACKUP:-}" ] && [ -f "$BACKUP/kwinrulesrc.before" ]; then
-            cp -a "$BACKUP/kwinrulesrc.before" "$kwinrules" 2>/dev/null || true
+          if [ "$existed" = 1 ] && [ -n "$rb_rules" ] && [ -f "$rb_rules" ]; then
+            cp -a "$rb_rules" "$kwinrules" 2>/dev/null || true
+          elif [ "$existed" = 0 ]; then
+            rm -f "$kwinrules" 2>/dev/null || true
           elif [ ${#added_actual[@]} -gt 0 ]; then
             shadow_csd_remove_rules "$kwinrules" 0 "${added_actual[@]}" >/dev/null 2>&1 || true
           fi
         fi
         [ -z "${BACKUP:-}" ] || rm -f "$BACKUP/kwinrulesrc.before" 2>/dev/null || true
+        ret=1
+        break
+      fi
+      if ! set_key plasmafusionrc Decoration ShadowCsd true; then
+        note "warning: failed to persist ShadowCsd=true in plasmafusionrc; rolling back shadow-only CSD rules"
+        if [ "$rules_changed" = 1 ]; then
+          if [ "$existed" = 1 ] && [ -n "$rb_rules" ] && [ -f "$rb_rules" ]; then
+            cp -a "$rb_rules" "$kwinrules" 2>/dev/null || true
+          elif [ "$existed" = 0 ]; then
+            rm -f "$kwinrules" 2>/dev/null || true
+          elif [ ${#added_actual[@]} -gt 0 ]; then
+            shadow_csd_remove_rules "$kwinrules" 0 "${added_actual[@]}" >/dev/null 2>&1 || true
+          fi
+        fi
+        if [ "$state_existed" = 1 ] && [ -n "$rb_state" ] && [ -f "$rb_state" ]; then
+          cp -a "$rb_state" "$state_file" 2>/dev/null || true
+        else
+          rm -f "$state_file" 2>/dev/null || true
+        fi
+        [ -z "${BACKUP:-}" ] || rm -f "$BACKUP/kwinrulesrc.before" "$BACKUP/kwinrulesrc.after" "$BACKUP/shadow-csd-rules" 2>/dev/null || true
         ret=1
         break
       fi
@@ -4963,7 +5064,6 @@ ensure_shadow_csd_rules() {
           ret=1
         fi
       fi
-      set_key plasmafusionrc Decoration ShadowCsd true || ret=1
       if [ "$rules_changed" = 1 ]; then
         bus call org.kde.KWin /KWin org.kde.KWin reconfigure >/dev/null 2>&1 || true
       fi
@@ -5079,6 +5179,8 @@ ensure_shadow_csd_rules() {
     fi
     break
   done
+  [ -z "$rb_rules" ] || rm -f "$rb_rules" 2>/dev/null || true
+  [ -z "$rb_state" ] || rm -f "$rb_state" 2>/dev/null || true
   if [ -n "$lock_fd" ]; then
     exec {lock_fd}>&-
   fi
