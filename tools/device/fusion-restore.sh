@@ -1600,6 +1600,7 @@ restore_shadow_csd_rules() {
         fi
       elif [ "$rc" = 2 ]; then
         rollback_ok=1
+        readded=("${removed[@]}")
       else
         ret=1
         note "warning: could not restore Plasma Fusion shadow-only CSD rules in $kwinrules (exit $rc)"
@@ -1620,7 +1621,7 @@ restore_shadow_csd_rules() {
         if [ ${#next[@]} -eq 0 ]; then
           rm -f "$state_file"
         else
-          printf '%s\n' "${next[@]}" >"$state_file"
+          printf '%s\n' "${next[@]}" >"$state_file" || { ret=1; note "warning: could not update Plasma Fusion shadow-only CSD ownership in $state_file"; }
         fi
       elif [ "$action" = disable ] && [ ${#readded[@]} -gt 0 ]; then
         cur=()
@@ -1631,21 +1632,26 @@ restore_shadow_csd_rules() {
           case " ${next[*]} " in *" $entry "*) ;; *) next+=("$entry") ;; esac
         done
         if [ ${#next[@]} -gt 0 ]; then
-          mkdir -p "$STATE"
-          printf '%s\n' "${next[@]}" >"$state_file"
+          if ! mkdir -p "$STATE" || ! printf '%s\n' "${next[@]}" >"$state_file"; then
+            ret=1
+            note "warning: could not record Plasma Fusion shadow-only CSD ownership in $state_file"
+          fi
         fi
       fi
     fi
   done
 
   # Pre-feature backups (or rules enabled via KCM / profile import after the backup): when the
-  # restored backup did not record shadow-csd metadata and did not have ShadowCsd=true, surgically
+  # restored backup did not record shadow-csd metadata and did not have ShadowCsd enabled, surgically
   # strip any remaining managed UUIDs from kwinrulesrc while preserving all user rules.
-  local backup_shadow=''
+  local backup_shadow='' backup_shadow_on=0
   if [ -f "$BACKUP/config/plasmafusionrc" ]; then
     backup_shadow=$(kreadconfig6 --file "$BACKUP/config/plasmafusionrc" --group Decoration --key ShadowCsd --default false 2>/dev/null || true)
+    case ${backup_shadow,,} in
+      true | yes | on | 1) backup_shadow_on=1 ;;
+    esac
   fi
-  if [ ! -f "$BACKUP/shadow-csd-rules" ] && [ "$backup_shadow" != true ]; then
+  if [ ! -f "$BACKUP/shadow-csd-rules" ] && [ "$backup_shadow_on" != 1 ]; then
     local -a leftover=()
     if [[ -v SHADOW_CSD_UUIDS ]]; then
       leftover=("${SHADOW_CSD_UUIDS[@]}")
@@ -1664,7 +1670,7 @@ restore_shadow_csd_rules() {
       done
     fi
     pre_clean_ok=1
-    if [ -f "$kwinrules" ] || [ -L "$kwinrules" ]; then
+    if [ -e "$kwinrules" ] || [ -L "$kwinrules" ]; then
       rc=0
       res=$(shadow_csd_remove_rules "$kwinrules" "$DRY" "${leftover[@]}") || rc=$?
       if [ "$rc" = 0 ]; then

@@ -5006,14 +5006,14 @@ def import_settings_section(settings, dry_run=False, online=None):
                 try:
                     _shadow_csd_apply(True)
                     kwin_reconfig = True
-                except (OSError, ValueError) as exc:
+                except (OSError, ValueError, RuntimeError) as exc:
                     skipped_count += 1
                     notes.append(f"shadowCsd could not be applied ({exc}); skipped")
         else:
             try:
                 _shadow_csd_apply(False)
                 kwin_reconfig = True
-            except (OSError, ValueError) as exc:
+            except (OSError, ValueError, RuntimeError) as exc:
                 skipped_count += 1
                 notes.append(f"shadowCsd could not be disabled ({exc}); skipped")
     if "activeWindowBorder" in valid:

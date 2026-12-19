@@ -2998,6 +2998,7 @@ bool PlasmaFusionKcm::applyShadowCsd(bool on)
         }
 
         if (!kwinRules.sync()) {
+            kwinRules.markAsClean();
             addError(i18nc("@info", "Could not save the KWin shadow rules."));
             return false;
         }
@@ -3067,6 +3068,7 @@ bool PlasmaFusionKcm::applyShadowCsd(bool on)
                     return false;
                 }
             } else if (!kwinRules.sync()) {
+                kwinRules.markAsClean();
                 addError(i18nc("@info", "Could not update the KWin rules file."));
                 return false;
             }
@@ -3086,6 +3088,9 @@ bool PlasmaFusionKcm::applyShadowCsd(bool on)
     KConfigGroup fusionGroup(fusion, s_decorationConfigGroup);
     fusionGroup.writeEntry(s_shadowCsdKey, on, KConfig::Notify);
     const bool synced = fusion->sync();
+    if (!synced) {
+        fusion->markAsClean();
+    }
     fusion->reparseConfiguration();
     const bool effective = KConfigGroup(fusion, s_decorationConfigGroup).readEntry(s_shadowCsdKey, false);
     if (!synced || effective != on) {
