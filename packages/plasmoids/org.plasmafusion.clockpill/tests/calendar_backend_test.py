@@ -1125,7 +1125,7 @@ for why, tiled, mode, target in (("Floating with no target", False, "floating", 
            "layout action: T7 a queued choice, %s, is sent on the prepare's ready frame (%s)" % (why, bar.last()))
     bar.done()
 
-for mode in ("master-stack", "dwindle"):
+for mode in ("master-stack", "dwindle", "columns"):
     bar = Bar(tiled=False, desktopLayout="dwindle")
     before = bar.get("mode")
     reached = bar.to_preparing(mode)
@@ -1140,6 +1140,12 @@ for mode in ("master-stack", "dwindle"):
     expect(taken and bar.take(frame_after, lambda: bar.get("mode") == "floating"),
            "layout action: a pushed desktop switch cannot confirm the old choice on the new desktop")
     bar.done()
+
+bar = Bar(tiled=False, desktopLayout="columns")
+expect(bar.get("mode") == "columns" and bar.get("desktopLayouts") is True
+       and bar.get("transientTiled") is False and bar.get("actionsAvailable") is True,
+       "layout state: empty Columns desktop layout is accepted and actionable")
+bar.done()
 
 bar = Bar(tiled=False, desktopLayout="dwindle")
 bar.deliver(bar.frame(2, tiled=False, desktopLayout="unknown-policy"))
@@ -1167,7 +1173,7 @@ expect(taken and sent.get("intent") == "set" and sent.get("scope") == "desktop" 
        "layout action: choosing Floating during transient tiling sends desktop-scoped floating and clears transientTiled (%s)" % sent)
 bar.done()
 
-for active_mode in ("master-stack", "dwindle"):
+for active_mode in ("master-stack", "dwindle", "columns"):
     bar = Bar(tiled=True, desktopLayout=active_mode)
     expect(bar.get("mode") == active_mode and bar.get("transientTiled") is False,
            f"layout state: {active_mode} with tiled=true keeps mode {active_mode} and transientTiled=false")

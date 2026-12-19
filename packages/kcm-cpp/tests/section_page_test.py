@@ -85,12 +85,15 @@ def main():
         assert result["warnings"] == [], result["warnings"]
         print("PASS section", section, titles)
     result = preview(4, "--width", "400", "--section-roundtrip", "--state",
-                     "needsSave=true", "dockSize=2", "glass=1", "lockNotifications=false")
+                     "needsSave=true", "dockSize=2", "glass=1", "lockNotifications=false",
+                     "tilingDefaultLayout=columns", "tilingLayoutOsd=false")
     assert result["compact"] and result["selected"] == 4
     assert result["state"]["needsSave"] is True
     assert result["state"]["dockSize"] == 2
     assert result["state"]["glass"] == 1
     assert result["state"]["lockNotifications"] is False
+    assert result["state"]["tilingDefaultLayout"] == "columns"
+    assert result["state"]["tilingLayoutOsd"] is False
     assert result["pendingVisible"] is True
     print("PASS narrow navigation retains settings and pending Apply state")
     result = preview(1, "--width", "900", "--height", "400", "--scroll-roundtrip",

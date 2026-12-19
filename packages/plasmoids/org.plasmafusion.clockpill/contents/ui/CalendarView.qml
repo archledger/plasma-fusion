@@ -274,7 +274,7 @@ FocusScope {
             Layout.fillWidth: true
             Layout.topMargin: m.px(12)
             Layout.bottomMargin: m.px(10)
-            implicitHeight: 1
+            implicitHeight: m.hairline
             color: view.tint(0.08)
         }
 
@@ -453,7 +453,7 @@ FocusScope {
             Layout.fillWidth: true
             Layout.topMargin: m.px(10)
             Layout.bottomMargin: m.px(8)
-            implicitHeight: 1
+            implicitHeight: m.hairline
             color: view.tint(0.08)
         }
         FusionText {

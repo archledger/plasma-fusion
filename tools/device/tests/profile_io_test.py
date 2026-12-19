@@ -3194,8 +3194,8 @@ class TilingTuningAndDesktopLayoutsProfileTest(unittest.TestCase):
     def tearDown(self):
         shutil.rmtree(self.tmp, ignore_errors=True)
 
-    def test_tiling_preset_specs_17_actions_zero_collision_and_allowlisted(self):
-        self.assertEqual(len(self.mod.TILING_PRESET_SPECS), 17)
+    def test_tiling_preset_specs_19_actions_zero_collision_and_allowlisted(self):
+        self.assertEqual(len(self.mod.TILING_PRESET_SPECS), 19)
         vim_codes = {}
         arrow_codes = {}
         for action, vim_key, arrow_key in self.mod.TILING_PRESET_SPECS:
@@ -3211,16 +3211,18 @@ class TilingTuningAndDesktopLayoutsProfileTest(unittest.TestCase):
         # Vim and Arrow presets must stay disjoint so switching presets never self-conflicts.
         self.assertEqual(set(vim_codes).intersection(arrow_codes), set())
         # Neither preset may collide with stock Plasma KDE Keyboard Layout Switcher defaults
-        # (Meta+Alt+K / Meta+Alt+L) or Plasma Fusion scratchpad/sticky defaults (Meta+Alt+G/H/P).
+        # (Meta+Alt+K / Meta+Alt+L), Snap Layouts (Meta+Z), or Plasma Fusion scratchpad/sticky defaults (Meta+Alt+G/H/P).
         reserved = {
             self.mod.parse_key_sequence(k): k
-            for k in ("Meta+Alt+K", "Meta+Alt+L", "Meta+Alt+G", "Meta+Alt+H", "Meta+Alt+P")
+            for k in ("Meta+Z", "Meta+Alt+K", "Meta+Alt+L", "Meta+Alt+G", "Meta+Alt+H", "Meta+Alt+P")
         }
         for code, key_str in reserved.items():
             self.assertNotIn(code, vim_codes, f"vim preset collides with reserved {key_str}")
             self.assertNotIn(code, arrow_codes, f"arrows preset collides with reserved {key_str}")
-        for p1_action in (
+        for expected_action in (
+            "Plasma Fusion: Use Columns Layout",
             "Plasma Fusion: Toggle Window Floating",
+            "Plasma Fusion: Toggle Tile Zoom",
             "Plasma Fusion: Tile Focus Left",
             "Plasma Fusion: Tile Focus Down",
             "Plasma Fusion: Tile Focus Up",
@@ -3230,7 +3232,10 @@ class TilingTuningAndDesktopLayoutsProfileTest(unittest.TestCase):
             "Plasma Fusion: Tile Swap Up",
             "Plasma Fusion: Tile Swap Right",
         ):
-            self.assertIn(p1_action, self.mod.TILING_ACTION_NAMES)
+            self.assertIn(expected_action, self.mod.TILING_ACTION_NAMES)
+        by_action = {act: (v, a) for act, v, a in self.mod.TILING_PRESET_SPECS}
+        self.assertEqual(by_action["Plasma Fusion: Use Columns Layout"], ("Meta+Shift+C", "Meta+Alt+C"))
+        self.assertEqual(by_action["Plasma Fusion: Toggle Tile Zoom"], ("Meta+Shift+Z", "Meta+Alt+Z"))
 
     def test_section_aliases_and_validate_desktop_layouts(self):
         self.assertIn("desktopLayouts", self.mod.ALL_SECTIONS)
@@ -3239,9 +3244,11 @@ class TilingTuningAndDesktopLayoutsProfileTest(unittest.TestCase):
         valid_dl = self.mod.validate_desktop_layouts({
             "c760cb08-1234-5678-9abc-def012345678": "dwindle",
             "818667f1-f0c2-4034-9987-ff9906543d47": "master-stack",
+            "a2b3c4d5-1111-4222-8333-445566778899": "columns",
             "12": "floating",
         })
         self.assertEqual(valid_dl["12"], "floating")
+        self.assertEqual(valid_dl["a2b3c4d5-1111-4222-8333-445566778899"], "columns")
         # v2 profile with only desktopLayouts is valid.
         parsed = self.mod.parse_and_validate_profile(json.dumps({
             "format": "plasma-fusion-settings",
@@ -3275,11 +3282,12 @@ class TilingTuningAndDesktopLayoutsProfileTest(unittest.TestCase):
         self.assertEqual(s["tilingGap"], 8)
         self.assertEqual(s["tilingMasterFraction"], 50)
         self.assertIs(s["tilingSmartGaps"], False)
+        self.assertIs(s["tilingLayoutOsd"], True)
         self.assertEqual(s["tilingDefaultLayout"], "floating")
         self.assertEqual(s["tilingAutoFloatApps"], "")
         self.assertEqual(defaults_doc["desktopLayouts"], {})
 
-        # Configure non-default values (including extended main.xml bounds 48 px and 0.25), desktopLayouts, and P1 shortcuts.
+        # Configure non-default values (including extended main.xml bounds 48 px and 0.25), desktopLayouts, and P1/P2 shortcuts.
         cfg = self.env["XDG_CONFIG_HOME"]
         with open(os.path.join(cfg, "plasmafusionrc"), "w", encoding="utf-8") as f:
             f.write("[Decoration]\nActiveWindowBorder=true\n")
@@ -3289,7 +3297,8 @@ class TilingTuningAndDesktopLayoutsProfileTest(unittest.TestCase):
                 "StackGap=48\n"
                 "MasterFraction=0.25\n"
                 "SmartGaps=true\n"
-                "DefaultWorkspaceLayout=dwindle\n"
+                "LayoutSwitchOsd=false\n"
+                "DefaultWorkspaceLayout=columns\n"
                 "AutoFloatApps=kcalc, , org.kde.spectacle, KCalc\n"
             )
         with open(os.path.join(cfg, "plasmafusion-layouts.ini"), "w", encoding="utf-8") as f:
@@ -3297,11 +3306,14 @@ class TilingTuningAndDesktopLayoutsProfileTest(unittest.TestCase):
                 "[DesktopLayouts]\n"
                 "c760cb08-1234-5678-9abc-def012345678=dwindle\n"
                 "818667f1-f0c2-4034-9987-ff9906543d47=master-stack\n"
+                "a2b3c4d5-1111-4222-8333-445566778899=columns\n"
             )
         with open(os.path.join(cfg, "kglobalshortcutsrc"), "w", encoding="utf-8") as f:
             f.write(
                 "[kwin]\n"
+                "Plasma Fusion: Use Columns Layout=Meta+Shift+C,none,Use Columns Layout\n"
                 "Plasma Fusion: Toggle Window Floating=Meta+Shift+F,none,Toggle Window Floating\n"
+                "Plasma Fusion: Toggle Tile Zoom=Meta+Shift+Z,none,Toggle Tile Zoom\n"
                 "Plasma Fusion: Tile Focus Left=Ctrl+Meta+H,none,Tile Focus Left\n"
                 "Plasma Fusion: Tile Swap Right=Ctrl+Meta+Shift+L,none,Tile Swap Right\n"
             )
@@ -3315,17 +3327,21 @@ class TilingTuningAndDesktopLayoutsProfileTest(unittest.TestCase):
         self.assertEqual(doc["settings"]["tilingGap"], 48)
         self.assertEqual(doc["settings"]["tilingMasterFraction"], 25)
         self.assertIs(doc["settings"]["tilingSmartGaps"], True)
-        self.assertEqual(doc["settings"]["tilingDefaultLayout"], "dwindle")
+        self.assertIs(doc["settings"]["tilingLayoutOsd"], False)
+        self.assertEqual(doc["settings"]["tilingDefaultLayout"], "columns")
         self.assertEqual(doc["settings"]["tilingAutoFloatApps"], "kcalc, org.kde.spectacle")
         self.assertEqual(
             doc["desktopLayouts"],
             {
                 "c760cb08-1234-5678-9abc-def012345678": "dwindle",
                 "818667f1-f0c2-4034-9987-ff9906543d47": "master-stack",
+                "a2b3c4d5-1111-4222-8333-445566778899": "columns",
             },
         )
         sc_map = {(e["component"], e["action"]): e["keys"] for e in doc["shortcuts"]}
+        self.assertEqual(sc_map[("kwin", "Plasma Fusion: Use Columns Layout")], ["Meta+Shift+C"])
         self.assertEqual(sc_map[("kwin", "Plasma Fusion: Toggle Window Floating")], ["Meta+Shift+F"])
+        self.assertEqual(sc_map[("kwin", "Plasma Fusion: Toggle Tile Zoom")], ["Meta+Shift+Z"])
         self.assertEqual(sc_map[("kwin", "Plasma Fusion: Tile Focus Left")], ["Meta+Ctrl+H"])
         self.assertEqual(sc_map[("kwin", "Plasma Fusion: Tile Swap Right")], ["Meta+Ctrl+Shift+L"])
 
@@ -3339,7 +3355,7 @@ class TilingTuningAndDesktopLayoutsProfileTest(unittest.TestCase):
 
         r_dry = _run_cli(self.pkg, dst_env, "import", exported, "--dry-run")
         self.assertEqual(r_dry.returncode, 0, r_dry.stderr.decode("utf-8", errors="replace"))
-        self.assertIn("[dry-run] desktopLayouts: 2 layout(s) would write", r_dry.stdout.decode("utf-8"))
+        self.assertIn("[dry-run] desktopLayouts: 3 layout(s) would write", r_dry.stdout.decode("utf-8"))
         self.assertFalse(os.path.exists(os.path.join(dst_cfg, "kwinrc")))
 
         r_imp = _run_cli(self.pkg, dst_env, "import", exported)
@@ -3351,7 +3367,8 @@ class TilingTuningAndDesktopLayoutsProfileTest(unittest.TestCase):
         self.assertIn("StackGap=48", kwin_text)
         self.assertIn("MasterFraction=0.25", kwin_text)
         self.assertIn("SmartGaps=true", kwin_text)
-        self.assertIn("DefaultWorkspaceLayout=dwindle", kwin_text)
+        self.assertIn("LayoutSwitchOsd=false", kwin_text)
+        self.assertIn("DefaultWorkspaceLayout=columns", kwin_text)
         self.assertIn("AutoFloatApps=kcalc, org.kde.spectacle", kwin_text)
         dl_path = os.path.join(dst_cfg, "plasmafusion-layouts.ini")
         self.assertEqual(stat.S_IMODE(os.stat(dl_path).st_mode), 0o600)
@@ -3360,6 +3377,7 @@ class TilingTuningAndDesktopLayoutsProfileTest(unittest.TestCase):
         self.assertIn("local-only=floating", dl_text)
         self.assertIn("c760cb08-1234-5678-9abc-def012345678=dwindle", dl_text)
         self.assertIn("818667f1-f0c2-4034-9987-ff9906543d47=master-stack", dl_text)
+        self.assertIn("a2b3c4d5-1111-4222-8333-445566778899=columns", dl_text)
 
         # Invalid settings values are ignored without altering existing config; empty AutoFloatApps deletes the key.
         bad_vals = os.path.join(dst_tmp, "bad-vals.json")
@@ -3372,16 +3390,18 @@ class TilingTuningAndDesktopLayoutsProfileTest(unittest.TestCase):
                     "tilingGap": 49,
                     "tilingMasterFraction": 24,
                     "tilingSmartGaps": 1,
+                    "tilingLayoutOsd": "yes",
                     "tilingDefaultLayout": "spiral",
                     "tilingAutoFloatApps": "bad\n[Evil]",
                 },
             }, f)
         r_bad = _run_cli(self.pkg, dst_env, "import", bad_vals)
         self.assertEqual(r_bad.returncode, 0, r_bad.stderr.decode("utf-8", errors="replace"))
-        self.assertIn("6 ignored", r_bad.stdout.decode("utf-8"))
+        self.assertIn("7 ignored", r_bad.stdout.decode("utf-8"))
         with open(os.path.join(dst_cfg, "kwinrc"), encoding="utf-8") as f:
             kwin_after = f.read()
         self.assertIn("StackGap=48", kwin_after)
+        self.assertIn("LayoutSwitchOsd=false", kwin_after)
         self.assertIn("AutoFloatApps=kcalc, org.kde.spectacle", kwin_after)
 
         # Backward compatibility: v2 profile without any of these fields leaves them untouched.
@@ -3391,7 +3411,9 @@ class TilingTuningAndDesktopLayoutsProfileTest(unittest.TestCase):
         r_compat = _run_cli(self.pkg, dst_env, "import", compat_file)
         self.assertEqual(r_compat.returncode, 0, r_compat.stderr)
         with open(os.path.join(dst_cfg, "kwinrc"), encoding="utf-8") as f:
-            self.assertIn("DefaultWorkspaceLayout=dwindle", f.read())
+            kwin_compat = f.read()
+        self.assertIn("DefaultWorkspaceLayout=columns", kwin_compat)
+        self.assertIn("LayoutSwitchOsd=false", kwin_compat)
 
         # Clearing AutoFloatApps removes the entry cleanly.
         clear_af = os.path.join(dst_tmp, "clear-af.json")

@@ -431,7 +431,7 @@ bool PlasmaFusionKcm::State::operator==(const State &other) const
         && magnify == other.magnify && globalMenu == other.globalMenu && hotCorner == other.hotCorner && snapTrigger == other.snapTrigger
         && keepAboveBorder == other.keepAboveBorder && shadowCsd == other.shadowCsd && activeWindowBorder == other.activeWindowBorder
         && tilingGap == other.tilingGap && tilingMasterFraction == other.tilingMasterFraction && tilingSmartGaps == other.tilingSmartGaps
-        && tilingDefaultLayout == other.tilingDefaultLayout && tilingAutoFloatApps == other.tilingAutoFloatApps
+        && tilingLayoutOsd == other.tilingLayoutOsd && tilingDefaultLayout == other.tilingDefaultLayout && tilingAutoFloatApps == other.tilingAutoFloatApps
         && tilingShortcutPreset == other.tilingShortcutPreset && glass == other.glass && highContrast == other.highContrast
         && reduceMotion == other.reduceMotion && everyScreen == other.everyScreen && everyDock == other.everyDock && dndBehavior == other.dndBehavior
         && lighterOnCritical == other.lighterOnCritical && fileContentIndexing == other.fileContentIndexing && iconsMode == other.iconsMode
@@ -821,6 +821,16 @@ bool PlasmaFusionKcm::tilingSmartGaps() const
 void PlasmaFusionKcm::setTilingSmartGaps(bool value)
 {
     setField(&State::tilingSmartGaps, value);
+}
+
+bool PlasmaFusionKcm::tilingLayoutOsd() const
+{
+    return m_current.tilingLayoutOsd;
+}
+
+void PlasmaFusionKcm::setTilingLayoutOsd(bool value)
+{
+    setField(&State::tilingLayoutOsd, value);
 }
 
 QString PlasmaFusionKcm::tilingDefaultLayout() const
@@ -1788,6 +1798,7 @@ void PlasmaFusionKcm::loadConfigState(State &state) const
     }
     state.tilingMasterFraction = masterPct;
     state.tilingSmartGaps = placement.readEntry("SmartGaps", false);
+    state.tilingLayoutOsd = placement.readEntry("LayoutSwitchOsd", true);
     const QString rawDefaultLayout = placement.readEntry("DefaultWorkspaceLayout", QString()).trimmed().toLower();
     state.tilingDefaultLayout = isValidDesktopLayoutName(rawDefaultLayout) ? rawDefaultLayout : u"floating"_s;
     const QString rawAutoFloat = placement.readEntry("AutoFloatApps", QString());
@@ -1858,6 +1869,7 @@ void PlasmaFusionKcm::copyConfigState(const State &from, State &to) const
     to.tilingGap = from.tilingGap;
     to.tilingMasterFraction = from.tilingMasterFraction;
     to.tilingSmartGaps = from.tilingSmartGaps;
+    to.tilingLayoutOsd = from.tilingLayoutOsd;
     to.tilingDefaultLayout = from.tilingDefaultLayout;
     to.tilingAutoFloatApps = from.tilingAutoFloatApps;
     to.tilingShortcutPreset = from.tilingShortcutPreset;
@@ -3132,9 +3144,10 @@ bool PlasmaFusionKcm::applyTilingSettings(const State &before, const State &afte
     const bool gapChanged = after.tilingGap != before.tilingGap;
     const bool masterChanged = after.tilingMasterFraction != before.tilingMasterFraction;
     const bool smartGapsChanged = after.tilingSmartGaps != before.tilingSmartGaps;
+    const bool layoutOsdChanged = after.tilingLayoutOsd != before.tilingLayoutOsd;
     const bool layoutChanged = after.tilingDefaultLayout != before.tilingDefaultLayout;
     const bool autoFloatChanged = normAfter != normBefore;
-    if (!gapChanged && !masterChanged && !smartGapsChanged && !layoutChanged && !autoFloatChanged) {
+    if (!gapChanged && !masterChanged && !smartGapsChanged && !layoutOsdChanged && !layoutChanged && !autoFloatChanged) {
         return false;
     }
     KSharedConfig::Ptr kwin = KSharedConfig::openConfig(u"kwinrc"_s);
@@ -3148,6 +3161,9 @@ bool PlasmaFusionKcm::applyTilingSettings(const State &before, const State &afte
     }
     if (smartGapsChanged) {
         placement.writeEntry("SmartGaps", after.tilingSmartGaps, KConfig::Notify);
+    }
+    if (layoutOsdChanged) {
+        placement.writeEntry("LayoutSwitchOsd", after.tilingLayoutOsd, KConfig::Notify);
     }
     if (layoutChanged) {
         placement.writeEntry("DefaultWorkspaceLayout", after.tilingDefaultLayout, KConfig::Notify);

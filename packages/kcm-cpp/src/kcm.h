@@ -50,9 +50,10 @@ class QProcess;
                       2 px accent highlight border around the active non-maximized window.
       Tiling          kwinrc [Script-plasmafusion-placement] StackGap (0..48 px, default 8),
                       MasterFraction (0.25..0.75, default 0.50; exposed as 25..75 %),
-                      SmartGaps (bool, default false), DefaultWorkspaceLayout ("floating",
-                      "master-stack", or "dwindle"), and AutoFloatApps (comma-separated app IDs or
-                      window classes kept floating on tiled desktops), followed by KWin reconfigure.
+                      SmartGaps (bool, default false), LayoutSwitchOsd (bool, default true),
+                      DefaultWorkspaceLayout ("floating", "master-stack", "dwindle", or
+                      "columns"), and AutoFloatApps (comma-separated app IDs or window classes
+                      kept floating on tiled desktops), followed by KWin reconfigure.
       Dock            the org.plasmafusion.dock widgets' [General] magnify, magnifiedSize,
                       dockSize and groupWindows keys, and for the size the dock panels' height;
                       the dock panels' edge, Dock position (desktop scripting).
@@ -148,6 +149,7 @@ class PlasmaFusionKcm : public KQuickManagedConfigModule
     Q_PROPERTY(int tilingGap READ tilingGap WRITE setTilingGap NOTIFY stateChanged)
     Q_PROPERTY(int tilingMasterFraction READ tilingMasterFraction WRITE setTilingMasterFraction NOTIFY stateChanged)
     Q_PROPERTY(bool tilingSmartGaps READ tilingSmartGaps WRITE setTilingSmartGaps NOTIFY stateChanged)
+    Q_PROPERTY(bool tilingLayoutOsd READ tilingLayoutOsd WRITE setTilingLayoutOsd NOTIFY stateChanged)
     Q_PROPERTY(QString tilingDefaultLayout READ tilingDefaultLayout WRITE setTilingDefaultLayout NOTIFY stateChanged)
     Q_PROPERTY(QString tilingAutoFloatApps READ tilingAutoFloatApps WRITE setTilingAutoFloatApps NOTIFY stateChanged)
     Q_PROPERTY(int tilingShortcutPreset READ tilingShortcutPreset WRITE setTilingShortcutPreset NOTIFY stateChanged)
@@ -331,6 +333,8 @@ public:
     void setTilingMasterFraction(int value);
     bool tilingSmartGaps() const;
     void setTilingSmartGaps(bool value);
+    bool tilingLayoutOsd() const;
+    void setTilingLayoutOsd(bool value);
     QString tilingDefaultLayout() const;
     void setTilingDefaultLayout(const QString &value);
     QString tilingAutoFloatApps() const;
@@ -512,6 +516,7 @@ private:
         int tilingGap = 8;
         int tilingMasterFraction = 50;
         bool tilingSmartGaps = false;
+        bool tilingLayoutOsd = true;
         QString tilingDefaultLayout = QStringLiteral("floating");
         QString tilingAutoFloatApps;
         int tilingShortcutPreset = TilingPresetOff;

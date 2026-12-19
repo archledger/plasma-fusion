@@ -128,7 +128,7 @@ plasma-fusion setup --shortcuts
 
 ## Unbound dynamic tiling actions (full profile)
 
-On the full profile (KWin fork), Plasma Fusion registers **8 dynamic tiling
+On the full profile (KWin fork), Plasma Fusion registers **19 dynamic tiling
 actions** with no default keys so they never collide with your bindings. You can
 bind them individually under **System Settings > Keyboard > Shortcuts > KWin**,
 or apply one of two guided zero-collision presets from **System Settings >
@@ -140,11 +140,22 @@ shortcuts** or via the CLI (`plasma-fusion tiling-shortcuts`):
 | `Plasma Fusion: Tile Workspace` | Toggle dynamic tiling on the current workspace | `Meta+Shift+Space` | `Meta+Alt+T` |
 | `Plasma Fusion: Use Master/Stack Layout` | Switch the tiling session to Master/Stack | `Meta+Shift+M` | `Meta+Alt+M` |
 | `Plasma Fusion: Use Dwindle Layout` | Switch the tiling session to Dwindle | `Meta+Shift+D` | `Meta+Alt+D` |
+| `Plasma Fusion: Use Columns Layout` | Switch the tiling session to Columns | `Meta+Shift+C` | `Meta+Alt+C` |
 | `Plasma Fusion: Toggle Master Column Width` | Toggle the width of the tiling master column | `Meta+Shift+L` | `Ctrl+Meta+Alt+Right` |
 | `Plasma Fusion: Promote Window to Master` | Swap the focused window with the Master/Stack master | `Meta+Shift+Return` | `Meta+Alt+Return` |
 | `Plasma Fusion: Tile Focus Master` | Focus the tiling master window | `Meta+Shift+H` | `Ctrl+Meta+Alt+Left` |
 | `Plasma Fusion: Tile Focus Next` | Focus the next window in the tiling cycle | `Meta+Shift+J` | `Ctrl+Meta+Alt+Down` |
 | `Plasma Fusion: Tile Focus Previous` | Focus the previous window in the tiling cycle | `Meta+Shift+K` | `Ctrl+Meta+Alt+Up` |
+| `Plasma Fusion: Toggle Window Floating` | Float or re-tile the focused window on a tiled workspace | `Meta+Shift+F` | `Meta+Alt+F` |
+| `Plasma Fusion: Toggle Tile Zoom` | Temporarily zoom or restore the focused tiled window | `Meta+Shift+Z` | `Meta+Alt+Z` |
+| `Plasma Fusion: Tile Focus Left` | Move focus to the tile to the left | `Ctrl+Meta+H` | `Meta+Alt+Shift+Left` |
+| `Plasma Fusion: Tile Focus Down` | Move focus to the tile below | `Ctrl+Meta+J` | `Meta+Alt+Shift+Down` |
+| `Plasma Fusion: Tile Focus Up` | Move focus to the tile above | `Ctrl+Meta+K` | `Meta+Alt+Shift+Up` |
+| `Plasma Fusion: Tile Focus Right` | Move focus to the tile to the right | `Ctrl+Meta+L` | `Meta+Alt+Shift+Right` |
+| `Plasma Fusion: Tile Swap Left` | Swap the focused tile with the tile to the left | `Ctrl+Meta+Shift+H` | `Ctrl+Meta+Alt+Shift+Left` |
+| `Plasma Fusion: Tile Swap Down` | Swap the focused tile with the tile below | `Ctrl+Meta+Shift+J` | `Ctrl+Meta+Alt+Shift+Down` |
+| `Plasma Fusion: Tile Swap Up` | Swap the focused tile with the tile above | `Ctrl+Meta+Shift+K` | `Ctrl+Meta+Alt+Shift+Up` |
+| `Plasma Fusion: Tile Swap Right` | Swap the focused tile with the tile to the right | `Ctrl+Meta+Shift+L` | `Ctrl+Meta+Alt+Shift+Right` |
 
 Both presets never overwrite existing custom bindings (unless `--force` is passed
 to the CLI), never steal keys held by another application or action, and skip
@@ -154,7 +165,7 @@ actions not registered by your KWin build:
 plasma-fusion tiling-shortcuts status     # inspect current bindings
 plasma-fusion tiling-shortcuts check vim  # preview conflicts (no writes)
 plasma-fusion tiling-shortcuts apply vim  # or: arrows (--dry-run, --force)
-plasma-fusion tiling-shortcuts clear      # clear preset keys (--all for 8)
+plasma-fusion tiling-shortcuts clear      # clear preset keys (--all for 19)
 ```
 
 ## Unbound split-screen presets

@@ -140,11 +140,11 @@ export XDG_CONFIG_HOME=$work/config-a
 mkdir -p "$XDG_CONFIG_HOME"
 # Another decoration than Plasma Fusion's (an Aurorae theme of this HOME), with its button order.
 printf '[org.kde.kdecoration2]\nButtonsOnLeft=XIA\nButtonsOnRight=_\nlibrary=org.kde.kwin.aurorae.v2\ntheme=__aurorae__svg__TestTheme\n' >"$XDG_CONFIG_HOME/kwinrc"
-printf '[DesktopLayouts]\nc760cb08-1234-5678-9abc-def012345678=dwindle\n818667f1-f0c2-4034-9987-ff9906543d47=master-stack\n' >"$XDG_CONFIG_HOME/plasmafusion-layouts.ini"
+printf '[DesktopLayouts]\nc760cb08-1234-5678-9abc-def012345678=dwindle\n818667f1-f0c2-4034-9987-ff9906543d47=master-stack\na2b3c4d5-1111-4222-8333-445566778899=columns\n' >"$XDG_CONFIG_HOME/plasmafusion-layouts.ini"
 mkdir -p "$XDG_DATA_HOME/aurorae/themes/TestTheme"
 session export "set glass 1" "set hotCorner false" "set keepAboveBorder false" "set activeWindowBorder true" \
-  "set tilingGap 14" "set tilingMasterFraction 60" "set tilingSmartGaps true" "set tilingDefaultLayout dwindle" \
-  "set tilingAutoFloatApps kcalc, org.kde.spectacle" \
+  "set tilingGap 14" "set tilingMasterFraction 60" "set tilingSmartGaps true" "set tilingLayoutOsd false" \
+  "set tilingDefaultLayout columns" "set tilingAutoFloatApps kcalc, org.kde.spectacle" \
   "set reduceMotion true" "set iconsMode 0" "set quickSettingsWidth 440" save "set magnifiedSize 70" "set quickSettingsWidth 500" \
   "call exportSettings $work/export.json"
 check "export: the file is written" test -s "$work/export.json"
@@ -152,8 +152,8 @@ check "  with mode 0600" test "$(stat -c %a "$work/export.json")" = "600"
 check "  as a Plasma Fusion settings file of version 2" test "$(json "$work/export.json" 'f["format"], f["version"]')" = "('plasma-fusion-settings', 2)"
 check "  with v2 sections (shortcuts, appPairs, workspaceSets, desktopLayouts, quickSettings, snippets) and tilingShortcutPreset" \
   test "$(json "$work/export.json" 'all(k in f for k in ("shortcuts", "appPairs", "workspaceSets", "desktopLayouts", "quickSettings", "snippets")) and "tilingShortcutPreset" in f["settings"] and f["settings"].get("shadowCsd") is False')" = True
-check "  with the applied settings" test "$(json "$work/export.json" '[f["settings"][k] for k in ("glass", "hotCorner", "keepAboveBorder", "activeWindowBorder", "tilingGap", "tilingMasterFraction", "tilingSmartGaps", "tilingDefaultLayout", "tilingAutoFloatApps", "reduceMotion", "iconsMode", "quickSettingsWidth")]')" = "[1, False, False, True, 14, 60, True, 'dwindle', 'kcalc, org.kde.spectacle', True, 0, 440]"
-check "  with desktopLayouts exported cleanly" test "$(json "$work/export.json" 'f["desktopLayouts"]')" = "{'818667f1-f0c2-4034-9987-ff9906543d47': 'master-stack', 'c760cb08-1234-5678-9abc-def012345678': 'dwindle'}"
+check "  with the applied settings" test "$(json "$work/export.json" '[f["settings"][k] for k in ("glass", "hotCorner", "keepAboveBorder", "activeWindowBorder", "tilingGap", "tilingMasterFraction", "tilingSmartGaps", "tilingLayoutOsd", "tilingDefaultLayout", "tilingAutoFloatApps", "reduceMotion", "iconsMode", "quickSettingsWidth")]')" = "[1, False, False, True, 14, 60, True, False, 'columns', 'kcalc, org.kde.spectacle', True, 0, 440]"
+check "  with desktopLayouts exported cleanly" test "$(json "$work/export.json" 'f["desktopLayouts"]')" = "{'818667f1-f0c2-4034-9987-ff9906543d47': 'master-stack', 'a2b3c4d5-1111-4222-8333-445566778899': 'columns', 'c760cb08-1234-5678-9abc-def012345678': 'dwindle'}"
 check "  and not the changes still pending (magnifiedSize, quickSettingsWidth)" test "$(json "$work/export.json" '[f["settings"]["magnifiedSize"], f["settings"]["quickSettingsWidth"]]')" = "[62, 440]"
 check "  and the accent and decoration" test "$(json "$work/export.json" '"accentMode" in f["settings"] and "fusionDecoration" in f["settings"]')" = True
 check "  and the dock's size, position and grouping" test "$(json "$work/export.json" '[f["settings"][k] for k in ("dockSize", "dockPosition", "groupWindows")]')" = "[1, 0, True]"
@@ -219,17 +219,19 @@ export XDG_CONFIG_HOME=$work/config-b
 mkdir -p "$XDG_CONFIG_HOME"
 printf '[org.kde.kdecoration2]\nButtonsOnLeft=M\nButtonsOnRight=IAX\nlibrary=org.plasmafusion.decoration\ntheme=\n' >"$XDG_CONFIG_HOME/kwinrc"
 echo 'print("top bars: stand-in ran");' >"$work/data/plasma/look-and-feel/org.plasmafusion.dark.desktop/contents/layouts/ensure-topbars.js"
-session import "call importSettings file://$work/export.json" "get glass" "get hotCorner" "get keepAboveBorder" "get activeWindowBorder" "get tilingGap" "get tilingMasterFraction" "get tilingSmartGaps" "get tilingDefaultLayout" "get tilingAutoFloatApps" "get iconsMode" "get quickSettingsWidth"
-check "import: the settings are on the page" bash -c "grep -q '^kcmctl: glass=1' '$work/import.log' && grep -q '^kcmctl: hotCorner=false' '$work/import.log' && grep -q '^kcmctl: keepAboveBorder=false' '$work/import.log' && grep -q '^kcmctl: activeWindowBorder=true' '$work/import.log' && grep -q '^kcmctl: tilingGap=14' '$work/import.log' && grep -q '^kcmctl: tilingMasterFraction=60' '$work/import.log' && grep -q '^kcmctl: tilingSmartGaps=true' '$work/import.log' && grep -q '^kcmctl: tilingDefaultLayout=dwindle' '$work/import.log' && grep -q '^kcmctl: tilingAutoFloatApps=kcalc, org.kde.spectacle' '$work/import.log' && grep -q '^kcmctl: iconsMode=0' '$work/import.log' && grep -q '^kcmctl: quickSettingsWidth=440' '$work/import.log'"
+session import "call importSettings file://$work/export.json" "get glass" "get hotCorner" "get keepAboveBorder" "get activeWindowBorder" "get tilingGap" "get tilingMasterFraction" "get tilingSmartGaps" "get tilingLayoutOsd" "get tilingDefaultLayout" "get tilingAutoFloatApps" "get iconsMode" "get quickSettingsWidth"
+check "import: the settings are on the page" bash -c "grep -q '^kcmctl: glass=1' '$work/import.log' && grep -q '^kcmctl: hotCorner=false' '$work/import.log' && grep -q '^kcmctl: keepAboveBorder=false' '$work/import.log' && grep -q '^kcmctl: activeWindowBorder=true' '$work/import.log' && grep -q '^kcmctl: tilingGap=14' '$work/import.log' && grep -q '^kcmctl: tilingMasterFraction=60' '$work/import.log' && grep -q '^kcmctl: tilingSmartGaps=true' '$work/import.log' && grep -q '^kcmctl: tilingLayoutOsd=false' '$work/import.log' && grep -q '^kcmctl: tilingDefaultLayout=columns' '$work/import.log' && grep -q '^kcmctl: tilingAutoFloatApps=kcalc, org.kde.spectacle' '$work/import.log' && grep -q '^kcmctl: iconsMode=0' '$work/import.log' && grep -q '^kcmctl: quickSettingsWidth=440' '$work/import.log'"
 check "  and applied (plasmafusionrc, kwinrc, kdeglobals, plasmafusion-layouts.ini)" bash -c "
   grep -q '^Glass=Reduced' '$XDG_CONFIG_HOME/plasmafusionrc' && grep -q '^AppIcons=designs' '$XDG_CONFIG_HOME/plasmafusionrc' &&
   grep -q '^KeepAboveBorder=false' '$XDG_CONFIG_HOME/plasmafusionrc' && grep -q '^ActiveWindowBorder=true' '$XDG_CONFIG_HOME/plasmafusionrc' &&
   grep -q '^StackGap=14' '$XDG_CONFIG_HOME/kwinrc' && grep -q '^MasterFraction=0.60' '$XDG_CONFIG_HOME/kwinrc' &&
-  grep -q '^SmartGaps=true' '$XDG_CONFIG_HOME/kwinrc' && grep -q '^DefaultWorkspaceLayout=dwindle' '$XDG_CONFIG_HOME/kwinrc' &&
+  grep -q '^SmartGaps=true' '$XDG_CONFIG_HOME/kwinrc' && grep -q '^LayoutSwitchOsd=false' '$XDG_CONFIG_HOME/kwinrc' &&
+  grep -q '^DefaultWorkspaceLayout=columns' '$XDG_CONFIG_HOME/kwinrc' &&
   grep -q '^AutoFloatApps=kcalc, org.kde.spectacle' '$XDG_CONFIG_HOME/kwinrc' &&
   [ \"\$(stat -c %a '$XDG_CONFIG_HOME/plasmafusion-layouts.ini')\" = 600 ] &&
   grep -q '^c760cb08-1234-5678-9abc-def012345678=dwindle$' '$XDG_CONFIG_HOME/plasmafusion-layouts.ini' &&
   grep -q '^818667f1-f0c2-4034-9987-ff9906543d47=master-stack$' '$XDG_CONFIG_HOME/plasmafusion-layouts.ini' &&
+  grep -q '^a2b3c4d5-1111-4222-8333-445566778899=columns$' '$XDG_CONFIG_HOME/plasmafusion-layouts.ini' &&
   grep -q '^BorderActivate=9' '$XDG_CONFIG_HOME/kwinrc' && grep -q '^AnimationDurationFactor=0' '$XDG_CONFIG_HOME/kdeglobals'"
 check "  import-layout.js got the file's layout" import_got "$work/export.json"
 check "  in two steps: the panels there are removed first, then the file's added" bash -c "
@@ -281,7 +283,7 @@ for p in v1_layout["panels"]:
     for w in p["widgets"]:
         w["shortcut"] = ""
 v1_settings = dict(good["settings"])
-for newer_key in ("activeWindowBorder", "tilingGap", "tilingMasterFraction", "tilingSmartGaps", "tilingDefaultLayout", "tilingAutoFloatApps"):
+for newer_key in ("activeWindowBorder", "tilingGap", "tilingMasterFraction", "tilingSmartGaps", "tilingLayoutOsd", "tilingDefaultLayout", "tilingAutoFloatApps"):
     v1_settings.pop(newer_key, None)
 write("v1-compat", {"format": "plasma-fusion-settings", "version": 1, "settings": v1_settings, "layout": v1_layout})
 bad = json.loads(json.dumps(good)); bad["layout"]["panels"][0]["location"] = "middle"; write("location", bad)
@@ -391,7 +393,9 @@ cat >"$work/kga-v2-src.json" <<'JSON'
     "Plasma Fusion: Toggle Sticky Floating Window": [[402653264, 0, 0, 0]],
     "Plasma Fusion: Toggle Mic and Camera Kill Switch": [[301989963, 0, 0, 0]],
     "Plasma Fusion: Toggle Presentation Mode": [[301989968, 0, 0, 0]],
+    "Plasma Fusion: Use Columns Layout": [[301989955, 0, 0, 0]],
     "Plasma Fusion: Toggle Window Floating": [[301989958, 0, 0, 0]],
+    "Plasma Fusion: Toggle Tile Zoom": [[301989978, 0, 0, 0]],
     "Plasma Fusion: Tile Focus Right": [[335544396, 0, 0, 0]],
     "Plasma Fusion: Tile Swap Right": [[369098828, 0, 0, 0]],
     "Plasma Fusion: Tablet Window Mode": [[268435540, 0, 0, 0]],
@@ -418,7 +422,9 @@ assert ("kwin", "Plasma Fusion: Assign Window to Scratchpad") in pairs
 assert ("kwin", "Plasma Fusion: Toggle Sticky Floating Window") in pairs
 assert ("kwin", "Plasma Fusion: Toggle Mic and Camera Kill Switch") in pairs
 assert ("kwin", "Plasma Fusion: Toggle Presentation Mode") in pairs
+assert ("kwin", "Plasma Fusion: Use Columns Layout") in pairs
 assert ("kwin", "Plasma Fusion: Toggle Window Floating") in pairs
+assert ("kwin", "Plasma Fusion: Toggle Tile Zoom") in pairs
 assert ("kwin", "Plasma Fusion: Tile Focus Right") in pairs
 assert ("kwin", "Plasma Fusion: Tile Swap Right") in pairs
 assert ("org.plasmafusion.notifications.desktop", "_launch") in pairs
@@ -426,6 +432,7 @@ assert ("kwin", "Plasma Fusion: Tablet Window Mode") not in pairs
 assert ("kwin", "Plasma Fusion: Apply Workspace Set") not in pairs
 assert ("kwin", "Plasma Fusion: Capture Workspace Set") not in pairs
 assert f["settings"]["keepAboveBorder"] is True
+assert f["settings"]["tilingLayoutOsd"] is True
 assert f["settings"]["tilingShortcutPreset"] == 1
 assert f["settings"]["alwaysShowIsland"] is True
 assert f["appPairs"] == [{"id": "org.plasmafusion.pair-abc123def456.desktop", "left": "org.kde.dolphin.desktop", "right": "org.kde.konsole.desktop", "share": 0.6667}]
@@ -454,7 +461,9 @@ cat >"$work/kga-v2-dst.json" <<'JSON'
     "Plasma Fusion: Toggle Sticky Floating Window": [],
     "Plasma Fusion: Toggle Mic and Camera Kill Switch": [],
     "Plasma Fusion: Toggle Presentation Mode": [],
+    "Plasma Fusion: Use Columns Layout": [],
     "Plasma Fusion: Toggle Window Floating": [],
+    "Plasma Fusion: Toggle Tile Zoom": [],
     "Plasma Fusion: Tile Focus Right": [],
     "Plasma Fusion: Tile Swap Right": []
   },
@@ -508,7 +517,9 @@ assert s["components"]["kwin"]["Plasma Fusion: Assign Window to Scratchpad"] == 
 assert s["components"]["kwin"]["Plasma Fusion: Toggle Sticky Floating Window"] == [[402653264, 0, 0, 0]], s
 assert s["components"]["kwin"]["Plasma Fusion: Toggle Mic and Camera Kill Switch"] == [[301989963, 0, 0, 0]], s
 assert s["components"]["kwin"]["Plasma Fusion: Toggle Presentation Mode"] == [[301989968, 0, 0, 0]], s
+assert s["components"]["kwin"]["Plasma Fusion: Use Columns Layout"] == [[301989955, 0, 0, 0]], s
 assert s["components"]["kwin"]["Plasma Fusion: Toggle Window Floating"] == [[301989958, 0, 0, 0]], s
+assert s["components"]["kwin"]["Plasma Fusion: Toggle Tile Zoom"] == [[301989978, 0, 0, 0]], s
 assert s["components"]["kwin"]["Plasma Fusion: Tile Focus Right"] == [[335544396, 0, 0, 0]], s
 assert s["components"]["kwin"]["Plasma Fusion: Tile Swap Right"] == [[369098828, 0, 0, 0]], s
 assert s["components"]["org.plasmafusion.notifications.desktop"]["_launch"] == [[268435534, 0, 0, 0]], s
@@ -521,7 +532,8 @@ cat >"$work/v2-dl-only.json" <<'JSON'
   "format": "plasma-fusion-settings",
   "version": 2,
   "desktopLayouts": {
-    "imported-desk": "dwindle"
+    "imported-desk": "dwindle",
+    "columns-desk": "columns"
   }
 }
 JSON
@@ -529,7 +541,8 @@ LAYOUT=$work/layout-base.json KGA_STATE=$work/kga-v2-dst.json session v2-dl-only
 check "v2 desktopLayouts-only profile merges without losing existing local desktop UUID" bash -c '
   [ -z "$(sed -n "s/^kcmctl: errorText=//p" "$0" | tail -1)" ] &&
   grep -q "^existing-desk=floating$" "$1/plasmafusion-layouts.ini" &&
-  grep -q "^imported-desk=dwindle$" "$1/plasmafusion-layouts.ini"' "$work/v2-dl-only.log" "$XDG_CONFIG_HOME"
+  grep -q "^imported-desk=dwindle$" "$1/plasmafusion-layouts.ini" &&
+  grep -q "^columns-desk=columns$" "$1/plasmafusion-layouts.ini"' "$work/v2-dl-only.log" "$XDG_CONFIG_HOME"
 
 cat >"$work/v2-bad-tiling-vals.json" <<'JSON'
 {
@@ -540,19 +553,21 @@ cat >"$work/v2-bad-tiling-vals.json" <<'JSON'
     "tilingGap": 49,
     "tilingMasterFraction": 24,
     "tilingSmartGaps": 1,
+    "tilingLayoutOsd": "yes",
     "tilingDefaultLayout": "spiral",
     "tilingAutoFloatApps": "bad\n[Group]"
   }
 }
 JSON
 LAYOUT=$work/layout-base.json KGA_STATE=$work/kga-v2-dst.json session v2-bad-tiling "call importSettings $work/v2-bad-tiling-vals.json" \
-  "get activeWindowBorder" "get tilingGap" "get tilingMasterFraction" "get tilingSmartGaps" "get tilingDefaultLayout" "get tilingAutoFloatApps"
+  "get activeWindowBorder" "get tilingGap" "get tilingMasterFraction" "get tilingSmartGaps" "get tilingLayoutOsd" "get tilingDefaultLayout" "get tilingAutoFloatApps"
 check "v2 import ignores invalid tiling tuning values and reports count" bash -c '
-  grep -q "6 settings in the file have values this version does not take" "$0" &&
+  grep -q "7 settings in the file have values this version does not take" "$0" &&
   grep -q "^kcmctl: activeWindowBorder=false$" "$0" &&
   grep -q "^kcmctl: tilingGap=8$" "$0" &&
   grep -q "^kcmctl: tilingMasterFraction=50$" "$0" &&
   grep -q "^kcmctl: tilingSmartGaps=false$" "$0" &&
+  grep -q "^kcmctl: tilingLayoutOsd=true$" "$0" &&
   grep -q "^kcmctl: tilingDefaultLayout=floating$" "$0" &&
   grep -q "^kcmctl: tilingAutoFloatApps=$" "$0"' "$work/v2-bad-tiling.log"
 

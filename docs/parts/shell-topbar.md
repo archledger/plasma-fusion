@@ -27,8 +27,8 @@ Last edited 2026-12-18.
 | `.../org.plasmafusion.clockpill/contents/ui/CalendarView.qml` | month view of the pop-up |
 | `.../org.plasmafusion.clockpill/contents/ui/LayoutState.qml` | the bar's workspace layout state, the clock's side of the layout transport, and the layout menu's action |
 | `.../org.plasmafusion.clockpill/contents/ui/LayoutControl.qml` | the workspace layout control in the pill, read only unless its owner makes it interactive |
-| `.../org.plasmafusion.clockpill/contents/ui/LayoutGlyph.qml` | distinct 24-unit symbolic line glyphs shared by the pill control and layout menu rows |
-| `.../org.plasmafusion.clockpill/contents/ui/LayoutMenu.qml` | the layout menu the control opens: Floating, Master/Stack and Dwindle (or legacy Floating/Tiled) rows with symbolic glyphs and a status line |
+| `.../org.plasmafusion.clockpill/contents/ui/LayoutGlyph.qml` | distinct 24-unit symbolic line glyphs shared by the pill control and layout menu rows (`floating`, `master-stack`, `dwindle`, `columns`, `tiled`) |
+| `.../org.plasmafusion.clockpill/contents/ui/LayoutMenu.qml` | the layout menu the control opens: Floating, Master/Stack, Dwindle and Columns (or legacy Floating/Tiled) rows with symbolic glyphs and a status line |
 | `.../org.plasmafusion.clockpill/contents/ui/Chevron.qml`, `FusionText.qml` | 16 px stroke chevron, text helper |
 | `.../org.plasmafusion.clockpill/contents/code/formats.js` | locale-aware date and time formats |
 | `tools/build.d/70-topbar.sh` | checks the metadata and config XML, copies both packages to `$STAGE/.local/share/plasma/plasmoids/` |
@@ -64,7 +64,7 @@ No configuration is needed; the defaults are the board values.
 |---|---|---|
 | `showWorkspaces` | true | dots; hidden anyway while there is only one workspace |
 | `wheelSwitchesWorkspaces` | true | scrolling over the pill switches workspaces (wraps when KWin's navigation wraps); a page scroll still turning as the pointer passes over the pill is ignored (`FusionWheelGuard`, shared-blocks.md) |
-| `showLayoutControl` | true | the workspace layout control (Floating, Master/Stack, or Dwindle for the current workspace, or legacy Floating/Tiled), which appears only once the placement script confirms that workspace layouts or tiling are available there; tiling shortcuts work either way. Off, the bar's layout state stays idle, with no request and no wake, and its saved request is withdrawn. Settings: "Workspaces: Show the dynamic tiling control" |
+| `showLayoutControl` | true | the workspace layout control (Floating, Master/Stack, Dwindle, or Columns for the current workspace, or legacy Floating/Tiled), which appears only once the placement script confirms that workspace layouts or tiling are available there; tiling shortcuts work either way. Off, the bar's layout state stays idle, with no request and no wake, and its saved request is withdrawn. Settings: "Workspaces: Show the dynamic tiling control" |
 | `showDate` | true | date before the time |
 | `dateFormat` | `auto` | `auto`: weekday, day, month in the order of the region's long date, without year and commas (en_GB "Mon 28 Sept", en_US "Mon Sep 28", de_DE "Mo. 28. Sept.", es_ES "lun 28 de sept", ja_JP "9月28日 (月)"); `custom` uses `customDateFormat` |
 | `customDateFormat` | `ddd d MMM` | QLocale format |
@@ -182,8 +182,9 @@ and German's three one under another.
 ### `org.plasmafusion.clockpill`
 
 - Pill 24 px tall, radius 12, padding 0 12, gap 12; ink .08 (white / #141827), hover over the date
-  .12, pressed .16; while the calendar is open rgba(91,157,255,.35) with a 1 px rgba(138,184,255,.5)
-  edge (the open status pill of the QuickSettings boards).
+  .12, pressed .16; while the calendar is open rgba(91,157,255,.35) with a `metrics.hairline`
+  rgba(138,184,255,.5) edge (the open status pill of the QuickSettings boards). Top specular rims
+  and calendar dividers use `metrics.hairline` so hairlines stay crisp on HiDPI and fractional scales.
 - Dots: `VirtualDesktopInfo` (current desktop of this screen via `currentDesktopByScreenGeometry`,
   so per-output workspaces work). Current = 18 x 6 bar radius 3 in the text colour, others 6 x 6 at
   .4 (.7 on hover), 4 px apart; the width animates (Kirigami long duration, OutCubic). Each dot has
@@ -293,7 +294,7 @@ provider (`wake()`). The clock's `main.qml` owns it:
   its reason - apart from the state an answer gives: `capable`, `view`, `tiled`, `desktopLayouts`,
   `transientTiled`, `epoch` and `revision`. `mode` follows the answer held: unknown until an answer
   is accepted, unavailable when the provider cannot tile or KWin has no such output, and otherwise
-  the confirmed desktop layout (`floating`, `master-stack`, `dwindle`) or legacy `floating`/`tiled`.
+  the confirmed desktop layout (`floating`, `master-stack`, `dwindle`, `columns`) or legacy `floating`/`tiled`.
   If a provider with `desktopLayout` reports `tiled: true` while `desktopLayout` is `"floating"`
   (an active temporary tiling session on a floating desktop), `transientTiled` holds and `mode`
   reports `"tiled"` honestly rather than `"floating"`, so the pill indicates active tiling and the
@@ -364,14 +365,14 @@ is not announced. The pop-up's and the menu's bindings are checked as text.
 
 ### The layout action (`LayoutState.qml`)
 
-On a provider that advertises `desktopLayout`, the menu chooses Floating, Master/Stack, or
-Dwindle for the current virtual desktop. The provider confirms that saved choice even when
+On a provider that advertises `desktopLayout`, the menu chooses Floating, Master/Stack, Dwindle,
+or Columns for the current virtual desktop. The provider confirms that saved choice even when
 there are no windows. These sets include `scope: "desktop"` and keep the same popup, prepared
 handle and view checks; an empty desktop needs no app target. Older compatible providers
 still offer the session-only Floating and Tiled choices described below.
 
 With a workspace-aware backend, the provider checks that the existing windows fit before it
-confirms a tiled choice. Switching between the two tiled layouts keeps the original Floating
+confirms a tiled choice. Switching between tiled layouts keeps the original Floating
 frames. A refusal keeps the current choice; move a window to another desktop or make room
 before retrying. Only a newly opened Dwindle window can move to an empty Dwindle desktop as
 overflow; background launches announce that desktop with a switch action and leave the current
@@ -623,16 +624,17 @@ metrics, optional `motion` tokens and the pill's text colour, and sets `level`:
 - It shows only a mode an answer confirmed, each with its own symbolic glyph (`LayoutGlyph.qml`):
   `floating` (overlapping panes) with "Floating", `master-stack` (master column plus stacked right
   cells) with "Master/Stack", `dwindle` (recursive split with a bottom-right subdivision) with
-  "Dwindle", and `tiled` (two-column split, for legacy or temporary tiling sessions) with "Tiled".
+  "Dwindle", `columns` (three equal vertical columns) with "Columns", and `tiled` (two-column split,
+  for legacy or temporary tiling sessions) with "Tiled".
   Unknown and unavailable show nothing and take no room, at every level. A query pending, past its
   deadline or refused, a provider that cannot tile and an output KWin does not have look alike, as
   nothing that looks as if it worked may appear without the placement script's word (the
   specification's items 7 and 8).
 - `level` 0 shows the glyph and its label, 1 the glyph alone (whose distinct glyph and accessible
-  name still distinguish Floating, Master/Stack and Dwindle), and 2 nothing. For the width budget,
+  name still distinguish Floating, Master/Stack, Dwindle and Columns), and 2 nothing. For the width budget,
   `fullWidth`, `compactWidth` and `targetWidth` report the steady-state widths whatever the mode,
   level or in-flight label-width animation, and `available` says whether a mode shows. `labelWidth`
-  fits the active label tightly so shorter modes such as Floating and Dwindle carry no blank
+  fits the active label tightly so shorter modes such as Floating, Dwindle and Columns carry no blank
   trailing gap inside the pill or its open-menu capsule. When `motion` is passed and `motion.animate`
   holds, `shownLabelWidth` animates between mode labels at level 0 (`motion.toggle`, `bezierEasing`,
   `standardCurve`, clipping the label only while the transition runs), while level and visibility
@@ -656,7 +658,8 @@ metrics, optional `motion` tokens and the pill's text colour, and sets `level`:
   are available or "Dynamic tiling: Tiled" / "Dynamic tiling: Floating" otherwise, with no press
   action for assistive technology; its tooltip and accessible description describe the active
   workspace layout ("Windows on this workspace float freely", "Windows on this workspace tile in a
-  master column and stack", "Windows on this workspace tile in a recursive split", "Temporary tiling
+  master column and stack", "Windows on this workspace tile in a recursive split", "Windows on this
+  workspace tile in equal vertical columns", "Temporary tiling
   is arranging this workspace's windows", or legacy "Windows on this workspace are tiled
   automatically"). Turned read only again, it gives up the keyboard focus it held. Its press action
   is connected only while it is interactive: Qt goes on offering a press action once one has been
@@ -677,7 +680,7 @@ metrics, optional `motion` tokens and the pill's text colour, and sets `level`:
 - Its looks while interactive stay within its width. Focused: the Fusion ring, 2 px in the focus
   colour with a 2 px gap outside it (the Controls board), round as the pill. With its menu open
   (`menuOpen`): the opener's look the pill takes while the calendar is open, the accent at 35 % with
-  an inset 1 px edge (the QuickSettings board's open status pill), as a capsule of the pill's height
+  an inset `metrics.hairline` edge (the QuickSettings board's open status pill), as a capsule of the pill's height
   reaching half the pill's padding past each side, and no tooltip, as the date has none over the
   calendar. A choice awaited with the menu closed (`pending`): the glyph and label at 0.7, as quick
   settings dims a busy row's status, and "Waiting for an answer" as its tooltip and description,
@@ -691,7 +694,7 @@ metrics, optional `motion` tokens and the pill's text colour, and sets `level`:
   `focus-needed`. "Busy, try again": `busy`. "The workspace changed": `stale-context`,
   `focus-changed`, `target-departed`, `view-changed` and `shell-replaced`. "Interrupted, try again":
   `interrupted`. "Couldn't tile this workspace": `tree-refused`, `admission-refused` and
-  `unavailable` with a tiled choice (`tiled`, `master-stack` or `dwindle`). "Some windows don't fit
+  `unavailable` with a tiled choice (`tiled`, `master-stack`, `dwindle` or `columns`). "Some windows don't fit
   this layout": `windows-do-not-fit` and `known-unfit-target` (except with `floating`). "Turn off
   temporary tiling first": `layout-busy` while `transientTiled` is true; otherwise `layout-busy`
   says "Windows are still moving; try again" (for unsettled window geometry). "Couldn't restore
@@ -723,10 +726,10 @@ metrics, optional `motion` tokens and the pill's text colour, and sets `level`:
   bar down until its answer comes, then back up, as below step 7.
 
 Tests: `tests/calendar_view_test.py`, run on a stage as in the calendar's regression checks above,
-loads the staged control beside the shared `FusionMetrics` and `Motion`. It checks all four modes'
+loads the staged control beside the shared `FusionMetrics` and `Motion`. It checks all five modes'
 distinct glyphs, labels, accessible names and tooltips; unknown and unavailable showing nothing and
 taking no room; the compact and hidden levels (including distinct glyphs in compact mode); tight
-active label widths with zero trailing dead gap on Floating and Dwindle, Motion-driven width
+active label widths with zero trailing dead gap on Floating, Dwindle and Columns, Motion-driven width
 transitions at level 0 with label clipping only mid-flight, instant snaps on compact/hidden level
 changes and reduced motion, and immediate `targetWidth` updates for `WidthBudget`; sizes and text
 through the metrics, and the label not in the display family; the colour; the layout as drawn in
@@ -756,13 +759,14 @@ again, P4's in every check, its focus gone and its pending look, opener's look a
 
 ### The layout menu (`LayoutMenu.qml`)
 
-The desktop layout menu uses the same radio-row design with Floating, Master/Stack and Dwindle in a
+The desktop layout menu uses the same radio-row design with Floating, Master/Stack, Dwindle and
+Columns in a
 pane named "Workspace layout", each row led by its distinct symbolic glyph (`LayoutGlyph.qml`). The
 provider's confirmed choice keeps the check while a new choice is pending; during temporary tiling
-on a floating desktop (`mode === "tiled"` with `desktopLayouts`), none of the three desktop rows is
+on a floating desktop (`mode === "tiled"` with `desktopLayouts`), none of the four desktop rows is
 checked so `Floating` stays clearly selectable to exit temporary tiling.
 
-The menu the layout control opens (P6), the Floating, Master/Stack and Dwindle (or legacy Floating
+The menu the layout control opens (P6), the Floating, Master/Stack, Dwindle and Columns (or legacy Floating
 and Tiled) choices for the bar's view and a status line for their outcome. `main.qml` shows it in
 an applet pop-up of its own anchored to `layoutControl` via `layoutMenuAnchor` (with horizontal
 screen-edge clamping), as the provider accepts a prepare only while a focused shell applet pop-up
@@ -771,7 +775,7 @@ its owner binds `mode`, `desktopLayouts`, `tiledBlocked`, `choice` (the layout s
 `actionChoice`), `pending` (`actionPending`), `status` (the outcome, worded by the control's
 `outcomeText()`), `touch` and `location`, and forwards what it reports.
 
-- Radio rows, Floating, Master/Stack and Dwindle when `desktopLayouts` holds (or Floating then Tiled
+- Radio rows, Floating, Master/Stack, Dwindle and Columns when `desktopLayouts` holds (or Floating then Tiled
   otherwise; `Accessible.RadioButton`, checkable, the confirmed mode's checked), in a pane named
   "Workspace layout" (or "Dynamic tiling" in legacy mode), as the window card's root. The control
   and its accessibility state share the provider's confirmed check, including when accessibility
@@ -1176,10 +1180,10 @@ Work package TOP-1 of the one-pass plan (BACKLOG M8 and S2, ADAPTIVE 5.1/5.2, TA
   a dot right after either stays (de_DE "21.11.", ko_KR "11. 21."), also where the region writes
   none (ru_RU "21.11."): the short format does not tell the two apart. A custom date format sets
   only the full date.
-- **Accent and Motion**: the open pill (accent at 35 %, 1 px edge), today's disc (`accent.fill` with its
+- **Accent and Motion**: the open pill (accent at 35 %, `metrics.hairline` edge), today's disc (`accent.fill` with its
   text colour) and the focus rings follow the user's accent; the pill's colour, the dots' width and
   colour animate with `Motion` tokens (`WorkspaceDots` morphs via `standardCurve`, snapping at `0 ms`
-  when `Motion.reduced`). `clockpill` pill and `LayoutMenu` rows carry `1 px` top specular rims, and
+  when `Motion.reduced`). `clockpill` pill, `CalendarView` dividers and `LayoutMenu` rows carry `metrics.hairline` specular rims and separators, and
   `WorldClocks` and `CalendarView` live time/date strings enable tabular numerals (`tnum`), and Light
   `CalendarView` secondary/tertiary labels use `#454d63` (`>= 7.3:1` WCAG AA contrast on frosted pop-ups).
 - Settings page: the three combo boxes take their index from the model itself (`indexOfValue()` is -1

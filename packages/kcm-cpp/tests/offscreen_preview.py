@@ -124,7 +124,7 @@ def main():
              "errorText": "", "infoText": "",
              "snapTrigger": 0, "keepAboveBorder": True, "shadowCsd": False, "shadowCsdAvailable": True, "activeWindowBorder": False,
              "tilingGap": 8, "tilingMasterFraction": 50, "tilingSmartGaps": False,
-             "tilingDefaultLayout": "floating", "tilingAutoFloatApps": "",
+             "tilingLayoutOsd": True, "tilingDefaultLayout": "floating", "tilingAutoFloatApps": "",
              "tilingShortcutPreset": 0, "dynamicTilingAvailable": True, "tilingShortcutNote": "",
              "glass": 0, "highContrast": False, "reduceMotion": False, "magnifiedSize": 62, "dockSize": 1,
              "dockPosition": 0, "groupWindows": True,
@@ -194,6 +194,7 @@ def main():
         tilingGap = Property(int, _get("tilingGap"), _set("tilingGap"), notify=changed)
         tilingMasterFraction = Property(int, _get("tilingMasterFraction"), _set("tilingMasterFraction"), notify=changed)
         tilingSmartGaps = Property(bool, _get("tilingSmartGaps"), _set("tilingSmartGaps"), notify=changed)
+        tilingLayoutOsd = Property(bool, _get("tilingLayoutOsd"), _set("tilingLayoutOsd"), notify=changed)
         tilingDefaultLayout = Property(str, _get("tilingDefaultLayout"), _set("tilingDefaultLayout"), notify=changed)
         tilingAutoFloatApps = Property(str, _get("tilingAutoFloatApps"), _set("tilingAutoFloatApps"), notify=changed)
         tilingShortcutPreset = Property(int, _get("tilingShortcutPreset"), _set("tilingShortcutPreset"), notify=changed)
@@ -546,13 +547,28 @@ QQC2.ApplicationWindow {
                 from PySide6.QtCore import QPointF
                 from PySide6.QtQuick import QQuickItem
                 column = root.findChild(QQuickItem, "pageColumn")
+                edge = root.findChild(QQuickItem, "wallpaperPillEdge")
+                pill_info = None
+                if edge is not None:
+                    repaints = []
+                    edge.painted.connect(lambda: repaints.append(1))
+                    win.devicePixelRatioChanged.emit()
+                    win.grabWindow()
+                    pill_info = {
+                        "dpr": edge.property("dpr"),
+                        "snappedLineWidth": edge.property("snappedLineWidth"),
+                        "snappedOffset": edge.property("snappedOffset"),
+                        "repaintedOnDprSignal": len(repaints) > 0,
+                        "warnings": warnings,
+                    }
                 if column is None:
                     print("REPORT null")
                 else:
                     at = column.mapToScene(QPointF(0, 0))
                     print("REPORT " + json.dumps({"x": column.x(), "width": column.width(),
                                                   "parentWidth": column.parentItem().width(),
-                                                  "windowX": at.x(), "windowWidth": win.width()}))
+                                                  "windowX": at.x(), "windowWidth": win.width(),
+                                                  "wallpaperPill": pill_info}))
             for w in warnings:
                 print("QML:", w)
         finally:
@@ -694,8 +710,8 @@ QQC2.ApplicationWindow {
         names = (
             "dockSize", "dockPosition", "groupWindows", "magnifiedSize",
             "topBarAutoHide", "alwaysShowIsland", "quickSettingsWidth", "shadowCsd", "activeWindowBorder",
-            "tilingGap", "tilingMasterFraction", "tilingSmartGaps", "tilingDefaultLayout",
-            "tilingAutoFloatApps", "tilingShortcutPreset",
+            "tilingGap", "tilingMasterFraction", "tilingSmartGaps", "tilingLayoutOsd",
+            "tilingDefaultLayout", "tilingAutoFloatApps", "tilingShortcutPreset",
         )
         print("REPORT_ROWS " + json.dumps({"rows": out, "kcm": {n: kcm.s[n] for n in names}}))
 

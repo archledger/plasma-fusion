@@ -652,7 +652,7 @@ PlasmoidItem {
             antialiasing: true
             color: root.popupOpen ? accent.soft(0.35)
                  : root.tint(dateArea.pressed ? 0.16 : dateArea.containsMouse ? 0.12 : 0.08)
-            border.width: root.popupOpen ? 1 : 0
+            border.width: root.popupOpen ? m.hairline : 0
             border.color: Qt.rgba(accent.focusRing.r, accent.focusRing.g, accent.focusRing.b, 0.5)
             Behavior on color {
                 enabled: motion.animate
@@ -678,7 +678,7 @@ PlasmoidItem {
             // Padding 12; the dot cells carry 2 px of it themselves.
             Item {
                 width: root.showDots ? root.pillPadding - dots.cellPadding : 0
-                height: 1
+                height: m.hairline
             }
 
             WorkspaceDots {
@@ -706,7 +706,7 @@ PlasmoidItem {
             // cells carry 2 px of it.
             Item {
                 width: layoutControl.visible ? root.pillPadding - (root.showDots ? dots.cellPadding : 0) : 0
-                height: 1
+                height: m.hairline
             }
 
             LayoutControl {
