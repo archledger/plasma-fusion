@@ -3947,12 +3947,12 @@ kw kdeglobals KDE LookAndFeelPackage org.kde.breeze.desktop
 gate login
 check "sc8: stripping last managed UUID preserves [General][\$i] and comment" \
   bash -c 'grep -qxF "[General][\$i]" "$1" && grep -qxF "# keep general comment" "$1" && ! grep -q "$2" "$1"' _ "$H/.config/kwinrulesrc" "$SC_CHR"
-chmod 000 "$S/saved/shadowcsd-$SC_CHR.ini"
+block_read "$S/saved/shadowcsd-$SC_CHR.ini"
 kw kdeglobals KDE LookAndFeelPackage org.plasmafusion.dark.desktop
 gate login || true
 check "sc8: unreadable saved block retains shadowcsd hold and saved file for retry" \
-  bash -c 'grep -q "^shadowcsd	" "$1" && [ -e "$2" ]' _ "$S/off" "$S/saved/shadowcsd-$SC_CHR.ini"
-chmod 600 "$S/saved/shadowcsd-$SC_CHR.ini"
+  bash -c 'grep -q "^shadowcsd	" "$1" && { [ -e "$2" ] || [ -L "$2" ]; }' _ "$S/off" "$S/saved/shadowcsd-$SC_CHR.ini"
+unblock_read "$S/saved/shadowcsd-$SC_CHR.ini"
 gate login
 check "sc8: once saved block is readable again, shadowcsd restores cleanly" \
   bash -c '! grep -q "^shadowcsd	" "$1" 2>/dev/null && grep -q "$2" "$3"' _ "$S/off" "$SC_CHR" "$H/.config/kwinrulesrc"
