@@ -147,6 +147,9 @@ shot 30-recording
 read -r sx sy <<<"$(chip stop)"
 info "stop button at $sx $sy"
 [ -n "${sx:-}" ] && pfinput "click $sx $sy"
+# Move the pointer off the top bar before step 4 creates the capsule at the same x coordinate, so
+# Qt Quick does not open the hover tooltip under the resting pointer during shot 40-capsule.
+pfinput "move 720 450"
 sleep 1.5
 if grep -q 'activated recording' "$OUT/fake-recording.log"; then pass "3: the chip's button finishes the recording (Activate)"; else fail "3: the button did not reach Spectacle's item"; fi
 

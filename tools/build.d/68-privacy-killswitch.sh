@@ -16,6 +16,9 @@ python3 - "$SRC" <<'PY'
 import sys
 compile(open(sys.argv[1], encoding="utf-8").read(), sys.argv[1], "exec")
 PY
-python3 -B "$ROOT/packages/privacy-killswitch/tests/camera_kill_test.py" >/dev/null 2>&1
+if ! test_out=$(python3 -B "$ROOT/packages/privacy-killswitch/tests/camera_kill_test.py" 2>&1); then
+  printf '%s\n' "$test_out" >&2
+  exit 1
+fi
 install -D -m 0755 "$SRC" "$STAGE/.local/libexec/plasma-fusion/plasma-fusion-camera-kill"
 echo "  privacy-killswitch -> .local/libexec/plasma-fusion/plasma-fusion-camera-kill"

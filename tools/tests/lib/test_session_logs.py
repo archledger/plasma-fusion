@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import shlex
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -30,7 +31,7 @@ class SessionLogTests(unittest.TestCase):
                                'printf "Aborted late service\\n" >&2 ) &\nexit "$rc"\n')
                 compositor = root / "compositor"
                 compositor.write_text(
-                    '#!/usr/bin/python3\nimport json,os,pathlib,sys\n'
+                    f'#!{sys.executable}\nimport json,os,pathlib,sys\n'
                     'pathlib.Path(os.environ["PFV"], "arguments.json").write_text(json.dumps(sys.argv[1:]))\n'
                     'print("PFTHUMB CLIENTS 1", flush=True)\n'
                     'print("native diagnostic", file=sys.stderr, flush=True)\n'

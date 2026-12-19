@@ -134,7 +134,7 @@ check(() => {
         const helperPath = path.join(helperDir, HELPER);
         fs.writeFileSync(
             helperPath,
-            "#!/usr/bin/python3\nimport json, sys\nprint(json.dumps(sys.argv[1:]))\n",
+            "#!" + process.execPath + "\nconsole.log(JSON.stringify(process.argv.slice(2)));\n",
             { mode: 0o755 }
         );
         const rawOut = execFileSync("/bin/sh", ["-c", cmd + " #2"], {

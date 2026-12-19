@@ -1951,11 +1951,23 @@ Window {
     )
     (vol_dir / "SourceModel.qml").write_text(
         "import QtQuick\nListModel {\n"
-        "    function role(name) { return name === 'Index' ? 1 : name === 'Name' ? 2 : -1; }\n"
+        "    function role(name) {\n"
+        "        return name === 'Index' ? 1 : name === 'Name' ? 2 : name === 'Properties' ? 3 : name === 'Default' ? 4 : -1;\n"
+        "    }\n"
         "    function data(idx, r) {\n"
         "        const item = get(idx.row);\n"
         "        if (!item) return undefined;\n"
-        "        return r === 1 ? item.Index : r === 2 ? item.Name : undefined;\n"
+        "        if (r === 1) return item.Index;\n"
+        "        if (r === 2) return item.Name;\n"
+        "        if (r === 3) {\n"
+        "            const p = {};\n"
+        "            if (item.ObjId) p['object.id'] = item.ObjId;\n"
+        "            if (item.ObjSerial) p['object.serial'] = item.ObjSerial;\n"
+        "            if (item.DevClass) p['device.class'] = item.DevClass;\n"
+        "            return p;\n"
+        "        }\n"
+        "        if (r === 4) return item.Default === true;\n"
+        "        return undefined;\n"
         "    }\n"
         "    Component.onCompleted: VolProbe.sources = this\n"
         "}\n",
@@ -1974,10 +1986,26 @@ Item {
     readonly property string names: JSON.stringify(mic.apps.map(a => a.name))
     Microphone { id: mic }
     function seed() {
-        VolProbe.sources.append({ Index: 53, Name: "alsa_input.pci-mic" });
+        VolProbe.sources.append({ Index: 53, Name: "alsa_input.pci-mic", ObjId: "101", ObjSerial: "53", DevClass: "sound", Default: false });
+        VolProbe.sources.append({ Index: 36, Name: "fakemic", ObjId: "158", ObjSerial: "36", DevClass: "sound", Default: false });
+        VolProbe.sources.append({ Index: 39, Name: "fakesink.monitor", ObjId: "36", ObjSerial: "39", DevClass: "monitor", Default: true });
         VolProbe.outputs.append({ Name: "Zoom", Client: null, VirtualStream: false, DeviceIndex: 53,
                                   Properties: ({ "media.role": "Communication" }), Muted: false });
+        VolProbe.outputs.append({ Name: "ZoomVirtual", Client: null, VirtualStream: false, DeviceIndex: 4294967295,
+                                  Properties: ({ "target.object": "fakemic" }), Muted: false });
+        VolProbe.outputs.append({ Name: "NodeIdMic", Client: null, VirtualStream: false, DeviceIndex: 4294967295,
+                                  Properties: ({ "node.target": "158" }), Muted: false });
+        VolProbe.outputs.append({ Name: "NodeIdCollision", Client: null, VirtualStream: false, DeviceIndex: 4294967295,
+                                  Properties: ({ "node.target": "36" }), Muted: false });
+        VolProbe.outputs.append({ Name: "DefaultAlias", Client: null, VirtualStream: false, DeviceIndex: 4294967295,
+                                  Properties: ({ "target.object": "@DEFAULT_SOURCE@" }), Muted: false });
         VolProbe.outputs.append({ Name: "cava", Client: null, VirtualStream: false, DeviceIndex: 52,
+                                  Properties: ({}), Muted: false });
+        VolProbe.outputs.append({ Name: "CavaUnbound", Client: null, VirtualStream: false, DeviceIndex: 4294967295,
+                                  Properties: ({ "target.object": "fakesink", "stream.capture.sink": "true" }), Muted: false });
+        VolProbe.outputs.append({ Name: "MonitorTarget", Client: null, VirtualStream: false, DeviceIndex: 4294967295,
+                                  Properties: ({ "target.object": "fakesink.monitor" }), Muted: false });
+        VolProbe.outputs.append({ Name: "UnboundNoTarget", Client: null, VirtualStream: false, DeviceIndex: 4294967295,
                                   Properties: ({}), Muted: false });
         VolProbe.outputs.append({ Name: "OBS Desktop", Client: null, VirtualStream: false, DeviceIndex: 53,
                                   Properties: ({ "stream.capture.sink": "true" }), Muted: false });
@@ -1985,6 +2013,10 @@ Item {
                                   Properties: ({ "media.role": "DSP" }), Muted: false });
         VolProbe.outputs.append({ Name: "PeakMeter", Client: null, VirtualStream: true, DeviceIndex: 53,
                                   Properties: ({}), Muted: false });
+    }
+    function setRealDefault() {
+        VolProbe.sources.setProperty(2, "Default", false);
+        VolProbe.sources.setProperty(1, "Default", true);
     }
     function dropSources() { VolProbe.sources.clear(); }
 }
@@ -2000,7 +2032,13 @@ Item {
         call(h_mic, "seed")
         wait(100)
         got = json.loads(h_mic.property("names"))
-        check(got == ["Zoom"], "Microphone.qml filters monitor-sink/cava/DSP/virtual streams and keeps only Zoom (%s)" % got)
+        check(got == ["Zoom", "ZoomVirtual", "NodeIdMic"],
+              "Microphone.qml separates object.id vs serial and rejects @DEFAULT_SOURCE@ when monitor is default (%s)" % got)
+        call(h_mic, "setRealDefault")
+        wait(100)
+        got_def = json.loads(h_mic.property("names"))
+        check(got_def == ["Zoom", "ZoomVirtual", "NodeIdMic", "DefaultAlias"],
+              "Microphone.qml accepts @DEFAULT_SOURCE@ once default source switches to a real mic (%s)" % got_def)
         call(h_mic, "dropSources")
         wait(100)
         got2 = json.loads(h_mic.property("names"))

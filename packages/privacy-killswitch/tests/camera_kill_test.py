@@ -150,20 +150,20 @@ class CameraKillTest(unittest.TestCase):
         if include_pw_dump:
             _write_exec(
                 self.bin_dir / "pw-dump",
-                "#!/usr/bin/python3\n"
+                f"#!{sys.executable}\n"
                 "import pathlib, sys\n"
                 f"sys.stdout.write(pathlib.Path({str(self.pw_dump_file)!r}).read_text(encoding='utf-8'))\n",
             )
         _write_exec(
             self.bin_dir / "pw-link",
-            "#!/usr/bin/python3\n"
+            f"#!{sys.executable}\n"
             "import pathlib, sys\n"
             f"with pathlib.Path({str(self.log_file)!r}).open('a', encoding='utf-8') as f:\n"
             "    f.write('pw-link ' + ' '.join(sys.argv[1:]) + '\\n')\n",
         )
         _write_exec(
             self.bin_dir / "systemctl",
-            "#!/usr/bin/python3\n"
+            f"#!{sys.executable}\n"
             "import pathlib, sys\n"
             f"with pathlib.Path({str(self.log_file)!r}).open('a', encoding='utf-8') as f:\n"
             "    f.write('systemctl ' + ' '.join(sys.argv[1:]) + '\\n')\n"
@@ -202,7 +202,11 @@ class CameraKillTest(unittest.TestCase):
         mode = HELPER_PATH.stat().st_mode
         self.assertTrue(mode & stat.S_IXUSR, "helper must be executable (0755)")
         head = HELPER_PATH.read_text(encoding="utf-8").splitlines()[:5]
-        self.assertTrue(head[0].startswith("#!/usr/bin/python3"))
+        # Accept both #!/usr/bin/python3 and store-rewritten shebangs (e.g. Nix patchShebangs).
+        self.assertTrue(
+            head[0].startswith("#!") and "python3" in head[0],
+            f"expected a python3 shebang, got {head[0]!r}",
+        )
         spdx_tag = "SPDX-" + "License-Identifier: GPL-2.0-or-later"
         self.assertTrue(any(spdx_tag in line for line in head))
 

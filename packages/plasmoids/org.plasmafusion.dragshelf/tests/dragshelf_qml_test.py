@@ -229,8 +229,7 @@ class FakeDBusServices:
             self.proc.wait(timeout=2)
 
 
-FAKE_HELPER_SCRIPT = """#!/usr/bin/python3
-import json
+FAKE_HELPER_SCRIPT = f"#!{sys.executable}\n" + """import json
 import os
 import pathlib
 import sys

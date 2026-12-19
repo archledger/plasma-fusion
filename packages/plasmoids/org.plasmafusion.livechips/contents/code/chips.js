@@ -164,34 +164,80 @@ function remoteLoginDetail(login) {
     return parts.join(" · ");
 }
 
+// PulseAudio/PipeWire PA_INVALID_INDEX (UINT32_MAX), reported by pipewire-pulse for recording
+// streams whose source link is not bound yet (virtual sources, early streams, no session manager).
+var PA_INVALID_INDEX = 4294967295;
+
 // Whether a PulseAudio/PipeWire SourceOutput is a real microphone capture rather than a virtual
 // stream or a sink-monitor capture (cava, OBS desktop audio, EasyEffects monitor, pw-loopback).
-// STREAM: { virtualStream, deviceIndex, properties }; REAL_SOURCE_INDICES: array of real source
-// indices from SourceModel.
-function isRealMicStream(stream, realSourceIndices) {
+// STREAM: { virtualStream, deviceIndex, properties }; REAL_SOURCE_INDICES: real source indices
+// from SourceModel; REAL_SOURCE_NAMES / MONITOR_SOURCE_NAMES (optional): source names from
+// SourceModel for validating PipeWire streams whose deviceIndex is PA_INVALID_INDEX.
+// Optional fifth argument `options` supplies { realNodeIds, monitorIndices, monitorNodeIds,
+// defaultSource, defaultSourceIndex } so numeric node.target (object.id) vs target.object
+// (object.serial/index) stay in separate identifier namespaces and @DEFAULT_SOURCE@ aliases
+// resolve against the actual default source before classification.
+function isRealMicStream(stream, realSourceIndices, realSourceNames, monitorSourceNames, options) {
     if (!stream || stream.virtualStream === true) {
         return false;
     }
-    var dev = Number(stream.deviceIndex);
-    if (!isFinite(dev) || dev < 0) {
-        return false;
-    }
-    var matched = false;
-    if (Array.isArray(realSourceIndices)) {
-        for (var i = 0; i < realSourceIndices.length; ++i) {
-            if (Number(realSourceIndices[i]) === dev) {
-                matched = true;
-                break;
-            }
+    var opts = (options && typeof options === "object") ? options : null;
+    var realNodeIds = opts ? opts.realNodeIds : null;
+    var monitorIndices = opts ? opts.monitorIndices : null;
+    var monitorNodeIds = opts ? opts.monitorNodeIds : null;
+    function hasAny(collection) {
+        if (Array.isArray(collection)) {
+            return collection.length > 0;
         }
-    } else if (realSourceIndices && typeof realSourceIndices.has === "function") {
-        matched = realSourceIndices.has(dev);
+        return !!(collection && typeof collection.size === "number" && collection.size > 0);
     }
-    if (!matched) {
+    function hasIndex(collection, value) {
+        if (Array.isArray(collection)) {
+            for (var i = 0; i < collection.length; ++i) {
+                if (Number(collection[i]) === value) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        if (collection && typeof collection.has === "function") {
+            return collection.has(value);
+        }
         return false;
     }
-    var props = stream.properties;
-    if (props && typeof props === "object") {
+    function hasName(collection, lowerName) {
+        if (!lowerName) {
+            return false;
+        }
+        if (Array.isArray(collection)) {
+            for (var i = 0; i < collection.length; ++i) {
+                if (String(collection[i] || "").trim().toLowerCase() === lowerName) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        if (collection && typeof collection.forEach === "function") {
+            var found = false;
+            collection.forEach(function (entry) {
+                if (!found && String(entry || "").trim().toLowerCase() === lowerName) {
+                    found = true;
+                }
+            });
+            return found;
+        }
+        return false;
+    }
+    function isMonitorName(value) {
+        return value.length >= 8 && value.slice(-8) === ".monitor";
+    }
+    if (!hasAny(realSourceIndices)) {
+        return false;
+    }
+    var props = (stream.properties && typeof stream.properties === "object") ? stream.properties : null;
+    var targetKey = "";
+    var target = "";
+    if (props) {
         if (String(props["stream.capture.sink"] || "").trim().toLowerCase() === "true") {
             return false;
         }
@@ -200,15 +246,78 @@ function isRealMicStream(stream, realSourceIndices) {
             return false;
         }
         var nodeName = String(props["node.name"] || "").trim().toLowerCase();
-        if (nodeName.length >= 8 && nodeName.slice(-8) === ".monitor") {
+        if (isMonitorName(nodeName)) {
             return false;
         }
-        var targetObj = String(props["target.object"] || "").trim().toLowerCase();
-        if (targetObj.length >= 8 && targetObj.slice(-8) === ".monitor") {
-            return false;
+        var targetKeys = ["target.object", "node.target", "target.node"];
+        for (var k = 0; k < targetKeys.length; ++k) {
+            var tk = targetKeys[k];
+            var tv = String(props[tk] || "").trim().toLowerCase();
+            if (tv.length === 0) {
+                continue;
+            }
+            if (isMonitorName(tv)
+                    || tv === "@default_monitor@"
+                    || tv === "@default_sink@"
+                    || tv === "@default_audio_sink@"
+                    || hasName(monitorSourceNames, tv)) {
+                return false;
+            }
+            if (/^[0-9]+$/.test(tv)) {
+                var tvNum = Number(tv);
+                if (tk === "target.object" && hasIndex(monitorIndices, tvNum)) {
+                    return false;
+                }
+                if (tk === "node.target" && hasIndex(monitorNodeIds, tvNum)) {
+                    return false;
+                }
+            }
+            if (target.length === 0) {
+                targetKey = tk;
+                target = tv;
+            }
         }
     }
-    return true;
+    var dev = Number(stream.deviceIndex);
+    if (isFinite(dev) && dev >= 0 && dev !== PA_INVALID_INDEX) {
+        return hasIndex(realSourceIndices, dev);
+    }
+    if (target.length === 0) {
+        return false;
+    }
+    if (target === "@default_source@" || target === "@default_audio_source@") {
+        if (!opts) {
+            return false;
+        }
+        var defName = typeof opts.defaultSource === "string"
+            ? opts.defaultSource.trim().toLowerCase() : "";
+        if (defName.length > 0) {
+            if (isMonitorName(defName)
+                    || defName === "@default_monitor@"
+                    || hasName(monitorSourceNames, defName)) {
+                return false;
+            }
+            return hasName(realSourceNames, defName);
+        }
+        var defIdx = opts.defaultSourceIndex !== undefined && opts.defaultSourceIndex !== null
+            ? Number(opts.defaultSourceIndex) : -1;
+        return isFinite(defIdx) && defIdx >= 0 && defIdx !== PA_INVALID_INDEX
+            && hasIndex(realSourceIndices, defIdx) && !hasIndex(monitorIndices, defIdx);
+    }
+    if (hasName(realSourceNames, target)) {
+        return true;
+    }
+    if (/^[0-9]+$/.test(target)) {
+        var numTarget = Number(target);
+        if (targetKey === "target.object") {
+            return hasIndex(realSourceIndices, numTarget) && !hasIndex(monitorIndices, numTarget);
+        }
+        if (targetKey === "node.target") {
+            return hasIndex(realNodeIds, numTarget) && !hasIndex(monitorNodeIds, numTarget);
+        }
+        return false;
+    }
+    return false;
 }
 
 // Normalize a desktop/application ID for comparison (lowercase, without trailing .desktop).
