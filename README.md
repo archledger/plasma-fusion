@@ -85,9 +85,9 @@ Clipboard & Snippets, Dynamic Tiling, and Tablet Posture — shipped as native p
 
 | Capability | Stock *(default)* | Full *(opt-in: Fedora 44 & Arch)* |
 |:--|:--|:--|
-| Shell, themes, Snap Layouts & all `v0.11.0` C++ tools | Yes | Yes |
+| Shell, themes, Snap Layouts & all `v0.12.0` C++ tools | Yes | Yes |
 | Compositor & security updates | Stock distro KWin | Pinned [`archledger/kwin`](https://github.com/archledger/kwin) fork |
-| Dynamic tiling (`Master/Stack`, `Dwindle`) | No | Yes (per-workspace) |
+| Dynamic tiling (`Master/Stack`, `Dwindle`, `Columns`) | No | Yes (per-workspace) |
 | Native tablet edge swipes, split-pair cards & pen scroll | Stock KWin edges | Yes (`plasma-fusion-navigation`) |
 | Return to Stock | Already Stock | `install.sh --full-restore` |
 
@@ -97,12 +97,12 @@ Clipboard & Snippets, Dynamic Tiling, and Tablet Posture — shipped as native p
 
 | Distro | Channel | Stock | Full *(opt-in)* |
 |:--|:--|:--|:--|
-| **Fedora 44** | Copr `archledger/plasma-fusion` | 7 core RPMs | `archledger/plasma-fusion-full` |
-| **Fedora 45** | Copr `archledger/plasma-fusion` | 7 core RPMs | Stock only |
-| **Arch & derivatives** | AUR `plasma-fusion` | 7 core packages | `[plasma-fusion-full]` repo |
-| **Ubuntu / Kubuntu 26.10** | PPA `ppa:archledger/plasma-fusion` | 7 core `.deb`s | Stock only |
-| **Debian testing & KDE neon** | Signed release `.deb`s | 7 core `.deb`s | Stock only |
-| **NixOS (unstable)** | Flake / NixOS module | 7 core derivations | Stock only |
+| **Fedora 44** | Copr `archledger/plasma-fusion` | 8 core RPMs | `archledger/plasma-fusion-full` |
+| **Fedora 45** | Copr `archledger/plasma-fusion` | 8 core RPMs | Stock only |
+| **Arch & derivatives** | AUR `plasma-fusion` | 8 core packages | `[plasma-fusion-full]` repo |
+| **Ubuntu / Kubuntu 26.10** | PPA `ppa:archledger/plasma-fusion` | 8 core `.deb`s | Stock only |
+| **Debian testing & KDE neon** | Signed release `.deb`s | 8 core `.deb`s | Stock only |
+| **NixOS (unstable)** | Flake / NixOS module | 8 core derivations | Stock only |
 
 Install from your native channel, run `plasma-fusion setup` in your Plasma session, and **log out and back in once**:
 
@@ -111,7 +111,8 @@ Install from your native channel, run `plasma-fusion setup` in your Plasma sessi
 sudo dnf copr enable archledger/plasma-fusion
 sudo dnf install plasma-fusion plasma-fusion-decoration \
   plasma-fusion-settings plasma-fusion-navigation \
-  plasma-fusion-quicklook plasma-fusion-copytext plasma-fusion-style
+  plasma-fusion-quicklook plasma-fusion-copytext \
+  plasma-fusion-style plasma-fusion-launcherentry
 plasma-fusion setup
 ```
 
@@ -119,7 +120,8 @@ plasma-fusion setup
 ```sh
 yay -S --needed plasma-fusion plasma-fusion-decoration \
   plasma-fusion-settings plasma-fusion-navigation \
-  plasma-fusion-quicklook plasma-fusion-copytext plasma-fusion-style
+  plasma-fusion-quicklook plasma-fusion-copytext \
+  plasma-fusion-style plasma-fusion-launcherentry
 plasma-fusion setup
 ```
 
@@ -129,7 +131,8 @@ sudo add-apt-repository ppa:archledger/plasma-fusion
 sudo apt-get update
 sudo apt-get install plasma-fusion plasma-fusion-decoration \
   plasma-fusion-settings plasma-fusion-navigation \
-  plasma-fusion-quicklook plasma-fusion-copytext plasma-fusion-style
+  plasma-fusion-quicklook plasma-fusion-copytext \
+  plasma-fusion-style plasma-fusion-launcherentry
 plasma-fusion setup
 ```
 
@@ -155,7 +158,7 @@ Download the pinned script and signed checksums, verify in an isolated GPG keyri
 ```bash
 (
   set -euo pipefail
-  v=v0.11.0
+  v=v0.12.0
   fp=F35053398E3C80FE20891B82C10B8492BD7F30C6
   base="https://github.com/archledger/plasma-fusion/releases/download/$v"
   raw="https://raw.githubusercontent.com/archledger/plasma-fusion/$v"

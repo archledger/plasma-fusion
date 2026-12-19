@@ -1,3 +1,23 @@
+plasma-fusion (0.12.0-1) unstable; urgency=medium
+
+  * Stock Plasma Wayland shell exclusives: drop-down scratchpad, Always-on-Top
+    border and sticky floating toggle, Named Workspace Sets (3+ apps), Wayland
+    Drag Shelf, Live Chips 2.0, Global Mic/Camera Kill Switch with Pre-Call
+    Check, and One-Click Presentation Privacy Curtain.
+  * Cross-toolkit and Chromium/Steam native integration: Chrome Qt 6 shim,
+    plasma-fusion-launcherentry Unity LauncherEntry D-Bus monitor, GTK 3/4
+    parity and LeftCircles CSD sync, tablet CSD preservation, opt-in Flatpak
+    and Electron Wayland toggles, weak toolkit dependencies, and opt-in
+    Plasma 6.8 Style::Shadow rules.
+  * Per-workspace dynamic tiling polish and P2 layouts (Columns, Tile Zoom,
+    Drag-to-Swap, settlement-gated Layout OSD, ActiveWindowBorder, KCM Tiling
+    card, 19-action presets, and Clock Pill layout glyphs).
+  * Fractional HiDPI precision across Xcursors, QML hairlines, C++ rendering,
+    thumbnail shaders, 4K OLED-dithered boot/startup assets, greeter HiDPI
+    sync, and Display / HiDPI status diagnostics.
+
+ -- Wisbendji Fimerlus <archledger236@gmail.com>  Sat, 19 Dec 2026 09:30:00 -0500
+
 plasma-fusion (0.11.0-1) unstable; urgency=medium
 
   * Clipboard & Snippets 2.0, Launcher 2.0, and Quick Settings daily

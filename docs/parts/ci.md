@@ -253,7 +253,7 @@ with status 3; the next nightly takes the build.
 - Social preview: the dark desktop board (`design/previews/Main.webp` scaled to 1024x640 and
   centred on 1280x640, each side filled with the board's edge colour row by row).
 - OpenSSF Best Practices badge: passing, project 15168 (https://www.bestpractices.dev/projects/15168,
-  registered 2026-10-02). Tagged releases (`v0.2.0` through `v0.11.0`, semantic versions, signed
+  registered 2026-10-02). Tagged releases (`v0.2.0` through `v0.12.0`, semantic versions, signed
   tags, `SHA256SUMS.asc`, and release notes) are active; dynamic analysis runs via ClusterFuzzLite
   ("Fuzzing", above) and `sanitizers.yml`.
 

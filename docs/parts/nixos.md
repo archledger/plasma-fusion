@@ -45,11 +45,11 @@ tile out.
 
 ## Install
 
-With flakes, add the input and the module (pin a release tag such as `v0.11.0`):
+With flakes, add the input and the module (pin a release tag such as `v0.12.0`):
 
 ```nix
 {
-  inputs.plasma-fusion.url = "github:archledger/plasma-fusion/v0.11.0";
+  inputs.plasma-fusion.url = "github:archledger/plasma-fusion/v0.12.0";
   inputs.plasma-fusion.inputs.nixpkgs.follows = "nixpkgs";
 
   outputs = { nixpkgs, plasma-fusion, ... }: {
@@ -66,7 +66,7 @@ With flakes, add the input and the module (pin a release tag such as `v0.11.0`):
 
 `flake.nix` also offers the packages (`packages.<system>.{plasma-fusion, plasma-fusion-decoration,
 plasma-fusion-settings, plasma-fusion-navigation, plasma-fusion-quicklook,
-plasma-fusion-copytext, plasma-fusion-style}`), and `nix flake check` builds them. Its own `nixpkgs` input follows nixos-unstable; with `follows` the system's nixpkgs is used instead.
+plasma-fusion-copytext, plasma-fusion-style, plasma-fusion-launcherentry}`), and `nix flake check` builds them. Its own `nixpkgs` input follows nixos-unstable; with `follows` the system's nixpkgs is used instead.
 
 Without flakes, in the system configuration, for example `/etc/nixos/plasma-fusion.nix` imported from
 `configuration.nix`, with the source pinned to a commit:

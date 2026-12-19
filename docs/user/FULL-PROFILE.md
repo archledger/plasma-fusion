@@ -13,15 +13,19 @@ direction.
 ## What already works on Stock
 
 Over 95 % of Plasma Fusion runs on your distribution's stock KWin with zero
-compositor changes—including **every `v0.11.0` productivity tool**:
+compositor changes—including **every `v0.12.0` productivity tool**:
 
-- Top Bar, Global Menu, Live Chips & Dynamic Island, Floating Dock, Desktop
+- Top Bar, Global Menu, Live Chips 2.0 & Dynamic Island, Wayland Drag Shelf,
+  Floating Dock (with Unity LauncherEntry badges and download rings), Desktop
   Cards, Dark/Light/Sunset themes, `KDecoration3` title bars, and
   `PlasmaFusion` Qt widget style.
 - Launcher 2.0, Quick Look (Markdown, CSV, streaming archives), Copy Text
   4-mode overlay (OCR, Pin-to-Screen, OKLCH color loupe, offline QR), Clipboard
   & Snippets 2.0, Quick Settings (adjustable width, VPN/Tailscale, A2DP lock,
-  Charge Limit), and v2 JSON profile export/import.
+  Mic & Camera Kill Switch, Presentation Privacy Curtain—with full-screen,
+  region, and screenshot capture exclusion on Stock, while redacting a directly
+  selected single window from PipeWire screencasting requires Full—Charge Limit),
+  Named Workspace Sets, Drop-down Scratchpad, and v2 JSON profile export/import.
 - Snap Layouts (`Meta+Z` and `Meta+Arrows`), window placement memory, tablet
   posture, paged Home screen, borderless split screen with center divider, and
   the Pen menu.
@@ -32,9 +36,10 @@ Opt into the Full Profile only if you run **Fedora 44** or **Arch Linux
 (`x86_64`)** and want compositor-native features that upstream KWin does not
 provide yet:
 
-1. **Per-workspace dynamic tiling (`Master/Stack` & `Dwindle`):** Auto-tile
-   windows per workspace from the Top Bar tiling pill or guided keyboard
-   presets (`plasma-fusion tiling-shortcuts apply vim` or `arrows`).
+1. **Per-workspace dynamic tiling (`Master/Stack`, `Dwindle` & `Columns`):**
+   Auto-tile windows per workspace from the Top Bar tiling pill or guided
+   19-action keyboard presets (`plasma-fusion tiling-shortcuts apply vim` or
+   `arrows`).
 
 ![Full Profile Master/Stack dynamic tiling showing Top Bar Global Menu, Master/Stack pill, and Konsole running plasma-fusion status alongside Kate and Dolphin](../assets/screenshots/tiling-snap.webp)
 
@@ -102,7 +107,7 @@ and scripts load. Verify active compositor capabilities anytime with
 ### Returning to Stock KWin
 
 You can return to your distribution's stock KWin at any time while keeping all
-seven Plasma Fusion packages and your settings intact:
+eight Plasma Fusion packages and your settings intact:
 
 ```sh
 # Fedora 44 (Plasma terminal, TTY, or SSH)

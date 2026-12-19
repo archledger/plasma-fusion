@@ -9,50 +9,50 @@ points directly at every line that runs as root, enters KWin or every Qt 6 proce
 restricted D-Bus permission, parses untrusted network or package data, or runs before the desktop
 starts.
 
-All line counts below are measured directly from this repository at release `0.11.0` (production
+All line counts below are measured directly from this repository at release `0.12.0` (production
 sources, excluding `tests/`). For the full threat model and known gaps, see
 [`../SECURITY-ASSURANCE.md`](../SECURITY-ASSURANCE.md).
 
 ## Critical-path code inventory
 
-### Tier 1 — Root, `sudo`, polkit, and early boot (9,262 lines)
+### Tier 1 — Root, `sudo`, polkit, and early boot (9,459 lines)
 
 | Component | Path | Lines | Runs as |
 |---|---|---|---|
-| Release installer (+ inline `ns-chroot.c` at L1210–1324, 115 L) | `scripts/install.sh` | 3,316 | User -> `sudo` for packages/repos; userns for Arch chroot |
-| Arch full-profile atomic `libalpm` restore & uninstall helper | `tools/system/arch-full-restore.c` | 2,947 | `root` (compiled on host during Arch `--full-restore` / full `uninstall`) |
+| Release installer (+ inline `ns-chroot.c` at L1210–1324, 115 L) | `scripts/install.sh` | 3,333 | User -> `sudo` for packages/repos; userns for Arch chroot |
+| Arch full-profile atomic `libalpm` restore & uninstall helper | `tools/system/arch-full-restore.c` | 2,949 | `root` (compiled on host during Arch `--full-restore` / full `uninstall`) |
 | Charge-limit helper, polkit policy & boot/resume persistence | `packages/power/charge-limit/plasma-fusion-charge-limit`<br>`packages/power/charge-limit/org.plasmafusion.charge-limit.policy`<br>`packages/power/charge-limit/plasma-fusion-charge-limit.service`<br>`packages/power/charge-limit/90-plasma-fusion-charge-limit.rules`<br>`packages/power/charge-limit/plasma-fusion-charge-limit-sleep` | 271<br>21<br>40<br>8<br>11 | `root` via `pkexec` (`org.plasmafusion.charge-limit`), static udev-triggered oneshot unit, and `system-sleep` resume hook |
-| Login greeter apply / restore | `tools/system/greeter-apply.sh`<br>`tools/system/greeter-restore.sh` | 1,164<br>547 | `root` (drops to `plasmalogin` / file owner via `setpriv`) |
+| Login greeter apply / restore | `tools/system/greeter-apply.sh`<br>`tools/system/greeter-restore.sh` | 1,323<br>566 | `root` (drops to `plasmalogin` / file owner via `setpriv`) |
 | Plymouth boot splash install / uninstall | `tools/system/plymouth-install.sh`<br>`tools/system/plymouth-uninstall.sh` | 504<br>304 | `root` (install time); Plymouth early boot |
 | Arch AUR pacman rebuild-notice hook | `packaging/arch/plasma-fusion-rebuild` | 129 | `root` (`libalpm` post-transaction, read-only print) |
 
-### Tier 2 — Compositor, greeter, restricted D-Bus, and in-process C++ (45,384 lines)
+### Tier 2 — Compositor, greeter, restricted D-Bus, and in-process C++ (49,246 lines)
 
 | Component | Path | C/C++ | QML/JS | Other | Context |
 |---|---|---|---|---|---|
-| Copy-text selection overlay + OCR helper | `packages/copytext-cpp/src/`<br>`packages/copytext/plasma-fusion-copytext` | 2,437 | 1,244 | 255 (Bash) | Restricted `org.kde.KWin.ScreenShot2` D-Bus interface; `LayerShellQt::LayerTop` pin windows; OKLCH picker; ZXing QR/barcode decoder |
-| KDecoration3 window decoration | `packages/decoration-cpp/src/` | 2,818 | 0 | — | In-process inside `kwin_wayland` (`#305` exact `kdecoration`+`qt` ABI gate) |
-| Tablet navigation KWin effect | `packages/navigation-cpp/src/` | 2,635 | 1,971 | — | In-process inside `kwin_wayland` |
-| Qt 6 widget style plugin (`PlasmaFusion`) | `packages/style-cpp/src/` | 4,298 | 0 | — | In-process inside **every Qt 6 app** |
-| Unity LauncherEntry QML module (`org.plasmafusion.launcherentry`) | `packages/launcherentry-cpp/src/` | 818 | 0 | — | Optional in-process `plasmashell` dock QML module; public `Qt6::{Core,DBus,Qml}` only; ref-counted `/Unity` + `com.canonical.Unity` registration and sanitized session-bus `Update` signals (`256`/`64` caps) |
-| System Settings KCM (`kcm_plasmafusion`) | `packages/kcm-cpp/src/` | 8,198 | 2,747 | — | In-process inside `systemsettings` |
-| Quick Look file viewer | `packages/quicklook-cpp/src/` | 3,063 | 1,335 | — | Standalone user Qt/QML viewer (`libarchive` allowlist, `MarkdownNoHTML` + deny-all `OfflineNetworkAccessManagerFactory`, RFC 4180 CSV) |
+| Copy-text selection overlay + OCR helper | `packages/copytext-cpp/src/`<br>`packages/copytext/plasma-fusion-copytext` | 2,467 | 1,269 | 255 (Bash) | Restricted `org.kde.KWin.ScreenShot2` D-Bus interface; `LayerShellQt::LayerTop` pin windows; OKLCH picker; ZXing QR/barcode decoder |
+| KDecoration3 window decoration | `packages/decoration-cpp/src/` | 2,970 | 0 | — | In-process inside `kwin_wayland` (`#305` exact `kdecoration`+`qt` ABI gate) |
+| Tablet navigation KWin effect | `packages/navigation-cpp/src/` | 2,635 | 1,975 | — | In-process inside `kwin_wayland` |
+| Qt 6 widget style plugin (`PlasmaFusion`) | `packages/style-cpp/src/` | 5,606 | 0 | — | In-process inside **every Qt 6 app** |
+| Unity LauncherEntry QML module (`org.plasmafusion.launcherentry`) | `packages/launcherentry-cpp/src/` | 840 | 0 | — | Optional in-process `plasmashell` dock QML module; public `Qt6::{Core,DBus,Qml}` only; ref-counted `/Unity` + `com.canonical.Unity` registration and sanitized session-bus `Update` signals (`256`/`64` caps) |
+| System Settings KCM (`kcm_plasmafusion`) | `packages/kcm-cpp/src/` | 10,057 | 3,046 | — | In-process inside `systemsettings` |
+| Quick Look file viewer | `packages/quicklook-cpp/src/` | 3,103 | 1,400 | — | Standalone user Qt/QML viewer (`libarchive` allowlist, `MarkdownNoHTML` + deny-all `OfflineNetworkAccessManagerFactory`, RFC 4180 CSV) |
 | Optional notification applet + gate/watcher (Fedora 44+) | `packages/notifications-cpp/src/`<br>`packages/notifications-cpp/gate/` | 1,695 | 4,905 | 504 (sh/Py) | Private-path `plasmashell` plugin + `pidfd`/`SIGUSR2` watcher |
-| Lock screen shell | `packages/lockscreen/org.plasmafusion.lockshell/` | 0 | 4,562 | — | `kscreenlocker_greet` (PAM auth unchanged) |
-| SDDM login theme | `packages/sddm-theme/` | 0 | 1,899 | — | Unprivileged `sddm` greeter user |
+| Lock screen shell | `packages/lockscreen/org.plasmafusion.lockshell/` | 0 | 4,578 | — | `kscreenlocker_greet` (PAM auth unchanged) |
+| SDDM login theme | `packages/sddm-theme/` | 0 | 1,941 | — | Unprivileged `sddm` greeter user |
 | Optional full-profile KWin fork | `archledger/kwin` (separate repo) | external | — | — | Replaces distro KWin when `--full` is enabled |
 
 *(In `packages/notifications-cpp/src/`, most lines are KDE's upstream Plasma 6.8.4 notification
 applet tracked in `packages/notifications-cpp/UPSTREAM-FILES`; the Plasma Fusion delta is the
 banner keyboard triage, version gate, and `gate/` wrapper.)*
 
-### Tier 3 — Network, login gate, user services, parsers, and shell callers (17,307 lines + 13 QML files)
+### Tier 3 — Network, login gate, user services, parsers, and shell callers (19,202 lines + 13 QML files)
 
 | Component | Path | Lines | Exposure |
 |---|---|---|---|
 | Captive-portal sign-in resolver | `packages/portal-login/plasma-fusion-portal-login` | 1,115 | Hostile Wi-Fi DHCP/HTTP/HTML/JS/JSON/gzip (click-initiated only; ClusterFuzzLite fuzzed) |
-| Pre-desktop login compatibility gate | `tools/device/gate/plasma-fusion-gate.sh` | 2,553 | Runs before KWin/plasmashell on every login (`timeout -k 1 4`, always exits 0) |
-| Profile portability & tiling-shortcut CLI | `tools/device/profile-io.py` | 5,508 | Untrusted v1/v2 JSON profile import (8 MiB cap, `O_NOFOLLOW` symlink/FIFO refusal, shortcut allowlist, atomic `0600` writes) |
+| Pre-desktop login compatibility gate | `tools/device/gate/plasma-fusion-gate.sh` | 3,411 | Runs before KWin/plasmashell on every login (`timeout -k 1 4`, always exits 0) |
+| Profile portability & tiling-shortcut CLI | `tools/device/profile-io.py` | 6,506 | Untrusted v1/v2 JSON profile import (8 MiB cap, `O_NOFOLLOW` symlink/FIFO refusal, shortcut allowlist, atomic `0600` writes) |
 | Named Workspace Sets helper | `packages/workspacesets/plasma-fusion-workspace-set` | 1,430 | Local-only `.desktop` parsing, strict `SET_ID_RE`/`DESKTOP_ID_RE` validation, `O_NOFOLLOW` + `0600` atomic JSON/IPC writes (1 MiB / 32 sets / 1..12 apps), zero `shell=True`, zero network |
 | Discrete-GPU `.desktop` launcher helper | `packages/gpu-launch/plasma-fusion-gpu-launch` | 550 | Parses third-party `.desktop` `Exec=`/`Path=` without shell evaluation (strict `DESKTOP_ID_RE`, spawns via `kstart --`) |
 | Wayland plain-text clipboard reader | `packages/clipboard-plain/plasma-fusion-clipboard-plain` | 482 | Raw Wayland `ext_data_control_v1`/`zwlr_data_control_v1` wire reader (honors `x-kde-passwordManagerHint=secret`, 1 MiB / 64 KiB frame caps) |
@@ -60,7 +60,7 @@ banner keyboard triage, version gate, and `gate/` wrapper.)*
 | Direct V4L2 camera reader detector | `packages/livechips-v4l2/plasma-fusion-v4l2-readers` | 385 | Read-only `/proc/<pid>/fd/*` `readlink` scanner (never opens `/dev/video*`; control/BiDi sanitization, pure ASCII JSON) |
 | Software camera kill switch helper | `packages/privacy-killswitch/plasma-fusion-camera-kill` | 608 | User WirePlumber drop-in (`O_NOFOLLOW`, `0600` atomic write, marker check before unlink) + bounded `pw-dump`/`pw-link`/`systemctl --user` calls |
 | Presentation Privacy Curtain orchestrator | `packages/presentation/plasma-fusion-presentation` | 1,489 | Atomic `0600` (`O_NOFOLLOW`) crash-safe state persistence, strict `--excluded-apps` token validation, `plasma-fusion-config-write` and `busctl` D-Bus calls |
-| Familiar app icons daemon | `packages/appicons/plasma-fusion-app-icons` | 705 | Reads third-party `.desktop` files and renders untrusted SVGs |
+| Familiar app icons daemon | `packages/appicons/plasma-fusion-app-icons` | 744 | Reads third-party `.desktop` files and renders untrusted SVGs |
 | Power tiers daemon | `packages/powerfx/plasma-fusion-powerfx` | 606 | Listens to UPower / power-profiles-daemon D-Bus signals |
 | Weather card | `packages/plasmoids/org.plasmafusion.weathercard/` | — | Opt-in Plasma `weather` data engine (`>= 10 min` polling, `isSafeSource`) |
 | `plasma5support` `executable` callers | 13 QML files (`dock`, `launcher`, `quicksettings`, `pen`, `meters`, `systemcard`, `livechips`, `dragshelf`, `desktop`, `plasmafusion-snap`) | — | Shell command lines built from widget state |
@@ -109,8 +109,8 @@ Start with the code that actually runs as `root` on a user's machine.
      before verifying stock candidates, and the 19-scenario container + ASan/UBSan harness
      (`tools/tests/packages/arch-full-restore.sh` and `tools/system/tests/arch-full-restore-unit.c`).
 5. **Restricted KWin screenshot permission & capture modes (`packages/copytext-cpp/` + `packages/copytext/plasma-fusion-copytext`):**
-   - Read `packages/copytext-cpp/src/capture.cpp` (112 L), `overlay.cpp` (630 L), `pin.cpp` (546 L),
-     `barcode.cpp` (195 L), `colorpicker.cpp` (193 L), `ocrlang.cpp` (265 L), and the Bash helper
+   - Read `packages/copytext-cpp/src/capture.cpp` (112 L), `overlay.cpp` (633 L), `pin.cpp` (546 L),
+     `barcode.cpp` (195 L), `colorpicker.cpp` (208 L), `ocrlang.cpp` (265 L), and the Bash helper
      `packages/copytext/plasma-fusion-copytext` (255 L).
    - Verify: `Start()` takes and returns nothing; capture always covers screens visibly (no silent
      capture); pipe framing validates `raw` format, dimensions, and stride (`readRawImage`); cropped
@@ -132,14 +132,14 @@ Start with the code that actually runs as `root` on a user's machine.
      QML engine; RFC 4180 CSV bounds reads to `512 KiB`, `2,000` rows, `100` columns, and `4,096`
      chars/cell; all three parsers run under `quicklook-fuzz` with ASan/UBSan.
 7. **In-process ABI gates (`decoration-cpp`, `style-cpp`, `navigation-cpp`, `notifications-cpp`):**
-   - Check `decoration_abi_ok()` (line 643, `#305` exact `kdecoration` + `qt` match strictly from
-     system `XDG_DATA_DIRS`, never compared against `kwin`), `style_abi_ok()` (line 907), and
-     `navigation_abi_ok()` (line 985) in `tools/device/gate/plasma-fusion-gate.sh`, plus
+   - Check `decoration_abi_ok()` (line 667, `#305` exact `kdecoration` + `qt` match strictly from
+     system `XDG_DATA_DIRS`, never compared against `kwin`), `style_abi_ok()` (line 931), and
+     `navigation_abi_ok()` (line 1009) in `tools/device/gate/plasma-fusion-gate.sh`, plus
      `packages/navigation-cpp/src/plugin/fusionnavigation.cpp` (version + capability guard).
    - Check `packages/notifications-cpp/gate/plasma-fusion-notifications-select.in` (exact
      `plasma-workspace` source+build check) and `plasma-fusion-notifications-watch.in`
-     (`os.pidfd_open` + `signal.pidfd_send_signal(..., SIGUSR2)`), plus `make_backup()` (line 621)
-     and the vendor unit SHA-256 check (lines 3544 and 3644) in `tools/device/fusion-config.sh`.
+     (`os.pidfd_open` + `signal.pidfd_send_signal(..., SIGUSR2)`), plus `make_backup()` (line 668)
+     and the vendor unit SHA-256 check (lines 5285 and 5385) in `tools/device/fusion-config.sh`.
 8. **Lock screen and SDDM authentication delegation:**
    - Verify `packages/lockscreen/org.plasmafusion.lockshell/contents/lockscreen/LockScreenUi.qml`,
      `MainBlock.qml`, and `PasswordField.qml` never bypass `authenticator` and default
@@ -155,7 +155,7 @@ Start with the code that actually runs as `root` on a user's machine.
      and `fuzz/corpus/portal_login_fuzzer/`, wired into `.github/workflows/cflite-pr.yml` and
      replayed in `packages/portal-login/tests/portal_login_test.py`).
 10. **Profile portability, workspace sets, discrete-GPU launch, Wayland clipboard, drag shelf, and privacy helpers:**
-    - `tools/device/profile-io.py` (5,508 L): verify `read_regular_bounded` (`O_NOFOLLOW | O_NONBLOCK`,
+    - `tools/device/profile-io.py` (6,506 L): verify `read_regular_bounded` (`O_NOFOLLOW | O_NONBLOCK`,
       8 MiB portable profile cap), strict shortcut allowlist, snippet bounds (`200` items / `16 KiB`
       body), `Exec` injection refusal on App Pairs, `workspaceSets` bounds (`32` sets / `1..12` apps),
       and `0600` atomic writes.
@@ -181,10 +181,10 @@ Start with the code that actually runs as `root` on a user's machine.
       `packages/presentation/plasma-fusion-presentation` (1,489 L): verify `O_NOFOLLOW` + atomic
       `0600` state/drop-in writes, marker-checked unlinks, strict `--excluded-apps` token regex,
       and `shell=False` bounded subprocess calls.
-11. **Login gate (`tools/device/gate/plasma-fusion-gate.sh`, 2,553 L) and user services:**
+11. **Login gate (`tools/device/gate/plasma-fusion-gate.sh`, 3,411 L) and user services:**
     - Confirm `plasma-fusion-gate.sh` never calls GUI/D-Bus/systemd during `login`, uses atomic
       same-directory renames, and always exits 0 under its 4 s timeout wrapper.
-    - Audit `packages/appicons/plasma-fusion-app-icons` (705 L) for path traversal (`/` stripping),
+    - Audit `packages/appicons/plasma-fusion-app-icons` (744 L) for path traversal (`/` stripping),
       `follow_symlinks=False`, and child-process rendering limits. Inspect systemd units in
       `packages/{appicons,powerfx}/*.service`.
 12. **Audit every `plasma5support` `executable` caller in one command:**

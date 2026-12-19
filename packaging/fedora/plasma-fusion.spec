@@ -57,7 +57,7 @@
 %endif
 
 Name:           plasma-fusion
-Version:        0.11.0
+Version:        0.12.0
 Release:        1%{?dist}
 Summary:        Plasma Fusion desktop for KDE Plasma 6 (themes, widgets, icons, fonts)
 
@@ -819,6 +819,25 @@ grep -qx 'Exec=%{_libexecdir}/plasma-fusion/plasma-fusion-copytext-overlay' \
 %endif
 
 %changelog
+* Sat Dec 19 2026 Wisbendji Fimerlus <archledger236@gmail.com> - 0.12.0-1
+- Stock Plasma Wayland shell exclusives: drop-down scratchpad, Always-on-Top
+  border and sticky floating toggle, Named Workspace Sets (3+ apps), Wayland
+  Drag Shelf, Live Chips 2.0, Global Mic/Camera Kill Switch with Pre-Call
+  Check, and One-Click Presentation Privacy Curtain
+- Cross-toolkit and Chromium/Steam native integration: Chrome Qt 6 shim/QQC2/
+  QSS fidelity, plasma-fusion-launcherentry Unity LauncherEntry D-Bus monitor,
+  GTK 3/4 styling parity with LeftCircles CSD sync and portal high-contrast,
+  tablet CSD preservation, opt-in --flatpak/--electron-wayland, weak toolkit
+  deps, and opt-in Plasma 6.8 Style::Shadow rules for Chromium and Steam
+- Per-workspace dynamic tiling polish and P2 layouts: 16 backend fixes,
+  SmartGaps, DefaultWorkspaceLayout, AutoFloatApps, ActiveWindowBorder, KCM
+  Tiling card, 19-action vim/arrows presets, Clock Pill LayoutGlyph/menu,
+  Columns layout, Tile Zoom, Drag-to-Swap, and settlement-gated Layout OSD
+- HiDPI and fractional-scale precision: fractional Xcursor sizes, window-DPR
+  hairlines and C++ physical-pixel snapping, fwidth thumbnail shaders, 4K
+  OLED-dithered boot/startup assets, SDDM/plasmalogin HiDPI sync, and Display
+  / HiDPI status diagnostics
+
 * Thu Dec 17 2026 Wisbendji Fimerlus <archledger236@gmail.com> - 0.11.0-1
 - Clipboard & Snippets 2.0 (Snippets tab, offline date/time tokens, plain-text
   strip shortcut Ctrl+Meta+Alt+V, Alt+1..9 quick-pick) and Launcher 2.0
