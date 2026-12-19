@@ -172,6 +172,7 @@ run_shadow_step() { # CASE_DIR ACTION(enable|disable) DRY [BACKUP_DIR]
   local cdir=$1 action=$2 dry=$3 backup=${4:-}
   env -i LC_ALL=C.UTF-8 PATH="$cdir/bin:$cdir/sysbin" \
     HOME="$cdir/home" XDG_CONFIG_HOME="$cdir/home/.config" \
+    ${XDG_CONFIG_DIRS:+XDG_CONFIG_DIRS="$XDG_CONFIG_DIRS"} \
     XDG_STATE_HOME="$cdir/home/.local/state" \
     QT_PLUGIN_PATH="$cdir/plugins" PF_DECO_SYSTEM_PLUGINS="" \
     bash -c '
@@ -199,6 +200,7 @@ run_shadow_restore() { # CASE_DIR BACKUP_DIR DRY [LATER_DIRS...]
   shift 3
   env -i LC_ALL=C.UTF-8 PATH="$cdir/bin:$cdir/sysbin" \
     HOME="$cdir/home" XDG_CONFIG_HOME="$cdir/home/.config" \
+    ${XDG_CONFIG_DIRS:+XDG_CONFIG_DIRS="$XDG_CONFIG_DIRS"} \
     XDG_STATE_HOME="$cdir/home/.local/state" \
     bash -c '
       set -euo pipefail
@@ -708,6 +710,26 @@ for cls in stm_pos:
 for cls in stm_neg:
     assert not matches(stm_re, cls), f"steam regex matched negative: {cls}"
 PY
+
+# ---------- 8. Inherited XDG_CONFIG_DIRS / kdedefaults kwinrulesrc [General] Order preserved ----------
+C=$BASE/case8-inherited-xdg
+setup_case_env "$C" "6.8.4" 1 1 "org.plasmafusion.decoration"
+mkdir -p "$C/sys-xdg"
+printf '[sys-rule-1]\nDescription=System rule\nwmclass=kcalc\nwmclassmatch=1\n\n[General]\nOrder=sys-rule-1\n' >"$C/sys-xdg/kwinrulesrc"
+XDG_CONFIG_DIRS="$C/sys-xdg" run_shadow_step "$C" enable 0 >/dev/null
+check "8a --shadow-csd preserves inherited XDG_CONFIG_DIRS Order= ahead of managed UUIDs" \
+  test "$(kreadconfig6 --file "$C/home/.config/kwinrulesrc" --group General --key Order)" = "sys-rule-1,$UUID_CHROMIUM,$UUID_STEAM"
+check "8a system XDG_CONFIG_DIRS kwinrulesrc stays untouched" \
+  bash -c '! grep -q "$1" "$2"' _ "$UUID_CHROMIUM" "$C/sys-xdg/kwinrulesrc"
+
+C=$BASE/case8-inherited-kd
+setup_case_env "$C" "6.8.4" 1 1 "org.plasmafusion.decoration"
+mkdir -p "$C/sys-xdg" "$C/home/.config/kdedefaults"
+printf '[sys-rule-1]\nDescription=System rule\nwmclass=kcalc\nwmclassmatch=1\n\n[General]\nOrder=sys-rule-1\n' >"$C/sys-xdg/kwinrulesrc"
+printf '[kd-rule-1]\nDescription=KdeDefaults rule\nwmclass=kate\nwmclassmatch=1\n\n[General]\nOrder=kd-rule-1\n' >"$C/home/.config/kdedefaults/kwinrulesrc"
+XDG_CONFIG_DIRS="$C/sys-xdg" run_shadow_step "$C" enable 0 >/dev/null
+check "8b --shadow-csd prefers kdedefaults Order= over XDG_CONFIG_DIRS and appends managed UUIDs" \
+  test "$(kreadconfig6 --file "$C/home/.config/kwinrulesrc" --group General --key Order)" = "kd-rule-1,$UUID_CHROMIUM,$UUID_STEAM"
 
 echo "shadow-csd-unit: $PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]

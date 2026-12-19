@@ -210,6 +210,100 @@ QStringList parseRuleList(const QString &raw)
     }
     return out;
 }
+
+bool localFileHasOrderDeleteMarker(const QString &path)
+{
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly | QIODevice::Text)) {
+        return false;
+    }
+    bool inGeneral = false;
+    while (!f.atEnd()) {
+        const QString line = QString::fromUtf8(f.readLine()).trimmed();
+        if (line.startsWith(u'[')) {
+            QString hdr = line;
+            while (hdr.endsWith(u']') && hdr.contains(u"[$"_s)) {
+                const int idx = hdr.lastIndexOf(u"[$"_s);
+                if (idx <= 0) {
+                    break;
+                }
+                hdr = hdr.left(idx);
+            }
+            inGeneral = (hdr == u"[General]");
+            continue;
+        }
+        if (!inGeneral || line.isEmpty() || line.startsWith(u'#')) {
+            continue;
+        }
+        const int eq = line.indexOf(u'=');
+        const QString key = (eq >= 0 ? line.left(eq) : line).trimmed();
+        if (key.startsWith(u"Order[$"_s) && key.endsWith(u']') && key.mid(7, key.size() - 8).contains(u'd')) {
+            return true;
+        }
+    }
+    return false;
+}
+
+QStringList readInheritedKwinRulesOrder(const QString &userRulesPath, const QStringList &managedUuids)
+{
+    if (localFileHasOrderDeleteMarker(userRulesPath)) {
+        return {};
+    }
+    const QString configHome = QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation);
+    QStringList dirs;
+    if (!configHome.isEmpty()) {
+        dirs.append(configHome + u"/kdedefaults"_s);
+    }
+    const QString xdgDirs = qEnvironmentVariable("XDG_CONFIG_DIRS");
+    const QStringList rawDirs = xdgDirs.isEmpty() ? QStringList{u"/etc/xdg"_s} : xdgDirs.split(u':', Qt::SkipEmptyParts);
+    for (QString d : rawDirs) {
+        while (d.size() > 1 && d.endsWith(u'/')) {
+            d.chop(1);
+        }
+        if (!d.isEmpty() && d != configHome && !dirs.contains(d)) {
+            dirs.append(d);
+        }
+    }
+
+    QStringList inherited;
+    bool foundOrder = false;
+    QStringList fallbackRules;
+    QStringList fallbackGroups;
+    for (const QString &dir : dirs) {
+        const QString layerPath = dir + u"/kwinrulesrc"_s;
+        if (!QFileInfo::exists(layerPath)) {
+            continue;
+        }
+        if (localFileHasOrderDeleteMarker(layerPath)) {
+            foundOrder = true;
+            inherited.clear();
+            break;
+        }
+        KConfig layer(layerPath, KConfig::SimpleConfig);
+        const KConfigGroup gen(&layer, u"General"_s);
+        if (gen.hasKey("Order")) {
+            inherited = parseRuleList(gen.readEntry("Order", QString()));
+            foundOrder = true;
+            break;
+        }
+        if (fallbackRules.isEmpty() && gen.hasKey("rules")) {
+            const QString raw = gen.readEntry("rules", QString()).trimmed();
+            if (!raw.isEmpty()) {
+                fallbackRules = parseRuleList(raw);
+            }
+        }
+        for (const QString &grp : layer.groupList()) {
+            if (grp != u"General" && !managedUuids.contains(grp) && !fallbackGroups.contains(grp)) {
+                fallbackGroups.append(grp);
+            }
+        }
+    }
+    QStringList out = foundOrder ? inherited : (!fallbackRules.isEmpty() ? fallbackRules : fallbackGroups);
+    for (const QString &uid : managedUuids) {
+        out.removeAll(uid);
+    }
+    return out;
+}
 } // namespace
 
 QString PlasmaFusion::jsString(const QString &value)
@@ -2755,8 +2849,9 @@ bool PlasmaFusionKcm::applyShadowCsd(bool on)
         } else if (!rawRules.isEmpty()) {
             orderList = parseRuleList(rawRules);
         } else {
+            orderList = readInheritedKwinRulesOrder(rulesPath, managedUuids);
             for (const QString &grp : kwinRules.groupList()) {
-                if (grp != u"General" && !managedUuids.contains(grp)) {
+                if (grp != u"General" && !managedUuids.contains(grp) && !orderList.contains(grp)) {
                     orderList.append(grp);
                 }
             }

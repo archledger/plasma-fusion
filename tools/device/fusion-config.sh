@@ -4430,6 +4430,7 @@ sections.append((cur_header, cur_body))
 
 existing_order = []
 existing_rules = []
+local_order_deleted = False
 existing_managed = set()
 other_groups = []
 for header, body in sections:
@@ -4439,21 +4440,86 @@ for header, body in sections:
     if name == "General":
         for line in body:
             s = line.strip()
-            if s.startswith("#") or "=" not in line:
+            if s.startswith("#") or not s:
                 continue
-            key, val = line.split("=", 1)
-            k = key.strip()
-            if k == "Order":
+            key = line.split("=", 1)[0].strip() if "=" in line else s
+            if key.startswith("Order[$") and key.endswith("]") and "d" in key[7:-1]:
+                local_order_deleted = True
+                continue
+            if "=" not in line:
+                continue
+            _, val = line.split("=", 1)
+            if key == "Order":
                 existing_order.extend(split_csv(val))
-            elif k == "rules":
+            elif key == "rules":
                 existing_rules.extend(split_csv(val))
     elif name in MANAGED_SET:
         existing_managed.add(name)
     elif name and name not in other_groups:
         other_groups.append(name)
 
+
+def read_inherited_order():
+    if local_order_deleted:
+        return []
+    cfg_home = os.path.dirname(os.path.abspath(path))
+    dirs = [os.path.join(cfg_home, "kdedefaults")]
+    raw_xdg = os.environ.get("XDG_CONFIG_DIRS") or "/etc/xdg"
+    for d in raw_xdg.split(":"):
+        d = d.rstrip("/") or ("/" if d.startswith("/") else "")
+        if d and d != cfg_home and d not in dirs:
+            dirs.append(d)
+    fallback_rules = []
+    fallback_groups = []
+    for d in dirs:
+        layer = os.path.join(d, "kwinrulesrc")
+        if not os.path.isfile(layer):
+            continue
+        try:
+            with open(layer, encoding="utf-8", errors="replace") as fh:
+                layer_lines = fh.readlines()
+        except OSError:
+            continue
+        cur_sec = None
+        layer_order = None
+        layer_deleted = False
+        for ln in layer_lines:
+            st = ln.strip()
+            if st.startswith("[") and st.endswith("]"):
+                cur_sec = section_name(ln)
+                if cur_sec and cur_sec != "General" and cur_sec not in MANAGED_SET and cur_sec not in fallback_groups:
+                    fallback_groups.append(cur_sec)
+                continue
+            if cur_sec != "General" or not st or st.startswith("#"):
+                continue
+            k = ln.split("=", 1)[0].strip() if "=" in ln else st
+            if k.startswith("Order[$") and k.endswith("]") and "d" in k[7:-1]:
+                layer_deleted = True
+                layer_order = None
+                continue
+            if "=" not in ln:
+                continue
+            _, v = ln.split("=", 1)
+            if k == "Order":
+                layer_order = split_csv(v)
+                layer_deleted = False
+            elif k == "rules" and not fallback_rules:
+                rv = split_csv(v)
+                if rv:
+                    fallback_rules = rv
+        if layer_deleted:
+            return []
+        if layer_order is not None:
+            return layer_order
+    return fallback_rules if fallback_rules else fallback_groups
+
+
 base_order = []
-seed = list(existing_order) + [r for r in existing_rules if r not in existing_order] if (existing_order or existing_rules) else other_groups
+if existing_order or existing_rules:
+    seed = list(existing_order) + [r for r in existing_rules if r not in existing_order]
+else:
+    inherited = read_inherited_order()
+    seed = inherited + [g for g in other_groups if g not in inherited]
 for tok in seed:
     if tok not in MANAGED_SET and tok not in base_order:
         base_order.append(tok)

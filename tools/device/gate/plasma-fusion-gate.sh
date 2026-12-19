@@ -1401,19 +1401,20 @@ END {
     emitted = 1
   }
   if (gen_idx > 0) {
-    saw_order = 0; rules_val = ""
+    saw_order = 0; order_del = 0; rules_val = ""
     en = slen[gen_idx]
     while (en > 1 && slines[gen_idx, en] ~ /^[ \t]*\r?$/) en--
     for (i = 2; i <= en; i++) {
       line = slines[gen_idx, i]
       t = line; sub(/\r$/, "", t); sub(/^[ \t]+/, "", t); sub(/[ \t]+$/, "", t)
       eq = index(line, "=")
-      if (eq > 0 && substr(t, 1, 1) != "#") {
-        k = substr(line, 1, eq - 1); sub(/^[ \t]+/, "", k); sub(/[ \t]+$/, "", k)
+      if (t != "" && substr(t, 1, 1) != "#") {
+        k = (eq > 0 ? substr(line, 1, eq - 1) : t); sub(/^[ \t]+/, "", k); sub(/[ \t]+$/, "", k)
         basek = k; sub(/\[\$[a-zA-Z]*\]$/, "", basek)
         is_del = (k ~ /\[\$[a-zA-Z]*d[a-zA-Z]*\]$/)
-        if (!is_del && basek == "Order") saw_order = 1
-        if (!is_del && basek == "rules") {
+        if (is_del && basek == "Order") { order_del = 1; saw_order = 0 }
+        else if (!is_del && eq > 0 && basek == "Order") { saw_order = 1; order_del = 0 }
+        else if (!is_del && eq > 0 && basek == "rules") {
           rv = substr(line, eq + 1); sub(/\r$/, "", rv); sub(/^[ \t]+/, "", rv); sub(/[ \t]+$/, "", rv)
           if (rv != "") rules_val = rv
         }
@@ -1447,7 +1448,11 @@ END {
       print line
     }
     if (!saw_order) {
-      seed = (rules_val != "" ? rules_val : existing_non_gen)
+      if (rules_val != "") seed = rules_val
+      else {
+        inh = (order_del ? "" : ENVIRON["PF_GATE_INHERITED_ORDER"])
+        seed = (inh != "" && existing_non_gen != "" ? inh "," existing_non_gen : (inh != "" ? inh : existing_non_gen))
+      }
       print "Order=" append_list(seed)
     }
     emitted = 1
@@ -1459,9 +1464,11 @@ END {
       emitted = 1
     }
   } else {
+    inh = ENVIRON["PF_GATE_INHERITED_ORDER"]
+    seed = (inh != "" && existing_non_gen != "" ? inh "," existing_non_gen : (inh != "" ? inh : existing_non_gen))
     if (emitted) print ""
     print "[General]"
-    print "Order=" append_list(existing_non_gen)
+    print "Order=" append_list(seed)
   }
 }'
 shadowcsd_scan() {
@@ -1524,8 +1531,50 @@ shadowcsd_off_edit() {
     fi
   )
 }
+shadowcsd_inherited_order() {
+  local d f line_order='' fallback_rules=''
+  local -a dirs=("$CONFIG/kdedefaults") xdg_dirs=()
+  IFS=: read -r -a xdg_dirs <<<"${XDG_CONFIG_DIRS:-/etc/xdg}"
+  for d in "${xdg_dirs[@]}"; do
+    d=${d%/}
+    [ -n "$d" ] && [ "$d" != "$CONFIG" ] && [ "$d" != "$CONFIG/kdedefaults" ] || continue
+    dirs+=("$d")
+  done
+  for d in "${dirs[@]}"; do
+    f=$d/kwinrulesrc
+    [ -f "$f" ] && [ -r "$f" ] || continue
+    line_order=$(LC_ALL=C awk '
+      function hdr(t,   g) { g = t; while (g ~ /\[\$[a-zA-Z]*\]$/) sub(/\[\$[a-zA-Z]*\]$/, "", g); return substr(g, 2, length(g) - 2) }
+      BEGIN { sec = ""; ord = ""; has_ord = 0; del_ord = 0; rul = "" }
+      {
+        t = $0; sub(/\r$/, "", t); sub(/^[ \t]+/, "", t); sub(/[ \t]+$/, "", t)
+        if (substr(t, 1, 1) == "[") { sec = hdr(t); next }
+        if (sec != "General" || t == "" || substr(t, 1, 1) == "#") next
+        eq = index($0, "=")
+        k = (eq > 0 ? substr($0, 1, eq - 1) : t); sub(/^[ \t]+/, "", k); sub(/[ \t]+$/, "", k)
+        bk = k; sub(/\[\$[a-zA-Z]*\]$/, "", bk)
+        if (k ~ /\[\$[a-zA-Z]*d[a-zA-Z]*\]$/) { if (bk == "Order") { del_ord = 1; has_ord = 0; ord = "" }; next }
+        if (eq == 0) next
+        v = substr($0, eq + 1); sub(/\r$/, "", v); sub(/^[ \t]+/, "", v); sub(/[ \t]+$/, "", v)
+        if (bk == "Order") { ord = v; has_ord = 1; del_ord = 0 }
+        else if (bk == "rules" && v != "" && rul == "") { rul = v }
+      }
+      END {
+        if (del_ord) print "DEL"
+        else if (has_ord) print "ORD:" ord
+        else if (rul != "") print "RUL:" rul
+      }
+    ' "$f" 2>/dev/null || true)
+    case $line_order in
+      DEL) printf ''; return 0 ;;
+      ORD:*) printf '%s' "${line_order#ORD:}"; return 0 ;;
+      RUL:*) [ -n "$fallback_rules" ] || fallback_rules=${line_order#RUL:} ;;
+    esac
+  done
+  printf '%s' "$fallback_rules"
+}
 shadowcsd_on_edit() {
-  local kr=$CONFIG/kwinrulesrc src uid saved spec=''
+  local kr=$CONFIG/kwinrulesrc src uid saved spec='' inherited=''
   for uid in "${SHADOW_CSD_UUIDS[@]}"; do
     rec_has_file shadowcsd shadowcsd "$uid" || continue
     saved=$GATE/saved/shadowcsd-$uid.ini
@@ -1533,6 +1582,7 @@ shadowcsd_on_edit() {
     spec+="$uid"$'\t'"$saved"$'\n'
   done
   [ -n "$spec" ] || return 0
+  inherited=$(shadowcsd_inherited_order)
   [ -L "$kr" ] && kr=$(readlink -f "$kr")
   (
     mkdir -p "$ROOT" "$CONFIG" 2>/dev/null || exit 1
@@ -1546,7 +1596,7 @@ shadowcsd_on_edit() {
     else
       src=/dev/null
     fi
-    PF_GATE_RESTORE=$spec LC_ALL=C awk "$SHADOWCSD_RESTORE_AWK" "$src" >"$kr.pf-gate.tmp" 2>/dev/null || {
+    PF_GATE_RESTORE=$spec PF_GATE_INHERITED_ORDER=$inherited LC_ALL=C awk "$SHADOWCSD_RESTORE_AWK" "$src" >"$kr.pf-gate.tmp" 2>/dev/null || {
       rm -f "$kr.pf-gate.tmp" 2>/dev/null
       exit 1
     }
@@ -1915,15 +1965,17 @@ restore_gtkcss() {
   RESTORING+=(gtkcss)
 }
 restore_shadowcsd() {
-  local uid saved any=0
+  local uid saved any=0 enabled=0
   if eff plasmafusionrc Decoration ShadowCsd; then
     case ${REPLY,,} in
-      false | no | off | 0)
-        say "  shadowcsd: ShadowCsd is disabled in plasmafusionrc; leaving rules off"
-        FILEOPS+=(shadowcsd-forget)
-        RESTORING+=(shadowcsd)
-        return 0 ;;
+      true | yes | on | 1) enabled=1 ;;
     esac
+  fi
+  if [ "$enabled" != 1 ]; then
+    say "  shadowcsd: ShadowCsd is not enabled in plasmafusionrc; leaving rules off"
+    FILEOPS+=(shadowcsd-forget)
+    RESTORING+=(shadowcsd)
+    return 0
   fi
   for uid in "${SHADOW_CSD_UUIDS[@]}"; do
     rec_has_file shadowcsd shadowcsd "$uid" || continue

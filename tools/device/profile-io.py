@@ -4239,6 +4239,57 @@ def _shadow_csd_edit_kwinrulesrc(enable):
                 seen.append(tok)
         return seen
 
+    def read_inherited_order():
+        cfg_home = xdg_config_home()
+        dirs = [os.path.join(cfg_home, "kdedefaults")]
+        raw_xdg = os.environ.get("XDG_CONFIG_DIRS", "") or DEFAULT_SYSTEM_CONFIG_DIRS
+        for d in raw_xdg.split(":"):
+            d = d.rstrip("/") or ("/" if d.startswith("/") else "")
+            if d and os.path.isabs(d) and d != cfg_home and d not in dirs:
+                dirs.append(d)
+        fallback_rules = []
+        fallback_groups = []
+        for d in dirs:
+            layer = os.path.join(d, "kwinrulesrc")
+            if not os.path.isfile(layer):
+                continue
+            try:
+                raw = read_regular_bounded(layer, max_bytes=MAX_KCONFIG_FILE_SIZE).decode("utf-8", errors="replace")
+            except (OSError, ValueError):
+                continue
+            cur_sec = ""
+            layer_order = None
+            layer_deleted = False
+            for ln in _split_ini_lines(raw):
+                st = ln.strip()
+                if st.startswith("["):
+                    cur_sec = strip_header_flags(st)
+                    if cur_sec and cur_sec != "General" and cur_sec not in managed_set and cur_sec not in fallback_groups:
+                        fallback_groups.append(cur_sec)
+                    continue
+                if cur_sec != "General" or not st or st.startswith("#"):
+                    continue
+                k = ln.split("=", 1)[0].strip() if "=" in ln else st
+                basek = re.sub(r"\[\$[a-zA-Z]*\]$", "", k)
+                if re.search(r"\[\$[a-zA-Z]*d[a-zA-Z]*\]$", k):
+                    if basek == "Order":
+                        layer_deleted = True
+                        layer_order = None
+                    continue
+                if "=" not in ln:
+                    continue
+                _, rv = ln.split("=", 1)
+                if basek == "Order":
+                    layer_order = split_csv(rv)
+                    layer_deleted = False
+                elif basek == "rules" and rv.strip() and not fallback_rules:
+                    fallback_rules = split_csv(rv)
+            if layer_deleted:
+                return []
+            if layer_order is not None:
+                return layer_order
+        return fallback_rules if fallback_rules else fallback_groups
+
     with _shadow_csd_lock():
         existing_mode = 0o600
         raw_text = ""
@@ -4295,23 +4346,32 @@ def _shadow_csd_edit_kwinrulesrc(enable):
                     ],
                 ])
             if gen_idx is None:
-                order_items = [x for x in non_gen_names if x not in managed_set] + list(SHADOW_CSD_UUIDS)
+                inherited = read_inherited_order()
+                seed = inherited + [x for x in non_gen_names if x not in inherited]
+                order_items = [x for x in seed if x not in managed_set] + list(SHADOW_CSD_UUIDS)
                 out_sections = kept_sections + new_blocks + [["General", ["[General]", "Order=" + ",".join(order_items)]]]
             else:
                 gen_lines = kept_sections[gen_idx][1]
                 saw_order = False
+                order_deleted = False
                 legacy_rules_val = ""
                 for ln in gen_lines[1:]:
                     st = ln.strip()
-                    if not st or st.startswith("#") or "=" not in ln:
+                    if not st or st.startswith("#"):
                         continue
-                    rk, rv = ln.split("=", 1)
-                    k = rk.strip()
+                    k = ln.split("=", 1)[0].strip() if "=" in ln else st
                     basek = re.sub(r"\[\$[a-zA-Z]*\]$", "", k)
                     if re.search(r"\[\$[a-zA-Z]*d[a-zA-Z]*\]$", k):
+                        if basek == "Order":
+                            order_deleted = True
+                            saw_order = False
                         continue
+                    if "=" not in ln:
+                        continue
+                    _, rv = ln.split("=", 1)
                     if basek == "Order":
                         saw_order = True
+                        order_deleted = False
                     elif basek == "rules" and rv.strip():
                         legacy_rules_val = rv.strip()
                 new_gen = [gen_lines[0]]
@@ -4332,7 +4392,11 @@ def _shadow_csd_edit_kwinrulesrc(enable):
                                 continue
                     new_gen.append(ln)
                 if not saw_order:
-                    seed = split_csv(legacy_rules_val) if legacy_rules_val else non_gen_names
+                    if legacy_rules_val:
+                        seed = split_csv(legacy_rules_val)
+                    else:
+                        inherited = [] if order_deleted else read_inherited_order()
+                        seed = inherited + [x for x in non_gen_names if x not in inherited]
                     items = [x for x in seed if x not in managed_set] + list(SHADOW_CSD_UUIDS)
                     new_gen.append("Order=" + ",".join(items))
                 out_sections = kept_sections[:gen_idx] + new_blocks + [["General", new_gen]] + kept_sections[gen_idx + 1:]

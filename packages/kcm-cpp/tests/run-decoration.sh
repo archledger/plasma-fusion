@@ -325,6 +325,23 @@ run_kcm shadow-breeze-then-fusion "get shadowCsdAvailable" "call useFusionDecora
 check "Breeze decoration starts unavailable and becomes available after useFusionDecoration" \
   bash -c 'grep -q "^kcmctl: shadowCsdAvailable=false$" "$1" && grep -q "^kcmctl: shadowCsdAvailable=true$" "$1" && grep -q "^kcmctl: errorText=$" "$1" && [ "$(kreadconfig6 --file "$2" --group General --key Order)" = "'"$SC_CHR,$SC_STM"'" ]' _ "$work/shadow-breeze-then-fusion.log" "$XDG_CONFIG_HOME/kwinrulesrc"
 
+# Inherited XDG / kdedefaults kwinrulesrc [General] Order is preserved ahead of managed UUIDs.
+rm -f "$XDG_CONFIG_HOME/kwinrulesrc"
+mkdir -p "$work/sys-xdg-rules"
+printf '[sys-rule-1]\nDescription=System rule\nwmclass=kcalc\nwmclassmatch=1\n\n[General]\nOrder=sys-rule-1\n' >"$work/sys-xdg-rules/kwinrulesrc"
+printf '[Decoration]\nButtonStyle=RightGlyphs\nShadowCsd=false\n' >"$XDG_CONFIG_HOME/plasmafusionrc"
+XDG_CONFIG_DIRS="$work/sys-xdg-rules" run_kcm shadow-inherited-xdg "set shadowCsd true" save
+check "shadowCsd preserves inherited XDG_CONFIG_DIRS Order= ahead of managed UUIDs" \
+  bash -c '[ "$(kreadconfig6 --file "$1" --group General --key Order)" = "sys-rule-1,'"$SC_CHR,$SC_STM"'" ] && ! grep -q "'"$SC_CHR"'" "$2"' _ "$XDG_CONFIG_HOME/kwinrulesrc" "$work/sys-xdg-rules/kwinrulesrc"
+rm -f "$XDG_CONFIG_HOME/kwinrulesrc"
+mkdir -p "$XDG_CONFIG_HOME/kdedefaults"
+printf '[kd-rule-1]\nDescription=KdeDefaults rule\nwmclass=kate\nwmclassmatch=1\n\n[General]\nOrder=kd-rule-1\n' >"$XDG_CONFIG_HOME/kdedefaults/kwinrulesrc"
+printf '[Decoration]\nButtonStyle=RightGlyphs\nShadowCsd=false\n' >"$XDG_CONFIG_HOME/plasmafusionrc"
+XDG_CONFIG_DIRS="$work/sys-xdg-rules" run_kcm shadow-inherited-kd "set shadowCsd true" save
+check "shadowCsd prefers kdedefaults Order= over XDG_CONFIG_DIRS and appends managed UUIDs" \
+  bash -c '[ "$(kreadconfig6 --file "$1" --group General --key Order)" = "kd-rule-1,'"$SC_CHR,$SC_STM"'" ] && ! grep -q "'"$SC_CHR"'" "$2"' _ "$XDG_CONFIG_HOME/kwinrulesrc" "$XDG_CONFIG_HOME/kdedefaults/kwinrulesrc"
+rm -rf "$XDG_CONFIG_HOME/kdedefaults" "$work/sys-xdg-rules"
+
 echo "$((N - FAIL)) of $N passed"
 [ "$FAIL" = 0 ]
 EOF2

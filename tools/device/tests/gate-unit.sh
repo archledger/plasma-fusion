@@ -3875,6 +3875,41 @@ gate login
 check "sc6: tampered shadowcsd UUID in gate/off is ignored and pruned" \
   bash -c '! grep -q "evil" "$1" 2>/dev/null' _ "$S/off"
 
+# sc7: Restoring a pre-shadow backup that omits ShadowCsd (default false) does NOT re-enable held
+#      shadow rules on the next eligible login; and when ShadowCsd=true, restoring held rules into
+#      an absent local kwinrulesrc preserves inherited kdedefaults Order= ahead of managed UUIDs.
+make_sc_home "$BASE/sc7a" 6.8.4
+S=$H/.local/state/plasma-fusion/gate
+kw plasmafusionrc Decoration ShadowCsd true
+write_sc_rules "$H/.config/kwinrulesrc" migrated
+gate deploy >/dev/null 2>&1
+kw kdeglobals KDE LookAndFeelPackage org.kde.breeze.desktop
+gate login
+check "sc7a: Breeze switch holds shadowcsd" grep -q "^shadowcsd	" "$S/off"
+# Simulate restoring an older backup whose plasmafusionrc omits ShadowCsd altogether.
+printf '[Decoration]\nButtonStyle=RightGlyphs\n' >"$H/.config/plasmafusionrc"
+kw kdeglobals KDE LookAndFeelPackage org.plasmafusion.dark.desktop
+gate login
+check "sc7a: unset ShadowCsd (default false) does NOT restore held rules" \
+  bash -c '[ "$(kreadconfig6 --file "$1" --group General --key Order)" = "user-1" ] && ! grep -q "$2" "$1"' _ "$H/.config/kwinrulesrc" "$SC_CHR"
+check "sc7a: unset ShadowCsd clears shadowcsd hold and saved copies" \
+  bash -c '! grep -q "^shadowcsd" "$1" 2>/dev/null && [ ! -e "$2" ]' _ "$S/off" "$S/saved/shadowcsd-$SC_CHR.ini"
+
+make_sc_home "$BASE/sc7b" 6.8.4
+S=$H/.local/state/plasma-fusion/gate
+kw plasmafusionrc Decoration ShadowCsd true
+write_sc_rules "$H/.config/kwinrulesrc" only
+mkdir -p "$H/.config/kdedefaults"
+printf '[kd-1]\nDescription=Inherited\nwmclass=kcalc\nwmclassmatch=1\n\n[General]\nOrder=kd-1\n' >"$H/.config/kdedefaults/kwinrulesrc"
+gate deploy >/dev/null 2>&1
+kw kdeglobals KDE LookAndFeelPackage org.kde.breeze.desktop
+gate login
+check "sc7b: Breeze switch removes emptied local kwinrulesrc" not test -e "$H/.config/kwinrulesrc"
+kw kdeglobals KDE LookAndFeelPackage org.plasmafusion.dark.desktop
+gate login
+check "sc7b: return restores held shadow rules after inherited kdedefaults Order=" \
+  test "$(kread kwinrulesrc General Order)" = "kd-1,$SC_CHR,$SC_STM"
+
 mv "$BASE/versions.pre-sc" "$BASE/versions"
 mv "$BASE/deco.pre-sc" "$DECO_RECORD"
 mv "$BASE/nav.pre-sc" "$NAV_RECORD"

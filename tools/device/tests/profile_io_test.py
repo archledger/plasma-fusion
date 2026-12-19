@@ -3615,12 +3615,15 @@ class TilingTuningAndDesktopLayoutsProfileTest(unittest.TestCase):
             self.assertIn("shadowCsd requires Plasma 6.8", r_ov.stdout.decode("utf-8"))
             self.assertFalse(os.path.exists(kr_ov))
 
-        # 6c. Inherited via XDG_CONFIG_DIRS system kwinrc: dry-run & apply succeed.
+        # 6c. Inherited via XDG_CONFIG_DIRS system kwinrc: dry-run & apply succeed, and inherited
+        #     kwinrulesrc [General] Order is preserved ahead of Plasma Fusion's managed UUIDs.
         d_sys, env_sys = make_env("sys", "6.8.4", '["titled","shadow"]')
         sys_cfg = os.path.join(d_sys, "sys-xdg")
         os.makedirs(sys_cfg, exist_ok=True)
         with open(os.path.join(sys_cfg, "kwinrc"), "w", encoding="utf-8") as f:
             f.write("[org.kde.kdecoration2]\nlibrary=org.plasmafusion.decoration\n")
+        with open(os.path.join(sys_cfg, "kwinrulesrc"), "w", encoding="utf-8") as f:
+            f.write("[sys-rule-1]\nDescription=System\nwmclass=kcalc\nwmclassmatch=1\n\n[General]\nOrder=sys-rule-1\n")
         env_sys["XDG_CONFIG_DIRS"] = sys_cfg
         kr_sys = os.path.join(env_sys["XDG_CONFIG_HOME"], "kwinrulesrc")
         r_sys_dry = _run_cli(self.pkg, env_sys, "import", prof_only_shadow, "--dry-run")
@@ -3630,7 +3633,9 @@ class TilingTuningAndDesktopLayoutsProfileTest(unittest.TestCase):
         self.assertEqual(r_sys.returncode, 0, r_sys.stderr)
         self.assertNotIn("shadowCsd requires Plasma 6.8", r_sys.stdout.decode("utf-8"))
         with open(kr_sys, encoding="utf-8") as f:
-            self.assertIn(f"Order={sc_chr},{sc_stm}", f.read())
+            self.assertIn(f"Order=sys-rule-1,{sc_chr},{sc_stm}", f.read())
+        with open(os.path.join(sys_cfg, "kwinrulesrc"), encoding="utf-8") as f:
+            self.assertNotIn(sc_chr, f.read())
 
 
 if __name__ == "__main__":
