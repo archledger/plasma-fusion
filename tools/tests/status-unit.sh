@@ -834,5 +834,133 @@ built launcherentry qt=6.11.3
 run absent 6.8.3
 has "29 launcherentry build record is reported" "  launcherentry: installed, built against qt=6.11.3"
 
+# 30. Display / HiDPI read-only diagnostics (PF_CONFIG_HOME, kscreen-doctor, kwinrc [Xwayland]
+# Scale, greeter HiDPI for SDDM & plasmalogin including root-only /var/lib/plasmalogin, and the
+# scaled-only --electron-wayland hint).
+nobuilt
+HIDPI_CFG=$T/hidpi-cfg
+HIDPI_ROOT=$T/hidpi-root
+rm -rf "$HIDPI_CFG" "$HIDPI_ROOT"
+mkdir -p "$HIDPI_CFG" "$HIDPI_ROOT"
+
+run_hidpi() { # [EXTRA_ENV...]
+  rm -f "$T/journal" "$T/busctl.calls" "$T/unloaded" "$T/nonce" "$T/probe.qml" "$T/pacman.calls"
+  echo absent >"$T/mode"
+  echo 6.8.3 >"$T/kwin"
+  OUT=$(env PF_GREETER_ROOT="$HIDPI_ROOT" "$@" bash "$CLI" status 2>&1) || { bad "30 status exits 0"; OUT=; }
+}
+
+# Permission-denied checks (unreadable SDDM drop-in and root-only /var/lib/plasmalogin): inside
+# root CI containers uid 0 bypasses mode 000 via CAP_DAC_OVERRIDE, so drop to nobody (65534) for
+# these invocations while keeping the parent fixture directories traversable.
+run_hidpi_unpriv() { # [EXTRA_ENV...]
+  rm -f "$T/journal" "$T/busctl.calls" "$T/unloaded" "$T/nonce" "$T/probe.qml" "$T/pacman.calls"
+  echo absent >"$T/mode"
+  echo 6.8.3 >"$T/kwin"
+  if [ "$(id -u)" -eq 0 ]; then
+    local -a drop=()
+    if command -v setpriv >/dev/null 2>&1; then
+      drop=(setpriv --reuid=65534 --regid=65534 --clear-groups --no-new-privs --)
+    else
+      drop=(chroot --userspec=65534:65534 --skip-chdir /)
+    fi
+    OUT=$("${drop[@]}" env -u DBUS_SESSION_BUS_ADDRESS PF_GREETER_ROOT="$HIDPI_ROOT" "$@" bash "$CLI" status 2>&1) ||
+      { bad "30 status exits 0 (unprivileged)"; OUT=; }
+  else
+    OUT=$(env -u DBUS_SESSION_BUS_ADDRESS PF_GREETER_ROOT="$HIDPI_ROOT" "$@" bash "$CLI" status 2>&1) ||
+      { bad "30 status exits 0 (unprivileged)"; OUT=; }
+  fi
+}
+
+# 30a. Unavailable outputs: clean line, no --electron-wayland spam.
+run_hidpi PF_CONFIG_HOME="$HIDPI_CFG"
+has "30a Display / HiDPI header printed" "  Display / HiDPI:"
+has "30a missing output config reports outputs: unavailable" "    outputs: unavailable"
+hasnot "30a no Xwayland scale when kwinrc absent" "    Xwayland scale:"
+hasnot "30a no --electron-wayland hint when outputs unavailable" "--electron-wayland"
+
+# 30b. Scaled 1.5x display with ElectronWayland off -> outputs + 1-line --electron-wayland hint.
+printf '[{"name":"outputs","data":[{"connectorName":"eDP-1","scale":1.5}]}]\n' >"$HIDPI_CFG/kwinoutputconfig.json"
+run_hidpi PF_CONFIG_HOME="$HIDPI_CFG"
+has "30b scaled output reported" "    outputs: eDP-1 1.5x"
+hasnot "30b single scaled display is not mixed-DPI" "mixed-DPI"
+has "30b scaled display with ElectronWayland off prints --electron-wayland hint" "--electron-wayland"
+
+# 30c. Scaled 1.5x display with ElectronWayland=true -> hint suppressed.
+printf '[Compat]\nElectronWayland=true\n' >"$HIDPI_CFG/plasmafusionrc"
+run_hidpi PF_CONFIG_HOME="$HIDPI_CFG"
+has "30c scaled output still reported" "    outputs: eDP-1 1.5x"
+hasnot "30c ElectronWayland=true suppresses --electron-wayland hint" "--electron-wayland"
+rm -f "$HIDPI_CFG/plasmafusionrc"
+
+# 30d. Unscaled 1.0x display with ElectronWayland off -> NO hint (no spam on 1.0x displays).
+printf '[{"name":"outputs","data":[{"connectorName":"eDP-1","scale":1.0}]}]\n' >"$HIDPI_CFG/kwinoutputconfig.json"
+run_hidpi PF_CONFIG_HOME="$HIDPI_CFG"
+has "30d unscaled 1.0x output reported" "    outputs: eDP-1 1.0x"
+hasnot "30d 1.0x display does not spam --electron-wayland hint" "--electron-wayland"
+
+# 30e. Mixed-DPI outputs + kwinrc [Xwayland] Scale.
+printf '[{"name":"outputs","data":[{"connectorName":"eDP-1","scale":1.5},{"connectorName":"HDMI-A-1","scale":1.0}]}]\n' \
+  >"$HIDPI_CFG/kwinoutputconfig.json"
+printf '[Xwayland]\nScale=1.5\n' >"$HIDPI_CFG/kwinrc"
+run_hidpi PF_CONFIG_HOME="$HIDPI_CFG"
+has "30e mixed-DPI detected across outputs" "    outputs: eDP-1 1.5x, HDMI-A-1 1.0x (mixed-DPI)"
+has "30e kwinrc [Xwayland] Scale surfaced" "    Xwayland scale: 1.5"
+rm -f "$HIDPI_CFG/kwinrc"
+
+# 30f. kscreen-doctor -j stand-in when PF_CONFIG_HOME is unset and WAYLAND_DISPLAY is active.
+cat >"$BIN/kscreen-doctor" <<'EOF'
+#!/bin/bash
+cat <<'JSON'
+{"outputs":[
+  {"name":"eDP-1","connected":true,"enabled":true,"scale":1.75},
+  {"name":"DP-1","connected":true,"enabled":false,"scale":1.0},
+  {"name":"HDMI-A-1","connected":false,"enabled":true,"scale":2.0}
+]}
+JSON
+EOF
+chmod +x "$BIN/kscreen-doctor"
+OUT=$(env -u PF_CONFIG_HOME PF_GREETER_ROOT="$HIDPI_ROOT" XDG_CONFIG_HOME="$HIDPI_CFG" WAYLAND_DISPLAY=wayland-test bash "$CLI" status 2>&1) ||
+  { bad "30f status with kscreen-doctor exits 0"; OUT=; }
+has "30f kscreen-doctor -j active output scale used (ignoring disabled/disconnected)" "    outputs: eDP-1 1.75x"
+hasnot "30f disabled/disconnected outputs excluded from mixed-DPI" "mixed-DPI"
+rm -f "$BIN/kscreen-doctor"
+
+# 30g. Greeter HiDPI status: SDDM (not configured, partial, synced, unreadable).
+mkdir -p "$HIDPI_ROOT/etc/systemd/system" "$HIDPI_ROOT/etc/sddm.conf.d"
+ln -sf /usr/lib/systemd/system/sddm.service "$HIDPI_ROOT/etc/systemd/system/display-manager.service"
+run_hidpi PF_CONFIG_HOME="$HIDPI_CFG"
+has "30g SDDM without EnableHiDPI reports not configured" "    greeter HiDPI (SDDM): not configured"
+printf '[X11]\nEnableHiDPI=true\n' >"$HIDPI_ROOT/etc/sddm.conf.d/plasma-fusion-hidpi.conf"
+run_hidpi PF_CONFIG_HOME="$HIDPI_CFG"
+has "30g SDDM with X11 only reports partial" "    greeter HiDPI (SDDM): partial"
+printf '[X11]\nEnableHiDPI=true\n\n[Wayland]\nEnableHiDPI=true\n' >"$HIDPI_ROOT/etc/sddm.conf.d/plasma-fusion-hidpi.conf"
+run_hidpi PF_CONFIG_HOME="$HIDPI_CFG"
+has "30g SDDM with X11+Wayland EnableHiDPI=true reports synced" "    greeter HiDPI (SDDM): synced (EnableHiDPI=true for X11 and Wayland)"
+[ "$(id -u)" -ne 0 ] || chmod -R a+rX "$BASE"
+chmod 000 "$HIDPI_ROOT/etc/sddm.conf.d/plasma-fusion-hidpi.conf"
+run_hidpi_unpriv PF_CONFIG_HOME="$HIDPI_CFG"
+has "30g unreadable SDDM drop-in degrades cleanly to unknown" "    greeter HiDPI (SDDM): unknown"
+chmod 0644 "$HIDPI_ROOT/etc/sddm.conf.d/plasma-fusion-hidpi.conf"
+
+# 30h. Greeter HiDPI status: plasma-login-manager (not synced, unscaled, synced, root-only 000).
+ln -sf /usr/lib/systemd/system/plasmalogin.service "$HIDPI_ROOT/etc/systemd/system/display-manager.service"
+PL_GREET=$HIDPI_ROOT/var/lib/plasmalogin
+mkdir -p "$PL_GREET/.config"
+run_hidpi PF_CONFIG_HOME="$HIDPI_CFG"
+has "30h plasmalogin without kwinoutputconfig.json reports not synced" "    greeter HiDPI (plasma-login-manager): not synced"
+printf '[{"name":"outputs","data":[{"connectorName":"eDP-1","scale":1.0}]}]\n' >"$PL_GREET/.config/kwinoutputconfig.json"
+run_hidpi PF_CONFIG_HOME="$HIDPI_CFG"
+has "30h plasmalogin at 1.0x reports unscaled" "    greeter HiDPI (plasma-login-manager): unscaled (eDP-1 1.0x)"
+printf '[{"name":"outputs","data":[{"connectorName":"eDP-1","scale":1.5}]}]\n' >"$PL_GREET/.config/kwinoutputconfig.json"
+run_hidpi PF_CONFIG_HOME="$HIDPI_CFG"
+has "30h plasmalogin at 1.5x reports synced" "    greeter HiDPI (plasma-login-manager): synced (eDP-1 1.5x)"
+[ "$(id -u)" -ne 0 ] || chmod -R a+rX "$HIDPI_ROOT"
+chmod 000 "$PL_GREET"
+run_hidpi_unpriv PF_CONFIG_HOME="$HIDPI_CFG"
+has "30h root-only /var/lib/plasmalogin handled gracefully without error" "    greeter HiDPI (plasma-login-manager): requires root to inspect"
+chmod 0755 "$PL_GREET"
+rm -rf "$HIDPI_CFG" "$HIDPI_ROOT"
+
 echo "status-unit: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

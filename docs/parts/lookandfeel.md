@@ -142,8 +142,10 @@ sit under a card.
 
 `contents/splash/Splash.qml`, same file in both packages; ksplashrc points both at the dark
 package. Board values: background `#0b0e1b` with the pre-blurred Dusk Ridge layer
-(`images/background.png`, 1920x1200, generated from the board geometry: blur 26 px, scale 1.08,
-opacity 0.28; pixel check against the render within 1-2 levels), orbit rings r 120 / 190 at white
+(`images/background.png` at 3840x2400 and `images/background-portrait.png` at 2400x3840, generated
+from the board geometry by `generators/look-and-feel/splash_background.py`: float32 blur 26 px,
+scale 1.08, opacity 0.28, deterministic 8x8 ordered dithering before 8-bit quantization; pixel
+check against the render within 1-2 levels), orbit rings r 120 / 190 at white
 6 % / 4 %, three dots (10/8/8 px, `#5b9dff`, `#f2a65a`, `#3cc4b0`) that start at the board
 positions and travel together along the outer ring (one turn in 16 s, so their spacing stays as
 drawn and they never overlap), the three-circle logo (46 px radius, colours as drawn on the board

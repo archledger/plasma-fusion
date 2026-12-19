@@ -19,10 +19,14 @@
 
 import QtQuick 2.15
 import QtCore
+import "palette.js" as Palette
 
 Rectangle {
     id: root
     color: "#0f1428"
+    readonly property real dpr: Palette.effectiveDpr(
+        Window.window ? Window.window.devicePixelRatio : 0,
+        Screen.devicePixelRatio)
 
     // The user the card shows (filled by UserSwitcher's delegates)
     property string personName: ""
@@ -390,6 +394,8 @@ Rectangle {
                 anchors.centerIn: parent
                 width: 18
                 height: 18
+                property real dpr: root.dpr
+                onDprChanged: requestPaint()
                 onPaint: {
                     const ctx = getContext("2d");
                     ctx.clearRect(0, 0, width, height);

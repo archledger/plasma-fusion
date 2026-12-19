@@ -6,9 +6,10 @@
 # with Plasma Fusion Dark, or SDDM with the Plasma Fusion SDDM theme (docs/parts/sddm.md). Run as
 # root after the plasma-fusion package is installed (it reads the system-wide copies in /usr/share).
 #
-#   greeter-apply.sh [--greeter WHICH] [--display-from FILE] [--login-image VARIANT]
-#                    [--dry-run] [--check]
-#   greeter-apply.sh --output DIR [--data-dir DIR] [--display-from FILE] [--login-image VARIANT]
+#   greeter-apply.sh [--greeter WHICH] [--display-from FILE | --no-display-sync]
+#                    [--login-image VARIANT] [--dry-run] [--check]
+#   greeter-apply.sh --output DIR [--data-dir DIR] [--display-from FILE | --no-display-sync]
+#                    [--login-image VARIANT]
 #
 #   --greeter WHICH plasmalogin or sddm; auto (the default) takes the display manager systemd
 #                   starts (display-manager.service), else plasma-login-manager while its user
@@ -18,7 +19,12 @@
 #                   sudo greeter-apply.sh --display-from ~/.config/kwinoutputconfig.json
 #                   ("Apply Plasma Settings…" copies it too). The Plasma Fusion sizes are
 #                   logical pixels at the session's scale (4/3 on the 1920x1200 test device);
-#                   without it the greeter keeps its own scale (often 1: everything smaller);
+#                   when omitted, plasma-login-manager mode auto-syncs the invoking user's
+#                   ~/.config/kwinoutputconfig.json if it has a scaled output (scale != 1) and
+#                   the greeter does not already carry a scaled display configuration;
+#                   plasma-login-manager only
+#   --no-display-sync
+#                   do not auto-sync the invoking user's kwinoutputconfig.json;
 #                   plasma-login-manager only
 #   --login-image VARIANT
 #                   login (default, the Login board's blur with its veil), dimmed (the lock
@@ -80,7 +86,9 @@
 # shows Plasma Fusion as the chosen theme and can choose another again:
 #   /etc/sddm.conf.d/kde_settings.conf  [Theme] Current=plasmafusion and
 #                                       CursorTheme=PlasmaFusion-cursors
-#   /etc/sddm.conf                     those two keys removed, where it sets them
+#   /etc/sddm.conf.d/plasma-fusion-hidpi.conf
+#                                       [X11] EnableHiDPI=true and [Wayland] EnableHiDPI=true
+#   /etc/sddm.conf                      those two [Theme] keys removed, where it sets them
 #   <theme>/theme.conf.user             [General] background, with --login-image dimmed or blurred
 #                                       or when the file exists (SDDM reads it over the theme's
 #                                       theme.conf; it is where the page keeps a theme's wallpaper)
@@ -103,7 +111,7 @@ BACKGROUND=plasma-fusion/backgrounds/dusk-ridge-dark-login.png
 BACKUP_ROOT=/var/lib/plasma-fusion
 CONFIG_FILES=(kdeglobals plasmarc kcminputrc)
 
-DRY=0 CHECK=0 OUTPUT='' DATA=/usr/share DISPLAY_FROM='' GREETER=auto IMAGE_CHOSEN=0
+DRY=0 CHECK=0 OUTPUT='' DATA=/usr/share DISPLAY_FROM='' DISPLAY_AUTO=0 NO_DISPLAY_SYNC=0 GREETER=auto IMAGE_CHOSEN=0
 # PF_GREETER_ROOT: the tests run the SDDM mode on a directory tree instead of / (never as root,
 # who must not write through a tree another user prepared).
 SYSROOT=${PF_GREETER_ROOT:-}
@@ -121,6 +129,7 @@ while [ $# -gt 0 ]; do
     --output) [ $# -ge 2 ] || { echo "--output needs a directory" >&2; exit 2; }; OUTPUT=$2; shift ;;
     --data-dir) [ $# -ge 2 ] || { echo "--data-dir needs a directory" >&2; exit 2; }; DATA=$(cd "$2" && pwd); shift ;;
     --display-from) [ $# -ge 2 ] || { echo "--display-from needs a file" >&2; exit 2; }; DISPLAY_FROM=$2; shift ;;
+    --no-display-sync) NO_DISPLAY_SYNC=1 ;;
     --login-image)
       [ $# -ge 2 ] || { echo "--login-image needs login, dimmed or blurred" >&2; exit 2; }
       case $2 in
@@ -137,6 +146,7 @@ while [ $# -gt 0 ]; do
   shift
 done
 [ -z "$OUTPUT" ] && [ "$DATA" != /usr/share ] && { echo "--data-dir only goes with --output" >&2; exit 2; }
+[ -z "$DISPLAY_FROM" ] || [ "$NO_DISPLAY_SYNC" = 0 ] || { echo "--display-from and --no-display-sync cannot be combined" >&2; exit 2; }
 
 say() { printf '%s\n' "$*"; }
 note() { printf '  %s\n' "$*"; }
@@ -164,6 +174,62 @@ if not outs:
     sys.exit("not a KWin output configuration (no \"outputs\" section)")
 print(" ".join("%s x%s" % (o.get("connectorName", "?"), round(float(o.get("scale", 1)), 4))
                for s in outs for o in s.get("data", [])) or "no outputs")'
+}
+
+# Succeeds when a kwinoutputconfig.json given on stdin contains at least one enabled output with
+# scale != 1 (for example 1.5x or 4/3 on a HiDPI laptop panel). KWin stores per-output enabled
+# state inside the "setups" section (linked to global "outputs" entries by outputIndex), so
+# setup-level enabled state is resolved when present.
+display_has_scale() {
+  env -i PATH=/usr/bin:/bin python3 -I -c '
+import json, sys
+data = json.load(sys.stdin)
+if not isinstance(data, list):
+    sys.exit(1)
+raw_outs = []
+setups = []
+for s in data:
+    if not isinstance(s, dict):
+        continue
+    if s.get("name") == "outputs" and isinstance(s.get("data"), list):
+        raw_outs.extend(o for o in s["data"] if isinstance(o, dict))
+    elif s.get("name") == "setups" and isinstance(s.get("data"), list):
+        setups.extend(st for st in s["data"] if isinstance(st, dict))
+has_setup_outputs = False
+enabled_idx = set()
+for st in setups:
+    s_outs = st.get("outputs")
+    if not isinstance(s_outs, list):
+        continue
+    entries = [so for so in s_outs if isinstance(so, dict)]
+    if not entries:
+        continue
+    has_setup_outputs = True
+    for so in entries:
+        if so.get("enabled") is False:
+            continue
+        idx = so.get("outputIndex")
+        if isinstance(idx, int) and not isinstance(idx, bool):
+            enabled_idx.add(idx)
+if has_setup_outputs:
+    active = []
+    for i, o in enumerate(raw_outs):
+        oi = o.get("outputIndex")
+        idx = oi if isinstance(oi, int) and not isinstance(oi, bool) else i
+        if idx in enabled_idx:
+            active.append(o)
+else:
+    active = raw_outs
+for o in active:
+    if o.get("enabled") is False:
+        continue
+    try:
+        scale = float(o.get("scale", 1))
+    except (TypeError, ValueError):
+        continue
+    if abs(scale - 1.0) > 1e-4:
+        sys.exit(0)
+sys.exit(1)'
 }
 
 # The unit display-manager.service links to: the display manager systemd starts (systemctl enable
@@ -403,12 +469,14 @@ show_diff() { # $1 a file, $2 its new contents
 
 sddm_main() {
   local dir=$SYSROOT/etc/sddm.conf.d conf=$SYSROOT/etc/sddm.conf
-  local kde=$SYSROOT/etc/sddm.conf.d/kde_settings.conf themedir theme greeter user_conf
+  local kde=$SYSROOT/etc/sddm.conf.d/kde_settings.conf
+  local hidpi=$SYSROOT/etc/sddm.conf.d/plasma-fusion-hidpi.conf themedir theme greeter user_conf
   local default_bg user_bg bg dm k want before=other ok mark src builtin share nixos=0 open v
-  local themedir_bad theme_unread='' real
+  local themedir_bad theme_unread='' real hidpi_x11 hidpi_x11_src hidpi_wl hidpi_wl_src hidpi_warn=''
   local conf_new='' user_new='' swaps=()
   [ -z "$OUTPUT" ] || die "--output writes plasma-login-manager's files; preview the SDDM theme with sddm-greeter-qt6 --test-mode (docs/parts/sddm.md)"
   [ -z "$DISPLAY_FROM" ] || die "--display-from is for plasma-login-manager (for SDDM: System Settings > Login Screen (SDDM) > Apply Plasma Settings…)"
+  [ "$NO_DISPLAY_SYNC" = 0 ] || die "--no-display-sync is for plasma-login-manager"
   # NixOS generates /etc: only the read-only check, against the system profile's paths.
   if [ -e "$SYSROOT/etc/NIXOS" ]; then
     nixos=1
@@ -494,6 +562,12 @@ sddm_main() {
       done
     fi
     row wallpaper "$bg" "$want" "$([ -n "$user_bg" ] && echo theme.conf.user || echo theme.conf)"
+    sddm_effective X11 EnableHiDPI
+    hidpi_x11=${REPLY:-<unset>} hidpi_x11_src=${REPLY_FILE#"$SYSROOT"}
+    sddm_effective Wayland EnableHiDPI
+    hidpi_wl=${REPLY:-<unset>} hidpi_wl_src=${REPLY_FILE#"$SYSROOT"}
+    printf '  %-14s X11=%s (%s), Wayland=%s (%s)\n' HiDPI \
+      "$hidpi_x11" "${hidpi_x11_src:-$builtin}" "$hidpi_wl" "${hidpi_wl_src:-$builtin}"
     while IFS= read -r f; do
       say "  cannot read $f: what it sets is unknown (run --check as root)"; open=yes
     done < <(sddm_unreadable)
@@ -540,7 +614,7 @@ sddm_main() {
   fi
   # Never through a link: renaming the new file over it would replace a link managed elsewhere, and
   # root would copy whatever it points to.
-  for f in "$kde" "$conf" "$user_conf"; do
+  for f in "$kde" "$hidpi" "$conf" "$user_conf"; do
     [ ! -L "$f" ] || die "${f#"$SYSROOT"} is a link; change the theme where it points, or make it a file"
   done
   # Whether the greeter already used Plasma Fusion: any value this run writes already in effect -
@@ -553,11 +627,26 @@ sddm_main() {
   case $user_bg in "$share/plasma-fusion/backgrounds/"*) before=plasma-fusion ;; esac
 
   # The new files, made in $own. kde_settings.conf and theme.conf.user with kwriteconfig6: KConfig
-  # is what System Settings' page writes them with as well.
+  # is what System Settings' page writes them with as well. HiDPI scaling goes into Plasma Fusion's
+  # dedicated drop-in so System Settings keeps owning kde_settings.conf without overriding [Theme].
   if [ -f "$kde" ]; then cp -- "$kde" "$own/kde_settings.conf"; else : >"$own/kde_settings.conf"; fi
   kw "$own/kde_settings.conf" Theme Current "$SDDM_THEME"
   kw "$own/kde_settings.conf" Theme CursorTheme "$SDDM_CURSORS"
-  swaps=("$kde" "$own/kde_settings.conf")
+  if [ -f "$hidpi" ]; then
+    cp -- "$hidpi" "$own/plasma-fusion-hidpi.conf"
+    kw "$own/plasma-fusion-hidpi.conf" X11 EnableHiDPI true
+    kw "$own/plasma-fusion-hidpi.conf" Wayland EnableHiDPI true
+  else
+    cat >"$own/plasma-fusion-hidpi.conf" <<'EOF'
+# Plasma Fusion: HiDPI scaling for SDDM (greeter-apply.sh; undo: greeter-restore.sh).
+[X11]
+EnableHiDPI=true
+
+[Wayland]
+EnableHiDPI=true
+EOF
+  fi
+  swaps=("$kde" "$own/kde_settings.conf" "$hidpi" "$own/plasma-fusion-hidpi.conf")
   if [ -f "$conf" ]; then
     # Only the lines SDDM reads as those keys go, so the file keeps its comments (System Settings'
     # page rewrites it with KConfig, which drops them).
@@ -590,19 +679,29 @@ sddm_main() {
       die "$f set different [Theme] $k values, and which one SDDM reads last depends on its locale (QDir::LocaleAware); keep one or give them lower-case ASCII names. Nothing was changed."
     done < <(sddm_contested "$k" "${swaps[@]}")
   done
+  for k in X11 Wayland; do
+    sddm_effective "$k" EnableHiDPI "${swaps[@]}"
+    if [ "$REPLY" != true ]; then
+      hidpi_warn+="${hidpi_warn:+, }[$k] EnableHiDPI=${REPLY:-<unset>} (${REPLY_FILE#"$SYSROOT"})"
+    fi
+  done
 
   say "Plasma Fusion for SDDM (the theme in ${theme#"$SYSROOT"}):"
   note "${kde#"$SYSROOT"}: [Theme] Current=$SDDM_THEME, CursorTheme=$SDDM_CURSORS"
+  note "${hidpi#"$SYSROOT"}: [X11] EnableHiDPI=true, [Wayland] EnableHiDPI=true"
+  [ -z "$hidpi_warn" ] || note "note: SDDM reads $hidpi_warn later; that overrides Plasma Fusion's HiDPI drop-in"
   [ -z "$conf_new" ] || note "${conf#"$SYSROOT"}: the same keys removed (SDDM reads it last)"
   note "wallpaper: $IMAGE"
   [ "$dm" = sddm.service ] || note "note: ${dm:-no display manager} is enabled; SDDM shows this once it is the display manager"
-  if cmp -s "$own/kde_settings.conf" "$kde" && [ -z "$conf_new" ] && [ -z "$user_new" ]; then
+  if cmp -s "$own/kde_settings.conf" "$kde" && cmp -s "$own/plasma-fusion-hidpi.conf" "$hidpi" &&
+     [ -z "$conf_new" ] && [ -z "$user_new" ]; then
     say "SDDM uses Plasma Fusion already; nothing was changed."
     exit 0
   fi
   if [ "$DRY" = 1 ]; then
     say "Dry run: nothing is changed."
     show_diff "$kde" "$own/kde_settings.conf"
+    show_diff "$hidpi" "$own/plasma-fusion-hidpi.conf"
     [ -z "$conf_new" ] || show_diff "$conf" "$conf_new"
     [ -z "$user_new" ] || show_diff "$user_conf" "$user_new"
     exit 0
@@ -620,6 +719,7 @@ sddm_main() {
     if [ -f "$1" ]; then cp -a -- "$1" "$BACKUP/$2"; echo "present $2"; else echo "absent $2"; fi >>"$BACKUP/manifest"
   }
   save "$kde" etc/sddm.conf.d/kde_settings.conf
+  save "$hidpi" etc/sddm.conf.d/plasma-fusion-hidpi.conf
   save "$conf" etc/sddm.conf
   save "$user_conf" sddm-theme/theme.conf.user
   # The theme directory with links resolved too: restore tells a ThemeDir link retargeted since
@@ -666,11 +766,17 @@ sddm_main() {
     [ -d "$dir" ] || install -d -m 0755 "$dir"
     put "$own/kde_settings.conf" "$kde" etc/sddm.conf.d/kde_settings.conf
   fi
-  # /etc/sddm.conf keeps its mode, owner and group; the other two must be readable by the page (run
+  if cmp -s "$own/plasma-fusion-hidpi.conf" "$hidpi"; then
+    note "${hidpi#"$SYSROOT"} already enables HiDPI (unchanged)"
+  else
+    [ -d "$dir" ] || install -d -m 0755 "$dir"
+    put "$own/plasma-fusion-hidpi.conf" "$hidpi" etc/sddm.conf.d/plasma-fusion-hidpi.conf
+  fi
+  # /etc/sddm.conf keeps its mode, owner and group; the others must be readable by the page (run
   # as the user) and by SDDM's greeter user.
   [ -z "$conf_new" ] || put "$conf_new" "$conf" etc/sddm.conf "$(stat -c %a "$conf")"
   if [ -z "$SYSROOT" ] && command -v restorecon >/dev/null && command -v selinuxenabled >/dev/null && selinuxenabled; then
-    for f in "$kde" "$conf" "$user_conf"; do [ ! -e "$f" ] || restorecon "$f" || true; done
+    for f in "$kde" "$hidpi" "$conf" "$user_conf"; do [ ! -e "$f" ] || restorecon "$f" || true; done
   fi
 
   say "Done. The login screen shows Plasma Fusion the next time SDDM's greeter starts"
@@ -1012,12 +1118,65 @@ fi
 
 # ---------- generate ----------
 
+# Auto-sync display scale from the invoking user's ~/.config/kwinoutputconfig.json when it carries
+# a scaled output (scale != 1) and the greeter is not yet configured with a scaled output.
+if [ -z "$DISPLAY_FROM" ] && [ "$NO_DISPLAY_SYNC" = 0 ]; then
+  greeter_scaled=0
+  if [ -z "$OUTPUT" ]; then
+    if as_greeter test -f "$GHOME/.config/kwinoutputconfig.json" &&
+       as_greeter cat -- "$GHOME/.config/kwinoutputconfig.json" 2>/dev/null | display_has_scale 2>/dev/null; then
+      greeter_scaled=1
+    fi
+  elif [ -f "$OUTPUT/config/kwinoutputconfig.json" ] &&
+       display_has_scale <"$OUTPUT/config/kwinoutputconfig.json" 2>/dev/null; then
+    greeter_scaled=1
+  fi
+  if [ "$greeter_scaled" = 0 ]; then
+    auto_src=''
+    if [ "$(id -u)" = 0 ] && [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != root ]; then
+      if sudo_entry=$(getent passwd "$SUDO_USER" 2>/dev/null); then
+        sudo_home=$(printf '%s' "$sudo_entry" | cut -d: -f6)
+        [ -z "$sudo_home" ] || auto_src=$sudo_home/.config/kwinoutputconfig.json
+      fi
+    elif [ -n "$OUTPUT" ]; then
+      auto_src=${XDG_CONFIG_HOME:-$HOME/.config}/kwinoutputconfig.json
+    elif [ -n "${HOME:-}" ]; then
+      auto_src=$HOME/.config/kwinoutputconfig.json
+    fi
+    if [ -n "$auto_src" ] && [ ! -L "$auto_src" ] && [ -f "$auto_src" ] &&
+       [ "$(stat -c %s "$auto_src" 2>/dev/null || echo 1048577)" -le 1048576 ]; then
+      auto_ok=0
+      if [ "$(id -u)" = 0 ] && [ "$(stat -c %u "$auto_src")" != 0 ]; then
+        setpriv --reuid="$(stat -c %u "$auto_src")" --regid="$(stat -c %g "$auto_src")" --clear-groups \
+          --no-new-privs -- cat -- "$auto_src" >"$own/kwinoutputconfig.json" 2>/dev/null && auto_ok=1 || true
+      else
+        cat -- "$auto_src" >"$own/kwinoutputconfig.json" 2>/dev/null && auto_ok=1 || true
+      fi
+      if [ "$auto_ok" = 1 ] && display_has_scale <"$own/kwinoutputconfig.json" 2>/dev/null &&
+         auto_summary=$(display_summary <"$own/kwinoutputconfig.json" 2>/dev/null); then
+        DISPLAY_FROM=$auto_src
+        DISPLAY_NEW=$auto_summary
+        DISPLAY_AUTO=1
+        CONFIG_FILES+=(kwinoutputconfig.json)
+      else
+        rm -f "$own/kwinoutputconfig.json"
+      fi
+    fi
+  fi
+fi
+
 say "Plasma Fusion Dark for the login greeter (from $DEFAULTS):"
 note "colour scheme $SCHEME, Plasma style $PLASMA_STYLE, icons $ICONS, cursors $CURSORS, widget style $WIDGET_STYLE"
 [ -z "$GREETER_STYLE_NOTE" ] || note "$GREETER_STYLE_NOTE"
 note "fonts: $(for k in "${FONT_KEYS[@]}"; do printf '%s=%s ' "$k" "$(printf '%s' "${FONT[$k]}" | cut -d, -f1-2)"; done)"
 note "wallpaper: $IMAGE"
-[ -z "$DISPLAY_FROM" ] || note "display configuration from $DISPLAY_FROM: $DISPLAY_NEW"
+if [ -n "$DISPLAY_FROM" ]; then
+  if [ "$DISPLAY_AUTO" = 1 ]; then
+    note "display configuration auto-synced from $DISPLAY_FROM: $DISPLAY_NEW (pass --no-display-sync to skip)"
+  else
+    note "display configuration from $DISPLAY_FROM: $DISPLAY_NEW"
+  fi
+fi
 
 # Start from the greeter's current files, so keys this script does not set are kept.
 if [ -z "$OUTPUT" ]; then

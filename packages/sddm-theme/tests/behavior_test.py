@@ -1192,6 +1192,146 @@ def main():
             pv.setSource(QUrl())
             app.removeTranslator(translator)
             app.processEvents()
+
+        # HiDPI (1.5x fractional scale): CircularImage binds sourceSize to ceil(width*dpr) x
+        # ceil(height*dpr), hairlines snap to device pixels (1 dpx at 1.5x = 2/3 logical px,
+        # 2 dpx at 1.75x = 8/7 logical px), and Canvas icons trigger requestPaint() on DPR change.
+        hidpi_probe = r'''
+import math, os, sys
+from pathlib import Path
+from PySide6.QtCore import QAbstractListModel, QModelIndex, QObject, Property, Qt, QUrl, Signal
+from PySide6.QtGui import QGuiApplication
+from PySide6.QtQml import QQmlExpression, qmlContext
+from PySide6.QtQuick import QQuickView
+from PySide6.QtTest import QTest
+
+theme = Path(sys.argv[1])
+app = QGuiApplication(sys.argv[:1])
+
+class Model(QAbstractListModel):
+    roles = {Qt.UserRole + i: r.encode() for i, r in enumerate(("name", "realName", "icon", "needsPassword"))}
+    def __init__(self, rows):
+        super().__init__()
+        self.rows = rows
+    def roleNames(self): return self.roles
+    def rowCount(self, p=QModelIndex()): return 0 if p.isValid() else len(self.rows)
+    def data(self, idx, role): return self.rows[idx.row()].get(self.roles[role].decode(), "") if idx.isValid() and role in self.roles else None
+    count = Property(int, lambda self: len(self.rows), constant=True)
+    lastIndex = Property(int, lambda self: 0, constant=True)
+
+class Proxy(QObject):
+    loginFailed = Signal()
+    loginSucceeded = Signal()
+    informationMessage = Signal(str)
+    canPowerOff = Property(bool, lambda self: True, constant=True)
+    canReboot = Property(bool, lambda self: True, constant=True)
+    canSuspend = Property(bool, lambda self: True, constant=True)
+    hostName = Property(str, lambda self: "hidpi", constant=True)
+
+class Layout(QObject):
+    shortName = Property(str, lambda self: "EN", constant=True)
+    longName = Property(str, lambda self: "English", constant=True)
+
+class Keyboard(QObject):
+    def __init__(self):
+        super().__init__()
+        self._layouts = [Layout()]
+    capsLock = Property(bool, lambda self: True, constant=True)
+    currentLayout = Property(int, lambda self: 0, constant=True)
+    layouts = Property(list, lambda self: self._layouts, constant=True)
+
+class Config(QObject):
+    background = Property(str, lambda self: "", constant=True)
+
+class ScreenModel(QObject):
+    primary = Property(int, lambda self: 0, constant=True)
+
+def qeval(item, expr):
+    val, undef = QQmlExpression(qmlContext(item), item, expr).evaluate()
+    assert not undef, f"undefined expression {expr!r} on {item}"
+    return val
+
+v = QQuickView()
+ctx_objs = [
+    ("sddm", Proxy()),
+    ("keyboard", Keyboard()),
+    ("config", Config()),
+    ("userModel", Model([{"name": "alice", "realName": "Alice", "icon": "", "needsPassword": True}])),
+    ("sessionModel", Model([{"name": "Plasma"}])),
+    ("screenModel", ScreenModel()),
+    ("primaryScreen", True),
+]
+for k, o in ctx_objs:
+    v.rootContext().setContextProperty(k, o)
+v.setResizeMode(QQuickView.SizeRootObjectToView)
+v.setSource(QUrl.fromLocalFile(str(theme / "Main.qml")))
+assert v.status() == QQuickView.Ready, [e.toString() for e in v.errors()]
+v.resize(1440, 900)
+v.show()
+QTest.qWait(150)
+
+root = v.rootObject()
+dpr = float(root.property("dpr"))
+assert math.isclose(dpr, 1.5, rel_tol=1e-3), f"expected dpr 1.5, got {dpr}"
+want_hairline = 1.0 / 1.5
+
+def walk(item):
+    yield item
+    for ch in item.childItems():
+        yield from walk(ch)
+
+items = list(walk(root))
+# CircularImage: sourceSize == ceil(w*1.5) x ceil(h*1.5) and hairline ring
+circ = [it for it in items if it.metaObject().className().startswith("CircularImage")]
+assert circ, "no CircularImage found"
+photo = next(ch for ch in circ[0].childItems() if ch.metaObject().className().startswith("QQuickImage"))
+ss = photo.property("sourceSize")
+exp_w, exp_h = math.ceil(photo.width() * dpr), math.ceil(photo.height() * dpr)
+assert ss.width() == exp_w and ss.height() == exp_h, f"sourceSize {ss} != {exp_w}x{exp_h}"
+ring = next(ch for ch in circ[0].childItems() if ch.metaObject().className().startswith("QQuickRectangle"))
+ring_bw = float(qeval(ring, "border.width"))
+assert math.isclose(ring_bw, want_hairline, abs_tol=1e-4), f"CircularImage ring border {ring_bw} != {want_hairline}"
+
+# LoginCard unfocused passwordRow border uses hairline
+pw_row = root.findChild(QObject, "passwordRow")
+assert pw_row is not None
+pw_input = root.findChild(QObject, "passwordInput")
+pw_input.setFocus(False)
+QTest.qWait(50)
+pw_bw = float(qeval(pw_row, "border.width"))
+assert math.isclose(pw_bw, want_hairline, abs_tol=1e-4), f"passwordRow hairline {pw_bw} != {want_hairline}"
+
+# PowerBar button border uses hairline
+power_rect = next(it for it in items if it.property("width") == 44 and it.property("height") == 44
+                  and it.metaObject().className().startswith("QQuickRectangle"))
+pb_bw = float(qeval(power_rect, "border.width"))
+assert math.isclose(pb_bw, want_hairline, abs_tol=1e-4), f"PowerBar hairline {pb_bw} != {want_hairline}"
+
+# Every Canvas icon exposes reactive dpr and repaints on DPR change
+canvases = [it for it in items if it.metaObject().className().startswith("QQuickCanvasItem")]
+assert len(canvases) >= 5, f"expected >=5 Canvas icons (Main + LoginCard + 3 PowerBar), got {len(canvases)}"
+for cv in canvases:
+    assert math.isclose(float(cv.property("dpr")), 1.5, rel_tol=1e-3), f"Canvas dpr {cv.property('dpr')} != 1.5"
+    paints = []
+    cv.painted.connect(lambda p=paints: p.append(1))
+    cv.setProperty("dpr", 2.0)
+    QTest.qWait(40)
+    if cv.isVisible():
+        assert len(paints) >= 1, f"visible Canvas did not repaint on DPR change ({cv})"
+
+v.close()
+v.setSource(QUrl())
+app.processEvents()
+print("HIDPI_OK")
+'''
+        hidpi_env = dict(os.environ, QT_QPA_PLATFORM="offscreen", QT_SCALE_FACTOR="1.5")
+        hidpi_run = subprocess.run(
+            [sys.executable, "-c", hidpi_probe, str(Path(tmp) / "plasmafusion")],
+            env=hidpi_env, capture_output=True, text=True,
+        )
+        check(hidpi_run.returncode == 0 and "HIDPI_OK" in hidpi_run.stdout,
+              "HiDPI 1.5x: CircularImage sourceSize, DPR-snapped hairlines, and Canvas DPR repaints"
+              + ("" if hidpi_run.returncode == 0 else f" ({hidpi_run.stderr.strip()})"))
     print(f"SDDM behavior: {checks - failures}/{checks} passed")
     return 1 if failures else 0
 

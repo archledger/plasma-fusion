@@ -21,8 +21,8 @@ trap 'rm -rf "$WORK"' EXIT
 
 # The splash background is the board's blurred wallpaper, rendered once for both packages, with a
 # portrait version (the sun kept in view; ADAPTIVE 5.11).
-python3 "$GEN/splash_background.py" "$WORK/background.png" 1920x1200
-python3 "$GEN/splash_background.py" "$WORK/background-portrait.png" 1200x1920
+python3 "$GEN/splash_background.py" "$WORK/background.png" 3840x2400
+python3 "$GEN/splash_background.py" "$WORK/background-portrait.png" 2400x3840
 
 for id in org.plasmafusion.dark.desktop org.plasmafusion.light.desktop; do
   pkg=$DEST/$id

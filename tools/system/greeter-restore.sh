@@ -29,10 +29,11 @@
 # look the next time it starts. Each backup's config/ also holds the greeter's whole ~/.config
 # as it was, for anything else.
 #
-# An SDDM run (info greeter=sddm) wrote /etc/sddm.conf.d/kde_settings.conf, /etc/sddm.conf (keys
-# removed) and the theme's theme.conf.user. Each goes back byte for byte while nobody changed it
-# since that run; otherwise key by key, and a key only while kde_settings.conf still has the value
-# the run wrote: a theme or cursor chosen since on System Settings' Login Screen (SDDM) page stays.
+# An SDDM run (info greeter=sddm) wrote /etc/sddm.conf.d/kde_settings.conf,
+# /etc/sddm.conf.d/plasma-fusion-hidpi.conf, /etc/sddm.conf (keys removed) and the theme's
+# theme.conf.user. Each goes back byte for byte while nobody changed it since that run; otherwise
+# key by key, and a key only while the drop-in still has the value the run wrote: a theme or
+# cursor chosen since on System Settings' Login Screen (SDDM) page stays.
 # shellcheck disable=SC2016 # the sh -c snippets take their arguments as $0, $1, ...
 set -euo pipefail
 
@@ -319,7 +320,8 @@ deciding_file() { # $1 key
 
 undo_sddm() { # $1 backup directory of an SDDM run
   local backup=$1 state path file applied k cur image line saved all=1 moved=0 tree f dir_was real_was now
-  local kde=$SDDM_ROOT/etc/sddm.conf.d/kde_settings.conf conf=$SDDM_ROOT/etc/sddm.conf user_conf
+  local kde=$SDDM_ROOT/etc/sddm.conf.d/kde_settings.conf
+  local hidpi=$SDDM_ROOT/etc/sddm.conf.d/plasma-fusion-hidpi.conf conf=$SDDM_ROOT/etc/sddm.conf user_conf
   local -A ours=() still=() decides=()
   # A dry run changes its copy of the files (SDDM_ROOT), so each run's undo sees the state the
   # newer ones left, as the real restore does; the system's files stay as they are.
@@ -374,6 +376,7 @@ undo_sddm() { # $1 backup directory of an SDDM run
   while read -r state path <&3; do
     case $path in
       etc/sddm.conf.d/kde_settings.conf) file=$kde ;;
+      etc/sddm.conf.d/plasma-fusion-hidpi.conf) file=$hidpi ;;
       etc/sddm.conf) file=$conf ;;
       sddm-theme/theme.conf.user) file=$user_conf ;;
       *) note "skip unknown manifest entry: $state $path"; continue ;;
@@ -422,6 +425,22 @@ undo_sddm() { # $1 backup directory of an SDDM run
             kback "$file" Theme "$k" "$saved"
           else
             note "  [Theme] $k: $(kr "$file" Theme "$k") was chosen since (kept)"
+          fi
+        done ;;
+      etc/sddm.conf.d/plasma-fusion-hidpi.conf)
+        saved=''
+        [ "$state" != present ] || saved=$backup/$path
+        for k in X11 Wayland; do
+          cur=$(key_value "$file" "$k" EnableHiDPI)
+          if [ "$cur" = true ]; then
+            if [ -n "$saved" ] && [ -n "$(key_lines "$saved" "$k" EnableHiDPI)" ]; then
+              note "  [$k] EnableHiDPI = $(kr "$saved" "$k" EnableHiDPI)"
+            else
+              note "  [$k] EnableHiDPI removed (there was none)"
+            fi
+            kback "$file" "$k" EnableHiDPI "$saved"
+          else
+            note "  [$k] EnableHiDPI: ${cur:-<unset>} was changed since (kept)"
           fi
         done ;;
       etc/sddm.conf)
@@ -521,7 +540,7 @@ if [ "$DRY" = 1 ]; then
   SDDM_ROOT=$own/dry
   for b in "${CHAIN[@]}"; do
     [ "$(kind "$b")" = SDDM ] || continue
-    for f in etc/sddm.conf.d/kde_settings.conf etc/sddm.conf "$(sed -n 's/^theme_dir=//p' "$b/info")/theme.conf.user"; do
+    for f in etc/sddm.conf.d/kde_settings.conf etc/sddm.conf.d/plasma-fusion-hidpi.conf etc/sddm.conf "$(sed -n 's/^theme_dir=//p' "$b/info")/theme.conf.user"; do
       f=${f#/}
       mkdir -p "$(dirname "$SDDM_ROOT/$f")"
       if [ -e "$SYSROOT/$f" ] || [ -L "$SYSROOT/$f" ]; then

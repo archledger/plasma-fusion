@@ -45,6 +45,10 @@ Item {
         property string label: ""
         property string glyph: ""
         property bool danger: false
+        readonly property real dpr: Palette.effectiveDpr(
+            Window.window ? Window.window.devicePixelRatio : 0,
+            Screen.devicePixelRatio)
+        readonly property real hairline: Palette.hairline(dpr)
         signal triggered()
         // The board's 52 px, wider only for a label more than 12 px wider than that: a label may
         // reach 6 px into the 18 px gap on each side, so neighbours keep at least 6 px between them,
@@ -66,13 +70,15 @@ Item {
             radius: 22
             color: button.danger ? Palette.danger : Palette.fill
             border.color: activeFocus ? Palette.accent : (button.danger ? Palette.danger : Palette.stroke)
-            border.width: activeFocus ? 2 : 1
+            border.width: activeFocus ? 2 : button.hairline
 
             Canvas {
                 id: canvas
                 anchors.centerIn: parent
                 width: 18
                 height: 18
+                property real dpr: button.dpr
+                onDprChanged: requestPaint()
                 onPaint: {
                     const ctx = getContext("2d");
                     ctx.clearRect(0, 0, width, height);

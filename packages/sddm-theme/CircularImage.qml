@@ -11,10 +11,15 @@
  */
 
 import QtQuick 2.15
+import "palette.js" as Palette
 
 Item {
     id: root
     property url source: ""
+    readonly property real dpr: Palette.effectiveDpr(
+        Window.window ? Window.window.devicePixelRatio : 0,
+        Screen.devicePixelRatio)
+    readonly property real hairline: Palette.hairline(dpr)
     // Created here, not by a Loader's URL: a greeter without QtQuick.Effects then only gets an
     // error status, where a Loader would print a warning at every start.
     readonly property Component maskComponent: Qt.createComponent("CircularMask.qml")
@@ -26,6 +31,7 @@ Item {
         id: photo
         anchors.fill: parent
         source: root.source
+        sourceSize: Qt.size(Math.ceil(width * root.dpr), Math.ceil(height * root.dpr))
         fillMode: Image.PreserveAspectCrop
         // Drawn only through the mask
         visible: false
@@ -43,6 +49,6 @@ Item {
         radius: Math.min(width, height) / 2
         color: "transparent"
         border.color: "#24ffffff"
-        border.width: 1
+        border.width: root.hairline
     }
 }

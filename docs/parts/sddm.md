@@ -62,7 +62,7 @@ application and SDDM gives each screen a view of its own, so only the primary sc
 panel; a view that becomes primary creates it. A Wayland greeter's keyboard is the compositor's
 (Fedora runs KWin with `--inputmethod plasma-keyboard`), so there the theme adds none.
 
-### The avatar
+### The avatar and HiDPI rendering
 
 A user photo is cut to its disc by `MultiEffect`'s mask (`CircularMask.qml`). Rectangle's radius
 rounds nothing of a child, this greeter's Canvas cannot draw an Image, and painting the photo's
@@ -70,6 +70,14 @@ square corners in the tile's fill fails because the tile is a disc: those corner
 wallpaper and showed as a purple square on a real greeter (SDDM always provides a face icon, at
 least its default face). Effects need the hardware scene graph; under the software one, or without
 `QtQuick.Effects`, the photo is not drawn at all and the tile keeps its initial - never a square.
+
+On HiDPI and fractional scales, `CircularImage.qml` binds `Image.sourceSize` to
+`ceil(width * dpr) x ceil(height * dpr)` using the window's effective device pixel ratio
+(`Palette.effectiveDpr`, preferring `Window.window.devicePixelRatio` over
+`Screen.devicePixelRatio`), thin 1 px rings and outlines in `CircularImage.qml`, `PowerBar.qml`,
+`LoginCard.qml` and `SessionPill.qml` use the device-pixel-snapped hairline (`Palette.hairline`,
+matching `FusionMetrics.hairline`), and the `Canvas` icons in `Main.qml`, `LoginCard.qml` and
+`PowerBar.qml` call `requestPaint()` on DPR changes so vector glyphs stay crisp across scales.
 
 ## The board, and where it stops
 
@@ -133,12 +141,14 @@ in the same places:
 | File | Change |
 |---|---|
 | `/etc/sddm.conf.d/kde_settings.conf` | `[Theme] Current=plasmafusion` and `CursorTheme=PlasmaFusion-cursors` (with kwriteconfig6, as the page writes it; created 0644 when missing) |
-| `/etc/sddm.conf` | the lines SDDM reads as those two keys removed; every other line, the mode, the owner and the group stay as they are |
+| `/etc/sddm.conf.d/plasma-fusion-hidpi.conf` | `[X11] EnableHiDPI=true` and `[Wayland] EnableHiDPI=true` (dedicated HiDPI drop-in; sets no `[Theme]` keys so System Settings stays in charge of theme choice; created 0644, backed up and removed or restored by `greeter-restore.sh`) |
+| `/etc/sddm.conf` | the lines SDDM reads as those two `[Theme]` keys removed; every other line, the mode, the owner and the group stay as they are |
 | `<ThemeDir>/plasmafusion/theme.conf.user` | `[General] background`, with `--login-image dimmed` or `blurred` or when the file exists (SDDM reads it over `theme.conf`; the page keeps a theme's wallpaper there) |
 
-The planned drop-in of its own (`/etc/sddm.conf.d/plasma-fusion.conf`) was dropped: it sorts after
-`kde_settings.conf` and would silently override every theme chosen on the page later. In the
-page's own file, the page shows Plasma Fusion as the chosen theme and can choose another again.
+The planned theme drop-in of its own (`/etc/sddm.conf.d/plasma-fusion.conf`) was dropped for
+`[Theme]` keys: it sorts after `kde_settings.conf` and would silently override every theme chosen
+on the page later. In the page's own file, the page shows Plasma Fusion as the chosen theme and
+can choose another again; `plasma-fusion-hidpi.conf` carries only `[X11]`/`[Wayland] EnableHiDPI`.
 
 Before anything changes, the values SDDM would then read are worked out in its order and with its
 parser (everything from the first `#` on a line is a comment, the last assignment wins); a file
