@@ -68,6 +68,14 @@ idle with a diagnostic; KWin's ordinary edges remain available. The existing ver
 guard still applies. This is compatibility negotiation, not a substitute for matching builds
 and native qualification.
 
+## HiDPI card previews and hairlines
+
+Each task card (`src/package/contents/ui/Task.qml`) rounds its `WindowThumbnail` layer through
+`shaders/thumbnail.frag` (`thumbnail.frag.qsb`, kept identical to the window switcher's shader),
+using derivative anti-aliasing (`float aa = max(fwidth(d), 0.001); 1.0 - smoothstep(-0.5 * aa, 0.5 * aa, d)`)
+for a crisp 1-device-pixel corner ramp at any scale factor. The card's outer hairline border scales
+with `Window.window.devicePixelRatio` via `Math.max(1, Math.floor(dpr + 0.25)) / dpr`.
+
 ## Qt 6.12's QML compiler
 
 Qt 6.12.0 rejects a typed function parameter that its compiler initializes as a binding: one with

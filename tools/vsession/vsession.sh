@@ -334,6 +334,7 @@ rm -f "$PFV/bus-env"
 [ -n "${PFV_SHELL:-}" ] && OPT_ENV+=("SHELL=$PFV_SHELL") && echo SHELL >>"$PFV/bus-env"
 [ "${PFV_LOCK:-0}" = 1 ] && OPT_ENV+=("PFV_LOCK=1")
 [ "${PFV_NO_SHOTS:-0}" = 1 ] && OPT_ENV+=("PFV_NO_SHOTS=1")
+[ -n "${PFV_HIDPI_SCALES:-}" ] && OPT_ENV+=("PFV_HIDPI_SCALES=$PFV_HIDPI_SCALES")
 KWIN_OPTS=(--no-lockscreen)
 [ "${PFV_LOCK:-0}" = 1 ] && KWIN_OPTS=()
 [ "${PFV_XWAYLAND:-0}" = 1 ] && KWIN_OPTS+=(--xwayland)

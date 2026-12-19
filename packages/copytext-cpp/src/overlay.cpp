@@ -320,6 +320,7 @@ void Overlay::chosen(const QString &screenName, const QRectF &area)
 {
     const QString activeMode = m_mode;
     const QImage picture = m_pictures.value(screenName);
+    QQuickWindow *overlayWindow = windowForScreen(screenName);
     QScreen *originScreen = nullptr;
     for (QScreen *screen : QGuiApplication::screens()) {
         if (screen->name() == screenName) {
@@ -327,13 +328,14 @@ void Overlay::chosen(const QString &screenName, const QRectF &area)
             break;
         }
     }
+    const QSizeF windowSize = overlayWindow ? QSizeF(overlayWindow->size()) : (originScreen ? QSizeF(originScreen->size()) : QSizeF());
     m_pictures.clear();
     closeAll();
     if (picture.isNull()) {
         return;
     }
     // The box is in the window's logical pixels; the picture is native (Tesseract & QR read more).
-    const QRect native = nativeArea(area, picture.devicePixelRatio(), picture.rect());
+    const QRect native = nativeArea(area, picture.devicePixelRatio(), picture.rect(), windowSize);
     if (native.isEmpty()) {
         return;
     }
@@ -391,7 +393,9 @@ void Overlay::onColorSampleRequested(const QString &screenName, qreal logicalX, 
     if (pic.isNull()) {
         return;
     }
-    const QPoint nativePos = nativePixelForLogical(pic, QPointF(logicalX, logicalY));
+    QQuickWindow *window = windowForScreen(screenName);
+    const QSizeF windowSize = window ? QSizeF(window->size()) : QSizeF();
+    const QPoint nativePos = nativePixelForLogical(pic, QPointF(logicalX, logicalY), windowSize);
     applyColorSample(screenName, nativePos, QPointF(logicalX, logicalY));
 }
 
@@ -405,13 +409,12 @@ void Overlay::onColorNudgeRequested(const QString &screenName, int dx, int dy)
     if (pic.isNull() || !window) {
         return;
     }
-    const qreal dpr = pic.devicePixelRatio() > 0.0 ? pic.devicePixelRatio() : 1.0;
     const bool useActive = m_hasActiveSample && targetScreen == m_activeSampleScreen;
     const int curX = useActive ? m_activeSampleNativePos.x() : pic.width() / 2;
     const int curY = useActive ? m_activeSampleNativePos.y() : pic.height() / 2;
     const int nextX = std::clamp(curX + dx, 0, pic.width() - 1);
     const int nextY = std::clamp(curY + dy, 0, pic.height() - 1);
-    const QPointF logicalPos((nextX + 0.5) / dpr, (nextY + 0.5) / dpr);
+    const QPointF logicalPos = logicalPosForNativePixel(pic, QPoint(nextX, nextY), QSizeF(window->size()));
     applyColorSample(targetScreen, QPoint(nextX, nextY), logicalPos);
 }
 

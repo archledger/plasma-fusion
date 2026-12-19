@@ -132,23 +132,38 @@ QString colorFormatLabel(ColorFormat format)
     return u"OKLCH"_s;
 }
 
-QPoint nativePixelForLogical(const QImage &img, const QPointF &logicalPos)
+QPoint nativePixelForLogical(const QImage &img, const QPointF &logicalPos, const QSizeF &windowSize)
 {
     if (img.isNull() || img.width() <= 0 || img.height() <= 0) {
         return {};
     }
     const qreal dpr = img.devicePixelRatio() > 0.0 ? img.devicePixelRatio() : 1.0;
-    const int px = std::clamp(static_cast<int>(std::floor(logicalPos.x() * dpr)), 0, img.width() - 1);
-    const int py = std::clamp(static_cast<int>(std::floor(logicalPos.y() * dpr)), 0, img.height() - 1);
+    const qreal scaleX = windowSize.width() > 0.0 ? (qreal(img.width()) / windowSize.width()) : dpr;
+    const qreal scaleY = windowSize.height() > 0.0 ? (qreal(img.height()) / windowSize.height()) : dpr;
+    const int px = std::clamp(static_cast<int>(std::floor(logicalPos.x() * scaleX)), 0, img.width() - 1);
+    const int py = std::clamp(static_cast<int>(std::floor(logicalPos.y() * scaleY)), 0, img.height() - 1);
     return QPoint(px, py);
 }
 
-QColor samplePixel(const QImage &img, const QPointF &logicalPos)
+QPointF logicalPosForNativePixel(const QImage &img, const QPoint &nativePos, const QSizeF &windowSize)
 {
     if (img.isNull() || img.width() <= 0 || img.height() <= 0) {
         return {};
     }
-    return sampleNativePixel(img, nativePixelForLogical(img, logicalPos));
+    const qreal dpr = img.devicePixelRatio() > 0.0 ? img.devicePixelRatio() : 1.0;
+    const qreal scaleX = windowSize.width() > 0.0 ? (qreal(img.width()) / windowSize.width()) : dpr;
+    const qreal scaleY = windowSize.height() > 0.0 ? (qreal(img.height()) / windowSize.height()) : dpr;
+    const int px = std::clamp(nativePos.x(), 0, img.width() - 1);
+    const int py = std::clamp(nativePos.y(), 0, img.height() - 1);
+    return QPointF((px + 0.5) / scaleX, (py + 0.5) / scaleY);
+}
+
+QColor samplePixel(const QImage &img, const QPointF &logicalPos, const QSizeF &windowSize)
+{
+    if (img.isNull() || img.width() <= 0 || img.height() <= 0) {
+        return {};
+    }
+    return sampleNativePixel(img, nativePixelForLogical(img, logicalPos, windowSize));
 }
 
 QColor sampleNativePixel(const QImage &img, const QPoint &nativePos)

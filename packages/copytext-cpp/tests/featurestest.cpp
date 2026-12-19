@@ -11,6 +11,8 @@
 #include <QFileInfo>
 #include <QGuiApplication>
 #include <QImage>
+#include <QQuickItem>
+#include <QQuickWindow>
 #include <QScreen>
 #include <QSignalSpy>
 #include <QStandardPaths>
@@ -100,6 +102,24 @@ private Q_SLOTS:
         QCOMPARE(cornerPatch.pixelColor(7, 7), QColor(0, 0, 42));
         QCOMPARE(cornerPatch.pixelColor(8, 7), QColor(7, 0, 42));
         QCOMPARE(cornerPatch.pixelColor(0, 0), QColor(0x10, 0x12, 0x18));
+
+        // Exact native/window ratio mapping on fractional HiDPI outputs (2880x1800 @ 1.75x -> 1646x1029).
+        QImage hidpi(2880, 1800, QImage::Format_RGB32);
+        hidpi.setDevicePixelRatio(1.75);
+        hidpi.fill(Qt::black);
+        hidpi.setPixelColor(1399, 1798, QColor(0x12, 0x34, 0x56));
+        const QSizeF win175(1646.0, 1029.0);
+        // floor(1028 * 1800 / 1029) = 1798 (multiplying by 1.75 drifted to 1799).
+        QCOMPARE(nativePixelForLogical(hidpi, QPointF(800.0, 1028.0), win175), QPoint(1399, 1798));
+        QCOMPARE(samplePixel(hidpi, QPointF(800.0, 1028.0), win175), QColor(0x12, 0x34, 0x56));
+        // Round-trip via logicalPosForNativePixel lands back on the exact same native pixel.
+        const QPointF roundTrip = logicalPosForNativePixel(hidpi, QPoint(1399, 1798), win175);
+        QCOMPARE(nativePixelForLogical(hidpi, roundTrip, win175), QPoint(1399, 1798));
+
+        // 3840x2160 @ 1.75x -> logical window 2194x1234: right edge reaches native pixel 3839.
+        QImage uhd(3840, 2160, QImage::Format_RGB32);
+        uhd.setDevicePixelRatio(1.75);
+        QCOMPARE(nativePixelForLogical(uhd, QPointF(2193.5, 1233.5), QSizeF(2194.0, 1234.0)), QPoint(3839, 2159));
     }
 
     void barcodeDecodingAndSafety()
@@ -411,6 +431,44 @@ private Q_SLOTS:
         QVERIFY(!roStore.setSelectedLanguages({u"deu"_s}));
         QCOMPARE(failSpy.size(), 1);
         QCOMPARE(roStore.selectedLanguages(), QStringList{u"eng"_s});
+    }
+
+    void pinWindowOneToOnePixelsWithoutInsetBlur()
+    {
+        // Build a 60x40 image with alternating 1 px pure red/blue vertical stripes.
+        QImage stripes(60, 40, QImage::Format_ARGB32);
+        for (int y = 0; y < stripes.height(); ++y) {
+            for (int x = 0; x < stripes.width(); ++x) {
+                stripes.setPixelColor(x, y, (x % 2 == 0) ? QColor(255, 0, 0) : QColor(0, 0, 255));
+            }
+        }
+        stripes.setDevicePixelRatio(1.0);
+
+        PinManager manager;
+        const int id = manager.pin(stripes, QRectF(20, 20, 60, 40), nullptr);
+        QVERIFY(id > 0);
+        QQuickWindow *win = manager.windowForPin(id);
+        QVERIFY(win);
+        QVERIFY(QTest::qWaitForWindowExposed(win));
+
+        // 100% zoom must map exact 1:1 physical pixels without shrinking by 1 px inset margins.
+        const QImage grab = win->grabWindow();
+        QCOMPARE(grab.size(), QSize(60, 40));
+        int blended = 0;
+        for (int y = 10; y < 30; ++y) {
+            for (int x = 10; x < 50; ++x) {
+                const QColor c = grab.pixelColor(x, y);
+                const bool pureRed = c.red() >= 250 && c.green() <= 5 && c.blue() <= 5;
+                const bool pureBlue = c.blue() >= 250 && c.green() <= 5 && c.red() <= 5;
+                if (!pureRed && !pureBlue) {
+                    ++blended;
+                }
+            }
+        }
+        QVERIFY2(blended == 0, qPrintable(u"PinWindow 100% zoom resampled interior 1:1 stripes (blended=%1/800)"_s.arg(blended)));
+
+        const QVariant hairlineVar = win->property("hairline");
+        QVERIFY2(hairlineVar.isValid() && hairlineVar.toReal() > 0.0, "PinWindow must expose DPR-snapped hairline property");
     }
 };
 

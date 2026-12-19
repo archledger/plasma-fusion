@@ -333,6 +333,29 @@ private Q_SLOTS:
         QCOMPARE(langSpy.at(0).at(0).toString(), u"lang001"_s);
         QCOMPARE(m_window->property("selectedLanguages").toStringList(), (QStringList{u"lang000"_s, u"lang001"_s}));
     }
+    void hiDpiFractionalMappingAndHairline()
+    {
+        // 2880x1800 @ 1.75x -> logical window 1646x1029 (1646 * 1.75 = 2880.5 != 2880,
+        // 1029 * 1.75 = 1800.75 != 1800). Overlay.qml maps coordinates using native/window ratios.
+        m_window->resize(1646, 1029);
+        m_window->setProperty("captureDpr", 1.75);
+        m_window->setProperty("nativeWidth", 2880);
+        m_window->setProperty("nativeHeight", 1800);
+        QTest::keyClick(m_window.get(), Qt::Key_3);
+        QCOMPARE(m_window->property("mode").toString(), u"color"_s);
+
+        // Logical y=1028 -> floor(1028 * 1800 / 1029) = 1798 (multiplying by 1.75 gave 1799!).
+        QMetaObject::invokeMethod(m_window.get(), "sampleAt", Q_ARG(QVariant, 800.0), Q_ARG(QVariant, 1028.0));
+        QCOMPARE(m_window->property("sampleNativeY").toInt(), 1798);
+        QCOMPARE(m_window->property("sampleNativeX").toInt(), int(std::floor(800.0 * 2880.0 / 1646.0)));
+
+        // DPR-snapped hairline property must exist and drive 1 px borders.
+        const QVariant hairlineVar = m_window->property("hairline");
+        QVERIFY2(hairlineVar.isValid() && hairlineVar.toReal() > 0.0, "Overlay must expose DPR-snapped hairline property");
+        const qreal dpr = m_window->devicePixelRatio() > 0.0 ? m_window->devicePixelRatio() : 1.0;
+        const qreal expectedHairline = std::max(1.0, std::floor(dpr + 0.25)) / dpr;
+        QVERIFY(std::abs(hairlineVar.toReal() - expectedHairline) < 1e-6);
+    }
 };
 
 QTEST_MAIN(OverlayTest)

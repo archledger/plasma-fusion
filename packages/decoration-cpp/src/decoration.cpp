@@ -678,6 +678,9 @@ void Decoration::layoutButtons()
     const qreal width = size().width();
     const qreal height = m.titleHeight;
     const bool maximized = isMaximizedFully();
+    auto snapVisual = [this](qreal x, qreal y, qreal w, qreal h) {
+        return QRectF(snap(x), snap(y), snap(w), snap(h));
+    };
 
     if (m_style == ButtonStyle::LeftCircles) {
         qreal x = m.dotMargin;
@@ -686,9 +689,10 @@ void Decoration::layoutButtons()
             if (!b || !b->isVisible()) {
                 continue;
             }
-            const QRectF visual(x, m.centerY - m.dot / 2, m.dot, m.dot);
+            const qreal centerX = x + m.dot / 2;
+            const QRectF visual = snapVisual(x, m.centerY - m.dot / 2, m.dot, m.dot);
             const qreal hitWidth = std::max(m.dot + m.dotGap, m.minHit);
-            QRectF hit(visual.center().x() - hitWidth / 2, 0, hitWidth, height);
+            QRectF hit(centerX - hitWidth / 2, 0, hitWidth, height);
             if (!any && maximized) {
                 hit.setLeft(0);
             }
@@ -720,8 +724,9 @@ void Decoration::layoutButtons()
         const qreal size = icon ? m.iconSize : m.circle;
         const qreal hitWidth = std::max(size + m.gap, m.minHit);
         x = first ? (icon ? m.iconMargin : m.sideMargin) : std::max(x + m.gap, hitEnd + (hitWidth - size) / 2);
-        const QRectF visual(x, m.centerY - size / 2, size, size);
-        QRectF hit(visual.center().x() - hitWidth / 2, 0, hitWidth, height);
+        const qreal centerX = x + size / 2;
+        const QRectF visual = snapVisual(x, m.centerY - size / 2, size, size);
+        QRectF hit(centerX - hitWidth / 2, 0, hitWidth, height);
         if (first && maximized) {
             hit.setLeft(0); // Fitts: the screen corner hits the first button
         }
@@ -746,8 +751,9 @@ void Decoration::layoutButtons()
         const qreal size = icon ? m.iconSize : m.circle;
         const qreal hitWidth = std::max(size + m.gap, m.minHit);
         rx = first ? width - m.sideMargin : std::min(rx - m.gap, hitStart - (hitWidth - size) / 2);
-        const QRectF visual(rx - size, m.centerY - size / 2, size, size);
-        QRectF hit(visual.center().x() - hitWidth / 2, 0, hitWidth, height);
+        const qreal centerX = rx - size / 2;
+        const QRectF visual = snapVisual(rx - size, m.centerY - size / 2, size, size);
+        QRectF hit(centerX - hitWidth / 2, 0, hitWidth, height);
         if (first && maximized) {
             hit.setRight(width);
         }
@@ -895,7 +901,12 @@ void Decoration::paint(QPainter *painter, const QRectF &repaintArea)
         const qreal rimAlpha = m_colors.topRimOpacity * m_activeProgress;
         if (tl && tr && rimAlpha > 0.001) {
             const qreal rEff = std::max<qreal>(0, std::min(m_metrics.radius, std::min(bar.width(), bar.height()) / 2));
-            const qreal rim = std::min(m_metrics.hairline, bar.height() - rEff);
+            const qreal deviceDpr =
+                (painter->device() && painter->device()->devicePixelRatioF() > 0) ? painter->device()->devicePixelRatioF() : window()->nextScale();
+            const qreal rimHairline = (deviceDpr > 0 && !qFuzzyCompare(deviceDpr, window()->nextScale()))
+                ? std::max(1.0, std::floor(deviceDpr + 0.25)) / deviceDpr
+                : m_metrics.hairline;
+            const qreal rim = std::min(rimHairline, bar.height() - rEff);
             if (rim > 0) {
                 painter->setClipPath(barPath, Qt::IntersectClip);
                 QColor rimColor = Qt::white;

@@ -26,6 +26,10 @@ def png(path, w, h):
         f.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0))
                 + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
 png(s + "/picture.png", 64, 48)
+# Fits in a 2.0x physical viewport (688 x 376) while larger than its 1.0x logical box (344 x 188).
+png(s + "/medium.png", 500, 300)
+# Wider than the 2.0x physical viewport, shorter than it: tests per-axis sourceSize capping.
+png(s + "/wide.png", 2000, 300)
 # Larger than the window: for the scaled run below.
 png(s + "/large.png", 1600, 1000)
 
@@ -92,6 +96,11 @@ def png_bytes(w, h):
 with zipfile.ZipFile(s + "/letter.odt", "w") as z:
     z.writestr(zipfile.ZipInfo("mimetype"), "application/vnd.oasis.opendocument.text")
     z.writestr("Thumbnails/thumbnail.png", png_bytes(96, 128))
+    z.writestr("content.xml", '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0"/>')
+    z.writestr("META-INF/manifest.xml", '<manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0"/>')
+with zipfile.ZipFile(s + "/hidpi.odt", "w") as z:
+    z.writestr(zipfile.ZipInfo("mimetype"), "application/vnd.oasis.opendocument.text")
+    z.writestr("Thumbnails/thumbnail.png", png_bytes(768, 1024))
     z.writestr("content.xml", '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0"/>')
     z.writestr("META-INF/manifest.xml", '<manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0"/>')
 PY
@@ -192,14 +201,23 @@ print(("PASS " if ok else "FAIL ") + "notes.txt without its viewer: the file vie
 PY
 
 # Pictures at a fractional scale (4/3, the ThinkPad's 1920 x 1200 at 1440 x 900): one larger than
-# the window is scaled down into the viewer's area, the small one is not scaled up, and the choice
-# between the two settles once. On the device the choice followed the decoded size, which follows
-# the choice: "Binding loop detected for property "fillMode"" for every large picture.
+# the physical viewport is scaled down into the viewer's area, the small one renders at crisp 1:1
+# native pixels (imageSize / dpr logical), and the choice between the two settles once.
 env HOME="$WORK/home" XDG_CONFIG_HOME="$WORK/home/.config" XDG_CACHE_HOME="$WORK/home/.cache" \
   XDG_DATA_HOME="$WORK/home/.local/share" QT_QPA_PLATFORM=offscreen LANG=C.UTF-8 QT_FORCE_STDERR_LOGGING=1 \
   QT_SCALE_FACTOR=1.3333333333 \
   dbus-run-session -- timeout 120 "$APP" --test-report "$WORK/scaled.json" "$S/picture.png" "$S/large.png" \
   >"$WORK/scaled.log" 2>&1 || { echo "the application failed (scaled):"; cat "$WORK/scaled.log"; exit 1; }
+
+# Pictures and KIO thumbnails at 2.0x HiDPI: small and medium rasters render at crisp 1:1 native
+# pixels (never 2x upscaled in Image.Pad), large/wide rasters cap sourceSize at min(imageSize,
+# ceil(displaySize * dpr)), SVG rasterizes at 2.0x physical pixels, and KIO thumbnails scale by dpr.
+env HOME="$WORK/home-2x" XDG_CONFIG_HOME="$WORK/home-2x/.config" XDG_CACHE_HOME="$WORK/home-2x/.cache" \
+  XDG_DATA_HOME="$WORK/home-2x/.local/share" QT_QPA_PLATFORM=offscreen LANG=C.UTF-8 QT_FORCE_STDERR_LOGGING=1 \
+  QT_SCALE_FACTOR=2 \
+  dbus-run-session -- timeout 120 "$APP" --test-report "$WORK/hidpi2x.json" \
+  "$S/picture.png" "$S/medium.png" "$S/wide.png" "$S/large.png" "$S/drawing.svg" "$S/hidpi.odt" \
+  >"$WORK/hidpi2x.log" 2>&1 || { echo "the application failed (hidpi2x):"; cat "$WORK/hidpi2x.log"; exit 1; }
 # Single-instance D-Bus switching across the Markdown, CSV, archive, and image viewers: replacing
 # the session's items tears down each prior viewer cleanly without QML null-dereference TypeErrors.
 env HOME="$WORK/home" XDG_CONFIG_HOME="$WORK/home/.config" XDG_CACHE_HOME="$WORK/home/.cache" \
@@ -243,23 +261,56 @@ env HOME="$WORK/home" XDG_CONFIG_HOME="$WORK/home/.config" XDG_CACHE_HOME="$WORK
     trap - EXIT
   ' _ "$APP" "$S" >"$WORK/switch.log" 2>&1 || { echo "the application failed (switch):"; cat "$WORK/switch.log"; exit 1; }
 
-python3 - "$WORK/scaled.json" "$WORK/scaled.log" "$WORK/app.log" "$WORK/switch.log" <<'PY' || first=1
-import json, sys
+python3 - "$WORK/scaled.json" "$WORK/hidpi2x.json" "$WORK/scaled.log" "$WORK/hidpi2x.log" "$WORK/app.log" "$WORK/switch.log" <<'PY' || first=1
+import json, math, sys
 r = {e["name"]: e for e in json.load(open(sys.argv[1]))}
+r2 = {e["name"]: e for e in json.load(open(sys.argv[2]))}
 failed = 0
 def check(ok, what):
     global failed
     print(("PASS " if ok else "FAIL ") + what)
     failed += not ok
 small = r.get("picture.png", {}).get("report", {})
-check(small.get("paintedWidth") == 64 and small.get("paintedHeight") == 48,
-      "scaled: picture.png drawn at its own 64 x 48, not scaled up (%s)" % json.dumps(small))
+# At 4/3 DPR, 64 x 48 physical pixels = 48 x 36 logical pixels (1:1 native pixels, never upscaled).
+check(small.get("paintedWidth") == 48 and small.get("paintedHeight") == 36,
+      "scaled 4/3: picture.png drawn at 1:1 native pixels (48 x 36 logical = 64 x 48 physical, got %s)" % json.dumps(small))
 big = r.get("large.png", {}).get("report", {})
 fits = (0 < big.get("paintedWidth", 0) <= big.get("boxWidth", 0) + 1
         and 0 < big.get("paintedHeight", 0) <= big.get("boxHeight", 0) + 1)
 aspect = big.get("paintedWidth", 0) / max(1, big.get("paintedHeight", 0))
-check(fits and abs(aspect - 1.6) < 0.02, "scaled: large.png scaled down into the viewer, 16:10 kept (%s)" % json.dumps(big))
-for path in sys.argv[2:]:
+check(fits and abs(aspect - 1.6) < 0.02, "scaled 4/3: large.png scaled down into the viewer, 16:10 kept (%s)" % json.dumps(big))
+
+# 2.0x HiDPI checks.
+small2 = r2.get("picture.png", {}).get("report", {})
+check(small2.get("paintedWidth") == 32 and small2.get("paintedHeight") == 24,
+      "hidpi 2x: picture.png drawn at 1:1 native pixels (32 x 24 logical = 64 x 48 physical, got %s)" % json.dumps(small2))
+med2 = r2.get("medium.png", {}).get("report", {})
+check(med2.get("paintedWidth") == 250 and med2.get("paintedHeight") == 150,
+      "hidpi 2x: medium.png (500x300) fits in 2x physical box at 1:1 native pixels (250 x 150 logical, got %s)" % json.dumps(med2))
+wide2 = r2.get("wide.png", {}).get("report", {})
+wide_box_w = wide2.get("boxWidth", 0)
+check(wide2.get("status") == "ready"
+      and 0 < wide2.get("width", 0) <= min(2000, math.ceil(wide_box_w * 2))
+      and 0 < wide2.get("height", 0) <= 300
+      and abs(wide2.get("paintedHeight", 0) - wide2.get("paintedWidth", 0) * 300 / 2000) <= 1.0,
+      "hidpi 2x: wide.png (2000x300) caps sourceSize per-axis at min(imageSize, ceil(box*dpr)) (%s)" % json.dumps(wide2))
+large2 = r2.get("large.png", {}).get("report", {})
+check(large2.get("status") == "ready"
+      and 0 < large2.get("paintedWidth", 0) <= large2.get("boxWidth", 0) + 1
+      and 0 < large2.get("paintedHeight", 0) <= large2.get("boxHeight", 0) + 1
+      and 0 < large2.get("width", 0) <= 1600 and 0 < large2.get("height", 0) <= 1000
+      and abs(large2.get("paintedWidth", 0) / max(1, large2.get("paintedHeight", 0)) - 1.6) < 0.02,
+      "hidpi 2x: large.png fitted and sourceSize capped <= imageSize (%s)" % json.dumps(large2))
+svg2 = r2.get("drawing.svg", {}).get("report", {})
+check(svg2.get("status") == "ready"
+      and svg2.get("width", 0) > svg2.get("boxWidth", 0)
+      and abs(svg2.get("paintedWidth", 0) / max(1, svg2.get("paintedHeight", 0)) - 32 / 24) < 0.02,
+      "hidpi 2x: drawing.svg rasterized at 2x physical pixels with 4:3 kept (%s)" % json.dumps(svg2))
+odt2 = r2.get("hidpi.odt", {}).get("report", {})
+check(odt2.get("thumbnail") is True and odt2.get("thumbnailPixelHeight", 0) > 512,
+      "hidpi 2x: hidpi.odt KIO thumbnail requested at 2x (>512 physical px, got %s)" % json.dumps(odt2))
+
+for path in sys.argv[3:]:
     lines = open(path, errors="replace").readlines()
     loops = [line.strip() for line in lines if "Binding loop" in line]
     check(not loops, "%s: no binding loop (%s)" % (path.rsplit("/", 1)[-1], loops[:2]))

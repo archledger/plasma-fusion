@@ -25,5 +25,6 @@ void main()
     vec2 p = qt_TexCoord0 * boxSize;
     vec2 q = abs(p - boxSize * 0.5) - (boxSize * 0.5 - vec2(radius));
     float d = length(max(q, 0.0)) - radius;
-    fragColor = texture(source, qt_TexCoord0) * clamp(0.5 - d, 0.0, 1.0) * qt_Opacity;
+    float aa = max(fwidth(d), 0.001);
+    fragColor = texture(source, qt_TexCoord0) * (1.0 - smoothstep(-0.5 * aa, 0.5 * aa, d)) * qt_Opacity;
 }

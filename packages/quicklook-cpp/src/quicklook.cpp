@@ -32,6 +32,7 @@
 #include <QPixmap>
 #include <QThread>
 #include <QThreadPool>
+#include <QWindow>
 #include <QtConcurrentRun>
 
 #include <algorithm>
@@ -380,6 +381,35 @@ bool QuickLookItem::thumbnailDone() const
     return m_thumbnailDone;
 }
 
+QSize QuickLookItem::thumbnailPixelSize() const
+{
+    return m_thumbnailPixelSize;
+}
+
+qreal QuickLookItem::thumbnailDevicePixelRatio() const
+{
+    if (m_thumbnailDpr > 0.0) {
+        return std::max<qreal>(1.0, m_thumbnailDpr);
+    }
+    if (QWindow *focus = QGuiApplication::focusWindow()) {
+        if (focus->devicePixelRatio() > 0.0) {
+            return std::max<qreal>(1.0, focus->devicePixelRatio());
+        }
+    }
+    const auto windows = QGuiApplication::topLevelWindows();
+    for (QWindow *w : windows) {
+        if (w && w->isVisible() && w->devicePixelRatio() > 0.0) {
+            return std::max<qreal>(1.0, w->devicePixelRatio());
+        }
+    }
+    return qGuiApp && qGuiApp->devicePixelRatio() > 0.0 ? std::max<qreal>(1.0, qGuiApp->devicePixelRatio()) : 1.0;
+}
+
+void QuickLookItem::setThumbnailDevicePixelRatio(qreal dpr)
+{
+    m_thumbnailDpr = dpr > 0.0 ? dpr : 0.0;
+}
+
 QString QuickLookItem::openWithName() const
 {
     return m_openWithName;
@@ -572,14 +602,18 @@ void QuickLookItem::loadThumbnail()
     m_thumbnailRequested = true;
     const KFileItemList items{KFileItem(url(), m_mimeType)};
     const QStringList plugins = KIO::PreviewJob::availablePlugins();
+    const qreal dpr = thumbnailDevicePixelRatio();
     auto *job = new KIO::PreviewJob(items, QSize(512, 512), &plugins);
+    job->setDevicePixelRatio(dpr);
     job->setScaleType(KIO::PreviewJob::ScaledAndCached);
     m_job = job;
     connect(job, &KIO::PreviewJob::gotPreview, this, [this](const KFileItem &, const QPixmap &preview) {
         if (!m_thumbnailId.isEmpty()) {
             Thumbnails::remove(m_thumbnailId);
         }
-        m_thumbnailId = Thumbnails::add(preview.toImage());
+        const QImage img = preview.toImage();
+        m_thumbnailPixelSize = img.size();
+        m_thumbnailId = Thumbnails::add(img);
         m_thumbnail = QUrl(QStringLiteral("image://quicklook-thumbnail/") + m_thumbnailId);
     });
     connect(job, &KJob::result, this, [this] {

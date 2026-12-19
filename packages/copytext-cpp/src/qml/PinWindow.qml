@@ -28,6 +28,10 @@ Window {
     property bool dragging: false
     property point dragOrigin: Qt.point(0, 0)
     readonly property bool hovered: surfaceHover.hovered || toolbarHover.hovered
+    readonly property real dpr: pinWindow.devicePixelRatio > 0
+        ? pinWindow.devicePixelRatio
+        : (Screen.devicePixelRatio > 0 ? Screen.devicePixelRatio : 1.0)
+    readonly property real hairline: Math.max(1, Math.floor(dpr + 0.25)) / dpr
 
     color: "transparent"
     flags: Qt.FramelessWindowHint
@@ -45,17 +49,26 @@ Window {
             anchors.fill: parent
             radius: 6
             color: "#101218"
-            border.width: 1
-            border.color: pinWindow.hovered ? "#5b9dff" : Qt.rgba(1, 1, 1, 0.28)
             clip: true
 
             Image {
+                objectName: "pinImage"
                 anchors.fill: parent
-                anchors.margins: 1
                 source: pinWindow.picture
                 fillMode: Image.PreserveAspectFit
                 cache: false
-                smooth: true
+                smooth: Math.abs(pinWindow.zoom - 1.0) > 0.001
+            }
+
+            // Drawn over the outer edge without shrinking the 1:1 capture rect.
+            Rectangle {
+                objectName: "pinBorder"
+                anchors.fill: parent
+                radius: 6
+                color: "transparent"
+                border.width: pinWindow.hairline
+                border.color: pinWindow.hovered ? "#5b9dff" : Qt.rgba(1, 1, 1, 0.28)
+                z: 5
             }
         }
 
@@ -107,7 +120,7 @@ Window {
             width: toolbarRow.implicitWidth + 12
             radius: 14
             color: Qt.rgba(0, 0, 0, 0.84)
-            border.width: 1
+            border.width: pinWindow.hairline
             border.color: Qt.rgba(1, 1, 1, 0.16)
             z: 10
 

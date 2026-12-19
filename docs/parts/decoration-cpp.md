@@ -240,7 +240,7 @@ take effect (cause not investigated); the one-rule file works on both window typ
 | Rest fills white 10 % / 7 % (ink on light), glyph #e8ebf4 / #a3abc2 (Main.dc.html:94-96, 145-147) | same; active close uses `#e04c54 -> #d9434b` vertical shading with white glyph and 22 % top glint |
 | Hover: accent vertical gradient `#3271DF -> #2864CC`, white glyph, 24 % top glint, 3 px ring rgba(91,157,255,.3) (:108); close red | accent = contrast-locked vertical stops derived from the window palette's Highlight; ring = the scheme's DecorationHover (#5b9dff) at 30 %, red at 30 % for close; calibrated cubic-Bezier `(0.22, 1.0, 0.36, 1.0)` curve, 150 ms |
 | Pressed | hover look darkened 20 % with inner top depression shadow (32 % dark / 14 % light) and suppressed top glint, 80 ms |
-| Glyphs: 13 px, stroke 1.8 in the 24 grid, round caps | the board paths; centred on a device-pixel centre so the minimize dash is one crisp row |
+| Glyphs: 13 px, stroke 1.8 in the 24 grid, round caps | the board paths; stroke width snapped to whole device pixels (`max(1, round(rawStroke * dpr))`), centred on `N + 0.5` for odd device-pixel strokes and integer `N` for even device-pixel strokes so the minimize dash stays crisp (`1 dpx` at `1.5×`, `2 dpx` at `1.75×`/`2.0×`) without 3-row anti-aliased blur |
 | Buttons on the left (:116-125): 13 px circles 7 apart 12 px from the left, #8891aa, title centred | same; light #9aa0b2; inactive 40 % / 45 %; hovering any circle colours all three (close red, others accent) with 9 px white glyphs |
 | Resize area: invisible 8 px band, 16 px corners (spec 7) | `setResizeOnlyBorders(8)` on every free side (none when maximized in that direction); KDecoration makes the corner zones 2 x largeSpacing (~20 px) |
 | Tooltip "Maximize · hold for snap layouts" (Windows.dc.html) | shown on hover when the snap script is on, English UI only (1.0-3) |
@@ -272,13 +272,25 @@ take effect (cause not investigated); the one-rule file works on both window typ
   decoration (parent class, tool / normal, style, snap hold / hover, scale, tablet, screen height,
   title height), every tablet-mode change, and a `layout` line with every button's hit area and
   circle size whenever they change (1.0-3; the session scenarios check hit areas with it).
-- The shadow on 200 % screens: KWin 6.7.5 draws a decoration shadow image at one image pixel per
-  logical pixel (`Shadow::elementSize` takes the tile sizes from the `DecorationShadow` geometry,
-  `NinePatchOpenGL` samples it with `GL_LINEAR`, and there is no device-pixel-ratio path in
-  kdecoration's `DecorationShadow`), so neither an @2x image nor a vector shadow can be handed to
-  KWin. The shadow uses a dual-layer Gaussian of sigma 23 ambient / 5.5 contact (14 inactive)
-  logical px, and its frame cut-out lies 1 px inside the window, under it; measured, the upscaling
-  costs nothing visible (section "DECO-1 measurements").
+- HiDPI painting and button snapping: `Decoration::paint()` (top specular hairline) and `Button`
+  (`paintGlyph()`, `paintCircle()`, `paintDot()`, `paintIcon()`) read `painter->device()->devicePixelRatioF()`
+  when painting so offscreen previews and cross-scale transitions always align to the active paint
+  device's pixel grid rather than stale cached window scales. `layoutButtons()` snaps every button's
+  visual circle/icon rect `(x, y, w, h)` to the `dpx` grid while keeping hit-area centres (`geometry()`)
+  pinned to the board's exact `24` / `58` px pitch, and button circle top glints use `m_metrics.hairline`
+  (`floor(dpr + 0.25) / dpr`, i.e. `1 dpx` at `1.0×..1.5×` and `2 dpx` at `1.75×..2.0×`).
+- The shadow on HiDPI screens (verified through Plasma 6.8.4): KDecoration3 (`libkdecorations3.so`
+  6.8.4 `DecorationShadow::topRightGeometry()` / `bottomRightGeometry()`) computes 9-patch tile
+  geometries from raw `QImage::width()` and `height()` without consulting `QImage::devicePixelRatio()`,
+  and KWin 6.7.5–6.8.4 (`libkwin.so` `Shadow::elementSize()` and `ShadowItem`) treat those tile sizes
+  verbatim as logical dimensions sampled with `GL_LINEAR` (matching upstream Breeze 6.8.4, which also
+  renders `DecorationShadow` at `dpr = 1.0`). Keeping `DecorationShadow`'s `QImage` at 1 image pixel
+  per logical pixel (`devicePixelRatio() == 1.0`) is therefore required for intact 9-patch geometry on
+  HiDPI desktops. The dual-layer Gaussian of sigma 23 ambient / 5.5 contact (14 inactive) logical px
+  has its frame cut-out 1 px inside the window, and offline (`pfdeco-preview` across `1.5×`, `1.75×`,
+  and `2.0×`, plus live scale transitions `1.0 -> 1.5 -> 1.75 -> 2.0`) and virtual-session
+  (`scenario-hidpi.sh`, covering `1.5×`, `1.75×`, and `2.0×`) checks confirm that upscaling costs
+  less than `0.004` alpha (section "DECO-1 measurements").
 
 ## Verification
 

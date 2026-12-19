@@ -15,7 +15,12 @@ ColumnLayout {
     required property var item
     readonly property bool hasThumbnail: viewer.item.thumbnail.toString().length > 0
     readonly property bool ready: viewer.item.kind === "missing" || viewer.item.thumbnailDone
-    readonly property var report: ({thumbnail: hasThumbnail, icon: item.iconName})
+    readonly property var report: ({
+        thumbnail: hasThumbnail,
+        thumbnailPixelWidth: item.thumbnailPixelSize.width,
+        thumbnailPixelHeight: item.thumbnailPixelSize.height,
+        icon: item.iconName
+    })
     readonly property string extra: ""
 
     // Shown in place of a viewer that could not load (a PDF without Qt PDF): KIO's thumbnail then.

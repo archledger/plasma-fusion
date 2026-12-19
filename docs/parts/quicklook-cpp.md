@@ -12,7 +12,7 @@ opening them.
 
 | Kind (`QuickLookItem::kind`) | How it is decided | Viewer |
 |---|---|---|
-| `image`, `animation` | an `image/*` type (or one a Qt image plugin reads, Krita's for one) that `QImageReader` can read; more than one frame: `animation` | `ImageViewer.qml`: centred, scaled down to fit, never up, decoded at the shown size; GIF/WebP animations play |
+| `image`, `animation` | an `image/*` type (or one a Qt image plugin reads, Krita's for one) that `QImageReader` can read; more than one frame: `animation` | `ImageViewer.qml`: centred on device-pixel boundaries (`Window.window.devicePixelRatio`), comparing physical `imageSize` against physical viewport size (`width * dpr`, `height * dpr`) so small and medium rasters render at crisp `1:1` native pixels (`imageSize / dpr` logical) rather than upscaling in `Image.Pad`; larger non-SVG rasters cap `sourceSize` to `min(imageSize, ceil(displaySize * dpr))` along the constraining axis while SVGs rasterize at full physical viewport resolution; GIF/WebP animations play |
 | `pdf` | `application/pdf` | `PdfViewer.qml`: Qt PDF (PDFium), the pages one under the other at the window's width, fitted again when the window is resized until the user zooms (a pinch) |
 | `archive` | explicit archive MIME allowlist (`zip`, `tar`, `tar.{gz,bz2,xz,zst}`, `7z`, `cpio`, `ar`, `deb`, `rar`), explicitly excluding ZIP-backed document/app containers (`.odt`, `.ods`, `.odp`, `.docx`, `.xlsx`, `.pptx`, `.epub`, `.jar`, `.apk`) | `ArchiveViewer.qml`: streaming `libarchive` listing off the GUI thread (zero extraction to disk, never follows symlinks), bounded to 2,000 entries / 64 MiB compressed read / 256 MiB decompressed skip, with path/symlink sanitization (traversal, NUL, C0/C1, ANSI, BiDi) and plain-text copy |
 | `markdown` | `text/markdown`, `text/x-markdown`, or `.md`/`.markdown`/`.mkd` passing BOM-aware `!looksBinaryFile()` | `MarkdownViewer.qml`: GitHub-flavored Markdown rendered via `QTextDocument` (`MarkdownNoHTML`), first 256 KiB, palette-aware styling, all image formats replaced with plain `[alt]` placeholders, non-`http(s)://` links stripped, process-wide deny-all `OfflineNetworkAccessManager`, **Rendered / Source** toggle (`M` or click) with KSyntaxHighlighting in Source mode |
@@ -34,8 +34,11 @@ shown one, Ctrl+C copies the selected text or viewer listing/table, M toggles Re
 Markdown view. The keyboard stays with the window: viewers keep no keyboard focus of their own so
 Space, Esc, and arrow navigation always remain available.
 
-The thumbnails KIO made are kept while their file is in the preview (`Thumbnails`, the image
-provider's store) and dropped with it, when another selection replaces it.
+The thumbnails KIO made are requested with `KIO::PreviewJob::setDevicePixelRatio(dpr)` (resolved
+from the active window or `QGuiApplication::devicePixelRatio()`, clamped `>= 1.0`) so `2.0×`
+displays receive crisp up-to-1024-physical-pixel thumbnails; they are kept while their file is in
+the preview (`Thumbnails`, the image provider's store) and dropped with it when another selection
+replaces it.
 
 One preview at a time (`KDBusService::Unique`): a second start hands its files to the first, and
 the same files again close it, so Space on the same selection in Dolphin closes the preview as in

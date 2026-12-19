@@ -14,6 +14,7 @@
 #include "textdecode.h"
 #include "thumbnails.h"
 
+#include <QBuffer>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
@@ -146,6 +147,7 @@ private Q_SLOTS:
     void csvAndTsvParsing();
     void csvCapsAndEncoding();
     void thumbnails();
+    void hiDpiThumbnail();
     void folder();
     void missing();
     void session();
@@ -818,6 +820,52 @@ void QuickLookTest::thumbnails()
     // Another selection: the old item's thumbnail goes with it.
     QVERIFY(session.setFiles({m_dir.filePath(QStringLiteral("script.py"))}, m_dir.path()));
     QCOMPARE(Thumbnails::count(), before);
+}
+
+void QuickLookTest::hiDpiThumbnail()
+{
+    QImage bigThumb(768, 1024, QImage::Format_RGB32);
+    bigThumb.fill(QColor(200, 60, 60));
+    QByteArray pngBytes;
+    {
+        QBuffer buf(&pngBytes);
+        QVERIFY(buf.open(QIODevice::WriteOnly));
+        QVERIFY(bigThumb.save(&buf, "PNG"));
+    }
+    const QString odtPath = m_dir.filePath(QStringLiteral("hidpi-test.odt"));
+    QVERIFY(writeSyntheticArchive(odtPath,
+                                  ARCHIVE_FORMAT_ZIP,
+                                  ARCHIVE_FILTER_NONE,
+                                  {
+                                      {QByteArrayLiteral("mimetype"), QByteArrayLiteral("application/vnd.oasis.opendocument.text"), AE_IFREG, {}},
+                                      {QByteArrayLiteral("Thumbnails/thumbnail.png"), pngBytes, AE_IFREG, {}},
+                                      {QByteArrayLiteral("content.xml"),
+                                       QByteArrayLiteral("<office:document-content xmlns:office=\"urn:oasis:names:tc:opendocument:xmlns:office:1.0\"/>"),
+                                       AE_IFREG,
+                                       {}},
+                                      {QByteArrayLiteral("META-INF/manifest.xml"),
+                                       QByteArrayLiteral("<manifest:manifest xmlns:manifest=\"urn:oasis:names:tc:opendocument:xmlns:manifest:1.0\"/>"),
+                                       AE_IFREG,
+                                       {}},
+                                  }));
+
+    QuickLookItem item(odtPath);
+    QCOMPARE(item.kind(), QStringLiteral("file"));
+    item.setThumbnailDevicePixelRatio(2.0);
+    QCOMPARE(item.thumbnailDevicePixelRatio(), 2.0);
+    item.load();
+    QTRY_VERIFY_WITH_TIMEOUT(item.thumbnailDone(), 30000);
+    if (item.thumbnail().isEmpty()) {
+        QSKIP("no KIO thumbnailer for OpenDocument files (kio-extras)");
+    }
+    QVERIFY2(item.thumbnailPixelSize().height() > 512,
+             qPrintable(QStringLiteral("Expected HiDPI 2.0x KIO thumbnail height > 512, got %1x%2")
+                            .arg(item.thumbnailPixelSize().width())
+                            .arg(item.thumbnailPixelSize().height())));
+    const QString id = item.thumbnail().path().section(QLatin1Char('/'), -1);
+    const QImage stored = Thumbnails::get(id);
+    QVERIFY(!stored.isNull());
+    QCOMPARE(stored.devicePixelRatio(), 2.0);
 }
 
 void QuickLookTest::folder()

@@ -153,6 +153,7 @@ private Q_SLOTS:
     void testQssStyledPopupsBypassPopupHelper();
     void testMenuSectionAndShortcutMutedText();
     void testRuntimeStyleSwitchRestoresPopupAndViewportState();
+    void testHiDpiBlurRegionDprEventAndIconSnap();
 };
 
 void PopupBlurShadowTest::initTestCase()
@@ -1559,6 +1560,217 @@ void PopupBlurShadowTest::testRuntimeStyleSwitchRestoresPopupAndViewportState()
     combo.hide();
     QApplication::setStyle(new PlasmaFusion::Style());
     QApplication::processEvents();
+}
+
+void PopupBlurShadowTest::testHiDpiBlurRegionDprEventAndIconSnap()
+{
+    // 1. Mathematical & scaled-pixel verification of PopupHelper::roundedBlurRegion:
+    // EVERY corner of EVERY strip in the region must stay inside radius r at every DPR (1.0x..2.5x).
+    const struct RegionCase {
+        int w;
+        int h;
+        int r;
+    } regionCases[] = {
+        {120, 80, 14},
+        {160, 48, 8},
+        {28, 28, 14},
+        {200, 140, 14},
+    };
+    const qreal dprs[] = {1.0, 1.25, 1.5, 1.75, 2.0, 2.5};
+    for (const auto &rc : regionCases) {
+        const QRect bounds(0, 0, rc.w, rc.h);
+        const QRegion region = PlasmaFusion::PopupHelper::roundedBlurRegion(bounds, rc.r);
+        QVERIFY(!region.isEmpty());
+        for (const QRect &strip : region) {
+            QVERIFY(bounds.contains(strip));
+            const QPointF corners[4] = {
+                QPointF(strip.x(), strip.y()),
+                QPointF(strip.x() + strip.width(), strip.y()),
+                QPointF(strip.x(), strip.y() + strip.height()),
+                QPointF(strip.x() + strip.width(), strip.y() + strip.height()),
+            };
+            for (const QPointF &pt : corners) {
+                const bool leftQuad = pt.x() < rc.r;
+                const bool rightQuad = pt.x() > rc.w - rc.r;
+                const bool topQuad = pt.y() < rc.r;
+                const bool botQuad = pt.y() > rc.h - rc.r;
+                if ((leftQuad || rightQuad) && (topQuad || botQuad)) {
+                    const qreal cx = leftQuad ? rc.r : (rc.w - rc.r);
+                    const qreal cy = topQuad ? rc.r : (rc.h - rc.r);
+                    const qreal dist = std::hypot(pt.x() - cx, pt.y() - cy);
+                    QVERIFY2(dist <= qreal(rc.r) + 1e-9,
+                             qPrintable(QStringLiteral("Blur strip (%1,%2 %3x%4) corner (%5,%6) protrudes outside r=%7: dist=%8")
+                                            .arg(strip.x())
+                                            .arg(strip.y())
+                                            .arg(strip.width())
+                                            .arg(strip.height())
+                                            .arg(pt.x())
+                                            .arg(pt.y())
+                                            .arg(rc.r)
+                                            .arg(dist)));
+                }
+            }
+            for (const qreal dpr : dprs) {
+                const qreal sx0 = strip.x() * dpr;
+                const qreal sy0 = strip.y() * dpr;
+                const qreal sx1 = (strip.x() + strip.width()) * dpr;
+                const qreal sy1 = (strip.y() + strip.height()) * dpr;
+                const qreal sr = rc.r * dpr;
+                const qreal sw = rc.w * dpr;
+                const qreal sh = rc.h * dpr;
+                const QPointF scaledCorners[4] = {{sx0, sy0}, {sx1, sy0}, {sx0, sy1}, {sx1, sy1}};
+                for (const QPointF &pt : scaledCorners) {
+                    const bool lq = pt.x() < sr;
+                    const bool rq = pt.x() > sw - sr;
+                    const bool tq = pt.y() < sr;
+                    const bool bq = pt.y() > sh - sr;
+                    if ((lq || rq) && (tq || bq)) {
+                        const qreal cx = lq ? sr : (sw - sr);
+                        const qreal cy = tq ? sr : (sh - sr);
+                        const qreal dist = std::hypot(pt.x() - cx, pt.y() - cy);
+                        QVERIFY2(dist <= sr + 1e-6,
+                                 qPrintable(QStringLiteral("Scaled blur corner protrudes at DPR %1: dist=%2 > %3").arg(dpr).arg(dist).arg(sr)));
+                    }
+                }
+            }
+        }
+    }
+
+    // 2. QEvent::DevicePixelRatioChange on a registered popup refreshes blur region and schedules a repaint.
+    {
+        setGlassConfig(QString());
+        const QPalette darkPal = loadSchemePalette(QStringLiteral("PlasmaFusionDark.colors"));
+        auto *pfStyle = qobject_cast<PlasmaFusion::Style *>(QApplication::style());
+        if (!pfStyle) {
+            pfStyle = new PlasmaFusion::Style();
+            QApplication::setStyle(pfStyle);
+        }
+        QVERIFY(pfStyle != nullptr);
+
+        QMenu menu;
+        menu.setPalette(darkPal);
+        menu.addAction(QStringLiteral("HiDPI Popup"));
+        menu.popup(QPoint(60, 60));
+        QApplication::processEvents();
+        QVERIFY(pfStyle->popups()->isRegistered(&menu));
+        QVERIFY(pfStyle->popups()->isBlurEnabled(&menu));
+
+        struct PaintWatcher : public QObject {
+            int paintCount = 0;
+            bool eventFilter(QObject *, QEvent *ev) override
+            {
+                if (ev->type() == QEvent::Paint) {
+                    ++paintCount;
+                }
+                return false;
+            }
+        } watcher;
+        menu.installEventFilter(&watcher);
+        QEvent dprEvent(QEvent::DevicePixelRatioChange);
+        QApplication::sendEvent(&menu, &dprEvent);
+        QApplication::processEvents();
+        QVERIFY2(watcher.paintCount >= 1, "DevicePixelRatioChange on a registered popup must trigger repaint");
+        QVERIFY(!pfStyle->popups()->blurRegion(&menu).isEmpty());
+        menu.removeEventFilter(&watcher);
+        menu.hide();
+    }
+
+    // 3. Menu icon origin snapping at 1.5x: crisp 1-physical-pixel alternating red/blue stripes
+    // inside a native-DPR icon must blit 1:1 without half-pixel purple blending.
+    {
+        const QPalette hcPal = loadSchemePalette(QStringLiteral("PlasmaFusionHighContrast.colors"));
+        const int iconExtent = QApplication::style()->pixelMetric(QStyle::PM_SmallIconSize, nullptr, nullptr);
+        const int physExtent = int(std::lround(iconExtent * 1.5));
+        QImage iconImg(physExtent, physExtent, QImage::Format_ARGB32_Premultiplied);
+        iconImg.setDevicePixelRatio(1.5);
+        for (int y = 0; y < physExtent; ++y) {
+            for (int x = 0; x < physExtent; ++x) {
+                iconImg.setPixelColor(x, y, (x % 2 == 0) ? QColor(255, 0, 0) : QColor(0, 0, 255));
+            }
+        }
+        const QIcon stripedIcon(QPixmap::fromImage(iconImg));
+        const QPixmap probePix = stripedIcon.pixmap(QSize(iconExtent, iconExtent), 1.5);
+
+        QImage canvas(300, 48, QImage::Format_ARGB32_Premultiplied);
+        canvas.setDevicePixelRatio(1.5);
+        canvas.fill(Qt::black);
+        {
+            QPainter p(&canvas);
+            p.setRenderHint(QPainter::SmoothPixmapTransform, true);
+            QStyleOptionMenuItem opt;
+            opt.palette = hcPal;
+            // Odd logical x=1 shifts iconRect left to an odd logical pixel (n * 1.5 = k + 0.5 dpx without snapping).
+            opt.rect = QRect(1, 0, 200, 32);
+            opt.state = QStyle::State_Enabled;
+            opt.menuItemType = QStyleOptionMenuItem::Normal;
+            opt.checkType = QStyleOptionMenuItem::NotCheckable;
+            opt.menuHasCheckableItems = false;
+            opt.icon = stripedIcon;
+            opt.maxIconWidth = iconExtent;
+            opt.text = QStringLiteral("Icon Item");
+            QApplication::style()->drawControl(QStyle::CE_MenuItem, &opt, &p, nullptr);
+        }
+
+        int pureRedCount = 0;
+        int pureBlueCount = 0;
+        int blendedCount = 0;
+        for (int x = 0; x < 120; ++x) {
+            const QColor c = canvas.pixelColor(x, 24);
+            if (c.red() >= 250 && c.blue() <= 5 && c.green() <= 5) {
+                ++pureRedCount;
+            } else if (c.blue() >= 250 && c.red() <= 5 && c.green() <= 5) {
+                ++pureBlueCount;
+            } else if (c.red() > 20 && c.blue() > 20 && c.green() <= 20) {
+                ++blendedCount;
+            }
+        }
+        QVERIFY2(pureRedCount == physExtent / 2 && pureBlueCount == physExtent / 2 && blendedCount == 0,
+                 qPrintable(QStringLiteral("Menu icon at 1.5x resampled: extent=%1 phys=%2 probe=%3x%4@%5 pureRed=%6 pureBlue=%7 blended=%8")
+                                .arg(iconExtent)
+                                .arg(physExtent)
+                                .arg(probePix.width())
+                                .arg(probePix.height())
+                                .arg(probePix.devicePixelRatio())
+                                .arg(pureRedCount)
+                                .arg(pureBlueCount)
+                                .arg(blendedCount)));
+    }
+
+    // 4. Popup border (PE_FrameMenu) & separator hairline at 1.5x: crisp single physical pixel row.
+    {
+        const QPalette hcPal = loadSchemePalette(QStringLiteral("PlasmaFusionHighContrast.colors"));
+        QImage frameImg(150, 60, QImage::Format_ARGB32_Premultiplied);
+        frameImg.setDevicePixelRatio(1.5);
+        frameImg.fill(Qt::transparent);
+        {
+            QPainter p(&frameImg);
+            QStyleOptionFrame opt;
+            opt.palette = hcPal;
+            opt.rect = QRect(0, 0, 100, 40);
+            QApplication::style()->drawPrimitive(QStyle::PE_FrameMenu, &opt, &p, nullptr);
+        }
+        QVERIFY2(frameImg.pixelColor(75, 0).alpha() >= 240, qPrintable(frameImg.pixelColor(75, 0).name(QColor::HexArgb)));
+        QCOMPARE(frameImg.pixelColor(75, 1).alpha(), 0);
+
+        QImage sepImg(150, 15, QImage::Format_ARGB32_Premultiplied);
+        sepImg.setDevicePixelRatio(1.5);
+        sepImg.fill(Qt::transparent);
+        {
+            QPainter p(&sepImg);
+            QStyleOptionMenuItem opt;
+            opt.palette = hcPal;
+            opt.rect = QRect(0, 0, 100, 10);
+            opt.menuItemType = QStyleOptionMenuItem::Separator;
+            QApplication::style()->drawControl(QStyle::CE_MenuItem, &opt, &p, nullptr);
+        }
+        int nonZeroRows = 0;
+        for (int y = 0; y < 15; ++y) {
+            if (sepImg.pixelColor(75, y).alpha() > 0) {
+                ++nonZeroRows;
+            }
+        }
+        QCOMPARE(nonZeroRows, 1);
+    }
 }
 
 int main(int argc, char *argv[])
