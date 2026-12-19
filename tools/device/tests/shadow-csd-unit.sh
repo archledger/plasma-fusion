@@ -871,5 +871,11 @@ XDG_CONFIG_DIRS="$C/sys-xdg" run_shadow_step "$C" enable 0 >/dev/null
 check "9h --shadow-csd keeps explicit inherited Order= authoritative without activating dormant local group" \
   test "$(kreadconfig6 --file "$C/home/.config/kwinrulesrc" --group General --key Order)" = "sys-rule-1,$UUID_CHROMIUM,$UUID_STEAM"
 
+# 9i. Surgical restore terminates an unterminated final line in [General] before appending Order=.
+printf '[General]\ncount=0' >"$C/home/.config/kwinrulesrc"
+run_shadow_restore "$C" "$C/backup-dis" 0 >/dev/null
+check "9i surgical restore preserves count=0 on its own line before Order=" \
+  bash -c 'grep -qxF "count=0" "$1" && [ "$(kreadconfig6 --file "$1" --group General --key Order)" = "'"$UUID_CHROMIUM,$UUID_STEAM"'" ]' _ "$C/home/.config/kwinrulesrc"
+
 echo "shadow-csd-unit: $PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]

@@ -1416,6 +1416,10 @@ for h, b in sections:
             trail = []
             while new_body and not new_body[-1].strip():
                 trail.append(new_body.pop())
+            if new_body and not new_body[-1].endswith("\n"):
+                new_body[-1] += "\n"
+            elif not new_body and not h.endswith("\n"):
+                h += "\n"
             new_body.append("Order=" + ",".join(new_order) + "\n")
             new_body.extend(reversed(trail))
         if general_index is None:

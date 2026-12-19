@@ -4583,12 +4583,14 @@ for header, body in sections:
                     continue
             new_body.append(line)
         if not wrote_order:
-            if new_body and not new_body[-1].endswith("\n"):
-                new_body[-1] += "\n"
             # Insert Order= before trailing blank lines inside [General]
             trail = []
             while new_body and not new_body[-1].strip():
                 trail.append(new_body.pop())
+            if new_body and not new_body[-1].endswith("\n"):
+                new_body[-1] += "\n"
+            elif not new_body and not header.endswith("\n"):
+                header += "\n"
             new_body.append("Order=" + ",".join(new_order) + "\n")
             new_body.extend(reversed(trail))
         if general_index is None:
