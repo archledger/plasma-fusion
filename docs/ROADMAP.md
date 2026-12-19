@@ -1,7 +1,7 @@
 # Roadmap, October 2026 to October 2027
 
 This is the maintainer's plan for the year from October 2026, written on 2026-10-02 and updated on
-2026-12-17 for 0.11.0. It is a plan, not a promise: priorities can change, and when they do this
+2026-12-19 for 0.12.0. It is a plan, not a promise: priorities can change, and when they do this
 file changes with them. Ideas and requests are welcome in GitHub Discussions; the way decisions are
 made is in [`GOVERNANCE.md`](../GOVERNANCE.md).
 
@@ -11,9 +11,10 @@ made is in [`GOVERNANCE.md`](../GOVERNANCE.md).
   Qt 6.11.3, on a convertible (ThinkPad X13 Yoga Gen 4) and a laptop (ASUS Zenbook), and each
   release is verified in virtual machines of Fedora 44, Arch Linux, Ubuntu 26.10, Debian testing,
   KDE neon, and NixOS ([`parts/release-tests.md`](parts/release-tests.md)).
-- Released from 0.2.0 (2026-10-03) through **0.11.0** (2026-12-17), shipping the stock profile on
-  all six channels and the opt-in full profile (pinned `archledger/kwin` fork and dynamic tiling)
-  on **Fedora 44** (since 0.8.0) and **Arch Linux** (since 0.10.0)
+- Released from 0.2.0 (2026-10-03) through **0.12.0** (2026-12-19), shipping the stock profile on
+  all six channels (eight core packages plus the optional Fedora 44+ notification applet) and the
+  opt-in full profile (pinned `archledger/kwin` fork and dynamic tiling) on **Fedora 44** (since
+  0.8.0) and **Arch Linux** (since 0.10.0)
   ([`CHANGELOG.md`](../CHANGELOG.md), [`full-profile.md`](full-profile.md),
   [`RELEASING.md`](RELEASING.md)). This roadmap was originally written on 2026-10-02 before the
   first release; the completed items below retain their history with current status noted.
@@ -21,38 +22,15 @@ made is in [`GOVERNANCE.md`](../GOVERNANCE.md).
 
 ## Planned
 
-### Next (0.12.0 — Wayland shell exclusives on stock Plasma)
-
-Stock Plasma features built on Plasma Fusion's own shell surfaces and KWin scripts across all six
-distributions.
-
-1. **Wayland-native drag-and-drop staging shelf.** A shell-owned `DropArea` pocket integrated with
-   Dolphin Service Menus and one-click KDE Connect or `localsend-cli` send.
-2. **Presentation Privacy Curtain and Live Chips 2.0.** A one-click presentation profile combining
-   strict Do Not Disturb, desktop icon hiding, persistent app-class screencast exclusion, a virtual
-   sharing screen, and presentation cursor spotlight and click ripples; an opt-in always-on Live
-   Activity pill ([`parts/shell-livechips.md`](parts/shell-livechips.md)); a single-shortcut global
-   Mic and Camera kill switch; a pre-call check popover; V4L2 camera detection and monitor-sink
-   filtering so audio visualizers do not trigger microphone indicators; and a paired-phone battery
-   chip via Solid's KDE Connect backend.
-3. **Stock KWin ergonomics.** A drop-down scratchpad, a colored Always-On-Top highlight border
-   paired with a sticky-across-desktops floating toggle, and named Workspace Sets generalizing
-   two-app App Pairs ([`parts/apppairs.md`](parts/apppairs.md)) to three or more apps
-   ([`parts/kwin.md`](parts/kwin.md)).
-
-### Full-profile `archledger/kwin` flagships (opt-in on Fedora 44 and Arch)
+### Next (Full-profile `archledger/kwin` flagship — opt-in on Fedora 44 and Arch)
 
 Compositor-owned capabilities on the pinned `archledger/kwin` fork for the opt-in full profile on
 Fedora 44 and Arch Linux ([`full-profile.md`](full-profile.md)). Every capability gates on an
 integer `plasmaFusion<Capability>Version` property and keeps a tested stock Plasma fallback per
 [ADR 0001](adr/0001-two-profile-distribution.md).
 
-1. **Dynamic tiling polish (first).** Finish the documented dynamic tiling limits
-   ([`DEFERRED.md`](DEFERRED.md); introduced in 0.10.0, with guided shortcut presets shipped in
-   0.11.0) before adding new layouts: persisted and incremental master column width, custom
-   dwindle split ratios, tile swap and rejoin actions, and multi-monitor disconnect stability.
-2. **Compositor-native `Scrolling` tiling layout.** Add a horizontal scrollable strip layout
-   (`Scrolling`) alongside `Floating`, `Master/Stack`, and `Dwindle`
+1. **Compositor-native `Scrolling` tiling layout.** Add a horizontal scrollable strip layout
+   (`Scrolling`) alongside `Floating`, `Master/Stack`, `Dwindle`, and `Columns`
    ([`parts/kwin.md`](parts/kwin.md)). Heterogeneous window tabbing stays deferred until
    `Scrolling` is mature.
 
@@ -76,7 +54,7 @@ integer `plasmaFusion<Capability>Version` property and keeps a tested stock Plas
    beta packages (`compiled` workflow and 6.7.91 container runs,
    [`docs/parts/containers.md`](parts/containers.md)), shipped for 6.8.0 in 0.6.0 (2026-10-18),
    qualified across 6.8.2 and 6.8.3, and is tested on Plasma **6.8.4** (KDE Frameworks 6.33,
-   Qt 6.11.3) in 0.9.0, 0.10.0, and 0.11.0
+   Qt 6.11.3) in 0.9.0 through 0.12.0
    ([`packaging/tested-versions.txt`](../packaging/tested-versions.txt),
    [`packaging/tested-plasma.txt`](../packaging/tested-plasma.txt)).
 2. **Split screen in tablet posture.** A split pair shown as one card in the app switcher (in
@@ -118,6 +96,19 @@ integer `plasmaFusion<Capability>Version` property and keeps a tested stock Plas
    ([`parts/decoration-cpp.md`](parts/decoration-cpp.md)), v2 JSON profile export/import CLI and
    KCM support ([`parts/kcm-cpp.md`](parts/kcm-cpp.md)), and guided dynamic-tiling shortcut
    presets.
+7. **Wayland shell exclusives, cross-toolkit & HiDPI precision, and dynamic tiling polish (shipped
+   in 0.12.0, 2026-12-19).** Shipped across all six channels: Wayland Drag Shelf
+   (`org.plasmafusion.dragshelf`), Live Chips 2.0 (`alwaysShowIsland`, `.monitor` loopback filter,
+   readlink-only V4L2 camera reader detection, SSH disconnect, passive phone battery), Global Mic &
+   Camera Kill Switch with Pre-Call Check, One-Click Presentation Privacy Curtain, drop-down
+   scratchpad with Always-on-Top border and sticky floating toggle, Named Workspace Sets (1–12
+   apps), `plasma-fusion-launcherentry` Unity LauncherEntry D-Bus monitor for Dock badges and
+   progress rings, Chrome Qt 6 shim/GTK 3–4/`LeftCircles` parity, opt-in Flatpak/Electron toggles,
+   opt-in Plasma 6.8 `Style::Shadow` rules for Chromium and Steam, fractional Xcursor sizes and
+   physical-pixel QML/C++/shader/4K boot & greeter HiDPI precision, plus full-profile dynamic
+   tiling polish (`BE-1`–`BE-16`, `ActiveWindowBorder`, KCM Tiling card, 19-action presets, Clock
+   Pill 4-mode `LayoutGlyph`, `Columns` layout, Monocle / Tile Zoom, Drag-to-Swap, and
+   settlement-gated Layout Switch OSD).
 
 ## Not decided yet
 
@@ -145,9 +136,9 @@ Wanted, but put off for the reason given. They may come back later.
 - **Three-finger trackpad drag:** upstream-first in KWin and libinput rather than a local evdev
   proxy daemon or compositor-only patch.
 - **Per-virtual-desktop wallpapers:** deferred behind the daily ergonomics shipped in 0.11.0 and
-  the Wayland shell work planned for 0.12.0.
+  the Wayland shell exclusives shipped in 0.12.0.
 - **Heterogeneous window tabbing:** deferred on the full-profile `archledger/kwin` fork until the
-  dynamic tiling polish and compositor-native `Scrolling` layout are mature.
+  compositor-native `Scrolling` layout is mature.
 
 ## Not planned
 

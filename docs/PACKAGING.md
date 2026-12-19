@@ -7,7 +7,7 @@ Single-stop reference for downstream distribution packagers and channel maintain
 split, bundled helpers, build and runtime dependencies, ABI and login-gate contracts, SPDX
 licensing, and local build/verification commands.
 
-All channels share one version (`VERSION`, currently `0.11.0`) and one signed release tag
+All channels share one version (`VERSION`, currently `0.12.0`) and one signed release tag
 (`vX.Y.Z`). Debian testing, Ubuntu PPA, and KDE neon builds (plus the GitHub release source asset)
 build from `packaging/make-source.sh`'s reproducible tarball; Fedora Copr/RPM builds fetch the
 GitHub tag archive (`plasma-fusion.spec`), Arch AUR clones `#tag=v${pkgver}?signed` (`PKGBUILD`),
@@ -155,9 +155,9 @@ packaging/make-source.sh --worktree --output build/source
 packaging/build-rpm.sh --compiled
 
 # 3. Build Debian / KDE neon / Ubuntu packages from a source tarball (inside target container)
-packaging/build-deb.sh --tarball build/source/plasma-fusion-0.11.0.tar.gz --target debian:testing --output build/deb
-packaging/build-deb.sh --tarball build/source/plasma-fusion-0.11.0.tar.gz --target neon --output build/neon
-packaging/build-deb.sh --tarball build/source/plasma-fusion-0.11.0.tar.gz --target ubuntu:stonking --source --output build/ppa
+packaging/build-deb.sh --tarball build/source/plasma-fusion-0.12.0.tar.gz --target debian:testing --output build/deb
+packaging/build-deb.sh --tarball build/source/plasma-fusion-0.12.0.tar.gz --target neon --output build/neon
+packaging/build-deb.sh --tarball build/source/plasma-fusion-0.12.0.tar.gz --target ubuntu:stonking --source --output build/ppa
 
 # 4. Build Arch Linux split packages from the AUR PKGBUILD (on Arch / archlinux:base)
 (cd packaging/arch && makepkg -s)

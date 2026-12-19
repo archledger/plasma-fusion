@@ -536,8 +536,14 @@ QQC2.ApplicationWindow {
         later(100, "focus", press_after_switch)
         later(350, "focus", traverse_section)
 
+    # act() drives SpinRow clicks via QTest.mouseClick(), which spins nested Qt event loops; on a
+    # busy host fixed-delay timers can fire mid-act(). Gate rows_report() on act_done and grab() on
+    # act_done, rows_done, and report_done so no report or quit preempts an in-flight interaction.
+    act_done = not args.act
+    rows_done = not args.rows
+
     def grab():
-        if args.navigation and not report_done:
+        if not act_done or not rows_done or (args.navigation and not report_done):
             QTimer.singleShot(50, grab)
             return
         try:
@@ -624,96 +630,107 @@ QQC2.ApplicationWindow {
                 if i.metaObject().className().startswith(("ChoiceRow_QMLTYPE", "ToggleRow_QMLTYPE", "SpinRow_QMLTYPE", "TextRow_QMLTYPE"))]
 
     def act():
+        nonlocal act_done
         from PySide6.QtCore import QPoint, QPointF, Qt
         from PySide6.QtQml import QQmlEngine, QQmlExpression
         from PySide6.QtQuick import QQuickItem
         from PySide6.QtTest import QTest
-        for spec in args.act:
-            text, _, index = spec.partition("=")
-            for row in choice_and_switch_rows():
-                cls = row.metaObject().className()
-                row_text = row.property("title") if cls.startswith(("SpinRow_QMLTYPE", "TextRow_QMLTYPE")) else row.property("text")
-                if row_text != text:
-                    continue
-                if cls.startswith("ToggleRow_QMLTYPE"):
-                    QQmlExpression(QQmlEngine.contextForObject(row), row, "requestToggle()").evaluate()
-                elif cls.startswith("TextRow_QMLTYPE"):
-                    QQmlExpression(QQmlEngine.contextForObject(row), row, "textModified(%s)" % json.dumps(index)).evaluate()
-                elif cls.startswith("SpinRow_QMLTYPE"):
-                    if index in ("+", "-"):
-                        spin = next(
-                            c for c in row.findChildren(QQuickItem)
-                            if c.metaObject().className().startswith("QQuickSpinBox")
-                        )
-                        bw = float(spin.property("buttonWidth"))
-                        local_x = spin.width() - bw / 2.0 if index == "+" else bw / 2.0
-                        pt = spin.mapToScene(QPointF(local_x, spin.height() / 2.0))
-                        vp_top = float(page_evaluate("flickable.mapToItem(null, 0, 0).y"))
-                        vp_height = float(page_evaluate("flickable.height"))
-                        if pt.y() <= vp_top + 4 or pt.y() >= vp_top + vp_height - 4:
-                            delta = pt.y() - (vp_top + vp_height / 2.0)
-                            page_evaluate(
-                                "(function() {"
-                                " const v = flickable;"
-                                " const lo = v.originY - v.topMargin;"
-                                " const hi = Math.max(lo, v.originY + v.contentHeight - v.height + v.bottomMargin);"
-                                " v.contentY = Math.max(lo, Math.min(v.contentY + (%f), hi));"
-                                "})()" % delta
+        try:
+            for spec in args.act:
+                text, _, index = spec.partition("=")
+                for row in choice_and_switch_rows():
+                    cls = row.metaObject().className()
+                    row_text = row.property("title") if cls.startswith(("SpinRow_QMLTYPE", "TextRow_QMLTYPE")) else row.property("text")
+                    if row_text != text:
+                        continue
+                    if cls.startswith("ToggleRow_QMLTYPE"):
+                        QQmlExpression(QQmlEngine.contextForObject(row), row, "requestToggle()").evaluate()
+                    elif cls.startswith("TextRow_QMLTYPE"):
+                        QQmlExpression(QQmlEngine.contextForObject(row), row, "textModified(%s)" % json.dumps(index)).evaluate()
+                    elif cls.startswith("SpinRow_QMLTYPE"):
+                        if index in ("+", "-"):
+                            spin = next(
+                                c for c in row.findChildren(QQuickItem)
+                                if c.metaObject().className().startswith("QQuickSpinBox")
                             )
+                            bw = float(spin.property("buttonWidth"))
+                            local_x = spin.width() - bw / 2.0 if index == "+" else bw / 2.0
                             pt = spin.mapToScene(QPointF(local_x, spin.height() / 2.0))
-                        QTest.mouseClick(win, Qt.LeftButton, Qt.NoModifier, QPoint(round(pt.x()), round(pt.y())))
+                            vp_top = float(page_evaluate("flickable.mapToItem(null, 0, 0).y"))
+                            vp_height = float(page_evaluate("flickable.height"))
+                            if pt.y() <= vp_top + 4 or pt.y() >= vp_top + vp_height - 4:
+                                delta = pt.y() - (vp_top + vp_height / 2.0)
+                                page_evaluate(
+                                    "(function() {"
+                                    " const v = flickable;"
+                                    " const lo = v.originY - v.topMargin;"
+                                    " const hi = Math.max(lo, v.originY + v.contentHeight - v.height + v.bottomMargin);"
+                                    " v.contentY = Math.max(lo, Math.min(v.contentY + (%f), hi));"
+                                    "})()" % delta
+                                )
+                                pt = spin.mapToScene(QPointF(local_x, spin.height() / 2.0))
+                            QTest.mouseClick(win, Qt.LeftButton, Qt.NoModifier, QPoint(round(pt.x()), round(pt.y())))
+                        else:
+                            QQmlExpression(QQmlEngine.contextForObject(row), row, "valueModified(%d)" % int(index)).evaluate()
                     else:
-                        QQmlExpression(QQmlEngine.contextForObject(row), row, "valueModified(%d)" % int(index)).evaluate()
-                else:
-                    # A click on a segment: the Segmented control's activated(index).
-                    seg = [c for c in row.findChildren(QQuickItem) if c.metaObject().className().startswith("Segmented_QMLTYPE")][0]
-                    QQmlExpression(QQmlEngine.contextForObject(seg), seg, "activated(%d)" % int(index)).evaluate()
+                        # A click on a segment: the Segmented control's activated(index).
+                        seg = [c for c in row.findChildren(QQuickItem) if c.metaObject().className().startswith("Segmented_QMLTYPE")][0]
+                        QQmlExpression(QQmlEngine.contextForObject(seg), seg, "activated(%d)" % int(index)).evaluate()
+        finally:
+            act_done = True
 
     def rows_report():
-        out = []
-        for row in choice_and_switch_rows():
-            cls = row.metaObject().className()
-            if cls.startswith("SpinRow_QMLTYPE"):
-                out.append({
-                    "text": row.property("title"),
-                    "note": row.property("subtitle"),
-                    "enabled": row.isEnabled(),
-                    "value": row.property("value"),
-                    "from": row.property("from"),
-                    "to": row.property("to"),
-                    "stepSize": row.property("stepSize"),
-                    "suffix": row.property("suffix"),
-                    "height": row.height(),
-                    "objectName": row.objectName(),
-                })
-                continue
-            if cls.startswith("TextRow_QMLTYPE"):
-                out.append({
-                    "text": row.property("title"),
-                    "note": row.property("subtitle"),
-                    "enabled": row.isEnabled(),
-                    "value": row.property("text"),
-                    "placeholder": row.property("placeholderText"),
-                    "height": row.height(),
-                    "objectName": row.objectName(),
-                })
-                continue
-            toggle = cls.startswith("ToggleRow_QMLTYPE")
-            entry = {"text": row.property("text"), "note": row.property("note"), "enabled": row.isEnabled(), "objectName": row.objectName()}
-            if toggle:
-                entry["checked"] = row.property("checked")
-            else:
-                model = row.property("model")
-                entry["labels"] = list(model.toVariant()) if hasattr(model, "toVariant") else list(model or [])
-                entry["index"] = row.property("currentIndex")
-            out.append(entry)
-        names = (
-            "dockSize", "dockPosition", "groupWindows", "magnifiedSize",
-            "topBarAutoHide", "alwaysShowIsland", "quickSettingsWidth", "shadowCsd", "activeWindowBorder",
-            "tilingGap", "tilingMasterFraction", "tilingSmartGaps", "tilingLayoutOsd",
-            "tilingDefaultLayout", "tilingAutoFloatApps", "tilingShortcutPreset",
-        )
-        print("REPORT_ROWS " + json.dumps({"rows": out, "kcm": {n: kcm.s[n] for n in names}}))
+        nonlocal rows_done
+        if not act_done:
+            QTimer.singleShot(50, rows_report)
+            return
+        try:
+            out = []
+            for row in choice_and_switch_rows():
+                cls = row.metaObject().className()
+                if cls.startswith("SpinRow_QMLTYPE"):
+                    out.append({
+                        "text": row.property("title"),
+                        "note": row.property("subtitle"),
+                        "enabled": row.isEnabled(),
+                        "value": row.property("value"),
+                        "from": row.property("from"),
+                        "to": row.property("to"),
+                        "stepSize": row.property("stepSize"),
+                        "suffix": row.property("suffix"),
+                        "height": row.height(),
+                        "objectName": row.objectName(),
+                    })
+                    continue
+                if cls.startswith("TextRow_QMLTYPE"):
+                    out.append({
+                        "text": row.property("title"),
+                        "note": row.property("subtitle"),
+                        "enabled": row.isEnabled(),
+                        "value": row.property("text"),
+                        "placeholder": row.property("placeholderText"),
+                        "height": row.height(),
+                        "objectName": row.objectName(),
+                    })
+                    continue
+                toggle = cls.startswith("ToggleRow_QMLTYPE")
+                entry = {"text": row.property("text"), "note": row.property("note"), "enabled": row.isEnabled(), "objectName": row.objectName()}
+                if toggle:
+                    entry["checked"] = row.property("checked")
+                else:
+                    model = row.property("model")
+                    entry["labels"] = list(model.toVariant()) if hasattr(model, "toVariant") else list(model or [])
+                    entry["index"] = row.property("currentIndex")
+                out.append(entry)
+            names = (
+                "dockSize", "dockPosition", "groupWindows", "magnifiedSize",
+                "topBarAutoHide", "alwaysShowIsland", "quickSettingsWidth", "shadowCsd", "activeWindowBorder",
+                "tilingGap", "tilingMasterFraction", "tilingSmartGaps", "tilingLayoutOsd",
+                "tilingDefaultLayout", "tilingAutoFloatApps", "tilingShortcutPreset",
+            )
+            print("REPORT_ROWS " + json.dumps({"rows": out, "kcm": {n: kcm.s[n] for n in names}}))
+        finally:
+            rows_done = True
 
     if args.act:
         QTimer.singleShot(600, act)

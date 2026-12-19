@@ -1,7 +1,7 @@
 # Releasing Plasma Fusion
 
 One version (`VERSION`), one signed tag `vX.Y.Z`, one source tarball; every channel builds the same
-seven core packages from it, plus optional `plasma-fusion-notifications` on Fedora 44+
+eight core packages from it, plus optional `plasma-fusion-notifications` on Fedora 44+
 ([`PACKAGING.md`](PACKAGING.md), [`parts/system.md`](parts/system.md)). Steps marked **owner** need
 the release key or an
 account; the rest can be run by a maintainer or automated, with release verification evidence kept
@@ -79,7 +79,7 @@ users, and a candidate there would reach them: its version sorts above the last 
   (`sudo dnf copr remove archledger/plasma-fusion-full`, then
   `sudo dnf copr enable archledger/plasma-fusion-full-candidates fedora-44-x86_64`) and updates
   with the candidate's `install.sh update`. That must be one dnf transaction (the KWin packages,
-  the metapackage and the seven packages together), ending with the version lock at the new pin:
+  the metapackage and the eight packages together), ending with the version lock at the new pin:
   ADR 0001's security-cadence round. `PF_FULL_REPO=archledger/plasma-fusion-full-candidates
   tools/tests/release-vm/fulltest.sh fedora44lane update` runs it, with these steps and checks
   (docs/parts/release-tests.md).
@@ -119,7 +119,7 @@ packaging/release-assets.sh vX.Y.Z build/release-X.Y.Z
 
 It checks the tag's signature, VERSION and a clean tree, then builds `plasma-fusion-X.Y.Z.tar.gz`,
 the stamped `install.sh`, `arch-full-restore.c`, the neon and Debian testing `.deb` sets and the
-shared `.deb` (`X.Y.Z-1_all`), each installed and checked in its container, and `SHA256SUMS` (20
+shared `.deb` (`X.Y.Z-1_all`), each installed and checked in its container, and `SHA256SUMS` (22
 signed release files in `release/` once `SHA256SUMS.asc` is added); and the unsigned PPA source
 packages. With a pin in the spec, `install.sh` is stamped with the pin's Fedora release
 (`--full-fedora`; `PF_FULL_FEDORA` overrides it), which turns on `--full` on Fedora, and with the
@@ -241,7 +241,7 @@ Even with a matching build, the effect stays idle on stock KWin without offscree
   (`archledger/plasma-fusion-full`): it builds against the pinned fork. Fedora's KDecoration
   and Qt can still change. Check the decoration and widget style against those updates and
   rebuild the full project's packages against the same pinned KWin when needed. Update the
-  full set with `install.sh update`. Fedora's `install.sh --full-restore` keeps the seven
+  full set with `install.sh update`. Fedora's `install.sh --full-restore` keeps the eight
   Plasma Fusion packages. If it restores a different upstream KWin, navigation stays off
   at the next login. Install stock Plasma Fusion packages built for that KWin.
 - AUR: users rebuild the split package the pacman hook names. For KWin, run

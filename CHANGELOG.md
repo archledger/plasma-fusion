@@ -7,78 +7,133 @@ SPDX-License-Identifier: CC-BY-SA-4.0
 
 Newest first. Each release lists the Plasma series it was tested with and the systems it supports.
 
-## [Unreleased]
+## 0.12.0 (2026-12-19)
 
-- **Drop-down scratchpad & sticky-floating KWin script (`plasmafusion-scratchpad`):**
-  - Added the `plasmafusion-scratchpad` declarative KWin script providing a configurable top
-    drop-down or centered overlay scratchpad slot (`WidthPercent`, `HeightPercent`, `Position`,
-    `AutoHideOnBlur`) and a paired Always-on-Top sticky-floating toggle, registering three unbound
-    KWin shortcuts (`Plasma Fusion: Toggle Scratchpad`, `Plasma Fusion: Assign Window to
-    Scratchpad`, and `Plasma Fusion: Toggle Sticky Floating Window`) across build, packaging,
-    setup, profile restore, login safe-mode gate, and v2 settings/CLI shortcut portability.
-- **Always-on-Top highlight border (`plasma-fusion-decoration` & `kcm_plasmafusion`):**
-  - Added a pixel-snapped outer focus highlight border (`plasmafusionrc [Decoration]
-    KeepAboveBorder`, default `true`) around non-maximized windows pinned Always on Top using the
-    matching `[Colors:Window] DecorationFocus` token with zero geometry shift (for windows using
-    Plasma Fusion's server-side or shadow-only decoration).
-  - Exposed **Highlight Always-on-Top windows** (`keepAboveBorder`) in `kcm_plasmafusion` (Windows
-    & Input > Windows) and v2 profile export/import (`kcm_plasmafusion` and `plasma-fusion export` /
-    `import`).
-- **Placement & dynamic-tiling ergonomics (`plasmafusion-placement`):**
-  - Excluded Always-on-Top windows from dynamic tiling (`eligibleForMaster`, `eligibleForStack`,
-    `eligibleDormant`), connected `keepAboveChanged` to detach pinned windows cleanly from tiled
-    layouts, excluded `skipTaskbar`/`skipSwitcher` windows from placement memory, and ignored
-    sticky-floating, pinned, and scratchpad windows in dwindle overflow vacancy checks.
-- **Named Workspace Sets (3+ apps):**
-  - Generalized 2-app App Pairs to named multi-app Workspace Sets (1–12 apps across virtual
-    desktops and monitors) via `plasma-fusion workspace-sets <list|show|save|open|remove>` and the
-    bundled `plasma-fusion-workspace-set` helper (14 named slot presets plus explicit fractional
-    coordinates, live KWin window capture, `--reuse` / `--new` modes, optional
-    `org.plasmafusion.workspaceset-<id>.desktop` entries, atomic `0600` + `O_NOFOLLOW` storage,
-    and shell-free launching) while keeping existing `org.plasmafusion.pair-*` App Pairs unchanged.
-  - Wired KWin `plasmafusion-placement` (`WorkspaceSets.js`) capture/apply IPC with late Wayland
-    configure protection, Launcher 2.0 `workspace-set:<slug>` Quick Keys and command-palette
-    matching, and optional v2 profile `"workspaceSets"` export/import parity across
-    `plasma-fusion export`/`import` and System Settings (`kcm_plasmafusion`).
-- **Wayland Drag-and-Drop Staging Shelf (`org.plasmafusion.dragshelf` + `plasma-fusion-dragshelf`):**
-  - Added a local-first Wayland staging shelf to the top bar's right cluster (immediately before
-    Live Chips across fresh layouts, multi-screen `ensure-topbars.js`, Add Panel top-bar templates,
-    and idempotent `fusion-config.sh` migration Step 8 recorded in `plasmafusionrc [Setup] DragShelf`).
-  - Added a 22 px top-bar `DropArea` chip and floating `PlasmaCore.Dialog` pocket (`ShelfPocket`)
-    with KWin 6.8.4 `SeatInterface` DnD survival guards (deferred hide during active drags, no flag
-    flips while hovering, orphaned-drop rejection), outgoing `Drag.Automatic` RFC 2483
-    `text/uri-list` handles (per-file and **Drag all**), Reveal in Dolphin (`FileManager1.ShowItems`),
-    Copy Paths (Klipper), bounded local ZIP creation, XDG `kio/servicemenus/*.desktop` action
-    discovery and shell-free execution, and strictly user-initiated KDE Connect / LocalSend sending
-    with zero background polling or unsolicited `kdeconnectd` activation.
-- **Live Chips 2.0 (`org.plasmafusion.livechips`, `plasma-fusion-v4l2-readers`):**
-  - Added an opt-in **Always show the Live Activity pill** toggle (`alwaysShowIsland`) in both
-    widget settings, System Settings (`kcm_plasmafusion`), and v2 exported profiles, keeping the
-    floating island visible below the top bar whenever privacy indicators, recordings, Keep awake,
-    music, or paired-phone battery are active without requiring top-bar auto-hide.
-  - Filtered `.monitor` desktop-audio loopback streams out of the microphone indicator to eliminate
-    false microphone-in-use alerts during screen recording or audio visualization.
-  - Added direct `/dev/video*` camera reader detection via the pure-Python `readlink`-only
-    `plasma-fusion-v4l2-readers` helper (never opening device nodes), interactive Camera **Focus** /
-    confirmation-gated **Close** actions, expandable **SSH** session details with **Disconnect**,
-    and a passive paired-phone battery chip (`Solid`/UPower + `DBusServiceWatcher` on
-    `org.kde.kdeconnect` with zero `kdeconnectd` activation).
-- **Global Mic & Camera Kill Switch & Pre-Call Check (`org.plasmafusion.quicksettings`, `plasma-fusion-camera-kill`):**
-  - Added an opt-in *Mic & Camera* (`precall`) Quick Settings tile, `PreCallPage` popover with live
-    microphone peak meter (`VolumeMonitor` bound only while visible) and strictly opt-in
-    `Loader`-gated camera preview (never auto-started on open or hover), and a zero-root software
-    camera kill switch (`plasma-fusion-camera-kill`) backed by a user WirePlumber 0.5 drop-in plus
-    active PipeWire link disconnection.
-  - Registered an unbound global KWin shortcut (`Plasma Fusion: Toggle Mic and Camera Kill Switch`,
-    carried in v2 exported profiles).
-- **One-Click Presentation Privacy Curtain (`plasma-fusion-presentation`, `plasmafusion-presentation`):**
-  - Added an opt-in *Presentation* (`presentation`) Quick Settings tile, `PresentationPage` controls,
-    an unbound global KWin shortcut (`Plasma Fusion: Toggle Presentation Mode`), and the atomic
-    crash-safe `plasma-fusion-presentation` orchestrator coordinating strict Do Not Disturb,
-    zero-position-loss desktop icon hiding (`org.plasmafusion.desktop` `presentationHideIcons`),
-    app-class screencast exclusion (`plasmafusion-presentation` KWin script), temporary
-    *Presentation* virtual desktop + ScreenCast portal probe, and Reduced-Motion-aware pointer
-    spotlight/click ripples.
+Tested with Plasma 6.7 and 6.8: Fedora 44's Plasma 6.8.4 (KDE Frameworks 6.33, Qt 6.11.3) in the
+release tests, whose matrix covers Arch (Plasma 6.8.4, KDE Frameworks 6.33, Qt 6.12.1), Ubuntu 26.10
+(6.7.5), Debian testing (6.7.4), KDE neon (6.8.4) and NixOS as well. Packaged across all six
+channels — Fedora 44 and 45 (Copr), Arch (AUR), Ubuntu 26.10 (PPA), Debian testing and KDE neon
+(.deb) and NixOS (flake) — now as eight core packages (adding `plasma-fusion-launcherentry`, plus
+the optional ninth notification applet `plasma-fusion-notifications` on Fedora 44 and later); the
+supported and refused systems are unchanged. The opt-in full profile on Fedora 44 and Arch Linux
+keeps pinning the KWin fork's `v6.8.4-pf2` (`6.8.4-3.fc44.pf2` on Fedora 44, matching Arch's
+`kwin-fusion 6.8.4.pf2`).
+
+- **Wayland shell exclusives on stock Plasma (#354–#357):**
+  - **Drop-down scratchpad, Always-on-Top border & sticky floating (#356):** added the
+    `plasmafusion-scratchpad` declarative KWin script (`WidthPercent`, `HeightPercent`, `Position`,
+    `AutoHideOnBlur`, transient-child blur-autohide handling), a sticky-across-desktops floating
+    toggle, a pixel-snapped `KeepAboveBorder` outer highlight in `plasma-fusion-decoration` (exposed
+    in `kcm_plasmafusion` and v2 profiles), three unbound managed KWin shortcuts, placement/tiling
+    guards for pinned and scratchpad windows, and login safe-mode coverage.
+  - **Named Workspace Sets for 3+ apps (#354):** generalized 2-app App Pairs to named 1–12 app
+    Workspace Sets across virtual desktops and monitors via `plasma-fusion workspace-sets` and
+    `plasma-fusion-workspace-set` (14 named slot presets, live KWin capture/apply IPC in
+    `WorkspaceSets.js`, optional `.desktop` launchers, atomic `0600` + `O_NOFOLLOW` storage),
+    Launcher 2.0 `workspace-set:<slug>` Quick Keys and results, and v2 profile export/import parity
+    across CLI and System Settings (`kcm_plasmafusion`).
+  - **Wayland Drag Shelf (#355):** added `org.plasmafusion.dragshelf` (22 px top-bar `DropArea` chip
+    and floating `ShelfPocket` dialog with KWin 6.8.4 `SeatInterface` DnD survival guards and
+    outgoing `Drag.Automatic` RFC 2483 `text/uri-list` handles) paired with the pure-stdlib
+    `plasma-fusion-dragshelf` helper (local-only `file://` inspection, XDG
+    `kio/servicemenus/*.desktop` shell-free actions, private `0600` `dir_fd`-traversed no-clobber
+    ZIP bundling, Reveal in Dolphin, Copy Paths, and strictly user-initiated KDE Connect / LocalSend
+    sends without activating `kdeconnectd`), plus idempotent `fusion-config.sh` Step 8 migration.
+  - **Live Chips 2.0, Global Mic & Camera Kill Switch, Pre-Call Check & Presentation Privacy Curtain
+    (#357):** added opt-in **Always show the Live Activity pill** (`alwaysShowIsland`), `.monitor`
+    loopback filtering, `readlink`-only `/dev/video*` camera reader detection
+    (`plasma-fusion-v4l2-readers`) with interactive Focus/Close actions, expandable SSH Disconnect,
+    and a passive paired-phone battery chip (zero `kdeconnectd` activation); added the opt-in
+    *Mic & Camera* Quick Settings tile and `PreCallPage` popover with visibility-bound
+    `VolumeMonitor`, strictly opt-in `Loader`-gated camera preview, and zero-root WirePlumber 0.5 /
+    PipeWire camera kill switch (`plasma-fusion-camera-kill`); added the opt-in *Presentation* Quick
+    Settings tile, `PresentationPage`, and atomic crash-safe `plasma-fusion-presentation` +
+    `plasmafusion-presentation` orchestrator (strict DND, zero-position-loss desktop icon hiding,
+    app-class screencast exclusion, temporary *Presentation* virtual desktop, and Reduced-Motion
+    pointer effects), with unbound global KWin shortcuts carried in v2 profiles.
+- **Cross-toolkit & Chromium/Chrome native integration (#358–#363, #372):**
+  - **Chrome Qt 6 shim, QQC2, QSS & live theme fidelity (#358):** cached `KColorScheme` tokens with
+    live `kdeglobals` watching in `style-cpp`, painted `CC_TitleBar` from active/inactive header
+    tokens for Chromium's Qt 6 shim, gated translucent popup blur/shadow on null-widget and full QSS
+    selector matching, aligned `QTextEdit`/`QPlainTextEdit` frame metrics, switched arrowless
+    scrollbar arithmetic to 64-bit, and added clip-safe QQC2 focus halos.
+  - **Unity LauncherEntry D-Bus monitor for Dock badges & progress rings (#361):** added the eighth
+    core package `plasma-fusion-launcherentry` (`org.plasmafusion.launcherentry` Qt 6 QML module)
+    advertising `/Unity` and `com.canonical.Unity` on the session bus to deliver sanitized
+    `com.canonical.Unity.LauncherEntry.Update` download progress rings, unread badge counts, and
+    urgency flags for browsers, Electron apps, and PWAs alongside KIO `TransferJob`s (with silent
+    fallback when absent and legacy 7-package Arch restore/update compatibility).
+  - **GTK 3/4 parity, `LeftCircles` CSD sync, portal high-contrast & GTK gate (#359):** added Plasma
+    Fusion GTK 3/4 CSS styling with dark/light/high-contrast parity checks, synced `kwinrc`
+    `ButtonsOnLeft=XIA` / `ButtonsOnRight=_` across `LeftCircles` toggles with durable
+    `PreviousButtons*` backup/restore, snapped decoration hover/press progress for synchronous
+    `kde-gtk-config` `ShowOnHover` SVG export, synced XDG portal high-contrast state, and added
+    `gtkcss` hold/restore coverage to `plasma-fusion-gate.sh`.
+  - **Tablet CSD preservation, Chrome PWA identities/icons & Drag Shelf guards (#360):** preserved
+    CSD `noBorder` state across `plasmafusion-tablet` enter/leave cycles, distinguished XWayland
+    Chromium-family PWAs via `crx_*` `resourceName` in `Placement.js` and `WorkspaceSets.js`,
+    stopped dash-stripping browser PWA icon names in `FusionIconNames.js` with nanosecond
+    `hicolor/*/apps` watching in `plasma-fusion-app-icons`, and rejected non-file and remote-host
+    drag URLs in `org.plasmafusion.dragshelf`.
+  - **Reversible cursor fallback, opt-in Flatpak/Electron toggles & LibreOffice guard (#362):**
+    added ownership-aware `~/.icons/default/index.theme` cursor fallback without `XCURSOR_*` env
+    vars, opt-in `--flatpak`/`--no-flatpak` read-only Flatpak theme overrides (`flock`-serialized
+    with selective rollback) and `--electron-wayland`/`--no-electron-wayland` session-environment
+    toggle, hardened `plasma-fusion-libreoffice`, and surfaced Flatpak/LibreOffice checks in
+    `plasma-fusion status`.
+  - **Weak cross-toolkit packaging deps, Flutter dark-kit WCAG fixes & docs (#363):** declared weak
+    GTK 3/4 sync (`kde-gtk-config`, `breeze-gtk-gtk3`/`gtk4` without pulling GTK 2),
+    `xdg-desktop-portal-gtk`, and Qt 5 fallback dependencies across all six channels
+    (`packaging/tests/test_toolkit_deps.py`), fixed WCAG AA contrast in the dark Flutter reference
+    kit, and refreshed cross-toolkit consistency documentation.
+  - **Opt-in Plasma 6.8 `Style::Shadow` rules for Chromium & Steam (#372):** added opt-in Plasma 6.8
+    KDecoration3 `Style::Shadow` (`decorationpolicy=shadow`) rules for Chromium-family browsers,
+    PWAs, and Steam/CEF across `plasma-fusion setup`, `restore`, `plasma-fusion-gate.sh`,
+    `profile-io.py`, and `kcm_plasmafusion`, guarded on Plasma `>= 6.7.90`, active Plasma Fusion
+    decoration, and shadow capability metadata while preserving user rule order and `XDG_CONFIG_DIRS`
+    inheritance.
+- **Per-workspace dynamic tiling & P2 layouts (#364–#366, #368, #370):**
+  - **16 backend fixes & core tiling ergonomics (#364):** resolved 16 per-workspace tiling backend
+    issues (`BE-1`–`BE-16`, including async Wayland rejoin settlement, Dwindle split ratio
+    preservation, scratchpad unassign flag ordering, and snap panel spacing) and added `Toggle
+    Window Floating`, Spatial Focus/Swap, `SmartGaps`, `DefaultWorkspaceLayout`, and
+    `AutoFloatApps`/PiP exclusions in `plasmafusion-placement`.
+  - **`ActiveWindowBorder`, KCM Tiling card & 19-action shortcut presets (#365, #370):** added the
+    optional 2 px `ActiveWindowBorder` accent highlight in `plasma-fusion-decoration`, exposed the
+    Tiling card in `kcm_plasmafusion` (default workspace layout, inner gap, master width, smart
+    gaps, `LayoutSwitchOsd` toggle, active window border, normalized auto-float apps list, and
+    19-action `vim`/`arrows` presets avoiding KDE Keyboard Layout Switcher clashes) with full v2
+    profile parity.
+  - **Clock Pill 4-mode `LayoutGlyph` & menu polish (#366, #370):** added distinct per-mode symbolic
+    glyphs (`Floating`, `Master/Stack`, `Dwindle`, `Columns`), tight Motion-backed width transitions,
+    screen-edge-clamped menu anchoring over `LayoutControl`, and clearer refusal copy.
+  - **`Columns` layout, Monocle / Tile Zoom, Drag-to-Swap & Layout Switch OSD (#368, #370):** added
+    `Columns` as a 4th per-workspace layout (preserving empty `Columns` desktops under Dynamic
+    Workspaces), Monocle / Tile Zoom toggle with undisturbed underlying layout updates, Drag-to-Swap
+    between tiled cells, and settlement-gated layout/zoom OSD notifications.
+- **HiDPI & fractional-scale precision (#369, #371, #373):**
+  - **Fractional Xcursor sizes & window-DPR hairlines/sourceSize (#369):** added fractional Xcursor
+    intermediates `[30, 36, 42, 54, 60, 72]` (for `1.25x`, `1.5x`, and `1.75x` outputs) with cursor
+    generator tests, and aligned shell/lockscreen hairlines and SVG/image `sourceSize` bindings to
+    window DPR.
+  - **C++ physical-pixel precision & derivative-AA shaders (#373):** added painter-aware
+    device-space snapping across `style-cpp`, edge-snapped HiDPI glyph strokes/button rects/glints
+    in `decoration-cpp`, 1:1 native raster rendering and DPR-scaled KIO thumbnails in
+    `quicklook-cpp`, exact fractional ratio mapping and full-bleed pin windows in `copytext-cpp`,
+    `fwidth(d)` derivative AA in switcher and navigation thumbnail shaders, Qt 6.8–6.10
+    `Screen.devicePixelRatio` fallback, and `PFV_HIDPI_SCALES` forwarding in `vsession`.
+  - **4K OLED-dithered boot/startup assets, HiDPI greeter sync & status diagnostics (#371):**
+    upgraded startup, splash, and Plymouth backgrounds to `3840x2400` with dithering, added a
+    `2.25x` Plymouth scale tier and shared-viewport unlock form clamping across mixed-size monitors,
+    added SDDM `EnableHiDPI` drop-in management and automatic scaled `plasma-login-manager`
+    `kwinoutputconfig.json` display sync (`--no-display-sync` opt-out), and added read-only
+    `Display / HiDPI` diagnostics to `plasma-fusion status`.
+- **Documentation, trust hardening & test reliability (#352, #353):**
+  - Refreshed the visual showcase and installed offline user handbook with 15 Wayland captures and
+    a dedicated Full Profile guide (#353), synced `SECURITY-ASSURANCE.md` and `AUDIT-GUIDE.md`, and
+    added the automated `qml-exec-count` guard to `tools/checks/docs-lint.py` (#352).
+  - Fixed a timing race in `packages/kcm-cpp/tests/offscreen_preview.py` so `rows_report()` and
+    `grab()` wait for nested `QTest.mouseClick()` event loops in `act()` to complete.
 
 ## 0.11.0 (2026-12-17)
 

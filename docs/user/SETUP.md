@@ -57,7 +57,8 @@ Install from your distribution's native package channel first, then run
 sudo dnf copr enable archledger/plasma-fusion
 sudo dnf install plasma-fusion plasma-fusion-decoration \
   plasma-fusion-settings plasma-fusion-navigation \
-  plasma-fusion-quicklook plasma-fusion-copytext plasma-fusion-style
+  plasma-fusion-quicklook plasma-fusion-copytext \
+  plasma-fusion-style plasma-fusion-launcherentry
 plasma-fusion setup
 ```
 
@@ -66,7 +67,8 @@ plasma-fusion setup
 ```sh
 yay -S --needed plasma-fusion plasma-fusion-decoration \
   plasma-fusion-settings plasma-fusion-navigation \
-  plasma-fusion-quicklook plasma-fusion-copytext plasma-fusion-style
+  plasma-fusion-quicklook plasma-fusion-copytext \
+  plasma-fusion-style plasma-fusion-launcherentry
 plasma-fusion setup
 ```
 
@@ -77,7 +79,8 @@ sudo add-apt-repository ppa:archledger/plasma-fusion
 sudo apt-get update
 sudo apt-get install plasma-fusion plasma-fusion-decoration \
   plasma-fusion-settings plasma-fusion-navigation \
-  plasma-fusion-quicklook plasma-fusion-copytext plasma-fusion-style
+  plasma-fusion-quicklook plasma-fusion-copytext \
+  plasma-fusion-style plasma-fusion-launcherentry
 plasma-fusion setup
 ```
 
@@ -122,7 +125,7 @@ inspect the script, and preview the plan before running:
 ```bash
 (
   set -euo pipefail
-  v=v0.11.0
+  v=v0.12.0
   fp=F35053398E3C80FE20891B82C10B8492BD7F30C6
   base="https://github.com/archledger/plasma-fusion/releases/download/$v"
   raw="https://raw.githubusercontent.com/archledger/plasma-fusion/$v"
@@ -181,12 +184,13 @@ the computer chooses whether to apply Plasma Fusion to their own account:
 
 ## Stock vs Full profile
 
-Most users should stay on the **Stock** profile (the default). **Every `v0.11.0`
+Most users should stay on the **Stock** profile (the default). **Every `v0.12.0`
 productivity tool works on Stock**—including Clipboard & Snippets 2.0, Launcher
 2.0, Quick Settings ergonomics, Quick Look archive/Markdown/CSV previews,
-CopyText Pin/Color/QR/OCR, v2 profile export/import, and persistent Charge
-Limits. The **Full** profile is opt-in and ships only on Fedora 44 and Arch
-Linux.
+CopyText Pin/Color/QR/OCR, Drag Shelf, Workspace Sets, Scratchpad, Live Chips
+2.0, Presentation Privacy Curtain, v2 profile export/import, and persistent
+Charge Limits. The **Full** profile is opt-in and ships only on Fedora 44 and
+Arch Linux.
 
 | Feature | Stock (default, recommended) | Full (opt-in: Fedora 44 & Arch) |
 |---|---|---|
@@ -194,8 +198,8 @@ Linux.
 | KWin security updates | Immediate from your distro | Fork cadence (can lag by days) |
 | Arch repo precedence | Standard `[core]`/`[extra]` + AUR | `[plasma-fusion-full]` placed above `[core]`/`[extra]` in `/etc/pacman.conf` |
 | Theme, widgets, Snap Layouts | Yes | Yes |
-| All `v0.11.0` tools (Quick Look, CopyText, Snippets, Launcher 2.0, Charge Limit, v2 profiles) | Yes | Yes |
-| Dynamic tiling (Master/Stack, Dwindle) | No | Yes (per-workspace) |
+| All `v0.12.0` tools (Quick Look, CopyText, Snippets, Launcher 2.0, Drag Shelf, Workspace Sets, Charge Limit, v2 profiles) | Yes | Yes |
+| Dynamic tiling (Master/Stack, Dwindle, Columns) | No | Yes (per-workspace) |
 | Native tablet swipe gestures, split-pair switcher cards & `FusionPenFilter` | Stock KWin edges / standard switcher | Yes (`plasma-fusion-navigation` on fork offscreen opacity) |
 | `WindowThumbnail` source lifecycle | Stock KWin thumbnail cache | Bounded per-(view, client) cleanup (`plasmaFusionThumbnailSourceLifecycleVersion`) |
 | Reversible | `plasma-fusion restore` | `install.sh --full-restore` *(TTY / SSH required on Arch)* |
