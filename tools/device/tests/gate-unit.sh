@@ -3957,6 +3957,18 @@ gate login
 check "sc8: once saved block is readable again, shadowcsd restores cleanly" \
   bash -c '! grep -q "^shadowcsd	" "$1" 2>/dev/null && grep -q "$2" "$3"' _ "$S/off" "$SC_CHR" "$H/.config/kwinrulesrc"
 
+# sc8b: NoPlugin=true keeps shadowcsd held even when library=org.plasmafusion.decoration.
+kw kwinrc org.kde.kdecoration2 NoPlugin true
+gate login
+check "sc8b: NoPlugin=true holds shadowcsd off even when Fusion library is configured" \
+  bash -c 'grep -q "^shadowcsd	" "$1" && ! grep -q "$2" "$3"' _ "$S/off" "$SC_CHR" "$H/.config/kwinrulesrc"
+gate login
+check "sc8b: subsequent login with NoPlugin=true keeps shadowcsd held" grep -q "^shadowcsd	" "$S/off"
+kw kwinrc org.kde.kdecoration2 NoPlugin false
+gate login
+check "sc8b: clearing NoPlugin restores shadowcsd cleanly" \
+  bash -c '! grep -q "^shadowcsd	" "$1" 2>/dev/null && grep -q "$2" "$3"' _ "$S/off" "$SC_CHR" "$H/.config/kwinrulesrc"
+
 mv "$BASE/versions.pre-sc" "$BASE/versions"
 mv "$BASE/deco.pre-sc" "$DECO_RECORD"
 mv "$BASE/nav.pre-sc" "$NAV_RECORD"

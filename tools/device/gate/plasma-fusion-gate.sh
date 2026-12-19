@@ -200,6 +200,7 @@ org.kde.kdecoration2|library
 org.kde.kdecoration2|theme
 org.kde.kdecoration2|ButtonsOnLeft
 org.kde.kdecoration2|ButtonsOnRight
+org.kde.kdecoration2|NoPlugin
 Plugins|plasmafusion-snapEnabled
 Plugins|plasmafusion-attachEnabled
 Plugins|plasmafusion-placementEnabled
@@ -1674,13 +1675,20 @@ shadowcsd_on_edit() {
   )
 }
 
+deco_noplugin_on() {
+  eff kwinrc org.kde.kdecoration2 NoPlugin || return 1
+  case ${REPLY,,} in
+    true | yes | on | 1) return 0 ;;
+    *) return 1 ;;
+  esac
+}
 part_on() {
   local g
   case $1 in
     lockscreen)
       [ -f "$DROPIN" ] || { [ "${PENDING[lockscreen]-}" = 1 ] &&
         { [ -e "$DROPIN" ] || [ -e "$DBSVC" ]; }; } ;;
-    decoration) eff kwinrc org.kde.kdecoration2 library && [ "$REPLY" = "$CPP_DECO" ] ;;
+    decoration) ! deco_noplugin_on && eff kwinrc org.kde.kdecoration2 library && [ "$REPLY" = "$CPP_DECO" ] ;;
     shadowcsd) shadowcsd_scan >/dev/null ;;
     style) eff kdeglobals KDE widgetStyle && [ "$REPLY" = "$CPP_STYLE" ] ;;
     snap) eff kwinrc Plugins plasmafusion-snapEnabled && [ "$REPLY" = true ] ;;
@@ -2956,7 +2964,7 @@ evaluate() { # [protect]: only independent fallbacks, never a theme change or a 
       fi
     elif [ "$p" = shadowcsd ] && [ "$need_upd" = 0 ] && [ "$need_theme" = 0 ] && { part_on shadowcsd || rec_has shadowcsd; }; then
       deco_will_be_on=0
-      if [ "$DECO_RESTORED_OK" = 1 ] || { [ "$DECO_HELD_NOW" = 0 ] && part_on decoration; }; then
+      if ! deco_noplugin_on && { [ "$DECO_RESTORED_OK" = 1 ] || { [ "$DECO_HELD_NOW" = 0 ] && part_on decoration; }; }; then
         deco_will_be_on=1
       fi
       if ! shadowcsd_plasma_ok; then

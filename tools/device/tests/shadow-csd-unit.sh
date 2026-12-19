@@ -877,5 +877,24 @@ run_shadow_restore "$C" "$C/backup-dis" 0 >/dev/null
 check "9i surgical restore preserves count=0 on its own line before Order=" \
   bash -c 'grep -qxF "count=0" "$1" && [ "$(kreadconfig6 --file "$1" --group General --key Order)" = "'"$UUID_CHROMIUM,$UUID_STEAM"'" ]' _ "$C/home/.config/kwinrulesrc"
 
+# 9j. Surgical restore of a pre-existing managed group excluded by an empty before Order= keeps it excluded.
+C=$BASE/case9j-excluded-modified
+setup_case_env "$C" "6.8.4" 1 1 "org.plasmafusion.decoration"
+mkdir -p "$C/backup-mod"
+cat >"$C/home/.config/kwinrulesrc" <<EOF
+[$UUID_CHROMIUM]
+Description=Previously excluded Chromium rule
+Enabled=false
+wmclass=chrome-old
+
+[General]
+Order=
+EOF
+run_shadow_step "$C" enable 0 "$C/backup-mod" >/dev/null
+printf '# force surgical restore\n' >>"$C/home/.config/kwinrulesrc"
+run_shadow_restore "$C" "$C/backup-mod" 0 >/dev/null
+check "9j surgical restore keeps previously excluded Chromium UUID out of Order=" \
+  bash -c 'grep -qxF "Order=" "$1" && [ "$(kreadconfig6 --file "$1" --group "'"$UUID_CHROMIUM"'" --key wmclass)" = "chrome-old" ]' _ "$C/home/.config/kwinrulesrc"
+
 echo "shadow-csd-unit: $PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]

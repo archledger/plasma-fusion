@@ -1152,6 +1152,7 @@ def split_csv(val):
 
 before_blocks = {}
 before_order = []
+has_before_order = False
 before_rules = []
 before_section_order = []
 if before_path:
@@ -1169,16 +1170,23 @@ if before_path:
                     if nm == "General":
                         for ln in b:
                             s = ln.strip()
-                            if s.startswith("#") or "=" not in ln:
+                            if s.startswith("#") or not s:
                                 continue
-                            key, val = ln.split("=", 1)
-                            k = key.strip()
-                            if k == "Order":
+                            key = ln.split("=", 1)[0].strip() if "=" in ln else s
+                            if key.startswith("Order[$") and key.endswith("]") and "d" in key[7:-1]:
+                                has_before_order = False
+                                before_order = []
+                                continue
+                            if "=" not in ln:
+                                continue
+                            _, val = ln.split("=", 1)
+                            if key == "Order":
+                                has_before_order = True
                                 before_order.extend(split_csv(val))
-                            elif k == "rules":
+                            elif key == "rules":
                                 before_rules.extend(split_csv(val))
                     elif nm:
-                        if nm not in before_section_order:
+                        if not nm.startswith("$") and nm not in before_section_order:
                             before_section_order.append(nm)
                         if nm in want:
                             trimmed = list(b)
@@ -1363,8 +1371,16 @@ else:
     inh_explicit, inherited = read_inherited_order()
     seed = inherited if inh_explicit else (inherited + [g for g in local_groups if g not in inherited])
 if replace:
-    before_ref = before_order if before_order else (before_rules if before_rules else before_section_order)
-    new_order = reinsert_anchored(seed, target_ids, before_ref, include_unlisted=(not before_ref))
+    if has_before_order:
+        before_ref = before_order
+        include_unlisted = False
+    elif before_rules:
+        before_ref = before_rules
+        include_unlisted = False
+    else:
+        before_ref = before_section_order
+        include_unlisted = not before_ref
+    new_order = reinsert_anchored(seed, target_ids, before_ref, include_unlisted=include_unlisted)
 else:
     base_order = []
     for tok in seed:
@@ -1376,7 +1392,8 @@ new_legacy_rules = None
 if existing_rules:
     if replace:
         rules_ref = before_rules if before_rules else before_ref
-        new_legacy_rules = reinsert_anchored(existing_rules, target_ids, rules_ref, include_unlisted=(not rules_ref))
+        rules_include_unlisted = False if (before_rules or has_before_order) else (not rules_ref)
+        new_legacy_rules = reinsert_anchored(existing_rules, target_ids, rules_ref, include_unlisted=rules_include_unlisted)
     else:
         base_rules = []
         for tok in existing_rules:
