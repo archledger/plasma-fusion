@@ -968,5 +968,40 @@ run_shadow_restore "$C" "$C/backup-dis-excl" 0 >/dev/null
 check "9l surgical disable-undo keeps excluded Chromium UUID out of Order= while restoring Steam and both blocks" \
   bash -c '[ "$(kreadconfig6 --file "$1" --group General --key Order)" = "active,'"$UUID_STEAM"'" ] && [ "$(kreadconfig6 --file "$1" --group "'"$UUID_CHROMIUM"'" --key wmclass)" = "google-chrome" ] && [ "$(kreadconfig6 --file "$1" --group "'"$UUID_STEAM"'" --key wmclass)" = "steam" ]' _ "$C/home/.config/kwinrulesrc"
 
+# 9m. Failed ownership-state cleanup on --no-shadow-csd rolls back kwinrulesrc, state file, backup snapshot, and skips KWin reconfigure.
+C=$BASE/case9m-disable-state-fail
+setup_case_env "$C" "6.8.4" 1 1 "org.plasmafusion.decoration"
+mkdir -p "$C/backup-state-fail"
+run_shadow_step "$C" enable 0 >/dev/null
+: >"$C/bus.log"
+rc=0
+env -i LC_ALL=C.UTF-8 PATH="$C/bin:$C/sysbin" \
+  HOME="$C/home" XDG_CONFIG_HOME="$C/home/.config" \
+  XDG_STATE_HOME="$C/home/.local/state" \
+  QT_PLUGIN_PATH="$C/plugins" PF_DECO_SYSTEM_PLUGINS="" \
+  bash -c '
+    set -euo pipefail
+    CONFIG=$XDG_CONFIG_HOME
+    STATE=$XDG_STATE_HOME/plasma-fusion
+    SHADOW_CSD=disable
+    DRY=0
+    BACKUP=$2
+    CHANGES=0
+    BUS_LOG=$3
+    config_write() { kwriteconfig6 "$@"; }
+    bus() { printf "%s\n" "$*" >>"$BUS_LOG"; }
+    . "$1"
+    shadow_csd_state_update() { return 1; }
+    ensure_shadow_csd_rules
+  ' _ "$SHADOW_LIB" "$C/backup-state-fail" "$C/bus.log" >/dev/null 2>&1 || rc=$?
+check "9m failing state cleanup fails --no-shadow-csd" test "$rc" -ne 0
+check "9m failing state cleanup rolls back removed shadow rules" \
+  test "$(kreadconfig6 --file "$C/home/.config/kwinrulesrc" --group General --key Order)" = "$UUID_CHROMIUM,$UUID_STEAM"
+check "9m failing state cleanup preserves ownership state file" \
+  grep -qxF "$UUID_CHROMIUM" "$C/home/.local/state/plasma-fusion/shadow-csd-rules"
+check "9m failing state cleanup clears staged backup snapshot" \
+  bash -c '[ ! -e "$1/kwinrulesrc.before" ] && [ ! -e "$1/shadow-csd-rules" ]' _ "$C/backup-state-fail"
+check "9m failing state cleanup skips KWin reconfigure" test ! -s "$C/bus.log"
+
 echo "shadow-csd-unit: $PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]

@@ -5033,7 +5033,10 @@ ensure_shadow_csd_rules() {
             shadow_csd_remove_rules "$kwinrules" 0 "${added_actual[@]}" >/dev/null 2>&1 || true
           fi
         fi
-        [ -z "${BACKUP:-}" ] || rm -f "$BACKUP/kwinrulesrc.before" 2>/dev/null || true
+        if [ "$state_existed" = 1 ] && [ -n "$rb_state" ] && [ -f "$rb_state" ]; then
+          cp -a "$rb_state" "$state_file" 2>/dev/null || true
+        fi
+        [ -z "${BACKUP:-}" ] || rm -f "$BACKUP/kwinrulesrc.before" "$BACKUP/kwinrulesrc.after" "$BACKUP/shadow-csd-rules" 2>/dev/null || true
         ret=1
         break
       fi
@@ -5167,14 +5170,23 @@ ensure_shadow_csd_rules() {
         CHANGES=$((CHANGES + 1))
         note "Shadow-only CSD rules: removed ${#removed_actual[@]} managed rule(s) from $kwinrules ($status)"
         if ! shadow_csd_state_update remove "${targets[@]}"; then
-          note "warning: removed shadow-only CSD rules from $kwinrules, but failed to update $state_file"
-          bus call org.kde.KWin /KWin org.kde.KWin reconfigure >/dev/null 2>&1 || true
+          note "warning: failed to update $state_file; rolling back shadow-only CSD removal"
+          if [ "$existed" = 1 ] && [ -n "$rb_rules" ] && [ -f "$rb_rules" ]; then
+            cp -a "$rb_rules" "$kwinrules" 2>/dev/null || true
+          fi
+          if [ "$state_existed" = 1 ] && [ -n "$rb_state" ] && [ -f "$rb_state" ]; then
+            cp -a "$rb_state" "$state_file" 2>/dev/null || true
+          fi
+          [ -z "${BACKUP:-}" ] || rm -f "$BACKUP/kwinrulesrc.before" "$BACKUP/kwinrulesrc.after" "$BACKUP/shadow-csd-rules" 2>/dev/null || true
           ret=1
           break
         fi
       elif [ "$rc" = 2 ]; then
         [ -z "${BACKUP:-}" ] || rm -f "$BACKUP/kwinrulesrc.before" 2>/dev/null || true
         if [ -f "$state_file" ] && ! shadow_csd_state_update remove "${targets[@]}"; then
+          if [ "$state_existed" = 1 ] && [ -n "$rb_state" ] && [ -f "$rb_state" ]; then
+            cp -a "$rb_state" "$state_file" 2>/dev/null || true
+          fi
           note "warning: could not clear $state_file"
           ret=1
           break
