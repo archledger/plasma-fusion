@@ -934,5 +934,39 @@ XDG_CONFIG_DIRS="$C/sys-xdg" run_shadow_restore "$C" "$C/backup-inh" 0 >/dev/nul
 check "9k surgical restore honors inherited Order=active without activating unlisted pre-existing Chromium UUID" \
   bash -c '[ "$(kreadconfig6 --file "$1" --group General --key Order)" = "active" ] && [ "$(kreadconfig6 --file "$1" --group "'"$UUID_CHROMIUM"'" --key wmclass)" = "chrome-dormant" ]' _ "$C/home/.config/kwinrulesrc"
 
+# 9l. Surgical disable-undo preserves active-order membership when an enabled managed group was excluded from Order=.
+C=$BASE/case9l-disable-undo-excluded
+setup_case_env "$C" "6.8.4" 1 1 "org.plasmafusion.decoration"
+mkdir -p "$C/backup-dis-excl"
+kwriteconfig6 --file "$C/home/.config/plasmafusionrc" --group Decoration --key ShadowCsd true
+cat >"$C/home/.config/kwinrulesrc" <<EOF
+[active]
+Description=Active user rule
+wmclass=kcalc
+wmclassmatch=1
+
+[$UUID_CHROMIUM]
+Description=Plasma Fusion: Drop shadow for Chromium browsers
+Enabled=true
+decorationpolicy=shadow
+decorationpolicyrule=2
+wmclass=google-chrome
+
+[$UUID_STEAM]
+Description=Plasma Fusion: Drop shadow for Steam
+Enabled=true
+decorationpolicy=shadow
+decorationpolicyrule=2
+wmclass=steam
+
+[General]
+Order=active,$UUID_STEAM
+EOF
+run_shadow_step "$C" disable 0 "$C/backup-dis-excl" >/dev/null
+printf '# force surgical disable-undo\n' >>"$C/home/.config/kwinrulesrc"
+run_shadow_restore "$C" "$C/backup-dis-excl" 0 >/dev/null
+check "9l surgical disable-undo keeps excluded Chromium UUID out of Order= while restoring Steam and both blocks" \
+  bash -c '[ "$(kreadconfig6 --file "$1" --group General --key Order)" = "active,'"$UUID_STEAM"'" ] && [ "$(kreadconfig6 --file "$1" --group "'"$UUID_CHROMIUM"'" --key wmclass)" = "google-chrome" ] && [ "$(kreadconfig6 --file "$1" --group "'"$UUID_STEAM"'" --key wmclass)" = "steam" ]' _ "$C/home/.config/kwinrulesrc"
+
 echo "shadow-csd-unit: $PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]

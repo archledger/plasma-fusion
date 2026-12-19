@@ -3969,6 +3969,39 @@ gate login
 check "sc8b: clearing NoPlugin restores shadowcsd cleanly" \
   bash -c '! grep -q "^shadowcsd	" "$1" 2>/dev/null && grep -q "$2" "$3"' _ "$S/off" "$SC_CHR" "$H/.config/kwinrulesrc"
 
+# sc8c: Excluded managed group stays out of Order= across gate hold and restore.
+cat >"$H/.config/kwinrulesrc" <<EOF
+[active]
+Description=Active user rule
+wmclass=kcalc
+wmclassmatch=1
+
+[$SC_CHR]
+Description=Plasma Fusion: Drop shadow for Chromium browsers
+Enabled=true
+decorationpolicy=shadow
+decorationpolicyrule=2
+wmclass=google-chrome
+
+[$SC_STM]
+Description=Plasma Fusion: Drop shadow for Steam
+Enabled=true
+decorationpolicy=shadow
+decorationpolicyrule=2
+wmclass=steam
+
+[General]
+Order=active,$SC_STM
+EOF
+kw kdeglobals KDE LookAndFeelPackage org.kde.breeze.desktop
+gate login
+check "sc8c: Breeze hold strips both managed sections and leaves Order=active" \
+  bash -c '[ "$1" = "active" ] && ! grep -q "$2" "$4" && ! grep -q "$3" "$4"' _ "$(kread kwinrulesrc General Order)" "$SC_CHR" "$SC_STM" "$H/.config/kwinrulesrc"
+kw kdeglobals KDE LookAndFeelPackage org.plasmafusion.dark.desktop
+gate login
+check "sc8c: Fusion restore restores both sections while keeping excluded Chromium UUID out of Order=" \
+  bash -c '[ "$1" = "active,'"$SC_STM"'" ] && grep -qF "[$2]" "$4" && grep -qF "[$3]" "$4" && ! grep -q "pf-gate-ordered" "$4"' _ "$(kread kwinrulesrc General Order)" "$SC_CHR" "$SC_STM" "$H/.config/kwinrulesrc"
+
 mv "$BASE/versions.pre-sc" "$BASE/versions"
 mv "$BASE/deco.pre-sc" "$DECO_RECORD"
 mv "$BASE/nav.pre-sc" "$NAV_RECORD"

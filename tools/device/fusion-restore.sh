@@ -1154,6 +1154,7 @@ before_blocks = {}
 before_order = []
 has_before_order = False
 before_order_deleted = False
+before_loaded = False
 before_rules = []
 before_section_order = []
 if before_path:
@@ -1164,6 +1165,7 @@ if before_path:
     else:
         try:
             with open(before_path, encoding="utf-8", errors="replace") as fh:
+                before_loaded = True
                 for h, b in parse_sections(fh.readlines()):
                     if h is None:
                         continue
@@ -1373,7 +1375,7 @@ else:
     local_groups = current_section_order if replace else other_groups
     inh_explicit, inherited = read_inherited_order(local_order_deleted, exclude_want=True)
     seed = inherited if inh_explicit else (inherited + [g for g in local_groups if g not in inherited])
-if replace:
+if replace or before_loaded:
     if has_before_order:
         before_ref = before_order
         include_unlisted = False
@@ -1398,7 +1400,7 @@ else:
 
 new_legacy_rules = None
 if existing_rules:
-    if replace:
+    if replace or before_loaded:
         if before_rules:
             rules_ref = before_rules
             rules_include_unlisted = False

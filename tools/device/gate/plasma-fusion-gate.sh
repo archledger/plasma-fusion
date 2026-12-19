@@ -1200,21 +1200,55 @@ END {
   exit((found[u1] || found[u2]) ? 0 : 1)
 }'
 SHADOWCSD_EXTRACT_AWK='
-BEGIN { uid = ENVIRON["PF_GATE_UID"]; in_sec = 0; n = 0 }
+function list_has(val, target,   n, a, i, x) {
+  n = split(val, a, ",")
+  for (i = 1; i <= n; i++) {
+    x = a[i]; sub(/^[ \t]+/, "", x); sub(/[ \t]+$/, "", x)
+    if (x == target) return 1
+  }
+  return 0
+}
+BEGIN {
+  uid = ENVIRON["PF_GATE_UID"]
+  in_sec = 0; cur = ""; n = 0
+  has_ord = 0; ord_del = 0; ord_val = ""; rules_val = ""
+}
 {
   t = $0
   sub(/\r$/, "", t); sub(/^[ \t]+/, "", t); sub(/[ \t]+$/, "", t)
   if (substr(t, 1, 1) == "[") {
     g = t
     while (g ~ /\[\$[a-zA-Z]*\]$/) sub(/\[\$[a-zA-Z]*\]$/, "", g)
-    grp = substr(g, 2, length(g) - 2)
-    in_sec = (grp == uid)
+    cur = substr(g, 2, length(g) - 2)
+    in_sec = (cur == uid)
+  } else if (cur == "General" && t != "" && substr(t, 1, 1) != "#") {
+    eq = index($0, "=")
+    k = (eq > 0 ? substr($0, 1, eq - 1) : t); sub(/^[ \t]+/, "", k); sub(/[ \t]+$/, "", k)
+    bk = k; sub(/\[\$[a-zA-Z]*\]$/, "", bk)
+    is_del = (k ~ /\[\$[a-zA-Z]*d[a-zA-Z]*\]$/)
+    if (is_del && bk == "Order") { ord_del = 1; has_ord = 0; ord_val = "" }
+    else if (!is_del && eq > 0 && bk == "Order") {
+      v = substr($0, eq + 1); sub(/\r$/, "", v)
+      has_ord = 1; ord_del = 0; ord_val = v
+    } else if (!is_del && eq > 0 && bk == "rules") {
+      v = substr($0, eq + 1); sub(/\r$/, "", v); sub(/^[ \t]+/, "", v); sub(/[ \t]+$/, "", v)
+      if (v != "") rules_val = v
+    }
   }
   if (in_sec) lines[++n] = $0
 }
 END {
   while (n > 0 && lines[n] ~ /^[ \t]*\r?$/) n--
   if (n == 0) exit 2
+  if (has_ord) ordered = list_has(ord_val, uid)
+  else if (rules_val != "") ordered = list_has(rules_val, uid)
+  else if (ord_del) ordered = 1
+  else {
+    raw_inh = ENVIRON["PF_GATE_INHERITED_ORDER"]
+    if (substr(raw_inh, 1, 4) == "EXP:") ordered = list_has(substr(raw_inh, 5), uid)
+    else ordered = 1
+  }
+  if (!ordered) print "# pf-gate-ordered=0"
   for (i = 1; i <= n; i++) print lines[i]
 }'
 SHADOWCSD_STRIP_AWK='
@@ -1339,6 +1373,7 @@ function append_list(val,   n, a, i, x, seen, out) {
     out = (out == "" ? x : out "," x)
   }
   for (i = 1; i <= rcount; i++) {
+    if (!rordered[i]) continue
     x = ruid[i]
     if (x in seen) continue
     seen[x] = 1
@@ -1355,8 +1390,17 @@ BEGIN {
     if (p[1] == "" || p[2] == "") continue
     rcount++
     ruid[rcount] = p[1]
+    rordered[rcount] = 1
     rlen[rcount] = 0
+    first_ln = 1
     while ((getline l < p[2]) > 0) {
+      if (first_ln) {
+        first_ln = 0
+        if (l ~ /^# pf-gate-ordered=0\r?$/) {
+          rordered[rcount] = 0
+          continue
+        }
+      }
       rlen[rcount]++
       rblock[rcount, rlen[rcount]] = l
     }
@@ -1511,11 +1555,11 @@ shadowcsd_plasma_ok() {
   return 0
 }
 shadowcsd_off_edit() {
-  local kr=$CONFIG/kwinrulesrc uids uid saved tmp rc inherited=''
+  local kr=$CONFIG/kwinrulesrc uids uid saved tmp rc raw_inherited='' inherited=''
   [ -L "$kr" ] && kr=$(readlink -f "$kr")
   [ -f "$kr" ] && [ -r "$kr" ] || return 0
-  inherited=$(shadowcsd_inherited_order)
-  inherited=${inherited#EXP:}
+  raw_inherited=$(shadowcsd_inherited_order)
+  inherited=${raw_inherited#EXP:}
   (
     mkdir -p "$ROOT" "$GATE/saved" 2>/dev/null || exit 1
     if command -v flock >/dev/null 2>&1; then
@@ -1530,7 +1574,7 @@ shadowcsd_off_edit() {
       if [ ! -f "$saved" ]; then
         tmp=$(mktemp "$saved.XXXXXXXX" 2>/dev/null) || exit 1
         rc=0
-        PF_GATE_UID=$uid LC_ALL=C awk "$SHADOWCSD_EXTRACT_AWK" "$kr" >"$tmp" 2>/dev/null || rc=$?
+        PF_GATE_UID=$uid PF_GATE_INHERITED_ORDER=$raw_inherited LC_ALL=C awk "$SHADOWCSD_EXTRACT_AWK" "$kr" >"$tmp" 2>/dev/null || rc=$?
         if [ "$rc" = 0 ] && [ -s "$tmp" ]; then
           mv -nT "$tmp" "$saved" 2>/dev/null && [ ! -e "$tmp" ] || { rm -f "$tmp" 2>/dev/null; exit 1; }
         elif [ "$rc" = 2 ]; then
