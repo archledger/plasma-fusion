@@ -3680,6 +3680,20 @@ class TilingTuningAndDesktopLayoutsProfileTest(unittest.TestCase):
         with open(kr_mask, encoding="utf-8") as f:
             self.assertIn("Order=", f.read())
 
+        # 7c. Local empty Order= with an unlisted [dormant] group survives enable -> disable -> enable
+        #     without ever activating [dormant].
+        _ddorm, env_dorm = make_env("dormant", "6.8.4", '["titled","shadow"]')
+        kr_dorm = os.path.join(env_dorm["XDG_CONFIG_HOME"], "kwinrulesrc")
+        with open(kr_dorm, "w", encoding="utf-8") as f:
+            f.write("[dormant]\nDescription=Dormant\n\n[General]\nOrder=\n")
+        self.assertEqual(_run_cli(self.pkg, env_dorm, "import", prof_on).returncode, 0)
+        self.assertEqual(_run_cli(self.pkg, env_dorm, "import", prof_off).returncode, 0)
+        with open(kr_dorm, encoding="utf-8") as f:
+            self.assertIn("Order=", f.read())
+        self.assertEqual(_run_cli(self.pkg, env_dorm, "import", prof_on).returncode, 0)
+        with open(kr_dorm, encoding="utf-8") as f:
+            self.assertIn(f"Order={sc_chr},{sc_stm}", f.read())
+
         # 8. Dangling symlink at kwinrulesrc is rejected cleanly without aborting remaining settings.
         _dsym, env_sym = make_env("sym", "6.8.4", '["titled","shadow"]')
         kr_sym = os.path.join(env_sym["XDG_CONFIG_HOME"], "kwinrulesrc")

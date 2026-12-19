@@ -3037,7 +3037,14 @@ bool PlasmaFusionKcm::applyShadowCsd(bool on)
                         orderList.removeAll(uid);
                     }
                     if (orderList.isEmpty()) {
-                        if (rawOrder.isEmpty() || !readInheritedKwinRulesOrder(rulesPath, managedUuids).isEmpty()) {
+                        bool hasRemainingLocalGroups = false;
+                        for (const QString &grp : kwinRules.groupList()) {
+                            if (grp != u"General" && !grp.startsWith(u'$')) {
+                                hasRemainingLocalGroups = true;
+                                break;
+                            }
+                        }
+                        if (rawOrder.isEmpty() || hasRemainingLocalGroups || !readInheritedKwinRulesOrder(rulesPath, managedUuids).isEmpty()) {
                             general.writeEntry("Order", QString());
                         } else {
                             general.deleteEntry("Order");

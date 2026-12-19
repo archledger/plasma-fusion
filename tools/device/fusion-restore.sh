@@ -954,6 +954,14 @@ def has_inherited_order():
     return False
 
 
+has_remaining_local = any(
+    header is not None
+    and (nm := section_name(header))
+    and nm != "General"
+    and not nm.startswith("$")
+    and nm not in remove_set
+    for header, _ in sections
+)
 removed_ids = []
 new_sections = []
 for header, body in sections:
@@ -985,7 +993,7 @@ for header, body in sections:
                     if len(kept) != len(toks):
                         if kept:
                             new_body.append(f"{k}=" + ",".join(kept) + "\n")
-                        elif k == "Order" and has_inherited_order():
+                        elif k == "Order" and (has_remaining_local or has_inherited_order()):
                             new_body.append(f"{k}=\n")
                         continue
             new_body.append(line)

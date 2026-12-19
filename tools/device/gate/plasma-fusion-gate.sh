@@ -1256,6 +1256,10 @@ END {
   while (plen > 0 && pre[plen] ~ /^[ \t]*\r?$/) plen--
   has_pre = 0
   for (i = 1; i <= plen; i++) if (pre[i] !~ /^[ \t]*\r?$/) has_pre = 1
+  has_local_rule = 0
+  for (s = 1; s <= scount; s++) {
+    if (!(sname[s] in drop) && sname[s] != "General" && substr(sname[s], 1, 1) != "$") has_local_rule = 1
+  }
   kept = 0
   for (s = 1; s <= scount; s++) {
     if (sname[s] in drop) continue
@@ -1278,7 +1282,7 @@ END {
             tv = v; sub(/^[ \t]+/, "", tv); sub(/[ \t]+$/, "", tv)
             nv = strip_list(v)
             if (nv == "") {
-              if (tv == "" || (basek == "Order" && ENVIRON["PF_GATE_INHERITED_ORDER"] != "")) {
+              if (tv == "" || (basek == "Order" && (has_local_rule || ENVIRON["PF_GATE_INHERITED_ORDER"] != ""))) {
                 out[++on] = rawk "="
                 body_nonblank = 1
               }

@@ -4492,7 +4492,7 @@ def _shadow_csd_edit_kwinrulesrc_unlocked(enable):
                             continue
                         items = [x for x in raw_items if x not in managed_set]
                         if not items:
-                            if basek == "Order" and read_inherited_order()[1]:
+                            if basek == "Order" and (non_gen_names or read_inherited_order()[1]):
                                 new_gen.append(f"{rk}=")
                                 body_nonblank = True
                             continue
