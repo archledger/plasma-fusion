@@ -4432,6 +4432,7 @@ for line in lines:
 sections.append((cur_header, cur_body))
 
 existing_order = []
+has_existing_order = False
 existing_rules = []
 local_order_deleted = False
 existing_managed = set()
@@ -4448,11 +4449,15 @@ for header, body in sections:
             key = line.split("=", 1)[0].strip() if "=" in line else s
             if key.startswith("Order[$") and key.endswith("]") and "d" in key[7:-1]:
                 local_order_deleted = True
+                has_existing_order = False
+                existing_order = []
                 continue
             if "=" not in line:
                 continue
             _, val = line.split("=", 1)
             if key == "Order":
+                has_existing_order = True
+                local_order_deleted = False
                 existing_order.extend(split_csv(val))
             elif key == "rules":
                 existing_rules.extend(split_csv(val))
@@ -4518,8 +4523,10 @@ def read_inherited_order():
 
 
 base_order = []
-if existing_order or existing_rules:
-    seed = list(existing_order) + [r for r in existing_rules if r not in existing_order]
+if has_existing_order:
+    seed = list(existing_order)
+elif existing_rules:
+    seed = list(existing_rules)
 else:
     inherited = read_inherited_order()
     seed = inherited + [g for g in other_groups if g not in inherited]
@@ -4993,9 +5000,9 @@ ensure_shadow_csd_rules() {
           break
         fi
         read_key plasmafusionrc Decoration ShadowCsd
-        if [ "$REPLY" = true ]; then
-          set_key plasmafusionrc Decoration ShadowCsd false || ret=1
-        fi
+        case ${REPLY,,} in
+          true | yes | on | 1) set_key plasmafusionrc Decoration ShadowCsd false || ret=1 ;;
+        esac
         break
       fi
       if [ -f "$kwinrules" ] && [ ! -L "$kwinrules" ]; then
@@ -5063,9 +5070,9 @@ ensure_shadow_csd_rules() {
         break
       fi
       read_key plasmafusionrc Decoration ShadowCsd
-      if [ "$REPLY" = true ]; then
-        set_key plasmafusionrc Decoration ShadowCsd false || ret=1
-      fi
+      case ${REPLY,,} in
+        true | yes | on | 1) set_key plasmafusionrc Decoration ShadowCsd false || ret=1 ;;
+      esac
       if [ "$rules_changed" = 1 ]; then
         bus call org.kde.KWin /KWin org.kde.KWin reconfigure >/dev/null 2>&1 || true
       fi

@@ -3648,6 +3648,30 @@ class TilingTuningAndDesktopLayoutsProfileTest(unittest.TestCase):
         with open(kr_noop, encoding="utf-8") as f:
             self.assertEqual(f.read(), raw_user_rules)
 
+        # 7b. Empty local [General] Order= masking inherited system rules survives shadowCsd=false
+        #     both when no managed rules exist and when stripping managed-only Order=.
+        d_mask, env_mask = make_env("mask", "6.8.4", '["titled","shadow"]')
+        mask_sys = os.path.join(d_mask, "sys-xdg")
+        os.makedirs(mask_sys, exist_ok=True)
+        with open(os.path.join(mask_sys, "kwinrulesrc"), "w", encoding="utf-8") as f:
+            f.write("[sys-rule-1]\nDescription=System\n\n[General]\nOrder=sys-rule-1\n")
+        env_mask["XDG_CONFIG_DIRS"] = mask_sys
+        kr_mask = os.path.join(env_mask["XDG_CONFIG_HOME"], "kwinrulesrc")
+        with open(kr_mask, "w", encoding="utf-8") as f:
+            f.write("[General]\nOrder=\n")
+        r_mask1 = _run_cli(self.pkg, env_mask, "import", prof_off)
+        self.assertEqual(r_mask1.returncode, 0, r_mask1.stderr)
+        self.assertTrue(os.path.isfile(kr_mask))
+        with open(kr_mask, encoding="utf-8") as f:
+            self.assertEqual(f.read(), "[General]\nOrder=\n")
+        with open(kr_mask, "w", encoding="utf-8") as f:
+            f.write(f"[{sc_chr}]\nDescription=C\n\n[General]\nOrder={sc_chr}\n")
+        r_mask2 = _run_cli(self.pkg, env_mask, "import", prof_off)
+        self.assertEqual(r_mask2.returncode, 0, r_mask2.stderr)
+        self.assertTrue(os.path.isfile(kr_mask))
+        with open(kr_mask, encoding="utf-8") as f:
+            self.assertIn("Order=", f.read())
+
         # 8. Dangling symlink at kwinrulesrc is rejected cleanly without aborting remaining settings.
         _dsym, env_sym = make_env("sym", "6.8.4", '["titled","shadow"]')
         kr_sym = os.path.join(env_sym["XDG_CONFIG_HOME"], "kwinrulesrc")

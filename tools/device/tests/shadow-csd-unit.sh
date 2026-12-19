@@ -749,5 +749,22 @@ run_shadow_step "$C" enable 0 >/dev/null
 check "9c implicit Order excludes \$Version metadata group" \
   test "$(kreadconfig6 --file "$KR" --group General --key Order)" = "user-rule,$UUID_CHROMIUM,$UUID_STEAM"
 
+# 9d. Explicit empty local [General] Order= suppresses inherited system rules on --shadow-csd,
+#     and --no-shadow-csd clears all accepted truthy spellings of ShadowCsd (yes, on, 1, TRUE).
+C=$BASE/case9d-empty-order-and-truthy
+setup_case_env "$C" "6.8.4" 1 1 "org.plasmafusion.decoration"
+mkdir -p "$C/sys-xdg"
+printf '[sys-rule-1]\nDescription=System rule\nwmclass=kcalc\nwmclassmatch=1\n\n[General]\nOrder=sys-rule-1\n' >"$C/sys-xdg/kwinrulesrc"
+printf '[General]\nOrder=\n' >"$C/home/.config/kwinrulesrc"
+XDG_CONFIG_DIRS="$C/sys-xdg" run_shadow_step "$C" enable 0 >/dev/null
+check "9d explicit empty local Order= does not pull in inherited XDG_CONFIG_DIRS rules" \
+  test "$(kreadconfig6 --file "$C/home/.config/kwinrulesrc" --group General --key Order)" = "$UUID_CHROMIUM,$UUID_STEAM"
+for spelling in yes ON 1 True; do
+  printf '[Decoration]\nButtonStyle=RightGlyphs\nShadowCsd=%s\n' "$spelling" >"$C/home/.config/plasmafusionrc"
+  run_shadow_step "$C" disable 0 >/dev/null
+  check "9d --no-shadow-csd persists ShadowCsd=false from spelling=$spelling" \
+    test "$(kreadconfig6 --file "$C/home/.config/plasmafusionrc" --group Decoration --key ShadowCsd)" = "false"
+done
+
 echo "shadow-csd-unit: $PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]

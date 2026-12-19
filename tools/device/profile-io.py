@@ -4483,8 +4483,16 @@ def _shadow_csd_edit_kwinrulesrc_unlocked(enable):
                     k = rk.strip()
                     basek = re.sub(r"\[\$[a-zA-Z]*\]$", "", k)
                     if not re.search(r"\[\$[a-zA-Z]*d[a-zA-Z]*\]$", k) and basek in ("Order", "rules"):
-                        items = [x for x in split_csv(rv) if x not in managed_set]
+                        raw_items = split_csv(rv)
+                        if not any(x in managed_set for x in raw_items):
+                            new_gen.append(ln)
+                            body_nonblank = True
+                            continue
+                        items = [x for x in raw_items if x not in managed_set]
                         if not items:
+                            if basek == "Order" and read_inherited_order():
+                                new_gen.append(f"{rk}=")
+                                body_nonblank = True
                             continue
                         new_gen.append(f"{rk}={','.join(items)}")
                         body_nonblank = True
