@@ -3764,6 +3764,45 @@ def _read_offline_shell_settings():
     return state
 
 
+def _read_kconfig_inherited(filename, group, key, default):
+    dirs = []
+    kd = os.path.join(xdg_config_home(), "kdedefaults")
+    raw_dirs = os.environ.get("XDG_CONFIG_DIRS", "")
+    for d in (raw_dirs or DEFAULT_SYSTEM_CONFIG_DIRS).split(":"):
+        if d and os.path.isabs(d) and d not in dirs:
+            dirs.append(d)
+    if not dirs:
+        for d in DEFAULT_SYSTEM_CONFIG_DIRS.split(":"):
+            if d and os.path.isabs(d) and d not in dirs:
+                dirs.append(d)
+    if kd not in dirs:
+        dirs.insert(0, kd)
+    for d in dirs:
+        path = os.path.join(d, filename)
+        try:
+            data = read_regular_bounded(path, max_bytes=MAX_KCONFIG_FILE_SIZE)
+        except ValueError:
+            continue
+        parsed = parse_kconfig_text(data.decode("utf-8", errors="replace"))
+        if (group, key) in parsed:
+            return parsed[(group, key)]
+    return default
+
+
+def _read_kconfig_effective(filename, group, key, default, user_cfg=None):
+    cfg = read_kconfig_file(filename) if user_cfg is None else user_cfg
+    if (group, key) in cfg:
+        return cfg[(group, key)]
+    return _read_kconfig_inherited(filename, group, key, default)
+
+
+def _effective_kwin_deco_is_fusion(user_cfg=None):
+    cfg = read_kconfig_file("kwinrc") if user_cfg is None else user_cfg
+    lib = (_read_kconfig_effective("kwinrc", KWIN_DECO_GROUP, "library", "", user_cfg=cfg) or "").strip()
+    no_plugin = parse_bool(_read_kconfig_effective("kwinrc", KWIN_DECO_GROUP, "NoPlugin", "false", user_cfg=cfg), False)
+    return (not no_plugin) and (lib == DECORATION_ID)
+
+
 def export_settings(online=None):
     """Export all 49 KCM settings + tilingShortcutPreset matching settingsfile.cpp."""
     if online is None:
@@ -3804,21 +3843,23 @@ def export_settings(online=None):
     settings["dndBehavior"] = 1 if kde.get(("KDE", "DndBehavior")) == "MoveIfSameDevice" else 0
 
     # Window buttons & decoration
-    deco_lib = kwin.get((KWIN_DECO_GROUP, "library")) or ""
-    deco_theme = kwin.get((KWIN_DECO_GROUP, "theme")) or ""
+    deco_lib = (_read_kconfig_effective("kwinrc", KWIN_DECO_GROUP, "library", "", user_cfg=kwin) or "").strip()
+    deco_theme = (_read_kconfig_effective("kwinrc", KWIN_DECO_GROUP, "theme", "", user_cfg=kwin) or "").strip()
+    deco_no_plugin = parse_bool(_read_kconfig_effective("kwinrc", KWIN_DECO_GROUP, "NoPlugin", "false", user_cfg=kwin), False)
     chosen_btn = fusion.get(("Decoration", "ButtonStyle")) or ""
     chosen_idx = BUTTON_STYLES.index(chosen_btn) if chosen_btn in BUTTON_STYLES else -1
-    settings["fusionDecoration"] = (deco_lib == DECORATION_ID)
-    if deco_lib == DECORATION_ID:
+    settings["fusionDecoration"] = (not deco_no_plugin) and (deco_lib == DECORATION_ID)
+    if (not deco_no_plugin) and deco_lib == DECORATION_ID:
         settings["buttonStyle"] = chosen_idx if chosen_idx >= 0 else 0
-    elif deco_lib.startswith("org.kde.kwin.aurorae") and deco_theme.startswith(AURORAE_PREFIX + "PlasmaFusion"):
+    elif (not deco_no_plugin) and deco_lib.startswith("org.kde.kwin.aurorae") and deco_theme.startswith(AURORAE_PREFIX + "PlasmaFusion"):
         settings["buttonStyle"] = 1 if deco_theme.endswith("-Left") else (2 if chosen_idx == 2 else 0)
     else:
         settings["buttonStyle"] = chosen_idx if chosen_idx >= 0 else 0
     deco_obj = {}
     for dk in ("library", "theme", "ButtonsOnLeft", "ButtonsOnRight"):
-        if (KWIN_DECO_GROUP, dk) in kwin and kwin[(KWIN_DECO_GROUP, dk)] is not None:
-            deco_obj[dk] = kwin[(KWIN_DECO_GROUP, dk)]
+        val = _read_kconfig_effective("kwinrc", KWIN_DECO_GROUP, dk, None, user_cfg=kwin)
+        if val is not None:
+            deco_obj[dk] = val
     settings["decoration"] = deco_obj
 
     settings["snapTrigger"] = 1 if parse_bool(fusion.get(("Decoration", "SnapLayoutsOnHover")), False) else 0
@@ -4214,8 +4255,8 @@ def _shadow_csd_lock():
         os.close(fd)
 
 
-def _shadow_csd_edit_kwinrulesrc(enable):
-    """Apply or strip Plasma Fusion's 2 Style::Shadow rules in kwinrulesrc under flock.
+def _shadow_csd_edit_kwinrulesrc_unlocked(enable):
+    """Apply or strip Plasma Fusion's 2 Style::Shadow rules in kwinrulesrc (caller holds flock).
 
     Never writes [General] count= and never creates [General] rules= when absent.
     Always appends managed UUIDs to the END of Order= (and legacy non-empty rules= if present).
@@ -4264,7 +4305,13 @@ def _shadow_csd_edit_kwinrulesrc(enable):
                 st = ln.strip()
                 if st.startswith("["):
                     cur_sec = strip_header_flags(st)
-                    if cur_sec and cur_sec != "General" and cur_sec not in managed_set and cur_sec not in fallback_groups:
+                    if (
+                        cur_sec
+                        and cur_sec != "General"
+                        and not cur_sec.startswith("$")
+                        and cur_sec not in managed_set
+                        and cur_sec not in fallback_groups
+                    ):
                         fallback_groups.append(cur_sec)
                     continue
                 if cur_sec != "General" or not st or st.startswith("#"):
@@ -4290,172 +4337,231 @@ def _shadow_csd_edit_kwinrulesrc(enable):
                 return layer_order
         return fallback_rules if fallback_rules else fallback_groups
 
-    with _shadow_csd_lock():
-        existing_mode = 0o600
-        raw_text = ""
-        if os.path.exists(rules_path):
-            check_target_not_symlink_or_special(rules_path)
-            existing_mode = stat.S_IMODE(os.stat(rules_path).st_mode)
-            raw_text = read_regular_bounded(rules_path, max_bytes=MAX_KCONFIG_FILE_SIZE).decode("utf-8", errors="replace")
+    check_target_not_symlink_or_special(rules_path)
+    check_target_not_symlink_or_special(state_file)
+    existing_mode = 0o600
+    raw_text = ""
+    if os.path.exists(rules_path):
+        existing_mode = stat.S_IMODE(os.stat(rules_path).st_mode)
+        raw_text = read_regular_bounded(rules_path, max_bytes=MAX_KCONFIG_FILE_SIZE).decode("utf-8", errors="replace")
 
-        if not enable and not raw_text:
+    if not enable and not raw_text:
+        try:
+            os.unlink(state_file)
+        except FileNotFoundError:
+            pass
+        return
+
+    preamble = []
+    sections = []  # list of [name, [lines...]]
+    for line in _split_ini_lines(raw_text):
+        st = line.strip()
+        if st.startswith("["):
+            sections.append([strip_header_flags(st), [line]])
+        elif not sections:
+            preamble.append(line)
+        else:
+            sections[-1][1].append(line)
+
+    while preamble and not preamble[-1].strip():
+        preamble.pop()
+    for sec in sections:
+        while len(sec[1]) > 1 and not sec[1][-1].strip():
+            sec[1].pop()
+
+    kept_sections = [s for s in sections if s[0] not in managed_set]
+    gen_idx = next((i for i, s in enumerate(kept_sections) if s[0] == "General"), None)
+    non_gen_names = [s[0] for s in kept_sections if s[0] != "General" and not s[0].startswith("$")]
+
+    if not enable:
+        has_managed = len(kept_sections) != len(sections)
+        if not has_managed and gen_idx is not None:
+            for ln in kept_sections[gen_idx][1][1:]:
+                st = ln.strip()
+                if st and not st.startswith("#") and "=" in ln:
+                    rk, rv = ln.split("=", 1)
+                    k = rk.strip()
+                    basek = re.sub(r"\[\$[a-zA-Z]*\]$", "", k)
+                    if not re.search(r"\[\$[a-zA-Z]*d[a-zA-Z]*\]$", k) and basek in ("Order", "rules"):
+                        if any(tok in managed_set for tok in split_csv(rv)):
+                            has_managed = True
+                            break
+        if not has_managed:
             try:
                 os.unlink(state_file)
             except FileNotFoundError:
                 pass
             return
 
-        preamble = []
-        sections = []  # list of [name, [lines...]]
-        for line in _split_ini_lines(raw_text):
-            st = line.strip()
-            if st.startswith("["):
-                sections.append([strip_header_flags(st), [line]])
-            elif not sections:
-                preamble.append(line)
-            else:
-                sections[-1][1].append(line)
-
-        while preamble and not preamble[-1].strip():
-            preamble.pop()
-        for sec in sections:
-            while len(sec[1]) > 1 and not sec[1][-1].strip():
-                sec[1].pop()
-
-        kept_sections = [s for s in sections if s[0] not in managed_set]
-        gen_idx = next((i for i, s in enumerate(kept_sections) if s[0] == "General"), None)
-        non_gen_names = [s[0] for s in kept_sections if s[0] != "General"]
-
-        if enable:
-            new_blocks = []
-            for uid, desc, wmclass in SHADOW_CSD_RULES:
-                new_blocks.append([
-                    uid,
-                    [
-                        f"[{uid}]",
-                        f"Description={desc}",
-                        "Enabled=true",
-                        "decorationpolicy=shadow",
-                        "decorationpolicyrule=2",
-                        "hastransientparent=false",
-                        "hastransientparentmatch=1",
-                        "types=1",
-                        f"wmclass={wmclass}",
-                        "wmclasscomplete=false",
-                        "wmclassmatch=3",
-                    ],
-                ])
-            if gen_idx is None:
-                inherited = read_inherited_order()
-                seed = inherited + [x for x in non_gen_names if x not in inherited]
-                order_items = [x for x in seed if x not in managed_set] + list(SHADOW_CSD_UUIDS)
-                out_sections = kept_sections + new_blocks + [["General", ["[General]", "Order=" + ",".join(order_items)]]]
-            else:
-                gen_lines = kept_sections[gen_idx][1]
-                saw_order = False
-                order_deleted = False
-                legacy_rules_val = ""
-                for ln in gen_lines[1:]:
-                    st = ln.strip()
-                    if not st or st.startswith("#"):
-                        continue
-                    k = ln.split("=", 1)[0].strip() if "=" in ln else st
-                    basek = re.sub(r"\[\$[a-zA-Z]*\]$", "", k)
-                    if re.search(r"\[\$[a-zA-Z]*d[a-zA-Z]*\]$", k):
-                        if basek == "Order":
-                            order_deleted = True
-                            saw_order = False
-                        continue
-                    if "=" not in ln:
-                        continue
-                    _, rv = ln.split("=", 1)
-                    if basek == "Order":
-                        saw_order = True
-                        order_deleted = False
-                    elif basek == "rules" and rv.strip():
-                        legacy_rules_val = rv.strip()
-                new_gen = [gen_lines[0]]
-                for ln in gen_lines[1:]:
-                    st = ln.strip()
-                    if st and not st.startswith("#") and "=" in ln:
-                        rk, rv = ln.split("=", 1)
-                        k = rk.strip()
-                        basek = re.sub(r"\[\$[a-zA-Z]*\]$", "", k)
-                        if not re.search(r"\[\$[a-zA-Z]*d[a-zA-Z]*\]$", k):
-                            if basek == "Order":
-                                items = [x for x in split_csv(rv) if x not in managed_set] + list(SHADOW_CSD_UUIDS)
-                                new_gen.append(f"{rk}={','.join(items)}")
-                                continue
-                            if basek == "rules" and rv.strip():
-                                items = [x for x in split_csv(rv) if x not in managed_set] + list(SHADOW_CSD_UUIDS)
-                                new_gen.append(f"{rk}={','.join(items)}")
-                                continue
-                    new_gen.append(ln)
-                if not saw_order:
-                    if legacy_rules_val:
-                        seed = split_csv(legacy_rules_val)
-                    else:
-                        inherited = [] if order_deleted else read_inherited_order()
-                        seed = inherited + [x for x in non_gen_names if x not in inherited]
-                    items = [x for x in seed if x not in managed_set] + list(SHADOW_CSD_UUIDS)
-                    new_gen.append("Order=" + ",".join(items))
-                out_sections = kept_sections[:gen_idx] + new_blocks + [["General", new_gen]] + kept_sections[gen_idx + 1:]
+    if enable:
+        new_blocks = []
+        for uid, desc, wmclass in SHADOW_CSD_RULES:
+            new_blocks.append([
+                uid,
+                [
+                    f"[{uid}]",
+                    f"Description={desc}",
+                    "Enabled=true",
+                    "decorationpolicy=shadow",
+                    "decorationpolicyrule=2",
+                    "hastransientparent=false",
+                    "hastransientparentmatch=1",
+                    "types=1",
+                    f"wmclass={wmclass}",
+                    "wmclasscomplete=false",
+                    "wmclassmatch=3",
+                ],
+            ])
+        if gen_idx is None:
+            inherited = read_inherited_order()
+            seed = inherited + [x for x in non_gen_names if x not in inherited]
+            order_items = [x for x in seed if x not in managed_set] + list(SHADOW_CSD_UUIDS)
+            out_sections = kept_sections + new_blocks + [["General", ["[General]", "Order=" + ",".join(order_items)]]]
         else:
-            out_sections = []
-            for name, lines in kept_sections:
-                if name != "General":
-                    out_sections.append([name, lines])
+            gen_lines = kept_sections[gen_idx][1]
+            saw_order = False
+            order_deleted = False
+            legacy_rules_val = ""
+            for ln in gen_lines[1:]:
+                st = ln.strip()
+                if not st or st.startswith("#"):
                     continue
-                new_gen = [lines[0]]
-                body_nonblank = False
-                for ln in lines[1:]:
-                    st = ln.strip()
-                    if st and not st.startswith("#") and "=" in ln:
-                        rk, rv = ln.split("=", 1)
-                        k = rk.strip()
-                        basek = re.sub(r"\[\$[a-zA-Z]*\]$", "", k)
-                        if not re.search(r"\[\$[a-zA-Z]*d[a-zA-Z]*\]$", k) and basek in ("Order", "rules"):
-                            items = [x for x in split_csv(rv) if x not in managed_set]
-                            if not items:
-                                continue
+                k = ln.split("=", 1)[0].strip() if "=" in ln else st
+                basek = re.sub(r"\[\$[a-zA-Z]*\]$", "", k)
+                if re.search(r"\[\$[a-zA-Z]*d[a-zA-Z]*\]$", k):
+                    if basek == "Order":
+                        order_deleted = True
+                        saw_order = False
+                    continue
+                if "=" not in ln:
+                    continue
+                _, rv = ln.split("=", 1)
+                if basek == "Order":
+                    saw_order = True
+                    order_deleted = False
+                elif basek == "rules" and rv.strip():
+                    legacy_rules_val = rv.strip()
+            new_gen = [gen_lines[0]]
+            for ln in gen_lines[1:]:
+                st = ln.strip()
+                if st and not st.startswith("#") and "=" in ln:
+                    rk, rv = ln.split("=", 1)
+                    k = rk.strip()
+                    basek = re.sub(r"\[\$[a-zA-Z]*\]$", "", k)
+                    if not re.search(r"\[\$[a-zA-Z]*d[a-zA-Z]*\]$", k):
+                        if basek == "Order":
+                            items = [x for x in split_csv(rv) if x not in managed_set] + list(SHADOW_CSD_UUIDS)
                             new_gen.append(f"{rk}={','.join(items)}")
-                            body_nonblank = True
                             continue
-                    new_gen.append(ln)
-                    if st and not st.startswith("#"):
+                        if basek == "rules" and rv.strip():
+                            items = [x for x in split_csv(rv) if x not in managed_set] + list(SHADOW_CSD_UUIDS)
+                            new_gen.append(f"{rk}={','.join(items)}")
+                            continue
+                new_gen.append(ln)
+            if not saw_order:
+                if legacy_rules_val:
+                    seed = split_csv(legacy_rules_val)
+                else:
+                    inherited = [] if order_deleted else read_inherited_order()
+                    seed = inherited + [x for x in non_gen_names if x not in inherited]
+                items = [x for x in seed if x not in managed_set] + list(SHADOW_CSD_UUIDS)
+                new_gen.append("Order=" + ",".join(items))
+            out_sections = kept_sections[:gen_idx] + new_blocks + [["General", new_gen]] + kept_sections[gen_idx + 1:]
+    else:
+        out_sections = []
+        for name, lines in kept_sections:
+            if name != "General":
+                out_sections.append([name, lines])
+                continue
+            new_gen = [lines[0]]
+            has_hdr_flags = bool(re.search(r"\[\$[a-zA-Z]*\]", lines[0]))
+            body_nonblank = False
+            for ln in lines[1:]:
+                st = ln.strip()
+                if st and not st.startswith("#") and "=" in ln:
+                    rk, rv = ln.split("=", 1)
+                    k = rk.strip()
+                    basek = re.sub(r"\[\$[a-zA-Z]*\]$", "", k)
+                    if not re.search(r"\[\$[a-zA-Z]*d[a-zA-Z]*\]$", k) and basek in ("Order", "rules"):
+                        items = [x for x in split_csv(rv) if x not in managed_set]
+                        if not items:
+                            continue
+                        new_gen.append(f"{rk}={','.join(items)}")
                         body_nonblank = True
-                while len(new_gen) > 1 and not new_gen[-1].strip():
-                    new_gen.pop()
-                if body_nonblank:
-                    out_sections.append([name, new_gen])
+                        continue
+                new_gen.append(ln)
+                if st:
+                    body_nonblank = True
+            while len(new_gen) > 1 and not new_gen[-1].strip():
+                new_gen.pop()
+            if body_nonblank or has_hdr_flags:
+                out_sections.append([name, new_gen])
 
-        has_pre = any(ln.strip() for ln in preamble)
-        if not enable and not out_sections and not has_pre:
-            try:
-                os.unlink(rules_path)
-            except FileNotFoundError:
-                pass
-        else:
-            blocks = []
-            if has_pre:
-                blocks.append("\n".join(preamble))
-            for _name, lines in out_sections:
-                blocks.append("\n".join(lines))
-            os.makedirs(os.path.dirname(rules_path), exist_ok=True)
-            atomic_write_bytes(rules_path, ("\n\n".join(blocks) + "\n").encode("utf-8"), mode=existing_mode)
+    has_pre = any(ln.strip() for ln in preamble)
+    if not enable and not out_sections and not has_pre:
+        try:
+            os.unlink(rules_path)
+        except FileNotFoundError:
+            pass
+    else:
+        blocks = []
+        if has_pre:
+            blocks.append("\n".join(preamble))
+        for _name, lines in out_sections:
+            blocks.append("\n".join(lines))
+        os.makedirs(os.path.dirname(rules_path), exist_ok=True)
+        atomic_write_bytes(rules_path, ("\n\n".join(blocks) + "\n").encode("utf-8"), mode=existing_mode)
 
-        if enable:
-            atomic_write_bytes(state_file, ("\n".join(SHADOW_CSD_UUIDS) + "\n").encode("utf-8"), mode=0o600)
-        else:
-            try:
-                os.unlink(state_file)
-            except FileNotFoundError:
-                pass
+    if enable:
+        atomic_write_bytes(state_file, ("\n".join(SHADOW_CSD_UUIDS) + "\n").encode("utf-8"), mode=0o600)
+    else:
+        try:
+            os.unlink(state_file)
+        except FileNotFoundError:
+            pass
+
+
+def _shadow_csd_edit_kwinrulesrc(enable):
+    with _shadow_csd_lock():
+        _shadow_csd_edit_kwinrulesrc_unlocked(enable)
 
 
 def _shadow_csd_apply(enable):
-    _shadow_csd_edit_kwinrulesrc(enable)
-    config_write("plasmafusionrc", ["Decoration"], "ShadowCsd", "true" if enable else "false", val_type="bool")
+    rules_path = os.path.join(xdg_config_home(), "kwinrulesrc")
+    state_file = os.path.join(_shadow_csd_state_dir(), "shadow-csd-rules")
+
+    def snapshot_file(path):
+        check_target_not_symlink_or_special(path)
+        if not os.path.exists(path):
+            return (False, b"", 0o600)
+        mode = stat.S_IMODE(os.stat(path).st_mode)
+        data = read_regular_bounded(path, max_bytes=MAX_KCONFIG_FILE_SIZE)
+        return (True, data, mode)
+
+    def restore_file(path, snap):
+        existed, data, mode = snap
+        try:
+            if not existed:
+                try:
+                    os.unlink(path)
+                except FileNotFoundError:
+                    pass
+            else:
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                atomic_write_bytes(path, data, mode=mode)
+        except (OSError, ValueError):
+            pass
+
+    with _shadow_csd_lock():
+        rules_snap = snapshot_file(rules_path)
+        state_snap = snapshot_file(state_file)
+        try:
+            _shadow_csd_edit_kwinrulesrc_unlocked(enable)
+            config_write("plasmafusionrc", ["Decoration"], "ShadowCsd", "true" if enable else "false", val_type="bool")
+        except Exception:
+            restore_file(rules_path, rules_snap)
+            restore_file(state_file, state_snap)
+            raise
 
 
 def _aurorae_theme_installed(theme):
@@ -4555,36 +4661,6 @@ def import_settings_section(settings, dry_run=False, online=None):
         else:
             not_taken += 1
 
-    def _read_kconfig_inherited(filename, group, key, default):
-        dirs = []
-        kd = os.path.join(xdg_config_home(), "kdedefaults")
-        raw_dirs = os.environ.get("XDG_CONFIG_DIRS", "")
-        for d in (raw_dirs or DEFAULT_SYSTEM_CONFIG_DIRS).split(":"):
-            if d and os.path.isabs(d) and d not in dirs:
-                dirs.append(d)
-        if not dirs:
-            for d in DEFAULT_SYSTEM_CONFIG_DIRS.split(":"):
-                if d and os.path.isabs(d) and d not in dirs:
-                    dirs.append(d)
-        if kd not in dirs:
-            dirs.insert(0, kd)
-        for d in dirs:
-            path = os.path.join(d, filename)
-            try:
-                data = read_regular_bounded(path, max_bytes=MAX_KCONFIG_FILE_SIZE)
-            except ValueError:
-                continue
-            parsed = parse_kconfig_text(data.decode("utf-8", errors="replace"))
-            if (group, key) in parsed:
-                return parsed[(group, key)]
-        return default
-
-    def _effective_kwin_deco_library():
-        kwin_cfg = read_kconfig_file("kwinrc")
-        if (KWIN_DECO_GROUP, "library") in kwin_cfg:
-            return (kwin_cfg[(KWIN_DECO_GROUP, "library")] or "").strip()
-        return (_read_kconfig_inherited("kwinrc", KWIN_DECO_GROUP, "library", "") or "").strip()
-
     if dry_run:
         skipped_dry = 0
         if not online:
@@ -4607,7 +4683,7 @@ def import_settings_section(settings, dry_run=False, online=None):
             elif valid.get("fusionDecoration") is False:
                 target_fusion = False
             else:
-                target_fusion = _effective_kwin_deco_library() == DECORATION_ID
+                target_fusion = _effective_kwin_deco_is_fusion()
             if not _shadow_csd_capable(target_fusion):
                 skipped_dry += 1
                 notes.append("shadowCsd requires Plasma 6.8 and the Plasma Fusion window decoration; would be skipped")
@@ -4913,16 +4989,23 @@ def import_settings_section(settings, dry_run=False, online=None):
         kwin_reconfig = True
     if "shadowCsd" in valid:
         if valid["shadowCsd"]:
-            cur_lib = _effective_kwin_deco_library()
-            if not _shadow_csd_capable(cur_lib == DECORATION_ID):
+            if valid.get("fusionDecoration") is False or not _shadow_csd_capable(_effective_kwin_deco_is_fusion()):
                 skipped_count += 1
                 notes.append("shadowCsd requires Plasma 6.8 and the Plasma Fusion window decoration; skipped")
             else:
-                _shadow_csd_apply(True)
-                kwin_reconfig = True
+                try:
+                    _shadow_csd_apply(True)
+                    kwin_reconfig = True
+                except (OSError, ValueError) as exc:
+                    skipped_count += 1
+                    notes.append(f"shadowCsd could not be applied ({exc}); skipped")
         else:
-            _shadow_csd_apply(False)
-            kwin_reconfig = True
+            try:
+                _shadow_csd_apply(False)
+                kwin_reconfig = True
+            except (OSError, ValueError) as exc:
+                skipped_count += 1
+                notes.append(f"shadowCsd could not be disabled ({exc}); skipped")
     if "activeWindowBorder" in valid:
         config_write("plasmafusionrc", ["Decoration"], "ActiveWindowBorder", "true" if valid["activeWindowBorder"] else "false", val_type="bool")
         kwin_reconfig = True

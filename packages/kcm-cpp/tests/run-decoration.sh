@@ -342,6 +342,29 @@ check "shadowCsd prefers kdedefaults Order= over XDG_CONFIG_DIRS and appends man
   bash -c '[ "$(kreadconfig6 --file "$1" --group General --key Order)" = "kd-rule-1,'"$SC_CHR,$SC_STM"'" ] && ! grep -q "'"$SC_CHR"'" "$2"' _ "$XDG_CONFIG_HOME/kwinrulesrc" "$XDG_CONFIG_HOME/kdedefaults/kwinrulesrc"
 rm -rf "$XDG_CONFIG_HOME/kdedefaults" "$work/sys-xdg-rules"
 
+# NoPlugin=true disables fusionDecoration and shadowCsdAvailable even when library=org.plasmafusion.decoration.
+rm -f "$XDG_CONFIG_HOME/kwinrulesrc"
+printf '[org.kde.kdecoration2]\nlibrary=org.plasmafusion.decoration\nNoPlugin=true\n' >"$XDG_CONFIG_HOME/kwinrc"
+printf '[Decoration]\nButtonStyle=RightGlyphs\nShadowCsd=false\n' >"$XDG_CONFIG_HOME/plasmafusionrc"
+run_kcm shadow-noplugin "get fusionDecoration" "get shadowCsdAvailable"
+check "NoPlugin=true reports fusionDecoration=false and shadowCsdAvailable=false" \
+  bash -c 'grep -q "^kcmctl: fusionDecoration=false$" "$1" && grep -q "^kcmctl: shadowCsdAvailable=false$" "$1"' _ "$work/shadow-noplugin.log"
+
+# Implicit fallback order reverses KConfig groupList() and excludes $Version metadata groups.
+printf '[org.kde.kdecoration2]\nlibrary=org.plasmafusion.decoration\ntheme=\n' >"$XDG_CONFIG_HOME/kwinrc"
+printf '[$Version]\nupdate_info=kwinrules.upd:test\n\n[rule-a]\nDescription=A\n\n[rule-b]\nDescription=B\n' >"$XDG_CONFIG_HOME/kwinrulesrc"
+printf '[Decoration]\nButtonStyle=RightGlyphs\nShadowCsd=false\n' >"$XDG_CONFIG_HOME/plasmafusionrc"
+run_kcm shadow-implicit-order "set shadowCsd true" save
+check "shadowCsd implicit order excludes \$Version and reverses groupList() ahead of managed UUIDs" \
+  bash -c 'ord=$(kreadconfig6 --file "$1" --group General --key Order); [ "$ord" = "rule-b,rule-a,'"$SC_CHR,$SC_STM"'" ]' _ "$XDG_CONFIG_HOME/kwinrulesrc"
+
+# Immutable conflicting ShadowCsd=false refuses before modifying kwinrulesrc.
+rm -f "$XDG_CONFIG_HOME/kwinrulesrc"
+printf '[Decoration]\nButtonStyle=RightGlyphs\nShadowCsd[$i]=false\n' >"$XDG_CONFIG_HOME/plasmafusionrc"
+run_kcm shadow-immutable "set shadowCsd true" save "get errorText"
+check "immutable ShadowCsd=false refuses without creating kwinrulesrc" \
+  bash -c '! grep -q "^kcmctl: errorText=$" "$1" && [ ! -e "$2" ]' _ "$work/shadow-immutable.log" "$XDG_CONFIG_HOME/kwinrulesrc"
+
 echo "$((N - FAIL)) of $N passed"
 [ "$FAIL" = 0 ]
 EOF2

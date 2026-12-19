@@ -4399,9 +4399,12 @@ def split_csv(val):
     return [t.strip() for t in val.strip().split(",") if t.strip()]
 
 
+if os.path.islink(path):
+    print(f"shadow-csd rules error: {path} is a symbolic link", file=sys.stderr)
+    sys.exit(1)
 existed = os.path.exists(path)
 if existed:
-    if os.path.islink(path) or not os.path.isfile(path):
+    if not os.path.isfile(path):
         print(f"shadow-csd rules error: {path} is not a regular file", file=sys.stderr)
         sys.exit(1)
     try:
@@ -4455,7 +4458,7 @@ for header, body in sections:
                 existing_rules.extend(split_csv(val))
     elif name in MANAGED_SET:
         existing_managed.add(name)
-    elif name and name not in other_groups:
+    elif name and not name.startswith("$") and name not in other_groups:
         other_groups.append(name)
 
 
@@ -4487,7 +4490,7 @@ def read_inherited_order():
             st = ln.strip()
             if st.startswith("[") and st.endswith("]"):
                 cur_sec = section_name(ln)
-                if cur_sec and cur_sec != "General" and cur_sec not in MANAGED_SET and cur_sec not in fallback_groups:
+                if cur_sec and cur_sec != "General" and not cur_sec.startswith("$") and cur_sec not in MANAGED_SET and cur_sec not in fallback_groups:
                     fallback_groups.append(cur_sec)
                 continue
             if cur_sec != "General" or not st or st.startswith("#"):
@@ -4649,9 +4652,14 @@ import tempfile
 path = sys.argv[1]
 dry = sys.argv[2] == "1"
 remove_set = set(u for u in sys.argv[3:] if u)
-if not remove_set or not os.path.exists(path):
+if not remove_set:
     sys.exit(2)
-if os.path.islink(path) or not os.path.isfile(path):
+if os.path.islink(path):
+    print(f"shadow-csd rules error: {path} is a symbolic link", file=sys.stderr)
+    sys.exit(1)
+if not os.path.exists(path):
+    sys.exit(2)
+if not os.path.isfile(path):
     print(f"shadow-csd rules error: {path} is not a regular file", file=sys.stderr)
     sys.exit(1)
 
@@ -4829,7 +4837,7 @@ ensure_shadow_csd_rules() {
   [ -n "${SHADOW_CSD:-}" ] || return 0
   local kwinrules=$CONFIG/kwinrulesrc state_file=$STATE/shadow-csd-rules
   local -a targets=() owned=() removed_actual=() added_actual=() modified_actual=() apply_lines=()
-  local entry rc=0 res='' status='' existed=0 lock_fd='' ret=0 rules_changed=0
+  local entry rc=0 res='' status='' existed=0 lock_fd='' ret=0 rules_changed=0 snap_ok=1
   if [ "${SHADOW_CSD:-}" = enable ]; then
     if ! shadow_csd_capability_check; then
       note "Shadow-only CSD rules: refused (${SHADOW_CSD_REFUSE_WHY:-unknown reason})"
@@ -4873,7 +4881,7 @@ ensure_shadow_csd_rules() {
         ret=1
         break
       fi
-      if [ -f "$kwinrules" ]; then
+      if [ -f "$kwinrules" ] && [ ! -L "$kwinrules" ]; then
         existed=1
         if [ -n "${BACKUP:-}" ] && ! cp -a "$kwinrules" "$BACKUP/kwinrulesrc.before"; then
           rm -f "$BACKUP/kwinrulesrc.before" 2>/dev/null || true
@@ -4923,17 +4931,30 @@ ensure_shadow_csd_rules() {
         break
       fi
       if [ "$rules_changed" = 1 ] && [ -n "${BACKUP:-}" ]; then
-        {
-          printf 'action=enable\n'
-          printf 'existed=%s\n' "$existed"
-          for entry in "${added_actual[@]}"; do
-            printf 'added=%s\n' "$entry"
-          done
-          for entry in "${modified_actual[@]}"; do
-            printf 'modified=%s\n' "$entry"
-          done
-        } >"$BACKUP/shadow-csd-rules"
-        [ ! -f "$kwinrules" ] || cp -a "$kwinrules" "$BACKUP/kwinrulesrc.after"
+        snap_ok=1
+        if [ -f "$kwinrules" ] && ! cp -a "$kwinrules" "$BACKUP/kwinrulesrc.after"; then
+          rm -f "$BACKUP/kwinrulesrc.after" 2>/dev/null || true
+          snap_ok=0
+        fi
+        if [ "$snap_ok" = 1 ]; then
+          if ! {
+            printf 'action=enable\n'
+            printf 'existed=%s\n' "$existed"
+            for entry in "${added_actual[@]}"; do
+              printf 'added=%s\n' "$entry"
+            done
+            for entry in "${modified_actual[@]}"; do
+              printf 'modified=%s\n' "$entry"
+            done
+          } >"$BACKUP/shadow-csd-rules.tmp" || ! mv -f "$BACKUP/shadow-csd-rules.tmp" "$BACKUP/shadow-csd-rules"; then
+            rm -f "$BACKUP/shadow-csd-rules.tmp" 2>/dev/null || true
+            snap_ok=0
+          fi
+        fi
+        if [ "$snap_ok" = 0 ]; then
+          note "warning: could not save shadow-only CSD restore metadata in $BACKUP"
+          ret=1
+        fi
       fi
       set_key plasmafusionrc Decoration ShadowCsd true || ret=1
       if [ "$rules_changed" = 1 ]; then
@@ -4977,7 +4998,7 @@ ensure_shadow_csd_rules() {
         fi
         break
       fi
-      if [ -f "$kwinrules" ]; then
+      if [ -f "$kwinrules" ] && [ ! -L "$kwinrules" ]; then
         existed=1
         if [ -n "${BACKUP:-}" ] && ! cp -a "$kwinrules" "$BACKUP/kwinrulesrc.before"; then
           rm -f "$BACKUP/kwinrulesrc.before" 2>/dev/null || true
@@ -4998,18 +5019,32 @@ ensure_shadow_csd_rules() {
         CHANGES=$((CHANGES + 1))
         note "Shadow-only CSD rules: removed ${#removed_actual[@]} managed rule(s) from $kwinrules ($status)"
         if [ -n "${BACKUP:-}" ]; then
-          {
-            printf 'action=disable\n'
-            printf 'existed=%s\n' "$existed"
-            [ -f "$kwinrules" ] || printf 'after_absent=1\n'
-            for entry in "${removed_actual[@]}"; do
-              printf 'removed=%s\n' "$entry"
-            done
-          } >"$BACKUP/shadow-csd-rules"
-          [ ! -f "$kwinrules" ] || cp -a "$kwinrules" "$BACKUP/kwinrulesrc.after"
+          snap_ok=1
+          if [ -f "$kwinrules" ] && ! cp -a "$kwinrules" "$BACKUP/kwinrulesrc.after"; then
+            rm -f "$BACKUP/kwinrulesrc.after" 2>/dev/null || true
+            snap_ok=0
+          fi
+          if [ "$snap_ok" = 1 ]; then
+            if ! {
+              printf 'action=disable\n'
+              printf 'existed=%s\n' "$existed"
+              [ -f "$kwinrules" ] || printf 'after_absent=1\n'
+              for entry in "${removed_actual[@]}"; do
+                printf 'removed=%s\n' "$entry"
+              done
+            } >"$BACKUP/shadow-csd-rules.tmp" || ! mv -f "$BACKUP/shadow-csd-rules.tmp" "$BACKUP/shadow-csd-rules"; then
+              rm -f "$BACKUP/shadow-csd-rules.tmp" 2>/dev/null || true
+              snap_ok=0
+            fi
+          fi
+          if [ "$snap_ok" = 0 ]; then
+            note "warning: could not save shadow-only CSD restore metadata in $BACKUP"
+            ret=1
+          fi
         fi
         if ! shadow_csd_state_update remove "${targets[@]}"; then
           note "warning: removed shadow-only CSD rules from $kwinrules, but failed to update $state_file"
+          bus call org.kde.KWin /KWin org.kde.KWin reconfigure >/dev/null 2>&1 || true
           ret=1
           break
         fi

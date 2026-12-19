@@ -32,6 +32,7 @@
 #include <QRegularExpression>
 #include <QSaveFile>
 #include <QStandardPaths>
+#include <QThread>
 
 #include <algorithm>
 #include <cerrno>
@@ -183,8 +184,17 @@ public:
             ::close(fd);
             return i18nc("@info reason", "the lock path is not a regular file");
         }
-        while (::flock(fd, LOCK_EX) != 0) {
+        QDeadlineTimer lockDeadline(1000);
+        while (::flock(fd, LOCK_EX | LOCK_NB) != 0) {
             if (errno == EINTR) {
+                continue;
+            }
+            if (errno == EWOULDBLOCK || errno == EAGAIN) {
+                if (lockDeadline.hasExpired()) {
+                    ::close(fd);
+                    return i18nc("@info reason", "window rules configuration is busy; try again");
+                }
+                QThread::msleep(20);
                 continue;
             }
             const int err = errno;
@@ -292,8 +302,15 @@ QStringList readInheritedKwinRulesOrder(const QString &userRulesPath, const QStr
                 fallbackRules = parseRuleList(raw);
             }
         }
+        QStringList layerGroups;
         for (const QString &grp : layer.groupList()) {
-            if (grp != u"General" && !managedUuids.contains(grp) && !fallbackGroups.contains(grp)) {
+            if (grp != u"General" && !grp.startsWith(u'$') && !managedUuids.contains(grp)) {
+                layerGroups.append(grp);
+            }
+        }
+        std::reverse(layerGroups.begin(), layerGroups.end());
+        for (const QString &grp : layerGroups) {
+            if (!fallbackGroups.contains(grp)) {
                 fallbackGroups.append(grp);
             }
         }
@@ -1729,14 +1746,15 @@ void PlasmaFusionKcm::loadConfigState(State &state) const
     const KConfigGroup decoration(kwin, s_kwinDecorationGroup);
     const QString library = decoration.readEntry("library", QString());
     const QString theme = decoration.readEntry("theme", QString());
+    const bool noPlugin = decoration.readEntry("NoPlugin", false);
     KSharedConfig::Ptr fusion = KSharedConfig::openConfig(s_fusionConfig, KConfig::NoGlobals);
     fusion->reparseConfiguration();
     const KConfigGroup fusionDecoration(fusion, s_decorationConfigGroup);
     const int chosen = buttonStyleFromName(fusionDecoration.readEntry("ButtonStyle", QString()));
-    state.fusionDecoration = library == s_decorationId;
-    if (library == s_decorationId) {
+    state.fusionDecoration = !noPlugin && library == s_decorationId;
+    if (!noPlugin && library == s_decorationId) {
         state.buttonStyle = chosen >= 0 ? chosen : RightGlyphs;
-    } else if (library.startsWith(u"org.kde.kwin.aurorae"_s) && theme.startsWith(s_auroraeThemePrefix + u"PlasmaFusion"_s)) {
+    } else if (!noPlugin && library.startsWith(u"org.kde.kwin.aurorae"_s) && theme.startsWith(s_auroraeThemePrefix + u"PlasmaFusion"_s)) {
         // The Aurorae fallback has no show-on-hover mode; the choice is kept in plasmafusionrc.
         state.buttonStyle = theme.endsWith(u"-Left"_s) ? LeftCircles : (chosen == ShowOnHover ? ShowOnHover : RightGlyphs);
     } else {
@@ -2075,6 +2093,7 @@ void PlasmaFusionKcm::save()
     m_saving = true;
     setErrorText(QString());
     setInfoText(QString());
+    const bool shadowCsdAvailBefore = shadowCsdAvailable();
     updateEnvironment();
     const State before = m_saved;
     const State after = m_current;
@@ -2383,7 +2402,7 @@ void PlasmaFusionKcm::save()
         m_shellStateDeferred = true;
     }
     updateEnvironment();
-    if (before.fusionDecoration != m_current.fusionDecoration) {
+    if (before.fusionDecoration != m_current.fusionDecoration || shadowCsdAvailBefore != shadowCsdAvailable()) {
         Q_EMIT environmentChanged();
     }
     emitAll();
@@ -2809,8 +2828,10 @@ bool PlasmaFusionKcm::applyShadowCsd(bool on)
         updateEnvironment();
         KSharedConfig::Ptr kwin = KSharedConfig::openConfig(u"kwinrc"_s);
         kwin->reparseConfiguration();
-        const QString library = KConfigGroup(kwin, s_kwinDecorationGroup).readEntry("library", QString());
-        if (!m_kwinSupportsShadowStyle || !m_decorationInstalled || !m_decorationSupportsShadow || library != s_decorationId) {
+        const KConfigGroup decorationGroup(kwin, s_kwinDecorationGroup);
+        const QString library = decorationGroup.readEntry("library", QString());
+        const bool noPlugin = decorationGroup.readEntry("NoPlugin", false);
+        if (!m_kwinSupportsShadowStyle || !m_decorationInstalled || !m_decorationSupportsShadow || noPlugin || library != s_decorationId) {
             addError(i18nc("@info", "Drop shadows for Chromium and Steam require Plasma 6.8 and the Plasma Fusion window decoration."));
             return false;
         }
@@ -2824,9 +2845,78 @@ bool PlasmaFusionKcm::applyShadowCsd(bool on)
         return false;
     }
 
+    // Refuse before touching kwinrulesrc if ShadowCsd is locked to a conflicting value by policy,
+    // while still allowing repair when an immutable preference already matches the requested state.
+    KSharedConfig::Ptr fusion = KSharedConfig::openConfig(s_fusionConfig, KConfig::NoGlobals);
+    fusion->reparseConfiguration();
+    KConfigGroup fusionDeco(fusion, s_decorationConfigGroup);
+    if (fusionDeco.isEntryImmutable(s_shadowCsdKey) && fusionDeco.readEntry(s_shadowCsdKey, false) != on) {
+        addError(i18nc("@info", "Could not save the drop shadow preference."));
+        return false;
+    }
+
     const QString rulesPath = QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + u"/kwinrulesrc"_s;
     const QString stateFilePath = stateDir + u"/shadow-csd-rules"_s;
     const QStringList managedUuids = {s_shadowCsdChromiumUuid, s_shadowCsdSteamUuid};
+
+    struct FileSnapshot {
+        bool ok = false;
+        bool existed = false;
+        QByteArray data;
+        QFileDevice::Permissions perms{};
+    };
+    const auto captureSnapshot = [](const QString &path) -> FileSnapshot {
+        FileSnapshot snap;
+        const QFileInfo fi(path);
+        if (fi.isSymLink()) {
+            return snap;
+        }
+        if (!fi.exists()) {
+            snap.ok = true;
+            return snap;
+        }
+        if (!fi.isFile()) {
+            return snap;
+        }
+        QFile f(path);
+        if (!f.open(QIODevice::ReadOnly)) {
+            return snap;
+        }
+        snap.existed = true;
+        snap.perms = fi.permissions();
+        snap.data = f.readAll();
+        snap.ok = (f.error() == QFileDevice::NoError);
+        return snap;
+    };
+    const auto restoreSnapshot = [](const QString &path, const FileSnapshot &snap) -> bool {
+        if (!snap.existed) {
+            if (!QFileInfo::exists(path) && !QFileInfo(path).isSymLink()) {
+                return true;
+            }
+            return QFile::remove(path);
+        }
+        QSaveFile out(path);
+        if (!out.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+            return false;
+        }
+        if (out.write(snap.data) != snap.data.size()) {
+            out.cancelWriting();
+            return false;
+        }
+        out.setPermissions(snap.perms);
+        return out.commit();
+    };
+
+    const FileSnapshot rulesSnap = captureSnapshot(rulesPath);
+    if (!rulesSnap.ok) {
+        addError(i18nc("@info", "Could not update the KWin rules file."));
+        return false;
+    }
+    const FileSnapshot stateSnap = captureSnapshot(stateFilePath);
+    if (!stateSnap.ok) {
+        addError(i18nc("@info", "Could not update the KWin rules file."));
+        return false;
+    }
 
     if (on) {
         const QString descChromium = u"Plasma Fusion: Drop shadow for Chromium browsers"_s;
@@ -2850,8 +2940,15 @@ bool PlasmaFusionKcm::applyShadowCsd(bool on)
             orderList = parseRuleList(rawRules);
         } else {
             orderList = readInheritedKwinRulesOrder(rulesPath, managedUuids);
+            QStringList localGroups;
             for (const QString &grp : kwinRules.groupList()) {
-                if (grp != u"General" && !managedUuids.contains(grp) && !orderList.contains(grp)) {
+                if (grp != u"General" && !grp.startsWith(u'$') && !managedUuids.contains(grp)) {
+                    localGroups.append(grp);
+                }
+            }
+            std::reverse(localGroups.begin(), localGroups.end());
+            for (const QString &grp : localGroups) {
+                if (!orderList.contains(grp)) {
                     orderList.append(grp);
                 }
             }
@@ -2895,17 +2992,27 @@ bool PlasmaFusionKcm::applyShadowCsd(bool on)
             return false;
         }
 
+        bool stateCommitted = false;
         QSaveFile stateFile(stateFilePath);
         if (stateFile.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
             const QByteArray body = (s_shadowCsdChromiumUuid + u'\n' + s_shadowCsdSteamUuid + u'\n').toUtf8();
             if (stateFile.write(body) == body.size()) {
-                stateFile.commit();
+                stateCommitted = stateFile.commit();
             } else {
                 stateFile.cancelWriting();
             }
         }
+        if (!stateCommitted) {
+            const bool rulesRestored = restoreSnapshot(rulesPath, rulesSnap);
+            if (!rulesRestored) {
+                addError(i18nc("@info", "Could not save the KWin shadow rules, and could not restore the previous KWin rules."));
+            } else {
+                addError(i18nc("@info", "Could not save the KWin shadow rules."));
+            }
+            return false;
+        }
     } else {
-        if (QFileInfo::exists(rulesPath)) {
+        if (rulesSnap.existed) {
             KConfig kwinRules(u"kwinrulesrc"_s, KConfig::SimpleConfig);
             for (const QString &uid : managedUuids) {
                 kwinRules.deleteGroup(uid);
@@ -2949,14 +3056,31 @@ bool PlasmaFusionKcm::applyShadowCsd(bool on)
                 return false;
             }
         }
-        QFile::remove(stateFilePath);
+        if (stateSnap.existed && !QFile::remove(stateFilePath) && QFileInfo::exists(stateFilePath)) {
+            const bool rulesRestored = restoreSnapshot(rulesPath, rulesSnap);
+            if (!rulesRestored) {
+                addError(i18nc("@info", "Could not update the KWin rules file, and could not restore the previous KWin rules."));
+            } else {
+                addError(i18nc("@info", "Could not update the KWin rules file."));
+            }
+            return false;
+        }
     }
 
-    KSharedConfig::Ptr fusion = KSharedConfig::openConfig(s_fusionConfig, KConfig::NoGlobals);
     fusion->reparseConfiguration();
-    KConfigGroup(fusion, s_decorationConfigGroup).writeEntry(s_shadowCsdKey, on, KConfig::Notify);
-    if (!fusion->sync()) {
-        addError(i18nc("@info", "Could not save the drop shadow preference."));
+    KConfigGroup fusionGroup(fusion, s_decorationConfigGroup);
+    fusionGroup.writeEntry(s_shadowCsdKey, on, KConfig::Notify);
+    const bool synced = fusion->sync();
+    fusion->reparseConfiguration();
+    const bool effective = KConfigGroup(fusion, s_decorationConfigGroup).readEntry(s_shadowCsdKey, false);
+    if (!synced || effective != on) {
+        const bool rulesRestored = restoreSnapshot(rulesPath, rulesSnap);
+        const bool stateRestored = restoreSnapshot(stateFilePath, stateSnap);
+        if (!rulesRestored || !stateRestored) {
+            addError(i18nc("@info", "Could not save the drop shadow preference, and could not restore the previous KWin rules."));
+        } else {
+            addError(i18nc("@info", "Could not save the drop shadow preference."));
+        }
         return false;
     }
     return true;

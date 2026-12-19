@@ -1213,7 +1213,7 @@ BEGIN { uid = ENVIRON["PF_GATE_UID"]; in_sec = 0; n = 0 }
 }
 END {
   while (n > 0 && lines[n] ~ /^[ \t]*\r?$/) n--
-  if (n == 0) exit 1
+  if (n == 0) exit 2
   for (i = 1; i <= n; i++) print lines[i]
 }'
 SHADOWCSD_STRIP_AWK='
@@ -1261,6 +1261,7 @@ END {
     if (sname[s] in drop) continue
     if (sname[s] == "General") {
       on = 0; body_nonblank = 0
+      has_hdr_flags = (slines[s, 1] ~ /\[\$[a-zA-Z]*\]/)
       out[++on] = slines[s, 1]
       for (i = 2; i <= slen[s]; i++) {
         line = slines[s, i]
@@ -1283,10 +1284,10 @@ END {
           }
         }
         out[++on] = line
-        if (t != "" && substr(t, 1, 1) != "#") body_nonblank = 1
+        if (t != "") body_nonblank = 1
       }
       while (on > 1 && out[on] ~ /^[ \t]*\r?$/) on--
-      if (!body_nonblank) continue
+      if (!body_nonblank && !has_hdr_flags) continue
       kept++
       klen[kept] = on
       for (i = 1; i <= on; i++) klines[kept, i] = out[i]
@@ -1496,7 +1497,7 @@ shadowcsd_plasma_ok() {
   return 0
 }
 shadowcsd_off_edit() {
-  local kr=$CONFIG/kwinrulesrc uids uid saved tmp
+  local kr=$CONFIG/kwinrulesrc uids uid saved tmp rc
   [ -L "$kr" ] && kr=$(readlink -f "$kr")
   [ -f "$kr" ] && [ -r "$kr" ] || return 0
   (
@@ -1512,10 +1513,15 @@ shadowcsd_off_edit() {
       saved=$GATE/saved/shadowcsd-$uid.ini
       if [ ! -f "$saved" ]; then
         tmp=$(mktemp "$saved.XXXXXXXX" 2>/dev/null) || exit 1
-        if PF_GATE_UID=$uid LC_ALL=C awk "$SHADOWCSD_EXTRACT_AWK" "$kr" >"$tmp" 2>/dev/null && [ -s "$tmp" ]; then
+        rc=0
+        PF_GATE_UID=$uid LC_ALL=C awk "$SHADOWCSD_EXTRACT_AWK" "$kr" >"$tmp" 2>/dev/null || rc=$?
+        if [ "$rc" = 0 ] && [ -s "$tmp" ]; then
           mv -nT "$tmp" "$saved" 2>/dev/null && [ ! -e "$tmp" ] || { rm -f "$tmp" 2>/dev/null; exit 1; }
+        elif [ "$rc" = 2 ]; then
+          rm -f "$tmp" 2>/dev/null
         else
           rm -f "$tmp" 2>/dev/null
+          exit 1
         fi
       fi
     done <<<"$uids"
@@ -1573,13 +1579,60 @@ shadowcsd_inherited_order() {
   done
   printf '%s' "$fallback_rules"
 }
+shadowcsd_pref_on() {
+  local d f val=''
+  local -a dirs=("$CONFIG" "$CONFIG/kdedefaults") xdg_dirs=()
+  IFS=: read -r -a xdg_dirs <<<"${XDG_CONFIG_DIRS:-/etc/xdg}"
+  for d in "${xdg_dirs[@]}"; do
+    d=${d%/}
+    [ -n "$d" ] && [ "$d" != "$CONFIG" ] && [ "$d" != "$CONFIG/kdedefaults" ] || continue
+    dirs+=("$d")
+  done
+  for d in "${dirs[@]}"; do
+    f=$d/plasmafusionrc
+    [ -f "$f" ] && [ -r "$f" ] || continue
+    val=$(LC_ALL=C awk '
+      function hdr(t,   g) { g = t; while (g ~ /\[\$[a-zA-Z]*\]$/) sub(/\[\$[a-zA-Z]*\]$/, "", g); return substr(g, 2, length(g) - 2) }
+      BEGIN { sec = ""; found = 0; del = 0; out = "" }
+      {
+        t = $0; sub(/\r$/, "", t); sub(/^[ \t]+/, "", t); sub(/[ \t]+$/, "", t)
+        if (substr(t, 1, 1) == "[") { sec = hdr(t); next }
+        if (sec != "Decoration" || t == "" || substr(t, 1, 1) == "#") next
+        eq = index($0, "=")
+        k = (eq > 0 ? substr($0, 1, eq - 1) : t); sub(/^[ \t]+/, "", k); sub(/[ \t]+$/, "", k)
+        bk = k; sub(/\[\$[a-zA-Z]*\]$/, "", bk)
+        if (bk != "ShadowCsd") next
+        if (k ~ /\[\$[a-zA-Z]*d[a-zA-Z]*\]$/) { del = 1; found = 0; out = ""; next }
+        if (eq == 0) next
+        v = substr($0, eq + 1); sub(/\r$/, "", v); sub(/^[ \t]+/, "", v); sub(/[ \t]+$/, "", v)
+        out = v; found = 1; del = 0
+      }
+      END {
+        if (del) print "DEL"
+        else if (found) print "VAL:" out
+      }
+    ' "$f" 2>/dev/null || true)
+    case $val in
+      DEL) return 1 ;;
+      VAL:*)
+        case ${val#VAL:} in
+          [Tt][Rr][Uu][Ee] | [Yy][Ee][Ss] | [Oo][Nn] | 1) return 0 ;;
+          *) return 1 ;;
+        esac ;;
+    esac
+  done
+  return 1
+}
 shadowcsd_on_edit() {
   local kr=$CONFIG/kwinrulesrc src uid saved spec='' inherited=''
   for uid in "${SHADOW_CSD_UUIDS[@]}"; do
     rec_has_file shadowcsd shadowcsd "$uid" || continue
     saved=$GATE/saved/shadowcsd-$uid.ini
-    [ -f "$saved" ] && [ -r "$saved" ] || continue
-    spec+="$uid"$'\t'"$saved"$'\n'
+    if [ -f "$saved" ] && [ -r "$saved" ]; then
+      spec+="$uid"$'\t'"$saved"$'\n'
+    elif [ -e "$saved" ] || [ -L "$saved" ]; then
+      return 1
+    fi
   done
   [ -n "$spec" ] || return 0
   inherited=$(shadowcsd_inherited_order)
@@ -1590,6 +1643,7 @@ shadowcsd_on_edit() {
       exec 9>"$ROOT/shadow-csd-rules.lock" 2>/dev/null || exit 1
       flock -x -w 1 9 || exit 1
     fi
+    shadowcsd_pref_on || exit 0
     if [ -f "$kr" ]; then
       [ -r "$kr" ] || exit 1
       src=$kr
@@ -1965,7 +2019,7 @@ restore_gtkcss() {
   RESTORING+=(gtkcss)
 }
 restore_shadowcsd() {
-  local uid saved any=0 enabled=0
+  local uid saved any=0 unreadable=0 enabled=0
   if eff plasmafusionrc Decoration ShadowCsd; then
     case ${REPLY,,} in
       true | yes | on | 1) enabled=1 ;;
@@ -1980,8 +2034,18 @@ restore_shadowcsd() {
   for uid in "${SHADOW_CSD_UUIDS[@]}"; do
     rec_has_file shadowcsd shadowcsd "$uid" || continue
     saved=$GATE/saved/shadowcsd-$uid.ini
-    [ -f "$saved" ] && [ -r "$saved" ] && any=1
+    if [ -f "$saved" ] && [ -r "$saved" ]; then
+      any=1
+    elif [ -e "$saved" ] || [ -L "$saved" ]; then
+      unreadable=1
+    fi
   done
+  if [ "$unreadable" = 1 ]; then
+    say "  error: saved shadow-only CSD rule block is unreadable; kept shadowcsd record for retry"
+    RETRY[shadowcsd]=1
+    RESTORING+=(shadowcsd)
+    return 0
+  fi
   if [ "$any" = 1 ]; then
     FILEOPS+=(shadowcsd-on)
   else
@@ -2004,7 +2068,7 @@ restore_part() {
     { [[ $1 =~ ^(lockscreen|shadowcsd|powerfx|pengarage)$ ]] && [ ${#FILEOPS[@]} -gt $((nops + 1)) ]; } ||
     { [ "$1" = gtkcss ] && [ ${#FILEOPS[@]} -gt "$nops" ]; }; then
     DID+=("$1 back on")
-  elif [ "$1" = gtkcss ] && [ "${RETRY[gtkcss]-}" = 1 ]; then
+  elif { [ "$1" = gtkcss ] || [ "$1" = shadowcsd ]; } && [ "${RETRY[$1]-}" = 1 ]; then
     DID+=("$1 kept for retry")
   else
     DID+=("$1 record cleared")
@@ -2152,6 +2216,11 @@ do_fileops() {
         ;;
       shadowcsd-on)
         if [ "$DRY" = 1 ]; then say "  would restore saved shadow-only CSD rules into $CONFIG/kwinrulesrc"; continue; fi
+        if [ "${RETRY[decoration]:-0}" = 1 ]; then
+          say "  shadowcsd: decoration restore failed; keeping shadow-only CSD rules held for retry"
+          RETRY[shadowcsd]=1
+          continue
+        fi
         if shadowcsd_on_edit; then
           say "  restored saved shadow-only CSD rules into $CONFIG/kwinrulesrc"
         else

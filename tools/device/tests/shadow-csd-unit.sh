@@ -731,5 +731,23 @@ XDG_CONFIG_DIRS="$C/sys-xdg" run_shadow_step "$C" enable 0 >/dev/null
 check "8b --shadow-csd prefers kdedefaults Order= over XDG_CONFIG_DIRS and appends managed UUIDs" \
   test "$(kreadconfig6 --file "$C/home/.config/kwinrulesrc" --group General --key Order)" = "kd-rule-1,$UUID_CHROMIUM,$UUID_STEAM"
 
+# ---------- 9. Dangling symlink rejected and $Version metadata group skipped ----------
+C=$BASE/case9-symlink-and-meta
+setup_case_env "$C" "6.8.4" 1 1 "org.plasmafusion.decoration"
+KR=$C/home/.config/kwinrulesrc
+ln -s "$C/nonexistent-target" "$KR"
+rc=0
+run_shadow_step "$C" enable 0 >/dev/null 2>&1 || rc=$?
+check "9a dangling symlink at kwinrulesrc refuses --shadow-csd" test "$rc" -ne 0
+check "9a dangling symlink stays untouched" test -L "$KR"
+rc=0
+run_shadow_step "$C" disable 0 >/dev/null 2>&1 || rc=$?
+check "9b dangling symlink at kwinrulesrc refuses --no-shadow-csd" test "$rc" -ne 0
+rm -f "$KR"
+printf '[$Version]\nupdate_info=kwinrules.upd:replace-placement-string-to-enum\n\n[user-rule]\nDescription=User\nwmclass=kcalc\nwmclassmatch=1\n' >"$KR"
+run_shadow_step "$C" enable 0 >/dev/null
+check "9c implicit Order excludes \$Version metadata group" \
+  test "$(kreadconfig6 --file "$KR" --group General --key Order)" = "user-rule,$UUID_CHROMIUM,$UUID_STEAM"
+
 echo "shadow-csd-unit: $PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]

@@ -854,9 +854,14 @@ import tempfile
 path = sys.argv[1]
 dry = sys.argv[2] == "1"
 remove_set = set(u for u in sys.argv[3:] if u)
-if not remove_set or not os.path.exists(path):
+if not remove_set:
     sys.exit(2)
-if os.path.islink(path) or not os.path.isfile(path):
+if os.path.islink(path):
+    print(f"shadow-csd rules error: {path} is a symbolic link", file=sys.stderr)
+    sys.exit(1)
+if not os.path.exists(path):
+    sys.exit(2)
+if not os.path.isfile(path):
     print(f"shadow-csd rules error: {path} is not a regular file", file=sys.stderr)
     sys.exit(1)
 
@@ -1085,46 +1090,60 @@ before_blocks = {}
 before_order = []
 before_rules = []
 before_section_order = []
-if before_path and os.path.isfile(before_path):
-    try:
-        with open(before_path, encoding="utf-8", errors="replace") as fh:
-            for h, b in parse_sections(fh.readlines()):
-                if h is None:
-                    continue
-                nm = section_name(h)
-                if nm == "General":
-                    for ln in b:
-                        s = ln.strip()
-                        if s.startswith("#") or "=" not in ln:
-                            continue
-                        key, val = ln.split("=", 1)
-                        k = key.strip()
-                        if k == "Order":
-                            before_order.extend(split_csv(val))
-                        elif k == "rules":
-                            before_rules.extend(split_csv(val))
-                elif nm:
-                    if nm not in before_section_order:
-                        before_section_order.append(nm)
-                    if nm in want:
-                        trimmed = list(b)
-                        while trimmed and not trimmed[-1].strip():
-                            trimmed.pop()
-                        hdr = h if h.endswith("\n") else h + "\n"
-                        before_blocks[nm] = (hdr, trimmed)
-    except OSError:
-        pass
+if before_path:
+    if not os.path.isfile(before_path):
+        if replace:
+            print(f"shadow-csd rules error: backup snapshot {before_path} is missing", file=sys.stderr)
+            sys.exit(1)
+    else:
+        try:
+            with open(before_path, encoding="utf-8", errors="replace") as fh:
+                for h, b in parse_sections(fh.readlines()):
+                    if h is None:
+                        continue
+                    nm = section_name(h)
+                    if nm == "General":
+                        for ln in b:
+                            s = ln.strip()
+                            if s.startswith("#") or "=" not in ln:
+                                continue
+                            key, val = ln.split("=", 1)
+                            k = key.strip()
+                            if k == "Order":
+                                before_order.extend(split_csv(val))
+                            elif k == "rules":
+                                before_rules.extend(split_csv(val))
+                    elif nm:
+                        if nm not in before_section_order:
+                            before_section_order.append(nm)
+                        if nm in want:
+                            trimmed = list(b)
+                            while trimmed and not trimmed[-1].strip():
+                                trimmed.pop()
+                            hdr = h if h.endswith("\n") else h + "\n"
+                            before_blocks[nm] = (hdr, trimmed)
+        except OSError as exc:
+            if replace:
+                print(f"shadow-csd rules error: {exc}", file=sys.stderr)
+                sys.exit(1)
+elif replace:
+    print("shadow-csd rules error: backup snapshot path is required for replace", file=sys.stderr)
+    sys.exit(1)
 
 if replace:
     target_ids = [u for u in want if u in before_blocks]
     if not target_ids:
-        sys.exit(2)
+        print("shadow-csd rules error: backup snapshot does not contain modified rule(s)", file=sys.stderr)
+        sys.exit(1)
 else:
     target_ids = list(want)
 
+if os.path.islink(path):
+    print(f"shadow-csd rules error: {path} is a symbolic link", file=sys.stderr)
+    sys.exit(1)
 existed = os.path.exists(path)
 if existed:
-    if os.path.islink(path) or not os.path.isfile(path):
+    if not os.path.isfile(path):
         print(f"shadow-csd rules error: {path} is not a regular file", file=sys.stderr)
         sys.exit(1)
     try:
@@ -1349,19 +1368,19 @@ PY
 
 restore_shadow_csd_rules() {
   local b kwinrules=$CONFIG/kwinrulesrc state_file=$STATE/shadow-csd-rules
-  local action existed after_absent rc res status entry rollback_ok lock_fd=''
+  local action existed after_absent rc res status entry rollback_ok lock_fd='' ret=0 pre_clean_ok=1 saved_blk
   local -a added modified removed readded cur next
   if [ "$DRY" = 0 ] && command -v flock >/dev/null 2>&1; then
-    mkdir -p "$STATE" || { note "warning: could not prepare $STATE; shadow-only CSD rules not restored"; return 0; }
+    mkdir -p "$STATE" || { note "warning: could not prepare $STATE; shadow-only CSD rules not restored"; return 1; }
     if exec {lock_fd}>"$STATE/shadow-csd-rules.lock"; then
       if ! flock -x "$lock_fd"; then
         exec {lock_fd}>&-
         note "warning: could not lock $STATE/shadow-csd-rules.lock; shadow-only CSD rules not restored"
-        return 0
+        return 1
       fi
     else
       note "warning: could not open $STATE/shadow-csd-rules.lock; shadow-only CSD rules not restored"
-      return 0
+      return 1
     fi
   fi
   for b in "${LATER[@]}" "$BACKUP"; do
@@ -1374,7 +1393,7 @@ restore_shadow_csd_rules() {
     mapfile -t removed < <(sed -n 's/^removed=//p' "$b/shadow-csd-rules")
     rollback_ok=0
     readded=()
-    if { [ "$existed" = 0 ] || [ -f "$b/kwinrulesrc.before" ]; } &&
+    if [ ! -L "$kwinrules" ] && { [ "$existed" = 0 ] || [ -f "$b/kwinrulesrc.before" ]; } &&
       { { [ -f "$b/kwinrulesrc.after" ] && [ -f "$kwinrules" ] && cmp -s "$b/kwinrulesrc.after" "$kwinrules"; } ||
         { [ "$after_absent" = 1 ] && [ ! -e "$kwinrules" ]; }; }; then
       if [ "$existed" = 1 ] && [ -f "$b/kwinrulesrc.before" ]; then
@@ -1383,6 +1402,7 @@ restore_shadow_csd_rules() {
           rollback_ok=1
           readded=("${removed[@]}")
         else
+          ret=1
           note "warning: could not restore $kwinrules (shadow-only CSD state unchanged)"
         fi
       elif [ "$existed" = 0 ] && [ -e "$kwinrules" ]; then
@@ -1390,41 +1410,50 @@ restore_shadow_csd_rules() {
         if run rm -f "$kwinrules"; then
           rollback_ok=1
         else
+          ret=1
           note "warning: could not remove $kwinrules (shadow-only CSD state retained)"
         fi
       elif [ "$existed" = 0 ]; then
         rollback_ok=1
       fi
     elif [ "$action" = enable ] && { [ ${#added[@]} -gt 0 ] || [ ${#modified[@]} -gt 0 ]; }; then
-      rollback_ok=1
-      if [ ${#added[@]} -gt 0 ] && [ -e "$kwinrules" ]; then
-        rc=0
-        res=$(shadow_csd_remove_rules "$kwinrules" "$DRY" "${added[@]}") || rc=$?
-        if [ "$rc" = 0 ]; then
-          status=${res%%$'\n'*}
-          if [ "$DRY" = 1 ]; then
-            note "would remove Plasma Fusion shadow-only CSD rules from $kwinrules ($status)"
-          else
-            note "removed Plasma Fusion shadow-only CSD rules from $kwinrules ($status)"
+      if [ ${#modified[@]} -gt 0 ] && { [ ! -f "$b/kwinrulesrc.before" ] || [ ! -r "$b/kwinrulesrc.before" ]; }; then
+        note "warning: missing or unreadable $b/kwinrulesrc.before; leaving shadow-only CSD rules untouched so restore can be retried"
+        rollback_ok=0
+        ret=1
+      else
+        rollback_ok=1
+        if [ ${#added[@]} -gt 0 ] && { [ -e "$kwinrules" ] || [ -L "$kwinrules" ]; }; then
+          rc=0
+          res=$(shadow_csd_remove_rules "$kwinrules" "$DRY" "${added[@]}") || rc=$?
+          if [ "$rc" = 0 ]; then
+            status=${res%%$'\n'*}
+            if [ "$DRY" = 1 ]; then
+              note "would remove Plasma Fusion shadow-only CSD rules from $kwinrules ($status)"
+            else
+              note "removed Plasma Fusion shadow-only CSD rules from $kwinrules ($status)"
+            fi
+          elif [ "$rc" != 2 ]; then
+            rollback_ok=0
+            ret=1
+            note "warning: could not remove Plasma Fusion shadow-only CSD rules from $kwinrules (exit $rc)"
           fi
-        elif [ "$rc" != 2 ]; then
-          rollback_ok=0
-          note "warning: could not remove Plasma Fusion shadow-only CSD rules from $kwinrules (exit $rc)"
         fi
-      fi
-      if [ ${#modified[@]} -gt 0 ] && [ -f "$b/kwinrulesrc.before" ]; then
-        rc=0
-        res=$(shadow_csd_add_rules "$kwinrules" "$DRY" "$b/kwinrulesrc.before" 1 "${modified[@]}") || rc=$?
-        if [ "$rc" = 0 ]; then
-          status=${res%%$'\n'*}
-          if [ "$DRY" = 1 ]; then
-            note "would restore previous Plasma Fusion shadow-only CSD rules in $kwinrules ($status)"
-          else
-            note "restored previous Plasma Fusion shadow-only CSD rules in $kwinrules ($status)"
+        if [ ${#modified[@]} -gt 0 ]; then
+          rc=0
+          res=$(shadow_csd_add_rules "$kwinrules" "$DRY" "$b/kwinrulesrc.before" 1 "${modified[@]}") || rc=$?
+          if [ "$rc" = 0 ]; then
+            status=${res%%$'\n'*}
+            if [ "$DRY" = 1 ]; then
+              note "would restore previous Plasma Fusion shadow-only CSD rules in $kwinrules ($status)"
+            else
+              note "restored previous Plasma Fusion shadow-only CSD rules in $kwinrules ($status)"
+            fi
+          elif [ "$rc" != 2 ]; then
+            rollback_ok=0
+            ret=1
+            note "warning: could not restore previous Plasma Fusion shadow-only CSD rules in $kwinrules (exit $rc)"
           fi
-        elif [ "$rc" != 2 ]; then
-          rollback_ok=0
-          note "warning: could not restore previous Plasma Fusion shadow-only CSD rules in $kwinrules (exit $rc)"
         fi
       fi
     elif [ "$action" = disable ] && [ ${#removed[@]} -gt 0 ]; then
@@ -1444,6 +1473,7 @@ restore_shadow_csd_rules() {
       elif [ "$rc" = 2 ]; then
         rollback_ok=1
       else
+        ret=1
         note "warning: could not restore Plasma Fusion shadow-only CSD rules in $kwinrules (exit $rc)"
       fi
     fi
@@ -1505,7 +1535,8 @@ restore_shadow_csd_rules() {
         case " ${leftover[*]} " in *" $entry "*) ;; *) leftover+=("$entry") ;; esac
       done
     fi
-    if [ -f "$kwinrules" ]; then
+    pre_clean_ok=1
+    if [ -f "$kwinrules" ] || [ -L "$kwinrules" ]; then
       rc=0
       res=$(shadow_csd_remove_rules "$kwinrules" "$DRY" "${leftover[@]}") || rc=$?
       if [ "$rc" = 0 ]; then
@@ -1515,15 +1546,26 @@ restore_shadow_csd_rules() {
         else
           note "removed Plasma Fusion shadow-only CSD rules added after this backup ($status)"
         fi
+      elif [ "$rc" != 2 ]; then
+        pre_clean_ok=0
+        ret=1
+        note "warning: could not remove Plasma Fusion shadow-only CSD rules added after this backup (exit $rc)"
       fi
     fi
-    if [ "$DRY" = 0 ] && [ -f "$state_file" ]; then
-      rm -f "$state_file"
+    if [ "$DRY" = 0 ] && [ "$pre_clean_ok" = 1 ]; then
+      if [ -f "$state_file" ]; then
+        rm -f "$state_file"
+      fi
+      for entry in "${leftover[@]}"; do
+        saved_blk=$STATE/gate/saved/shadowcsd-$entry.ini
+        [ ! -e "$saved_blk" ] || rm -f "$saved_blk" 2>/dev/null || true
+      done
     fi
   fi
   if [ -n "$lock_fd" ]; then
     exec {lock_fd}>&-
   fi
+  return "$ret"
 }
 
 if ! grep -qx "present-file .icons/default/index.theme" "$BACKUP/manifest" &&
@@ -1555,7 +1597,8 @@ if ! grep -qx "present-file .local/bin/soffice" "$BACKUP/manifest" &&
   fi
 fi
 restore_flatpak_overrides
-restore_shadow_csd_rules
+SHADOW_CSD_RESTORE_FAILED=0
+restore_shadow_csd_rules || SHADOW_CSD_RESTORE_FAILED=1
 
 # 4. Reload.
 if [ "$DRY" = 0 ]; then
@@ -1612,3 +1655,4 @@ if [ "$DRY" = 0 ]; then
 else
   echo "Dry run finished."
 fi
+exit "$SHADOW_CSD_RESTORE_FAILED"

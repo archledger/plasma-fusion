@@ -3910,6 +3910,35 @@ gate login
 check "sc7b: return restores held shadow rules after inherited kdedefaults Order=" \
   test "$(kread kwinrulesrc General Order)" = "kd-1,$SC_CHR,$SC_STM"
 
+# sc8: Annotated [General][$i] and comments survive stripping the last managed UUID,
+#      and an unreadable saved block retains the shadowcsd hold for retry.
+make_sc_home "$BASE/sc8" 6.8.4
+S=$H/.local/state/plasma-fusion/gate
+kw plasmafusionrc Decoration ShadowCsd true
+cat >"$H/.config/kwinrulesrc" <<EOF
+[$SC_CHR]
+Description=Plasma Fusion: Drop shadow for Chromium browsers
+Enabled=true
+
+[General][\$i]
+# keep general comment
+Order=$SC_CHR
+EOF
+gate deploy >/dev/null 2>&1
+kw kdeglobals KDE LookAndFeelPackage org.kde.breeze.desktop
+gate login
+check "sc8: stripping last managed UUID preserves [General][\$i] and comment" \
+  bash -c 'grep -qxF "[General][\$i]" "$1" && grep -qxF "# keep general comment" "$1" && ! grep -q "$2" "$1"' _ "$H/.config/kwinrulesrc" "$SC_CHR"
+chmod 000 "$S/saved/shadowcsd-$SC_CHR.ini"
+kw kdeglobals KDE LookAndFeelPackage org.plasmafusion.dark.desktop
+gate login || true
+check "sc8: unreadable saved block retains shadowcsd hold and saved file for retry" \
+  bash -c 'grep -q "^shadowcsd	" "$1" && [ -e "$2" ]' _ "$S/off" "$S/saved/shadowcsd-$SC_CHR.ini"
+chmod 600 "$S/saved/shadowcsd-$SC_CHR.ini"
+gate login
+check "sc8: once saved block is readable again, shadowcsd restores cleanly" \
+  bash -c '! grep -q "^shadowcsd	" "$1" 2>/dev/null && grep -q "$2" "$3"' _ "$S/off" "$SC_CHR" "$H/.config/kwinrulesrc"
+
 mv "$BASE/versions.pre-sc" "$BASE/versions"
 mv "$BASE/deco.pre-sc" "$DECO_RECORD"
 mv "$BASE/nav.pre-sc" "$NAV_RECORD"

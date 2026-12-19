@@ -2644,6 +2644,9 @@ int PlasmaFusionKcm::settingsFromFile(const QJsonObject &settings, QStringList *
     }
 
     for (const FileSetting &setting : fileSettings()) {
+        if (setting.flag == &State::shadowCsd) {
+            continue;
+        }
         const QJsonValue value = settings.value(QString::fromLatin1(setting.name));
         if (value.isUndefined()) {
             continue;
@@ -2652,14 +2655,6 @@ int PlasmaFusionKcm::settingsFromFile(const QJsonObject &settings, QStringList *
             if (value.toBool() && setting.flag == &State::highContrast && !m_highContrastAvailable) {
                 notes->append(i18nc("@info", "High contrast is not installed on this computer, so it is off."));
                 continue;
-            }
-            if (value.toBool() && setting.flag == &State::shadowCsd) {
-                const bool fileDisablesFusionDeco = fusionDecoration == QJsonValue(false);
-                if (fileDisablesFusionDeco || !shadowCsdAvailable()) {
-                    notes->append(
-                        i18nc("@info", "Drop shadows for Chromium and Steam require Plasma 6.8 and the Plasma Fusion window decoration, so they stay off."));
-                    continue;
-                }
             }
             // The setters take what the page can show (as when it is set there).
             setProperty(setting.name, value.toBool());
@@ -2704,6 +2699,32 @@ int PlasmaFusionKcm::settingsFromFile(const QJsonObject &settings, QStringList *
             continue;
         }
         ++notTaken;
+    }
+
+    // Resolve shadowCsd after style and buttonStyle so imports that switch back to the Fusion
+    // decoration implicitly via buttonStyle/style can enable shadowCsd in the same save().
+    const QJsonValue shadowCsdValue = settings.value(u"shadowCsd"_s);
+    if (!shadowCsdValue.isUndefined()) {
+        if (!shadowCsdValue.isBool()) {
+            ++notTaken;
+        } else if (shadowCsdValue.toBool()) {
+            const bool fileDisablesFusionDeco = fusionDecoration == QJsonValue(false);
+            const bool decorationWillApply =
+                m_current.buttonStyle != m_saved.buttonStyle || (m_current.style != m_saved.style && m_current.style != OtherStyle);
+            if (!fileDisablesFusionDeco && decorationWillApply && m_decorationInstalled && !m_current.fusionDecoration) {
+                useFusionDecoration();
+            }
+            if (fileDisablesFusionDeco || !shadowCsdAvailable()) {
+                notes->append(
+                    i18nc("@info", "Drop shadows for Chromium and Steam require Plasma 6.8 and the Plasma Fusion window decoration, so they stay off."));
+            } else {
+                setProperty("shadowCsd", true);
+                notTaken += m_current.shadowCsd ? 0 : 1;
+            }
+        } else {
+            setProperty("shadowCsd", false);
+            notTaken += !m_current.shadowCsd ? 0 : 1;
+        }
     }
 
     const QJsonValue accent = settings.value(u"accentMode"_s);

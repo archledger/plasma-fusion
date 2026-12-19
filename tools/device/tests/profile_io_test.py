@@ -3637,6 +3637,71 @@ class TilingTuningAndDesktopLayoutsProfileTest(unittest.TestCase):
         with open(os.path.join(sys_cfg, "kwinrulesrc"), encoding="utf-8") as f:
             self.assertNotIn(sc_chr, f.read())
 
+        # 7. shadowCsd=false leaves unrelated kwinrulesrc byte-identical when no managed UUIDs exist.
+        _dnoop, env_noop = make_env("noop", "6.8.4", '["titled","shadow"]')
+        kr_noop = os.path.join(env_noop["XDG_CONFIG_HOME"], "kwinrulesrc")
+        raw_user_rules = "# user comment\n[user-keep]\nDescription=Keep me\n\n[General]\n# keep comment\nOrder=user-keep\n"
+        with open(kr_noop, "w", encoding="utf-8") as f:
+            f.write(raw_user_rules)
+        r_noop = _run_cli(self.pkg, env_noop, "import", prof_off)
+        self.assertEqual(r_noop.returncode, 0, r_noop.stderr)
+        with open(kr_noop, encoding="utf-8") as f:
+            self.assertEqual(f.read(), raw_user_rules)
+
+        # 8. Dangling symlink at kwinrulesrc is rejected cleanly without aborting remaining settings.
+        _dsym, env_sym = make_env("sym", "6.8.4", '["titled","shadow"]')
+        kr_sym = os.path.join(env_sym["XDG_CONFIG_HOME"], "kwinrulesrc")
+        os.symlink(os.path.join(self.tmp, "does-not-exist-target"), kr_sym)
+        prof_sym = os.path.join(self.tmp, "sym-plus-border.json")
+        with open(prof_sym, "w", encoding="utf-8") as f:
+            json.dump(
+                {"format": "plasma-fusion-settings", "version": 2, "settings": {"shadowCsd": False, "activeWindowBorder": True}},
+                f,
+            )
+        r_sym = _run_cli(self.pkg, env_sym, "import", prof_sym)
+        self.assertEqual(r_sym.returncode, 0, r_sym.stderr)
+        self.assertIn("shadowCsd could not be disabled", r_sym.stdout.decode("utf-8"))
+        self.assertTrue(os.path.islink(kr_sym))
+        with open(os.path.join(env_sym["XDG_CONFIG_HOME"], "plasmafusionrc"), encoding="utf-8") as f:
+            self.assertIn("ActiveWindowBorder=true", f.read())
+
+        # 9. Explicit fusionDecoration=false vetoes shadowCsd=true even when external decoration fails to install,
+        #    and NoPlugin=true disables fusionDecoration on export and shadowCsd on import.
+        _dveto, env_veto = make_env("veto", "6.8.4", '["titled","shadow"]')
+        with open(os.path.join(env_veto["XDG_CONFIG_HOME"], "kwinrc"), "w", encoding="utf-8") as f:
+            f.write("[org.kde.kdecoration2]\nlibrary=org.plasmafusion.decoration\n")
+        prof_veto = os.path.join(self.tmp, "veto.json")
+        with open(prof_veto, "w", encoding="utf-8") as f:
+            json.dump(
+                {
+                    "format": "plasma-fusion-settings",
+                    "version": 2,
+                    "settings": {
+                        "fusionDecoration": False,
+                        "decoration": {"library": "org.example.uninstalled"},
+                        "shadowCsd": True,
+                    },
+                },
+                f,
+            )
+        r_veto = _run_cli(self.pkg, env_veto, "import", prof_veto)
+        self.assertEqual(r_veto.returncode, 0, r_veto.stderr)
+        self.assertIn("shadowCsd requires Plasma 6.8", r_veto.stdout.decode("utf-8"))
+        self.assertFalse(os.path.exists(os.path.join(env_veto["XDG_CONFIG_HOME"], "kwinrulesrc")))
+
+        _dnp, env_np = make_env("noplugin", "6.8.4", '["titled","shadow"]')
+        with open(os.path.join(env_np["XDG_CONFIG_HOME"], "kwinrc"), "w", encoding="utf-8") as f:
+            f.write("[org.kde.kdecoration2]\nlibrary=org.plasmafusion.decoration\nNoPlugin=true\n")
+        r_np = _run_cli(self.pkg, env_np, "import", prof_only_shadow)
+        self.assertEqual(r_np.returncode, 0, r_np.stderr)
+        self.assertIn("shadowCsd requires Plasma 6.8", r_np.stdout.decode("utf-8"))
+        self.assertFalse(os.path.exists(os.path.join(env_np["XDG_CONFIG_HOME"], "kwinrulesrc")))
+        exp_np = os.path.join(self.tmp, "exp-noplugin.json")
+        r_exp_np = _run_cli(self.pkg, env_np, "export", exp_np, "--section", "settings", "--no-layout")
+        self.assertEqual(r_exp_np.returncode, 0, r_exp_np.stderr)
+        with open(exp_np, encoding="utf-8") as f:
+            self.assertFalse(json.load(f)["settings"]["fusionDecoration"])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
