@@ -260,7 +260,10 @@ the saved stream routing writes in pulseaudio-qt 1.9.0's `Context::setDefaultSin
 does not move streams, set a port or profile, change the microphone or adjust volume or mute.
 The audio server decides which streams follow the default. Only one switch can run across the
 bars at a time. Success requires both command success and Plasma reporting the same live sink
-as its default. Missing tools, device removal or no confirmation within three seconds send
+as its default. Plasma's `audioshortcutsservice` handles the output notification and honors
+the user's preference to hide it. Without that service, Quick Settings shows a single
+confirmation if the same output is still current.
+Missing tools, device removal or no confirmation within three seconds send
 the user to Sound. Test `tests/favorite_outputs_test.py` with `PF_AUDIO_TEST=1` and an explicit
 disposable `PULSE_SERVER` with `pf_test_speakers` as default, `pf_test_headset`, `pf_test_hdmi`
 with a pinned playback stream, and a recording stream on the default `pf_test_input`.

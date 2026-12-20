@@ -737,14 +737,32 @@ Item {
 
     // ------------------------------------------------------------------ audio
     readonly property FavoriteOutputs favoriteOutputs: FavoriteOutputs {
+        id: outputSelector
         current: backend.audio.s ? backend.audio.s.sink : null
         outputs: backend.audio.sinkModel
         execService: backend.execService
         onConfirmed: label => {
-            const message = label ? i18nc("@info:osd", "Audio output: %1", label)
-                                  : i18nc("@info:osd", "Audio output switched");
-            backend.dbus("org.kde.plasmashell", "/org/kde/osdService", "org.kde.osdService", "showText",
-                         [new DBus.string("audio-volume-high"), new DBus.string(message)], "(ss)");
+            // Plasma's audio service owns the output OSD and the user's choice to hide it.
+            const device = outputSelector.current;
+            const request = outputSelector.generation;
+            const token = outputSelector.life;
+            const announce = () => {
+                if (!token || !token.alive || !device || outputSelector.current !== device
+                        || outputSelector.generation !== request) {
+                    return;
+                }
+                const text = label ? i18nc("@info:osd", "Audio output: %1", label)
+                                   : i18nc("@info:osd", "Audio output switched");
+                backend.dbus("org.kde.plasmashell", "/org/kde/osdService", "org.kde.osdService", "showText",
+                             [new DBus.string("audio-card"), new DBus.string(text)], "(ss)");
+            };
+            DBus.SessionBus.asyncCall({
+                service: "org.kde.kded6", path: "/kded", iface: "org.kde.kded6", member: "loadedModules"
+            }, reply => {
+                if (!reply.value.includes("audioshortcutsservice")) {
+                    announce();
+                }
+            }, announce);
         }
     }
     readonly property var audio: QtObject {

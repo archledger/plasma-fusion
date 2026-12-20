@@ -1405,7 +1405,8 @@ class Ctx(QObject):
     @Slot(str, result=str)
     def i18n(self, t): return t
     @Slot(str, str, result=str)
-    def i18nc(self, c, t): return t
+    @Slot(str, str, str, result=str)
+    def i18nc(self, c, t, value=""): return t.replace("%1", value)
     @Slot(str, str, str, int, result=str)
     def i18ncp(self, c, s, p, n): return s if n == 1 else p
 
@@ -1601,6 +1602,42 @@ assert len(cmds2) == 3 and "plasma-apply-lookandfeel" in cmds2[2] and "org.gnome
     f"fallback darkStyle.toggle must clear portal high-contrast, got {{cmds2!r}}"
 )
 assert a11y_item.property("highContrastActive") is False, "fallback darkStyle.toggle must clear highContrastActive on success"
+
+# Plasma's audio service already shows default changes, including mute and battery information.
+import dbus, dbus.service
+from dbus.mainloop.glib import DBusGMainLoop
+DBusGMainLoop(set_as_default=True)
+bus = dbus.SessionBus()
+daemon = dbus.service.BusName("org.kde.kded6", bus, do_not_queue=True)
+shell = dbus.service.BusName("org.kde.plasmashell", bus, do_not_queue=True)
+modules = ["audioshortcutsservice"]
+notices = []
+class Daemon(dbus.service.Object):
+    @dbus.service.method("org.kde.kded6", out_signature="as")
+    def loadedModules(self):
+        return modules
+class Osd(dbus.service.Object):
+    @dbus.service.method("org.kde.osdService", in_signature="ss")
+    def showText(self, icon, text):
+        notices.append(str(text))
+service = Daemon(bus, "/kded")
+osd = Osd(bus, "/org/kde/osdService")
+def confirm(extra=""):
+    expression = QQmlExpression(bctx, backend, '''
+        backend.favoriteOutputs.current = {{ name: "test_sink" }};
+        backend.favoriteOutputs.confirmed("Headset");
+    ''' + extra)
+    expression.evaluate()
+    assert not expression.hasError(), expression.error().toString()
+    QTest.qWait(150)
+confirm()
+assert not notices, f"duplicate output notification: {{notices}}"
+modules.clear()
+confirm("backend.favoriteOutputs.current = null")
+assert not notices, "a delayed reply should not announce a vanished output"
+confirm()
+assert len(notices) == 1 and "Headset" in notices[0], f"missing fallback notice without the audio service: {{notices}}"
+print("OUTPUT_FEEDBACK_OK")
 print("BACKEND_TOGGLES_OK")
 """,
         ],
@@ -1614,6 +1651,7 @@ check(
     f"real Backend.qml exposes callable toggle() for all four toggle hooks before popup open "
     f"(rc={backend_probe.returncode}, stderr={backend_probe.stderr.strip()[-240:]!r})",
 )
+check("OUTPUT_FEEDBACK_OK" in backend_probe.stdout, "Only announce confirmed switches without native output feedback")
 
 # Verify main.xml documents the four openRequest toggle modes.
 main_xml_root = ET.parse(UI.parent / "config/main.xml").getroot()
