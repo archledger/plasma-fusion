@@ -24,7 +24,7 @@ file manager's places, the removable drives and the recent folders. Plasma 6 app
 | `.../contents/ui/FusionColors.qml` | dark and light tints of the boards |
 | `.../contents/ui/FusionText.qml` | text in CSS px and CSS weight (see "Manrope weights") |
 | `.../contents/ui/Glyph.qml`, `FusionLogo.qml`, `code/launcher.js` | the boards' stroke glyphs and logo, category/file-type/design-name tables, and local KRunner groups |
-| `.../contents/ui/BuiltinActionText.qml`, `code/commands.js`, `code/context-actions.js` | localized built-in Quick Action titles/descriptions (`i18nc`), search scopes (`All`, `Apps`, `Files`, `Actions`, `Windows`), 12 built-in offline OS Quick Actions, bounded Quick Keys (`quickKeys`), safe `file://` decoding, and multi-GPU action deduplication/launch lookup |
+| `.../contents/ui/BuiltinActionText.qml`, `code/commands.js`, `code/context-actions.js` | localized built-in Quick Action titles/descriptions (`i18nc`), search scopes (`All`, `Apps`, `Files`, `Actions`, `Windows`), 13 built-in offline OS Quick Actions, bounded Quick Keys (`quickKeys`), safe `file://` decoding, and multi-GPU action deduplication/launch lookup |
 | `packages/gpu-launch/plasma-fusion-gpu-launch`, `tools/build.d/66-gpu-launch.sh` | resolves validated `.desktop` entries and launches `Exec=` directly under `switcherooctl launch` or NVIDIA/Mesa GPU offload vars via `kstart --` (preserving GPU selection for `DBusActivatable=true` apps) |
 | `.../contents/icons/fusion-logo.svg` | the three-circle logo (24 x 24), usable by other parts |
 | `tools/build.d/72-launcher.sh` | copies the package to `$STAGE/.local/share/plasma/plasmoids/org.plasmafusion.launcher` |
@@ -531,16 +531,18 @@ packages or background daemons:
   chords remain free) or click a chip to narrow `Kicker.RunnerModel.runners` via
   `Commands.runnersForScope()` and filter Fusion Quick Actions. Clearing search or closing resets
   the scope to `All`.
-- **12 deterministic offline OS Quick Actions:** matched case- and accent-insensitively across
+- **13 deterministic offline OS Quick Actions:** matched case- and accent-insensitively across
   `All` and `Actions` scopes (query length >= 2) and shown above KRunner results in
   `ResultsList.qml` so `Enter` executes row 0 immediately even before async KRunner plugins finish:
   *Toggle Night Light*, *Toggle Dark Mode*, *Toggle Do Not Disturb*, *Toggle Keep Awake*,
   *Open Clipboard & Snippets*, *Copy as Plain Text*, *Copy Text from Screen*,
-  *Take Region Screenshot*, *Open Quick Settings*, *Open Notifications*,
+  *Take Region Screenshot*, *Open Quick Settings*, *Open Presentation*, *Open Notifications*,
   *Plasma Fusion Settings*, and *Lock Screen*. OS toggles dispatch directly to Quick Settings
   `openRequest` (`toggle-nightlight`, `toggle-darkstyle`, `toggle-dnd`, `toggle-keepawake`)
   without duplicating backend code; popup and screen-capture actions wait briefly after closing the
   launcher so focus and captures stay clean.
+  *Open Presentation* sends `presentation` to open the page, even with its tile hidden.
+  It leaves the privacy switches and screen sharing unchanged.
 - **Quick Keys (`quickKeys`) and Named Workspace Sets:** user-defined short aliases (up to 64
   entries, editable under Launcher Settings > **Quick keys**) mapping a key alias to `action:<id>`,
   `app:<desktop-id>`, `workspace-set:<slug>`, or `query:<text>`. Exact matches pin to row 0 of

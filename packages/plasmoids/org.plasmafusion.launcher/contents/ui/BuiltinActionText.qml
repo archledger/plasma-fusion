@@ -5,7 +5,7 @@
 
 import QtQuick
 
-// Localized titles and descriptions for the 12 built-in launcher Quick Actions in commands.js.
+// Localized titles and descriptions for the built-in launcher Quick Actions in commands.js.
 // Literal i18nc() calls keep every string extractable into plasma_applet_org.plasmafusion.launcher
 // while commands.js stays pure .pragma library JS testable under Node without Qt.
 QtObject {
@@ -47,6 +47,10 @@ QtObject {
         "open-quicksettings": {
             "title": i18nc("@action:button launcher quick action", "Open Quick Settings"),
             "description": i18nc("@info launcher quick action description", "Wi-Fi, Bluetooth, audio, power and display controls"),
+        },
+        "open-presentation": {
+            "title": i18nc("@action:button launcher quick action", "Open Presentation"),
+            "description": i18nc("@info launcher quick action description", "Check privacy settings before sharing your screen"),
         },
         "open-notifications": {
             "title": i18nc("@action:button launcher quick action", "Open Notifications"),

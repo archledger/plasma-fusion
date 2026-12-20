@@ -205,8 +205,8 @@ const mutated = runnersForScope("apps");
 mutated.push("evil");
 assert.deepStrictEqual(runnersForScope("apps"), ["krunner_services"], "returned runner list is a fresh copy");
 
-// 4. BUILTIN_ACTIONS (12 deterministic offline entries).
-assert.strictEqual(BUILTIN_ACTIONS.length, 12, "exactly 12 built-in actions");
+// 4. BUILTIN_ACTIONS (13 deterministic offline entries).
+assert.strictEqual(BUILTIN_ACTIONS.length, 13, "exactly 13 built-in actions");
 const expectedActions = [
     ["toggle-nightlight", "qs", "toggle-nightlight"],
     ["toggle-darkstyle", "qs", "toggle-darkstyle"],
@@ -217,6 +217,7 @@ const expectedActions = [
     ["copy-screen-text", "shortcut", "org.plasmafusion.copytext.desktop"],
     ["region-screenshot", "spectacle-region", ""],
     ["open-quicksettings", "qs", "sheet"],
+    ["open-presentation", "qs", "presentation"],
     ["open-notifications", "qs", "notifications"],
     ["open-fusion-settings", "settings", "kcm_plasmafusion"],
     ["lock-screen", "lock", ""],
@@ -224,7 +225,7 @@ const expectedActions = [
 assert.deepStrictEqual(
     BUILTIN_ACTIONS.map((a) => [a.id, a.dispatch.kind, a.dispatch.value]),
     expectedActions,
-    "all 12 built-in actions match exact id and dispatch contract"
+    "all 13 built-in actions match exact id and dispatch contract"
 );
 for (const action of BUILTIN_ACTIONS) {
     assert.ok(typeof action.title === "string" && action.title.length > 0, action.id + " has title");
@@ -494,6 +495,14 @@ const darkMatches = matchCommands("DARK mode", "all", []);
 assert.strictEqual(darkMatches[0].id, "toggle-darkstyle");
 assert.strictEqual(darkMatches[0].isQuickKey, false);
 assert.strictEqual(darkMatches[0].pinnedTop, false);
+
+for (const query of ["presentation", "screen sharing", "privacy", "streaming"]) {
+    for (const scope of ["all", "actions"]) {
+        const hit = matchCommands(query, scope, [])[0];
+        assert.strictEqual(hit.id, "open-presentation");
+        assert.deepStrictEqual(hit.dispatch, { kind: "qs", value: "presentation" });
+    }
+}
 
 const accentMatches = matchCommands("clípboard snìppets", "all", []);
 assert.strictEqual(accentMatches.length, 1);

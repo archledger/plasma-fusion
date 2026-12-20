@@ -48,9 +48,13 @@ Layouts > Configure**.
 ## Launcher search & scope keys
 
 Open the Launcher with `Meta+Space` or `Meta`. Type to search apps, local files,
-open windows, 12 built-in Quick Actions and your **Quick Keys**. To open a saved
+open windows, 13 built-in Quick Actions and your **Quick Keys**. To open a saved
 Workspace Set, type at least two characters of its name in **All** or **Actions**
 and select the set.
+
+Search for **Presentation** or **screen sharing** and select **Open Presentation**
+to review privacy warnings. This works with the tile hidden and leaves sharing
+and Presentation mode unchanged.
 
 | Shortcut | Action |
 |---|---|

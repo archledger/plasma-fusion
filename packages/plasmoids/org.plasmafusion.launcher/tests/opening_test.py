@@ -20,6 +20,7 @@ os.environ["QT_QUICK_BACKEND"] = "software"
 from PySide6.QtCore import Q_ARG, Q_RETURN_ARG, QMetaObject, QUrl, Qt  # noqa: E402
 from PySide6.QtGui import QGuiApplication  # noqa: E402
 from PySide6.QtQml import QQmlComponent, QQmlEngine  # noqa: E402
+from PySide6.QtTest import QTest  # noqa: E402
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--source", type=Path, default=Path(__file__).resolve().parents[1] / "contents/ui/main.qml")
@@ -30,7 +31,7 @@ expanded = source.split("    // `expanded` mirrors", 1)[1].split("    LauncherWi
 # Preserve handlers and control flow; substitute only their external dependencies.
 logic = ("    // The card is built on idle;" + opening + "    // BEGIN tablet sheet" + sheet
          + "    // `expanded` mirrors" + expanded)
-logic += "    function runCommand(" + source.split("    function runCommand(", 1)[1].split("    BackdropWindow {", 1)[0]
+logic += source[source.index("    Timer {\n        id: deferredActionTimer"):source.index("    BackdropWindow {")]
 logic = logic.replace("Qt.application.screens", "root.screens").replace("DBus.SessionBus", "bus")
 logic = logic.replace("Plasmoid.configuration", "root.config").replace("Plasmoid.containment", "root.containment")
 
@@ -64,6 +65,10 @@ Item {
     function i18nc(context, text, value) { return text.replace("%1", value); }
     function i18ncp(context, one, many, n) { return (n === 1 ? one : many).replace("%1", n); }
     function showOsd(icon, text) { messages.push(text); }
+    function sendQuickSettingsRequest(mode) { messages = messages.concat([mode]); }
+    function openPresentation() {
+        runCommand({dispatch: {kind: "qs", value: "presentation"}});
+    }
     function reopen(code: int, output: string): string {
         messages = [];
         runCommand({dispatch: {kind: "workspace-set", value: "desk"}});
@@ -211,6 +216,11 @@ Item {
         root.deleteLater()
         app.processEvents()
     root = component.create()
+
+    QMetaObject.invokeMethod(root, "openPresentation")
+    assert root.property("messages").toVariant() == [], "wait for launcher dismissal before opening Presentation"
+    QTest.qWait(160)
+    assert root.property("messages").toVariant() == ["presentation"], "open the page exactly once"
 
     def reopen(code, output):
         return json.loads(QMetaObject.invokeMethod(root, "reopen", Qt.DirectConnection,
