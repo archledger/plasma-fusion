@@ -1882,7 +1882,8 @@ adds a new `plasma5support` `executable` DataSource: both reuse `Backend.execSer
   `retry` takes the session lock and retries only those steps, using the original snapshot and
   any pending app list. It cannot start a new session. After a failed `exit`, `status` reports
   the remaining `failedSteps` and `canRetryRestore` until `exit` finishes restoration.
-  `retry --restore` resumes an unfinished exit only, so a stale retry cannot end a new session.
+  `retry --restore` resumes an unfinished exit only, so a stale retry cannot end a session that
+  nobody turned off. Neither retry checks which session the page showed.
   The snapshot records the desktop switch, app exclusion key and both Do Not Disturb keys
   separately. A partial restore leaves completed operations alone on the next attempt. If the
   helper disabled the plugin, it waits for confirmation that the script unloaded. An older
