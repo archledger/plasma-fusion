@@ -18,7 +18,7 @@ keeping Plasma Fusion installed.
 |---|---|---|---|---|
 | **1. Look only** | KCM **Backup & Reset > Restore my previous desktop…** | Applies saved `org.plasmafusion.previous.desktop` Global Theme (colors, icons, style, fonts, cursor, decoration); login check disables Fusion scripts & lock screen on next login | Panels, desktop widgets, shortcuts, workspaces, packages | Plasma session |
 | **2. Account undo** | `plasma-fusion restore` | Restores pre-Fusion panels, widgets, shortcuts, workspaces, fonts, services, login check, and pen defaults from backup | Installed `plasma-fusion*` packages | Plasma session (`--list` anywhere) |
-| **3. Leave KWin fork** | `install.sh --full-restore` | Restores the distribution's KWin and removes the Full profile | All eight core packages and your settings | Fedora: session or TTY/SSH; **Arch: TTY or SSH outside Plasma only** |
+| **3. Leave KWin fork** | `install.sh --full-restore` | Restores the distribution's KWin and removes the Full profile | Your settings and Plasma Fusion (Fedora keeps installed packages; Arch installs Stock builds) | Fedora: session or TTY/SSH; **Arch: TTY or SSH outside Plasma only** |
 | **4. Full removal** | `install.sh uninstall` | Restores your desktop, undoes optional system themes, leaves Full and removes installed core packages | Personal files, saved App Pairs and any Stock Copr or PPA configuration | Stock or Fedora Full: Plasma session; **Arch Full: two steps below** |
 
 ## Tier 1: Restore appearance only (KCM)
@@ -80,10 +80,16 @@ sh "$WORK/install.sh" --full-restore
 The installer removes the KWin version lock, `plasma-fusion-full` and the Full
 Copr repository. It runs `dnf distro-sync` to restore the recorded versions of
 `kwin`, `kwin-common` and `kwin-libs`, or the current Fedora builds if those
-versions are unavailable. All eight core packages stay installed.
+versions are unavailable. Fedora keeps the core packages you already have.
+
 If KWin's upstream version changed, the installer runs `plasma-fusion update`
 in Plasma or asks you to run it in your next Plasma session. Log out and back
 in to load stock KWin.
+
+Restoring an older seven-package installation leaves
+`plasma-fusion-launcherentry` absent. To add it after signing back in,
+enable the [Stock Copr](SETUP.md#fedora-44--45-copr) and
+[update the packages](SETUP.md#verified-installer).
 
 ### Arch Linux full profile (TTY or SSH outside Plasma)
 

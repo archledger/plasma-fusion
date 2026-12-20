@@ -241,8 +241,8 @@ Even with a matching build, the effect stays idle on stock KWin without offscree
   (`archledger/plasma-fusion-full`): it builds against the pinned fork. Fedora's KDecoration
   and Qt can still change. Check the decoration and widget style against those updates and
   rebuild the full project's packages against the same pinned KWin when needed. Update the
-  full set with `install.sh update`. Fedora's `install.sh --full-restore` keeps the eight
-  Plasma Fusion packages. If it restores a different upstream KWin, navigation stays off
+  full set with `install.sh update`. Fedora's `install.sh --full-restore` keeps the installed
+  Plasma Fusion core packages. If it restores a different upstream KWin, navigation stays off
   at the next login. Install stock Plasma Fusion packages built for that KWin.
 - AUR: users rebuild the split package the pacman hook names. For KWin, run
   `yay -S --rebuild plasma-fusion-navigation`; for KDecoration, run

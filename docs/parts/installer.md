@@ -199,9 +199,11 @@ goes: where it may be there and sudo cannot say (a sudo policy that names its co
 neither `test` nor `cat`), the restore stops with nothing changed, instead of taking the failed
 read for "no record". A directory that only root can enter and that holds no record is "no
 record", once sudo has looked. The restore then **verifies the distag is gone** — a repository
-left enabled would win the sync, so the check catches it and says what to do. The eight core
-packages stay installed. If the upstream KWin version changes, tablet navigation stays off
-until its build matches stock KWin ([gate.md](gate.md)). `uninstall` on a full system (also
+left enabled would win the sync, so the check catches it and says what to do. Fedora keeps
+the installed core packages. Restoring a seven-package installation from before 0.12.0
+does not add `plasma-fusion-launcherentry`. If the upstream KWin version changes, tablet
+navigation stays off until its build matches stock KWin ([gate.md](gate.md)).
+`uninstall` on a full system (also
 usable outside the stamp and through the Plasma-version gate, for the same reason: its job is
 to return KWin to stock) runs the same restore first, then the normal uninstall.
 The installer's `status` reports the profile (`full` with the pinned
@@ -487,7 +489,7 @@ so it is tried three times, 15 s apart. The boot splash tools wait for dpkg's lo
 |---|---|
 | `install` (default), `update`, `uninstall`, `status` | mode |
 | `--full` | with install: the full profile (Fedora, and Arch, each where the release stamps it; above) |
-| `--full-restore` | return to stock KWin; Fedora keeps the eight core packages, Arch replaces them with stock builds |
+| `--full-restore` | return to stock KWin; Fedora keeps the installed core packages, Arch replaces them with stock builds |
 | `--yes`, `-y` | no question |
 | `--dry-run` | checks and plan only |
 | `--package-only` | packages only, no session needed; prints `plasma-fusion setup` for each user |

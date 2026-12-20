@@ -121,8 +121,10 @@ Log out and back in once.
 
 ## Returning to Stock KWin
 
-`--full-restore` keeps the eight core packages and your settings. On Arch,
-log out of Plasma first and use a text console (`Ctrl+Alt+F3`) or SSH.
+`--full-restore` keeps your settings. Fedora keeps the installed core
+packages without adding missing ones. Arch replaces the core packages with
+Stock builds. On Arch, log out of Plasma first and use a text console
+(`Ctrl+Alt+F3`) or SSH.
 [Verify the installer](UNINSTALL-AND-RECOVERY.md#before-running-the-installer-for-tiers-3-and-4)
 in that shell before running:
 
