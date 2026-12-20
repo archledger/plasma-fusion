@@ -1894,7 +1894,9 @@ adds a new `plasma5support` `executable` DataSource: both reuse `Backend.execSer
   activation failures and hides the earlier switch positions, since some settings may be off.
   The active flag alone does not confirm that all settings took effect. `update-apps` and a list
   passed to `enter` during a session also reload a script the user enabled in KWin without
-  Presentation.
+  Presentation. In that case `excludeApps` stands only for a list that could not be saved: retry
+  saves it and reloads the script without enabling it or recording it as Presentation's, and a
+  newer list replaces it.
 - **Five reversible privacy controls (`packages/presentation/plasma-fusion-presentation`):**
   persists an atomic `0600` (`O_NOFOLLOW`) restoration snapshot to
   `${XDG_CONFIG_HOME:-~/.config}/plasmafusion-presentation-state.json` before mutating any session

@@ -676,6 +676,82 @@ class PresentationHelperTests(unittest.TestCase):
         self.assertFalse(changed["active"])
         self.assertGreater(self.fake.reconfigure_count, 0)
 
+    def _user_script_with_unsaved_list(self):
+        """Presentation runs without its exclusions next to a script the user enabled, and the list
+        from a later enter could not be saved. Returns the runner without the injected failure."""
+        self.fake.kconfig[("kwinrc", ("Plugins",), "plasmafusion-presentationEnabled")] = "true"
+        self.fake.script_loaded = True
+        self.assertEqual(self._run_cli(["enter", "--no-exclude-apps"])[0], 0)
+        original = self.fake.run
+
+        def fail_list(argv, timeout=5.0):
+            if "ExcludedApps" in argv and "editor" in argv:
+                return subprocess.CompletedProcess(argv, 1, "", "write failed")
+            return original(argv, timeout=timeout)
+
+        self.fake.run = fail_list
+        _, failed = self._run_cli(["enter", "--excluded-apps", "editor"])
+        self.assertEqual(failed["failedEnterSteps"], ["excludeApps"])
+        self.assertTrue(failed["canRetry"])
+        return original
+
+    def _assert_user_script_left_alone(self):
+        self.assertEqual(self.fake.kconfig[("kwinrc", ("Plugins",), "plasmafusion-presentationEnabled")], "true")
+        self.assertIsNone(self.fake.kconfig[("kwinrc", ("Script-plasmafusion-presentation",), "Active")])
+        self.assertTrue(self.fake.script_loaded)
+        state = json.loads((self.cfg_dir / "plasmafusion-presentation-state.json").read_text(encoding="utf-8"))
+        for key in ("excludeApps", "enabledPluginByUs", "loadedScriptByUs"):
+            self.assertFalse(state["applied"].get(key), key)
+        return state["applied"]
+
+    def test_list_from_enter_reaches_a_script_presentation_does_not_own(self):
+        self.fake.run = self._user_script_with_unsaved_list()
+        before_reconfig = self.fake.reconfigure_count
+        code, entered = self._run_cli(["enter", "--excluded-apps", "editor"])
+        self.assertEqual(code, 0)
+        self.assertEqual(entered["excludedApps"], "editor")
+        self.assertGreater(self.fake.reconfigure_count, before_reconfig)
+        self.assertEqual(entered.get("failedEnterSteps", []), [])
+        self._assert_user_script_left_alone()
+
+    def test_retry_saves_and_reloads_a_list_for_a_script_presentation_does_not_own(self):
+        self.fake.run = self._user_script_with_unsaved_list()
+        before_reconfig = self.fake.reconfigure_count
+        code, retried = self._run_cli(["retry"])
+        self.assertEqual(code, 0)
+        self.assertEqual(retried["excludedApps"], "editor")
+        self.assertGreater(self.fake.reconfigure_count, before_reconfig)
+        self.assertEqual(retried.get("failedEnterSteps", []), [])
+        self.assertNotIn("pendingExcludedApps", self._assert_user_script_left_alone())
+
+    def test_unsaved_list_stays_pending_while_writes_fail(self):
+        self._user_script_with_unsaved_list()
+        for argv in (["retry"], ["enter", "--excluded-apps", "editor"]):
+            code, result = self._run_cli(argv)
+            self.assertEqual(code, 0)
+            self.assertEqual(result["failedEnterSteps"], ["excludeApps"])
+            self.assertTrue(result["canRetry"])
+            self.assertNotEqual(result["excludedApps"], "editor")
+        self.assertEqual(self._assert_user_script_left_alone()["pendingExcludedApps"], "editor")
+
+    def _assert_newer_list_supersedes_unsaved_one(self, newer):
+        self.fake.run = self._user_script_with_unsaved_list()
+        before_reconfig = self.fake.reconfigure_count
+        code, result = self._run_cli(newer)
+        self.assertEqual(code, 0)
+        self.assertEqual(result["excludedApps"], "notes")
+        self.assertGreater(self.fake.reconfigure_count, before_reconfig)
+        self.assertEqual(result.get("failedEnterSteps", []), [])
+        _, retried = self._run_cli(["retry"])
+        self.assertEqual(retried["excludedApps"], "notes")
+        self.assertNotIn("pendingExcludedApps", self._assert_user_script_left_alone())
+
+    def test_list_update_supersedes_an_unsaved_list(self):
+        self._assert_newer_list_supersedes_unsaved_one(["update-apps", "--excluded-apps", "notes"])
+
+    def test_list_from_enter_supersedes_an_unsaved_list(self):
+        self._assert_newer_list_supersedes_unsaved_one(["enter", "--excluded-apps", "notes"])
+
     def test_unreadable_app_list_is_distinct_from_unset(self):
         _, entered = self._run_cli(["enter"])
         self.assertEqual(entered["excludedApps"], self.mod.DEFAULT_EXCLUDED_APPS)

@@ -997,6 +997,17 @@ def _retry_settings(action, state, state_path, bridge, custom_excluded=None):
                     bridge.warnings.append(f"KWin script {KWIN_SCRIPT_NAME} did not load after reconfigure")
                 if not (ok_list and ok_act and ok_plug and ok_rec and loaded) and "excludeApps" not in still_failed:
                     still_failed.append("excludeApps")
+            elif step == "excludeApps":
+                # Without Presentation's exclusions only the list is pending. The script belongs to
+                # the user, so never enable it or record it as Presentation's.
+                pending_list = applied.get("pendingExcludedApps")
+                if isinstance(pending_list, str) and custom_excluded is None:
+                    if bridge.kwrite("kwinrc", f"Script-{KWIN_SCRIPT_NAME}", "ExcludedApps", pending_list):
+                        applied.pop("pendingExcludedApps", None)
+                    elif "excludeApps" not in still_failed:
+                        still_failed.append("excludeApps")
+                if "excludeApps" not in still_failed:
+                    _reload_exclusion_list(bridge)
             elif step == "virtualDesktop" and applied.get("virtualDesktop"):
                 existing_id = str(applied.get("createdDesktopId") or "")
                 vd_ok, cur_desktop_id, cur_count, cur_desktops = bridge.probe_virtual_desktops_checked()
@@ -1431,6 +1442,10 @@ def cmd_update_apps(args, state_path, bridge):
             if "excludeApps" not in pending:
                 pending.append("excludeApps")
                 changed = True
+        elif not applied.get("excludeApps") and "excludeApps" in (applied.get("failedEnterSteps") or []):
+            # Without Presentation's exclusions the step held only the list this update replaced.
+            applied["failedEnterSteps"] = [step for step in applied["failedEnterSteps"] if step != "excludeApps"]
+            changed = True
         if changed:
             state["applied"] = applied
             save_state_atomic(state_path, state)
