@@ -28,6 +28,8 @@ var ALLOWED_ACTIONS = {
     "update-apps": true,
 };
 var SAFE_APP_TOKEN_RE = /^[A-Za-z0-9._-]+$/;
+// The helper's random per-session identifier. A retry names it so a later session is left alone.
+var SESSION_RE = /^[0-9a-f]{16}$/;
 
 function defaultOptions() {
     return {
@@ -54,6 +56,7 @@ function defaultState() {
         cursorFxSkippedReducedMotion: false,
         virtualScreenSupported: false,
         excludedApps: DEFAULT_EXCLUDED_APPS,
+        session: "",
         options: defaultOptions(),
         virtualDesktopId: "",
         virtualScreen: {
@@ -150,6 +153,12 @@ function buildHelperArgs(action, options) {
     } else if (act === "retry") {
         if (opts.restore === true) {
             args.push("--restore");
+        }
+        if (opts.session !== undefined && opts.session !== null) {
+            if (typeof opts.session !== "string" || !SESSION_RE.test(opts.session)) {
+                return null;
+            }
+            args.push("--session", opts.session);
         }
     } else if (act === "update-apps") {
         if (opts.excludedApps === undefined || opts.excludedApps === null) {
@@ -290,13 +299,17 @@ function parseHelperResult(exitCode, stdout) {
     const listKnown = typeof payload.excludedApps === "string"
         && (payload.excludedAppsKnown === undefined || payload.excludedAppsKnown === true);
     const checkExclusions = !restoring && optsIn.excludeApps !== false;
+    // Without an identifier the retry cannot be bound to this session; recovery stays manual.
+    const session = typeof payload.session === "string" && SESSION_RE.test(payload.session) ? payload.session : "";
     const state = {
         active: payload.active === true,
         partial: payload.partial === true,
         failedEnterSteps: failedEnterSteps,
         failedSteps: failedSteps,
-        canRetry: payload.active && !error && !restoring && payload.canRetry === true && failedEnterSteps.length > 0,
-        canRetryRestore: payload.active && restoring && payload.canRetryRestore === true,
+        session: session,
+        canRetry: payload.active && !error && !restoring && payload.canRetry === true && failedEnterSteps.length > 0
+            && session !== "",
+        canRetryRestore: payload.active && restoring && payload.canRetryRestore === true && session !== "",
         excludedAppsKnown: listKnown,
         exclusionUnverified: checkExclusions && (payload.excludedAppsKnown === false
             || (payload.active && (payload.kwinScriptLoaded !== true || payload.kwinScriptActive !== true

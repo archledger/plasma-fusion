@@ -221,7 +221,9 @@ ColumnLayout {
                 lines.push(i18nc("@info:status", "Some Presentation settings did not take effect."));
             }
             if (steps.length && !report.canRetry) {
-                lines.push(i18nc("@info:status", "To try again, turn Presentation off and back on."));
+                // Only a helper without session identifiers offers no retry here. It did not mark a
+                // failed exit, so these steps may be settings the user was turning off.
+                lines.push(i18nc("@info:status", "Turn Presentation off to restore your settings."));
             }
         }
         return lines.join("\n");
@@ -376,7 +378,10 @@ ColumnLayout {
             : i18nc("@action:button", "Check again")
         onClicked: {
             if (page.report.canRetry || page.report.canRetryRestore) {
-                const cmd = Presentation.helperCommand("retry", { restore: page.report.canRetryRestore });
+                const cmd = Presentation.helperCommand("retry", {
+                    restore: page.report.canRetryRestore,
+                    session: page.report.session,
+                });
                 page.controller.run(cmd, false, false);
             } else {
                 page.controller.refresh();

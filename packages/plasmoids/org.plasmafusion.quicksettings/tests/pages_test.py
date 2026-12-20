@@ -537,8 +537,9 @@ Rectangle {
 def test_presentation():
     view, root = load(PRESENTATION)
     page = find(root, "presentation")
+    session, successor_session = "0123456789abcdef", "fedcba9876543210"
     good = dict(active=True, options={"excludeApps": True}, excludedApps="editor",
-                kwinScriptActive=True, kwinScriptLoaded=True, warnings=[])
+                kwinScriptActive=True, kwinScriptLoaded=True, warnings=[], session=session)
     partial = dict(good, partial=True, failedEnterSteps=["hideIcons"], canRetry=True,
                    warnings=["Icons still visible", "<b>Second warning</b>"],
                    virtualScreen={"requested": True, "supported": True, "message": "Choose a screen"})
@@ -566,7 +567,18 @@ def test_presentation():
     check(retry and retry.property("text") == "Retry failed settings", "Retry targets activation")
     retry.forceActiveFocus(Qt.TabFocusReason)
     QTest.keyClick(view, Qt.Key_Return)
-    check(root.property("command").endswith("'retry'"), "Keyboard retry uses saved settings")
+    check(root.property("command").endswith("'retry' '--session' '%s'" % session),
+          "Keyboard retry uses saved settings and names the session it was offered for")
+    # Another session replaced this one before the helper took its lock: nothing was retried and the
+    # reply describes the newer session, whose own retry the page now offers.
+    reply(dict(good, session=successor_session, partial=True, failedEnterSteps=["dnd"], canRetry=True,
+               retrySkipped=True))
+    impact = find(root, "presentation-impact").property("text")
+    check(root.property("summary") == "Partial" and impact.startswith("Notifications may still appear.")
+          and "Desktop icons" not in impact, "A retry for an earlier session shows the newer session instead")
+    click(view, find(root, "presentation-retry"))
+    check(root.property("command").endswith("'retry' '--session' '%s'" % successor_session),
+          "The next retry names the newer session")
     reply(good)
     check(page.property("excludedAppsText") == "unsaved.editor", "Retry leaves pending app edits alone")
     check(root.property("summary") == "Active" and not find(root, "presentation-warnings")
@@ -599,7 +611,8 @@ def test_presentation():
     QTest.qWait(30)
     check(retry.height() >= 44 and retry.width() >= 44, "Retry restore has a touch-sized target")
     click(view, retry)
-    check(root.property("command").endswith("'retry' '--restore'"), "Restore retry cannot toggle a new session")
+    check(root.property("command").endswith("'retry' '--restore' '--session' '%s'" % session),
+          "Restore retry cannot toggle a new session")
     reply(dict(active=False))
     check(root.property("summary") == "Off", "Presentation turns off after restoration")
     root.setProperty("panelOpen", False)
@@ -639,9 +652,23 @@ def test_presentation():
     check(len(array_value(root.property("alerts"))) == 3 and root.property("summary") == "Partial",
           "A queued shortcut still reports its own failure once")
     run("refresh")
-    reply(dict(good, partial=True, failedEnterSteps=["hideIcons"], warnings=[]))
-    check("turn Presentation off" in find(root, "presentation-impact").property("text")
-          and not find(root, "presentation-retry"), "An older helper keeps manual recovery guidance")
+    # An older helper sends no session identifier and did not mark a failed exit, so its failed steps
+    # may be settings the user was turning off: the page must not suggest turning Presentation back on.
+    def manual_only():
+        impact = find(root, "presentation-impact").property("text")
+        return ("Turn Presentation off to restore your settings." in impact and "back on" not in impact
+                and not find(root, "presentation-retry"))
+    older = {key: value for key, value in good.items() if key != "session"}
+    reply(dict(older, partial=True, failedEnterSteps=["hideIcons"], warnings=[]))
+    check(manual_only(), "An older helper keeps manual recovery guidance")
+    for unbound in (None, "0123456789ABCDEF"):
+        run("refresh")
+        reply(dict(good, partial=True, failedEnterSteps=["hideIcons"], canRetry=True, session=unbound))
+        check(manual_only(), "Without a session identifier activation recovery stays manual")
+        run("refresh")
+        reply(dict(good, failedSteps=["dnd_restore"], canRetryRestore=True, session=unbound))
+        check("Turn Presentation off again" in find(root, "presentation-impact").property("text")
+              and not find(root, "presentation-retry"), "Without a session identifier restore recovery stays manual")
     view.close()
     view, root = load(PRESENTATION)
     reply(dict(active=False, excludedAppsKnown=False, excludedApps="", warnings=["Could not read exclusions"]))

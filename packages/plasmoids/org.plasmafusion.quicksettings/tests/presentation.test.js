@@ -228,10 +228,12 @@ assert.ok(toggleCommand({ virtualDesktop: true }).includes("'toggle' '--virtual-
 const active = { active: true, options: { excludeApps: true }, excludedApps: "editor",
                  kwinScriptLoaded: true, kwinScriptActive: true, warnings: [] };
 const parse = (extra, code = 0) => parseHelperResult(code, JSON.stringify({ ...active, ...extra }));
-const partial = parse({ partial: true, failedEnterSteps: ["hideIcons"], canRetry: true,
+const SESSION = "0123456789abcdef";
+const partial = parse({ partial: true, failedEnterSteps: ["hideIcons"], canRetry: true, session: SESSION,
                         warnings: ["Icons visible", "Apps visible", "Icons visible"],
                         virtualScreen: { requested: true, message: "Select an output" } });
 assert.strictEqual(partial.state.canRetry, true);
+assert.strictEqual(partial.state.session, SESSION);
 assert.deepStrictEqual(partial.state.warnings, ["Icons visible", "Apps visible"]);
 assert.strictEqual(statusKind(partial), "partial");
 assert.strictEqual(statusKind(parse({})), "active");
@@ -256,13 +258,32 @@ for (const bad of [{ warnings: [1] }, { failedSteps: [{}] }, { failedEnterSteps:
 assert.strictEqual(statusKind(parseHelperResult(1, "")), "unverified");
 assert.strictEqual(statusKind(parse({ error: "missing_helper", active: false })), "unverified");
 assert.strictEqual(parse({ partial: true, failedEnterSteps: ["hideIcons"] }).state.canRetry, false);
-const restoring = { failedSteps: ["dnd_restore"], canRetryRestore: true };
+const restoring = { failedSteps: ["dnd_restore"], canRetryRestore: true, session: SESSION };
 for (const outcome of [parse({ ...restoring, error: "restore_failed" }, 1), parse(restoring)]) {
     assert.strictEqual(statusKind(outcome), "restore");
     assert.strictEqual(outcome.state.active, true);
     assert.strictEqual(outcome.state.canRetryRestore, true);
     assert.strictEqual(outcome.state.canRetry, false);
 }
+// A retry names the session it was offered for. Without a valid identifier the page keeps the
+// status but offers only manual recovery.
+for (const session of [undefined, null, "", "0123456789ABCDEF", "0123456789abcde", "0123456789abcdef0", 12345]) {
+    const label = JSON.stringify(session);
+    const unbound = parse({ partial: true, failedEnterSteps: ["hideIcons"], canRetry: true, session });
+    assert.strictEqual(unbound.state.session, "", label);
+    assert.strictEqual(unbound.state.canRetry, false, label);
+    assert.strictEqual(statusKind(unbound), "partial", label);
+    const unboundRestore = parse({ ...restoring, session });
+    assert.strictEqual(unboundRestore.state.canRetryRestore, false, label);
+    assert.strictEqual(statusKind(unboundRestore), "restore", label);
+}
 assert.deepStrictEqual(buildHelperArgs("retry"), ["retry"]);
 assert.deepStrictEqual(buildHelperArgs("retry", { restore: true, excludedApps: "uncommitted" }), ["retry", "--restore"]);
+assert.deepStrictEqual(buildHelperArgs("retry", { session: SESSION }), ["retry", "--session", SESSION]);
+assert.deepStrictEqual(buildHelperArgs("retry", { restore: true, session: SESSION }),
+                       ["retry", "--restore", "--session", SESSION]);
+for (const session of ["", "0123456789ABCDEF", "x' ; rm -rf ~ #", 12345, {}]) {
+    assert.strictEqual(buildHelperArgs("retry", { session }), null, JSON.stringify(session));
+    assert.strictEqual(helperCommand("retry", { session }), "", JSON.stringify(session));
+}
 console.log("presentation.test.js: ok");

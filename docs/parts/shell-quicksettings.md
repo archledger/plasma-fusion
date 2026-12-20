@@ -1883,7 +1883,13 @@ adds a new `plasma5support` `executable` DataSource: both reuse `Backend.execSer
   any pending app list. It cannot start a new session. After a failed `exit`, `status` reports
   the remaining `failedSteps` and `canRetryRestore` until `exit` finishes restoration.
   `retry --restore` resumes an unfinished exit only, so a stale retry cannot end a session that
-  nobody turned off. Neither retry checks which session the page showed.
+  nobody turned off. Each new snapshot has a random `session` identifier of 16 hex digits, which
+  `status` reports. The page passes it to `retry --session`, and under the lock the helper changes
+  nothing unless the snapshot has the same identifier; the reply then sets `retrySkipped` and
+  describes the current session. A snapshot without an identifier comes from an older helper,
+  which did not mark a failed exit, so `status` still lists its failed steps but `retry` does not
+  reapply them; turning Presentation off resumes the restore. Without an identifier the page
+  offers no retry and asks the user to turn Presentation off, not to turn it back on.
   The snapshot records the desktop switch, app exclusion key and both Do Not Disturb keys
   separately. A partial restore leaves completed operations alone on the next attempt. If the
   helper disabled the plugin, it waits for confirmation that the script unloaded. An older

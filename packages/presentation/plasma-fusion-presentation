@@ -55,6 +55,7 @@ HELPER_DIRS = (
 
 _SAFE_APP_TOKEN_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 _NUMBER_RE = re.compile(r"^[+-]?(?:\d+(?:\.\d+)?|\.\d+)$")
+_SESSION_RE = re.compile(r"^[0-9a-f]{16}$")
 _KCONFIG_PATH_SAFE_RE = re.compile(r"^[A-Za-z0-9_/]+$")
 
 
@@ -755,6 +756,12 @@ def wait_for_kwin_script_loaded(bridge, expected, *, timeout_s=1.0, interval_s=0
     return False
 
 
+def _session_of(state):
+    """The snapshot's session identifier, or None for a malformed one or an older helper's."""
+    session = state.get("session") if isinstance(state, dict) else None
+    return session if isinstance(session, str) and _SESSION_RE.fullmatch(session) else None
+
+
 def _build_status_payload(action, state, bridge, dry_run=False, virtual_screen_info=None, planned=None):
     active = bool(state and state.get("active"))
     reduced_motion = bridge.probe_reduced_motion()
@@ -838,13 +845,17 @@ def _build_status_payload(action, state, bridge, dry_run=False, virtual_screen_i
         "virtualScreen": vs_info,
         "warnings": warnings,
     }
+    session = _session_of(state)
+    if active and session:
+        payload["session"] = session
     if active and restore_failures:
         payload["failedSteps"] = restore_failures
         payload["canRetryRestore"] = True
     elif active and persisted_failed:
         payload["partial"] = True
         payload["failedEnterSteps"] = persisted_failed
-        payload["canRetry"] = True
+        # An older helper's snapshot can also be a failed exit, which it did not mark.
+        payload["canRetry"] = session is not None
     if planned is not None:
         payload["plannedActions"] = planned
     return payload
@@ -1082,6 +1093,8 @@ def _start_presentation(state_path, bridge, options, custom_excluded, reduced_mo
     state = {
         "v": 1,
         "active": True,
+        # Lets the page bind a retry to this session; older helpers ignore the key.
+        "session": secrets.token_hex(8),
         "enteredAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "options": options,
         "previous": {
@@ -1462,6 +1475,7 @@ def build_parser():
     sub.add_parser("status", help="Inspect presentation curtain status and session capabilities.")
     retry_p = sub.add_parser("retry", help="Retry failed settings without starting a new Presentation session.")
     retry_p.add_argument("--restore", action="store_true", help="Retry only an unfinished exit.")
+    retry_p.add_argument("--session", help="Act only if the current session has this identifier from status.")
     retry_p.set_defaults(dry_run=False)
 
     def add_enter_flags(p):
@@ -1521,9 +1535,23 @@ def main(
         if args.command == "status":
             return cmd_status(st_path, bridge)
         if args.command == "retry":
+            if args.session is not None and not _SESSION_RE.fullmatch(args.session):
+                raise PresentationError(
+                    "invalid_session", "The session identifier must be 16 lowercase hex digits.", exit_code=2
+                )
+            state = load_state(st_path)
+            # A page names the session it showed. If another one replaced it since, act on nothing.
+            stale = args.session is not None and _session_of(state) != args.session
+            # Without an identifier an older helper wrote the snapshot, and it did not mark a failed
+            # exit, so retrying activation could reapply settings the user was turning off.
+            ambiguous = not args.restore and bool(state and state.get("active")) and _session_of(state) is None
+            if stale or ambiguous:
+                payload = _build_status_payload("retry", state, bridge)
+                payload["retrySkipped"] = True
+                return payload
             if args.restore:
                 return cmd_exit(args, st_path, bridge)
-            return _retry_settings("retry", load_state(st_path), st_path, bridge)
+            return _retry_settings("retry", state, st_path, bridge)
         if args.command == "enter":
             return cmd_enter(args, st_path, bridge)
         if args.command == "exit":

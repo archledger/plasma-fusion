@@ -752,6 +752,162 @@ class PresentationHelperTests(unittest.TestCase):
     def test_list_from_enter_supersedes_an_unsaved_list(self):
         self._assert_newer_list_supersedes_unsaved_one(["enter", "--excluded-apps", "notes"])
 
+    def _state(self):
+        return json.loads((self.cfg_dir / "plasmafusion-presentation-state.json").read_text(encoding="utf-8"))
+
+    def _write_state(self, state):
+        (self.cfg_dir / "plasmafusion-presentation-state.json").write_text(json.dumps(state), encoding="utf-8")
+
+    @staticmethod
+    def _dnd_write(argv):
+        return os.path.basename(argv[0]) == "plasma-fusion-config-write" and "plasmanotifyrc" in argv
+
+    @staticmethod
+    def _icons_call(argv):
+        return "evaluateScript" in argv
+
+    def _failing(self, match):
+        """Fail matching calls from now on and return the runner to restore afterwards."""
+        original = self.fake.run
+
+        def run(argv, timeout=5.0):
+            if match(argv):
+                return subprocess.CompletedProcess(argv, 1, "", "unavailable")
+            return original(argv, timeout=timeout)
+
+        self.fake.run = run
+        return original
+
+    def _privacy_calls(self):
+        return [call for call in self.fake.calls if self._dnd_write(call) or self._icons_call(call)]
+
+    def test_new_session_has_an_identifier_that_status_reports(self):
+        _, entered = self._run_cli(["enter"])
+        session = self._state()["session"]
+        self.assertRegex(session, r"^[0-9a-f]{16}$")
+        self.assertEqual(entered["session"], session)
+        self.assertEqual(self._run_cli(["status"])[1]["session"], session)
+        self.assertNotIn("session", self._run_cli(["exit"])[1])
+
+    def test_snapshot_from_an_older_helper_lists_failed_steps_without_offering_retry(self):
+        original = self._failing(self._dnd_write)
+        self.assertEqual(self._run_cli(["enter"])[1]["failedEnterSteps"], ["dnd"])
+        self.fake.run = original
+        legacy = self._state()
+        del legacy["session"]
+        self._write_state(legacy)
+        _, status = self._run_cli(["status"])
+        self.assertTrue(status["partial"])
+        self.assertEqual(status["failedEnterSteps"], ["dnd"])
+        self.assertFalse(status.get("canRetry", False))
+        self.assertNotIn("session", status)
+        self.fake.calls.clear()
+        for argv in (["retry"], ["retry", "--session", "0123456789abcdef"]):
+            code, skipped = self._run_cli(argv)
+            self.assertEqual(code, 0)
+            self.assertTrue(skipped["retrySkipped"])
+            self.assertEqual(skipped["failedEnterSteps"], ["dnd"])
+        self.assertEqual(self._privacy_calls(), [])
+        self.assertEqual(self._state(), legacy)
+        code, exited = self._run_cli(["exit"])
+        self.assertEqual(code, 0)
+        self.assertFalse(exited["active"])
+
+    def test_stale_activation_retry_leaves_a_successor_alone(self):
+        original = self._failing(self._icons_call)
+        self.assertEqual(self._run_cli(["enter"])[1]["failedEnterSteps"], ["hideIcons"])
+        stale = self._state()["session"]
+        self.fake.run = original
+        self.assertEqual(self._run_cli(["exit"])[0], 0)
+        self._failing(self._dnd_write)
+        self.assertEqual(self._run_cli(["enter"])[1]["failedEnterSteps"], ["dnd"])
+        self.fake.run = original
+        successor = self._state()
+        self.fake.calls.clear()
+        code, skipped = self._run_cli(["retry", "--session", stale])
+        self.assertEqual(code, 0)
+        self.assertTrue(skipped["retrySkipped"])
+        self.assertEqual(skipped["session"], successor["session"])
+        self.assertEqual(skipped["failedEnterSteps"], ["dnd"])
+        self.assertEqual(self._privacy_calls(), [])
+        self.assertEqual(self._state(), successor)
+        code, retried = self._run_cli(["retry", "--session", successor["session"]])
+        self.assertEqual(code, 0)
+        self.assertNotIn("retrySkipped", retried)
+        self.assertEqual(retried.get("failedEnterSteps", []), [])
+
+    def test_activation_retry_for_the_same_session_waits_for_its_unfinished_exit(self):
+        original = self._failing(self._icons_call)
+        self.assertEqual(self._run_cli(["enter"])[1]["failedEnterSteps"], ["hideIcons"])
+        session = self._state()["session"]
+        self.fake.run = original
+        self._failing(self._dnd_write)
+        self.assertEqual(self._run_cli(["exit"])[1]["failedSteps"], ["dnd_restore"])
+        self.fake.run = original
+        exiting = self._state()
+        self.fake.calls.clear()
+        code, result = self._run_cli(["retry", "--session", session])
+        self.assertEqual(code, 0)
+        self.assertTrue(result["active"])
+        self.assertEqual(result["failedSteps"], ["dnd_restore"])
+        self.assertFalse(result.get("canRetry", False))
+        self.assertEqual(self._privacy_calls(), [])
+        self.assertEqual(self._state(), exiting)
+
+    def test_stale_restore_retry_leaves_a_successor_alone(self):
+        self.assertEqual(self._run_cli(["enter"])[0], 0)
+        original = self._failing(self._dnd_write)
+        _, failed_exit = self._run_cli(["exit"])
+        self.assertEqual(failed_exit["failedSteps"], ["dnd_restore"])
+        stale = self._state()["session"]
+        self.assertEqual(failed_exit["session"], stale, "the page needs the identifier to offer Retry restore")
+        self.fake.run = original
+        self.assertFalse(self._run_cli(["retry", "--restore", "--session", stale])[1]["active"])
+        self.assertEqual(self._run_cli(["enter"])[0], 0)
+        self._failing(self._icons_call)
+        self.assertEqual(self._run_cli(["exit"])[1]["failedSteps"], ["desktop_show_icons"])
+        self.fake.run = original
+        successor = self._state()
+        self.fake.calls.clear()
+        code, skipped = self._run_cli(["retry", "--restore", "--session", stale])
+        self.assertEqual(code, 0)
+        self.assertTrue(skipped["retrySkipped"])
+        self.assertTrue(skipped["active"])
+        self.assertEqual(skipped["failedSteps"], ["desktop_show_icons"])
+        self.assertEqual(self._privacy_calls(), [])
+        self.assertEqual(self._state(), successor)
+        code, restored = self._run_cli(["retry", "--restore", "--session", successor["session"]])
+        self.assertEqual(code, 0)
+        self.assertFalse(restored["active"])
+
+    def test_malformed_session_is_refused_before_anything_changes(self):
+        self.assertEqual(self._run_cli(["enter"])[0], 0)
+        before = self._state()
+        for bad in ("", "abc", "0123456789ABCDEF", "0123456789abcdef0", "0123456789abcdeg", "../../etc", "a" * 4096):
+            with self.subTest(length=len(bad)):
+                self.fake.calls.clear()
+                code, result = self._run_cli(["retry", "--session", bad])
+                self.assertEqual(code, 2)
+                self.assertEqual(result["error"], "invalid_session")
+                if bad:
+                    self.assertNotIn(bad, result["message"])
+                self.assertEqual(self._privacy_calls(), [])
+                self.assertEqual(self._state(), before)
+
+    def test_malformed_snapshot_session_is_treated_as_missing(self):
+        original = self._failing(self._dnd_write)
+        self.assertEqual(self._run_cli(["enter"])[0], 0)
+        self.fake.run = original
+        for bad in (12345, None, "ZZZZZZZZZZZZZZZZ", "0123456789abcdef" * 4):
+            with self.subTest(bad=bad):
+                state = self._state()
+                state["session"] = bad
+                self._write_state(state)
+                _, status = self._run_cli(["status"])
+                self.assertNotIn("session", status)
+                self.assertFalse(status.get("canRetry", False))
+                self.assertTrue(self._run_cli(["retry", "--session", "0123456789abcdef"])[1]["retrySkipped"])
+
     def test_unreadable_app_list_is_distinct_from_unset(self):
         _, entered = self._run_cli(["enter"])
         self.assertEqual(entered["excludedApps"], self.mod.DEFAULT_EXCLUDED_APPS)
