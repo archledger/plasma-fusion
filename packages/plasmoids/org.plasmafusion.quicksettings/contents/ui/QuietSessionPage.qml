@@ -30,6 +30,8 @@ ColumnLayout {
         returnFocus = false;
         const button = running ? pauseButton : choices.itemAt(0);
         if (button && button.visible) {
+            // Re-enabling the same button restores focus with a non-keyboard reason.
+            button.focus = false;
             button.forceActiveFocus(Qt.TabFocusReason);
         }
     }

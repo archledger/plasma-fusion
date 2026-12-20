@@ -1796,8 +1796,14 @@ Rectangle {
             untimed = minutes === 0;
             remainingMs = minutes * 60000;
         }
-        function pause() { active = false; paused = true; }
-        function resume() { paused = false; active = true; }
+        function pause() {
+            busy = true;
+            Qt.callLater(() => { active = false; busy = false; paused = true; });
+        }
+        function resume() {
+            busy = true;
+            Qt.callLater(() => { active = true; paused = false; busy = false; });
+        }
         function end() { active = false; paused = false; }
     }
     FusionPalette { id: colors; dark: root.dark; touch: root.touch }
@@ -1831,6 +1837,7 @@ for minutes in (30, 60, 240, 0):
     QTest.qWait(60)
     check(controller.property("paused") and "mirrored" in find(root, "quiet-other").property("text"),
           "Pause shows the rule still keeping alerts quiet")
+    check(find(root, "quiet-resume").property("visualFocus"), "Resume retains a visible keyboard focus ring after Pause")
     click(view, find(root, "quiet-resume"))
     check(controller.property("active") and not controller.property("paused"), "Resume continues the session")
     click(view, find(root, "quiet-end"))
