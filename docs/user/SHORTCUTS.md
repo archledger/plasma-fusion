@@ -48,7 +48,7 @@ Layouts > Configure**.
 ## Launcher search & scope keys
 
 Open the Launcher with `Meta+Space` or `Meta`. Type to search apps, local files,
-open windows, 13 built-in Quick Actions and your **Quick Keys**. To open a saved
+open windows, 14 built-in Quick Actions and your **Quick Keys**. To open a saved
 Workspace Set, type at least two characters of its name in **All** or **Actions**
 and select the set.
 
@@ -147,8 +147,10 @@ Keyboard > Shortcuts > KWin**, search for `scratchpad`, `sticky`, `camera`,
 | `Plasma Fusion: Next Favorite Output` | Switch the default audio output to the next connected favorite. |
 
 Open Quick Settings (`Meta+A`), choose the arrow beside the volume slider and
-star devices in **Sound > Output**. The shortcut follows the order you starred
-them. Remove a star and add it again to move that device to the end. Ports
+star devices in **Sound > Output**. You can also run **Next Favorite Output**
+from launcher search (`Meta+Space`) by typing `headphones` or `speakers`.
+Both methods follow the order you starred the devices. Remove a star and
+add it again to move that device to the end. Ports
 and Bluetooth profiles still use the device menu. A disconnected favorite
 keeps its place. If Fusion cannot confirm a switch, it opens **Sound**.
 Automatic switching needs `pactl`. Your app-specific audio routes and

@@ -1065,7 +1065,7 @@ PlasmoidItem {
         }
         close();
         if (kind === "qs") {
-            if (value === "sheet" || value === "notifications" || value === "clipboard" || value === "presentation") {
+            if (["sheet", "notifications", "clipboard", "presentation", "next-favorite-output"].includes(value)) {
                 deferredActionTimer.kind = "qs";
                 deferredActionTimer.value = value;
                 deferredActionTimer.interval = 80;
