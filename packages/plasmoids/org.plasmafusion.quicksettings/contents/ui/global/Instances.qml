@@ -4,6 +4,7 @@
 pragma Singleton
 
 import QtQuick
+import QtCore as Core
 
 // Every quick settings widget of this plasmashell (one per top bar: each screen's bar has one,
 // owner decision 2026-10-09). The widgets share this object (plasmashell loads all applets into one
@@ -13,6 +14,19 @@ import QtQuick
 QtObject {
     // The widgets' root items (main.qml), in the order they came.
     property var items: []
+    // Device identifiers belong to this computer, outside portable panel layouts.
+    readonly property Core.Settings audioSettings: Core.Settings {
+        location: Core.StandardPaths.writableLocation(Core.StandardPaths.GenericConfigLocation)
+                  + "/plasmafusion-audio.ini"
+    }
+    property string favoriteOutputs: audioSettings.value("outputs", "[]")
+    property QtObject outputSwitchOwner: null
+
+    function saveFavoriteOutputs(value: string): void {
+        audioSettings.setValue("outputs", value);
+        audioSettings.sync();
+        favoriteOutputs = value;
+    }
     // A keep-awake request is on its way (KeepAwake.qml): the native monitor is shared by every
     // widget and keeps one pair of cookies, so one request at a time across all of them.
     property bool keepAwakePending: false

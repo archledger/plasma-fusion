@@ -998,6 +998,98 @@ check(not row.property("expanded") and field.property("text") == "",
       "a profile saved elsewhere clears the old password attempt")
 view.close()
 
+FAVORITE_OUTPUTS = """
+import QtQuick
+import "%(ui)s"
+Item {
+    id: root
+    width: 324
+    height: 180
+    component Output: QtObject { property string name; property string description }
+    property Output speakers: Output { name: "alsa_output.analog"; description: "Speakers" }
+    property Output headset: Output { name: "bluez_output.12_34_56_78_9A_BC.1"; description: "Headset" }
+    property Output hdmi: Output { name: "alsa_output.hdmi"; description: "HDMI" }
+    property var outputs: [hdmi, headset, speakers]
+    property var current: speakers
+    property var calls: []
+    property var callbacks: []
+    property var results: []
+    property int fallbacks: 0
+    QtObject {
+        id: runner
+        function run(command, callback) {
+            root.calls = root.calls.concat([command]);
+            root.callbacks.push(callback);
+        }
+    }
+    FavoriteOutputs {
+        id: favorites
+        current: root.current
+        outputs: root.outputs
+        execService: runner
+        onConfirmed: label => root.results = root.results.concat([label])
+        onShowSound: root.fallbacks++
+    }
+    function cycle() { favorites.cycle(); }
+    function mark() { favorites.toggle(speakers); favorites.toggle(headset); }
+    function complete() { callbacks.shift()(0, ""); }
+    function refuse() { callbacks.shift()(1, ""); }
+    function switched() { current = headset; }
+    function disconnect() { outputs = [hdmi, headset]; }
+    function reconnect() { outputs = [headset, speakers]; }
+}
+"""
+
+
+def test_favorite_outputs():
+    view, root = load(FAVORITE_OUTPUTS)
+
+    def act(name):
+        assert QMetaObject.invokeMethod(root, name)
+        QTest.qWait(20)
+
+    act("cycle")
+    check(root.property("fallbacks") == 1 and not array_value(root.property("calls")),
+          "With no favorites the cycle opens Sound without a write")
+    act("mark")
+    act("cycle")
+    act("cycle")
+    calls = array_value(root.property("calls"))
+    check(len(calls) == 1 and calls[0].endswith("pactl set-default-sink bluez_output.12_34_56_78_9A_BC.1"),
+          "Rapid requests issue one named output switch")
+    act("complete")
+    check(not array_value(root.property("results")), "Command success alone never announces a switch")
+    act("switched")
+    check(array_value(root.property("results")) == ["Headset"], "Plasma confirms the current output")
+    act("cycle")
+    act("refuse")
+    check(root.property("fallbacks") == 2, "A refused switch opens Sound")
+    act("cycle")
+    act("disconnect")
+    check(root.property("fallbacks") == 3, "A target that disappears opens Sound")
+    act("complete")
+    check(array_value(root.property("results")) == ["Headset"] and root.property("fallbacks") == 3,
+          "A stale completion cannot announce or retry a lost device")
+    act("reconnect")
+    act("cycle")
+    act("complete")
+    QTest.qWait(3200)
+    check(root.property("fallbacks") == 4 and array_value(root.property("results")) == ["Headset"],
+          "An unconfirmed switch times out and opens Sound without announcing success")
+    view.close()
+
+
+with tempfile.TemporaryDirectory(prefix="pf-output-settings-") as settings_home:
+    original_config = os.environ.get("XDG_CONFIG_HOME")
+    os.environ["XDG_CONFIG_HOME"] = settings_home
+    try:
+        test_favorite_outputs()
+    finally:
+        if original_config is None:
+            os.environ.pop("XDG_CONFIG_HOME")
+        else:
+            os.environ["XDG_CONFIG_HOME"] = original_config
+
 # ---- openRequest OS toggle hooks: main.qml performRequest + real Backend.qml facade contract
 main_qml_text = (UI / "main.qml").read_text(encoding="utf-8")
 open_req_block = main_qml_text.split("    // ---- openRequest:", 1)[1].split("    // ---- Testing hook", 1)[0]

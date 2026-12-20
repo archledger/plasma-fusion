@@ -244,6 +244,22 @@ ports (speakers, headphones) and the card's profiles (HDMI, analog, Pro Audio, o
 when there is a choice. The Sound page also selects the default input and exposes per-application playback/recording
 controls. Empty inputs or streams have explicit placeholders and a Sound settings link.
 
+**Favorite outputs.** `FavoriteOutputs.qml` uses the same filtered sink model as Sound.
+The shared `Instances` singleton stores up to 32 keys in `plasmafusion-audio.ini` in the
+user's configuration directory, outside exported panel layouts. A key uses the sink name and
+device serial when available, or the Bluetooth address in a BlueZ sink name. Audio server
+indices and display names can change or repeat. An ambiguous key or name stops the switch.
+
+The optional `pactl set-default-sink` command targets one validated symbolic name. This avoids
+the saved stream routing writes in pulseaudio-qt 1.9.0's `Context::setDefaultSink`. The selector
+does not move streams, set a port or profile, change the microphone or adjust volume or mute.
+The audio server decides which streams follow the default. Only one switch can run across the
+bars at a time. Success requires both command success and Plasma reporting the same live sink
+as its default. Missing tools, device removal or no confirmation within three seconds send
+the user to Sound. Test `tests/favorite_outputs_test.py` with `PF_AUDIO_TEST=1` and an explicit
+disposable `PULSE_SERVER` with `pf_test_speakers` as default, `pf_test_headset`, `pf_test_hdmi`
+with a pinned playback stream, and a recording stream on the default `pf_test_input`.
+
 Keyboard: every control is reachable with Tab and has the design's focus ring (2 px, 2 px gap);
 Space/Return activate, Right/Left moves between a tile and its chevron, Escape goes back a page or
 closes the pop-up (in the tiles' edit mode it first ends that; its keys are in "Editable tiles"). The widget's global shortcut (Plasmoid shortcut) opens and closes the pop-up.
@@ -280,6 +296,7 @@ packages/plasmoids/org.plasmafusion.quicksettings/
   contents/ui/PresentationPage.qml  Presentation Privacy Curtain master toggle and subsystem controls
   contents/ui/PresentationController.qml  Shared status, recovery and shortcut feedback
   contents/ui/AudioPage.qml         output and input device chooser, each device's ports and profiles menu
+  contents/ui/FavoriteOutputs.qml   favorite output selection and default change confirmation
   contents/ui/DisplayPage.qml       brightness of every display and the keyboard backlight
   contents/ui/NotificationEntry.qml one row of the history: an app's group header or a card,
                                     and "Show N More" (the sheet and the Notification Centre)

@@ -736,6 +736,11 @@ Item {
     }
 
     // ------------------------------------------------------------------ audio
+    readonly property FavoriteOutputs favoriteOutputs: FavoriteOutputs {
+        current: backend.audio.s ? backend.audio.s.sink : null
+        outputs: backend.audio.sinkModel
+        execService: backend.execService
+    }
     readonly property var audio: QtObject {
         readonly property var s: audioLoader.item
         readonly property bool available: s ? s.available : false
