@@ -58,33 +58,43 @@ sh "$work/install.sh" uninstall      # restore account, greeter and boot splash,
 sh "$work/install.sh" status         # report channel, profile and installed versions
 sh "$work/install.sh" --dry-run      # every check and the plan; nothing changes
 sh "$work/install.sh" --full         # Fedora 44 and Arch: opt into the full profile (ADR 0001)
-sh "$work/install.sh" --full-restore # return to stock KWin; the seven core packages stay
+sh "$work/install.sh" --full-restore # return to stock KWin and keep Plasma Fusion
 ```
 
 The release key in `.github/release-signing-key.asc` also signs the annotated release tags.
 
 ## Channels
 
+The `PKGS` list in `scripts/install.sh` names [eight core packages](system.md): the shared
+`plasma-fusion` package and seven compiled parts, including `plasma-fusion-launcherentry` for
+dock badges and download progress. Some messages in the signed `v0.12.0` installer still say
+“seven packages”. Both profiles use all eight. Neither installs Fedora's optional
+`plasma-fusion-notifications` applet.
+
 | System (`/etc/os-release`) | Channel | What it runs |
 |---|---|---|
-| Fedora (a release Copr builds) | Copr `archledger/plasma-fusion` | `sudo dnf copr enable archledger/plasma-fusion fedora-N-x86_64`, `sudo dnf install` the seven packages |
+| Fedora (a release Copr builds) | Copr `archledger/plasma-fusion` | `sudo dnf copr enable archledger/plasma-fusion fedora-N-x86_64`, `sudo dnf install` the eight core packages |
 | Fedora Atomic (`/run/ostree-booted`) | prints the steps | the Copr repository file, `rpm-ostree install`, reboot |
 | RHEL family, other Fedora-likes | refused | no Copr chroot |
-| Arch and derivatives (`arch` in `ID`/`ID_LIKE`) | AUR | `yay -S --needed` (or `paru`) the seven packages, as the user; without a helper it prints the makepkg steps and stops; `--full` only where the release stamps it (the full profile, below), and `update` on a full machine is `sudo pacman -Syu` |
+| Arch and derivatives (`arch` in `ID`/`ID_LIKE`) | AUR | `yay -S --needed` (or `paru`) for the eight core packages, as the user; without a helper it prints the makepkg steps and stops. Arch derivatives lack full-profile VM coverage. On the full profile `update` runs `sudo pacman -Syu` |
 | SteamOS | refused | read-only image |
-| Ubuntu (`ID=ubuntu`) on a series the PPA builds (`stonking`, 26.10) | PPA `ppa:archledger/plasma-fusion` | `add-apt-repository`, `apt-get install` the seven packages |
-| KDE neon (`ID=neon`) | release `.deb`s for neon | the seven `~neon1` packages from the release, checked against the signed `SHA256SUMS`, in one `apt-get install` |
-| Debian testing or unstable (`forky`, `sid`) | release `.deb`s for Debian testing | the seven `~testing1` packages, as for neon |
+| Ubuntu (`ID=ubuntu`) on a series the PPA builds (`stonking`, 26.10) | PPA `ppa:archledger/plasma-fusion` | `add-apt-repository`, `apt-get install` the eight core packages |
+| KDE neon (`ID=neon`) | release `.deb`s for neon | the eight `~neon1` packages from the release, checked against the signed `SHA256SUMS`, in one `apt-get install` |
+| Debian testing or unstable (`forky`, `sid`) | release `.deb`s for Debian testing | the eight `~testing1` packages, as for neon |
 | another Debian or Ubuntu family system with Plasma 6.7 or later | release `.deb` | the shared part only (`X.Y.Z-1_all`); the compiled parts need a build for that system's KWin |
 | NixOS | prints the lines | the flake input and module, or the `fetchGit` import (nixos.md); it never edits `/etc/nixos` |
 | anything else | refused | |
 
-`update` upgrades the packages that are installed and installs those a later release added (Quick
-Look and copy text's selection came after 0.5.0, and the widget style came in Stage 2): dnf refuses to upgrade a package that is not
-installed, and apt's `--only-upgrade` skips it, so on stock Copr and the PPA the new ones are installed
-apart (on the full profile `plasma-fusion-full` pulls any new split packages inside its single
-upgrade transaction); the AUR and the release `.deb`s install the whole set either way. A full Arch
-machine updates with `sudo pacman -Syu` instead of the AUR helper ("On Arch", below).
+`install.sh update` upgrades installed packages and adds new ones such as `launcherentry` in
+0.12.0. On stock Copr and the PPA it installs the additions separately: dnf refuses to upgrade
+an absent package and apt's `--only-upgrade` skips it. Fedora's `plasma-fusion-full` pulls new
+packages into the same upgrade transaction. The AUR and release `.deb` channels install the
+whole set for their target. A full Arch machine updates with `sudo pacman -Syu`.
+
+An early stock Arch install could miss `plasma-fusion-launcherentry` while the AUR index still
+listed the 0.11.0 packages. If `plasma-fusion status` shows `launcherentry: not installed`, run
+`sh "$work/install.sh" update` inside the verified subshell above, then log out and back in.
+`plasma-fusion update` alone reapplies settings and cannot install a missing package.
 
 The release stamps the lists: `PF_COPR_FEDORA` (Fedora releases), `PF_PPA_SERIES`, `PF_DEB_TARGETS`
 (`neon testing`), `PF_PLASMA_SERIES` (`packaging/tested-plasma.txt`) and `PF_FULL_FEDORA` (the
@@ -135,7 +145,7 @@ not `--yes` (a scripted install stays stock), not without a terminal, not an ins
 2. records the installed stock KWin EVRs (`kwin`, `kwin-common`, `kwin-libs`) to
    `/var/lib/plasma-fusion/full-restore.txt`;
 3. enables the full project (`PF_FULL_REPO`: `archledger/plasma-fusion-full` in a release) and
-   installs `plasma-fusion-full`: the metapackage whose exact-EVR requires pull the seven packages
+   installs `plasma-fusion-full`. Its exact-EVR dependencies pull in the eight core packages
    and the pinned fork in one transaction. Where the pin's upstream version differs from the stock
    KWin's, the plan names the change ("the full profile's KWin 6.8.2-3.fc44.pf5 replaces Fedora's
    6.8.3-1.fc44 (an older upstream version)"): the transaction is a downgrade then, and it says
@@ -154,9 +164,9 @@ Already on the full profile, `--full` says so and does nothing. A fork KWin with
 
 `update` on a full system moves the pin with the metapackage in one transaction (ADR 0001's
 within-series path): the version lock goes first (it would hold KWin at the old fork while the
-new metapackage requires the new one), the upgrade takes the installed packages with
-`plasma-fusion-full` (pulling any newly added split packages such as `plasma-fusion-style`), and
-the lock comes back at the newly installed fork.
+new metapackage requires the new one). The upgrade includes the installed packages and
+`plasma-fusion-full`, which pulls in new parts such as `plasma-fusion-launcherentry`.
+The installer then locks the newly installed fork.
 
 When the restore below changes KWin's upstream version (the stock KWin is another version than the
 pin's), it records the new set the same way: `plasma-fusion update` after the sync, in the user's
@@ -170,13 +180,12 @@ names the KWin the restore brings back where that one's upstream version differs
 ("the stock KWin 6.8.3-1.fc44 replaces the full profile's KWin 6.8.2-3.fc44.pf5 (a newer upstream
 version)", #198); a record it cannot read, or the same upstream version, leaves the plan as it was.
 
-`--full-restore` (no stamp needed: a system on the full profile must always get back, including
-on a Fedora release the release's stamp does not carry, where the stock lanes stay refused):
-removes the version lock, the metapackage (with `--no-autoremove`: on a fresh `--full` the seven
-came in as its dependencies, and dnf's `clean_requirements_on_remove` default would take them
-with it, whereas the restore promises they stay) and the repository, then `dnf distro-sync`s the KWin
-set **to the recorded EVRs** — the machine returns to the stock KWin it had, not to whatever the
-repositories offer now. Fedora keeps only a package's newest build, so a stock that advanced
+`--full-restore` works even on a Fedora release outside the installer's stamped list.
+It removes the version lock, the metapackage and the repository. `--no-autoremove` keeps the core
+packages that came in as dependencies of `plasma-fusion-full` on a fresh install; otherwise
+dnf's `clean_requirements_on_remove` default would remove them too. The installer then runs
+`dnf distro-sync` to return the KWin packages **to the recorded EVRs**.
+Fedora keeps only a package's newest build, so a stock that advanced
 while the machine was on the fork can no longer be reinstalled: the fallback says so out loud
 and takes the current stock — but only after verifying the recorded EVRs are really gone
 (`dnf -q repoquery`); a transient repository or solver failure stops instead of quietly
@@ -190,8 +199,9 @@ goes: where it may be there and sudo cannot say (a sudo policy that names its co
 neither `test` nor `cat`), the restore stops with nothing changed, instead of taking the failed
 read for "no record". A directory that only root can enter and that holds no record is "no
 record", once sudo has looked. The restore then **verifies the distag is gone** — a repository
-left enabled would win the sync, so the check catches it and says what to do. The seven Plasma
-Fusion packages stay installed; they run on stock KWin. `uninstall` on a full system (also
+left enabled would win the sync, so the check catches it and says what to do. The eight core
+packages stay installed. If the upstream KWin version changes, tablet navigation stays off
+until its build matches stock KWin ([gate.md](gate.md)). `uninstall` on a full system (also
 usable outside the stamp and through the Plasma-version gate, for the same reason: its job is
 to return KWin to stock) runs the same restore first, then the normal uninstall.
 The installer's `status` reports the profile (`full` with the pinned
@@ -239,7 +249,7 @@ fails:
    it is.
 4. One `sudo pacman -Syu --noconfirm plasma-fusion-full`. `--noconfirm` takes pacman's defaults:
    yes to replacing stock packages, no to removing a conflicting one. With the section first,
-   `kwin-fusion` replaces `kwin` in the same transaction as the seven's full builds, also while
+   `kwin-fusion` replaces `kwin` in the same transaction as the eight core packages, even when
    `[extra]` has a `kwin` upgrade pending (a `kwin` upgrade in an earlier repository would win over
    the replacement); an unexpected conflict stops the transaction with no package changed. No
    `IgnorePkg`, no `--ask`, no separate step for part of the swap. The rest of the system is
@@ -250,7 +260,7 @@ fails:
    <fingerprint>`. Where packages did change (a failure while committing), it says so and names
    `sudo pacman -Syu plasma-fusion-full`.
 6. On success it verifies the result (`pacman -Qq kwin` answers `kwin-fusion` with a full-set
-   version and `pkgrel` of 101 or more, the seven are full builds with a `pkgrel` of 101 or more,
+   version and `pkgrel` of 101 or more, all eight core packages have a `pkgrel` of 101 or more,
    the package's record `/usr/share/plasma-fusion/full-profile` is there), appends `complete=1` and
    prints the warning
    `If pacman -Syu asks "Remove plasma-fusion-full? [y/N]", answer no and wait for a matching set.`
@@ -286,18 +296,18 @@ pre-consent and Plasma-stopped boundary:
 - **Step 1 (`--full-restore` only, before stopping Plasma or touching the host):** authenticates
   `packaging/arch/PKGBUILD` from the GPG-signed release tarball (`plasma-fusion-$PF_VERSION.tar.gz`
   fetched through `SHA256SUMS` / `SHA256SUMS.asc`, never an unauthenticated AUR snapshot), extracts
-  only `packaging/arch/PKGBUILD` as a single regular file, verifies `pkgbase`, all seven `pkgname`
-  entries, `pkgver == $PF_VERSION`, `validpgpkeys` against the pinned release key, absence of any
-  `install=` / `install+=` scriptlet assignment, and single-file `PKGBUILD` staging into the build
-  directory; bootstraps a disposable clean chroot under `/var/tmp` using only Arch
+  only `packaging/arch/PKGBUILD` as a single regular file, verifies `pkgbase`, all eight expected
+  `pkgname` entries, `pkgver == $PF_VERSION`, `validpgpkeys` against the pinned release key, absence
+  of any `install=` / `install+=` scriptlet assignment, and single-file `PKGBUILD` staging into
+  the build directory; bootstraps a disposable clean chroot under `/var/tmp` using only Arch
   `base` tools (`pacman -r` with the host's non-full repositories in priority order and `CacheDir`
   inside `$CHROOT/var/cache/pacman/pkg/` so build-dependency archives stay on disk rather than
   `/tmp` `tmpfs`, plus `systemd-nspawn`, a plain `chroot` VFS bind-mount fallback, or user-namespace
   `chroot` helper; never `devtools` or `arch-install-scripts`), captures sync DB digests, stock
   `kwin` version (skipping repositories whose `Usage` omits `Install`/`All`), and resolved
   `dep<TAB><repo><TAB><pkg><TAB><ver>` records for `kwin` and every direct runtime dependency of
-  `kwin` and the seven built packages (resolving `%PROVIDES%` inside the chroot) into
-  `build-manifest.tsv`, builds the seven packages, checks that staged `pkgrel <= 99` without `xdata`
+  `kwin` and the eight stock packages (resolving `%PROVIDES%` inside the chroot) into
+  `build-manifest.tsv`, builds the packages, checks that staged `pkgrel <= 99` without `xdata`
   `set=`, verifies a single non-empty `built-against/navigation` `kwin=` entry against the chroot's
   stock `kwin`, and compares each staged `pkgver` against the installed full `pkgver` via `vercmp`.
   If any staged `pkgver` is older, Step 1 refuses with exit 3 before stopping Plasma or refreshing
@@ -308,8 +318,10 @@ pre-consent and Plasma-stopped boundary:
   with host headers and libraries bind-mounted read-only and hardened compiler flags
   `-U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=3 -fstack-protector-strong -fstack-clash-protection -fPIE
   -pie -Wl,-z,relro,-z,now`, also applied to inline `ns-chroot.c` builds and verified across all
-  five `gcc` paths in `tools/tests/installer/run.sh`; source read from
-  `/usr/share/plasma-fusion/tools/system/arch-full-restore.c` or the signed release asset).
+  five `gcc` paths in `tools/tests/installer/run.sh`). The installer uses
+  `/usr/share/plasma-fusion/tools/system/arch-full-restore.c` if it names every core package.
+  If it is missing or predates `launcherentry`, the installer fetches `arch-full-restore.c`
+  from the signed release assets and checks the package names again.
   `pgrep` is required (failing closed with exit 3 if missing or if process inspection fails); if
   Plasma is running on another VT, `arch_stop_plasma` stops display managers (`getty@tty1.service`
   on graphical `tty1` sessions too, refusing exit 3 and naming already-stopped units if a unit
@@ -321,15 +333,15 @@ pre-consent and Plasma-stopped boundary:
   `--full-restore`, `pf-arch-restore --mode restore` runs one `libalpm` transaction excluding the
   full repository: removes `plasma-fusion-full` and `kwin-fusion`, installs stock `kwin` and
   upgrades installed held `plasma` group members (read from installed `plasma-fusion-full` bounds
-  and conflicts, never pulling in absent members) plus full sysupgrade, and installs the seven
+  and conflicts, never pulling in absent members) plus full sysupgrade, and installs the eight
   staged stock packages. On full-Arch `uninstall`, `pf-arch-restore --mode uninstall` runs one
   `libalpm` transaction removing `plasma-fusion-full`, `kwin-fusion`, and installed
   `plasma-fusion*` packages (plus `plasma-fusion-debug`) while installing stock `kwin`, held
-  `plasma` upgrades, and sysupgrade, without building the seven stock AUR packages. Under the
+  `plasma` upgrades, and sysupgrade, without building stock Plasma Fusion packages. Under the
   transaction lock, `pf-arch-restore --mode restore` requires exact repository count/order and
   accepts unchanged `.db` digests directly; if a sync `.db` rotated during the clean-chroot build
   (common on Arch `[extra]`), it fails closed with exit 4 unless the manifest carries `dep` records
-  covering `kwin` and every direct non-`plasma-fusion*` dependency of `kwin` and the seven staged
+  covering `kwin` and every direct non-`plasma-fusion*` dependency of `kwin` and the eight staged
   packages (`alpm_find_satisfier`) and every recorded `(repo, pkg, ver)` still matches the live
   sync DBs (re-checking pre-commit `.db` digests post-commit). Repository-order or ABI-dependency
   drift makes `pf-arch-restore` exit 4, which `install.sh` maps to exit 3 (refused: no packages
@@ -352,11 +364,11 @@ pre-consent and Plasma-stopped boundary:
   Plasma when neither `plasma-fusion-full` nor `kwin-fusion` remains). Interrupted full-Arch
   `uninstall` (missing `kwin` while `plasma-fusion` remains, including under a `0700` directory)
   and readable leftover `full-restore.txt` records route into pending-record handling rather than
-  stock `pacman -Rns`; when a pending record comes from an earlier `--full-restore` (clean stock
-  `kwin` and all seven stock packages installed), `uninstall` refuses with exit 3 so
-  `--full-restore` finishes cleanup first. On a clean stock Arch system with no Arch restore
-  version changes on `--full-restore`, the user runs `plasma-fusion update` in their next Plasma
-  session.
+  stock `pacman -Rns`. For pending cleanup after `--full-restore`, the installer accepts the
+  eight stock packages or a legacy seven-package set missing only `plasma-fusion-launcherentry`.
+  Both must pass the stock KWin, package and navigation checks. In either case `uninstall`
+  refuses with exit 3 until `--full-restore` finishes cleanup. If the restore changes KWin's
+  upstream version, run `plasma-fusion update` in the next Plasma session.
 
 `update` on a full Arch machine is the system's own `sudo pacman -Syu`: the full profile's
 repository moves the set with the whole system, and an AUR helper would install part of that set
@@ -390,7 +402,7 @@ All of them read only, and all come before the question:
 - `--full`: Fedora's Copr channel, a release that stamps the full build (`PF_FULL_FEDORA`), not
   already on the full profile, and no fork KWin without the metapackage; on Arch, the stamp
   (`PF_FULL_ARCH`), the same two states, and the check of the repositories below;
-  `--full-restore` needs no session on Fedora (it runs no per-user step) and is nothing to do
+  `--full-restore` needs no session on Fedora (it can defer the per-user update) and does nothing
   without the full profile; on Arch, `--full-restore` refuses (exit 3) inside a running graphical
   Plasma session and must run from a TTY or SSH session outside Plasma, and when
   `plasma-fusion-full` and `kwin-fusion` are absent it is "nothing to do" only when no
@@ -475,7 +487,7 @@ so it is tried three times, 15 s apart. The boot splash tools wait for dpkg's lo
 |---|---|
 | `install` (default), `update`, `uninstall`, `status` | mode |
 | `--full` | with install: the full profile (Fedora, and Arch, each where the release stamps it; above) |
-| `--full-restore` | back to stock KWin; the seven packages stay (Fedora, and Arch; above) |
+| `--full-restore` | return to stock KWin; Fedora keeps the eight core packages, Arch replaces them with stock builds |
 | `--yes`, `-y` | no question |
 | `--dry-run` | checks and plan only |
 | `--package-only` | packages only, no session needed; prints `plasma-fusion setup` for each user |
@@ -501,7 +513,7 @@ Exit codes: 0 done or nothing to do, 1 error, 2 usage, 3 refused (nothing change
   default says.
 - No downgrade: a release `.deb` older than the installed package is refused.
 - The whole script is one function called on its last line, so a truncated download does nothing.
-- It installs no Plasma, writes no package holds and touches no other user's home. Optional next
+- The stock installer requires an existing Plasma desktop and sets no package holds. Optional next
   steps it prints but never runs: the login screen (`greeter-apply.sh`, only where
   plasma-login-manager or SDDM's Qt 6 greeter is installed) and the boot splash
   (`plymouth-install.sh --select`, on Fedora, Arch, Debian, Ubuntu and KDE neon; not on NixOS,
@@ -603,7 +615,7 @@ real pacman, pacman-key, vercmp and gpg (only `busctl` and `plasma-fusion` are f
 logs each `pacman-key` call). `[core]` and `[extra]` are `file://` repositories of metadata-only
 packages (`mkpkg` and `publish` in `arch-full-lib.sh`); the full set mirrors
 `fixtures/pins-6.8.4.json` (set 157) and is signed with a disposable key that `_ARCH_KEY` and
-`_ARCH_KEY_FP` name. Each check starts from the same system (stock `kwin`, the stock seven and
+`_ARCH_KEY_FP` name. Each check starts from the same system (stock `kwin`, eight stock packages and
 `plasma-workspace`; `pacman.conf`, the keyring and the local database from a snapshot): one
 transaction with a `kwin` upgrade pending, with the record (`section_name`, `key_fp`), the key's
 local signature and the section first; a held member a series ahead and an unsatisfied dependency

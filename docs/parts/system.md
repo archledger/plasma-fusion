@@ -2,16 +2,16 @@
 
 Three pieces:
 
-1. **The packages** (one source, one version, seven packages on every channel): `plasma-fusion`,
-   everything of Plasma Fusion that all users can share (themes, widgets, icons, fonts, KWin
-   scripts, the helpers, the setup tools and the `plasma-fusion` command), and the compiled parts
+1. **The eight core packages** share one source tree and version. `plasma-fusion` contains the
+   themes, widgets, icons, fonts, KWin scripts, helpers, setup tools and the `plasma-fusion`
+   command. The seven compiled packages are
    `plasma-fusion-decoration`, `plasma-fusion-settings`, `plasma-fusion-navigation`,
-   `plasma-fusion-quicklook`, `plasma-fusion-copytext` and `plasma-fusion-style`. Fedora
-   (Copr), Arch (AUR), Ubuntu (PPA), KDE neon and Debian testing (release `.deb`s) and NixOS (flake
-   or module) build them from the same files; the full profile adds an eighth, the
-   `plasma-fusion-full` metapackage, on Fedora (section 1) and in its own Arch repository with
-   `kwin-fusion` ([full-profile.md](../full-profile.md), "Arch: the full profile's repository");
-   the installer (docs/parts/installer.md) picks the channel.
+   `plasma-fusion-quicklook`, `plasma-fusion-copytext`, `plasma-fusion-style` and
+   `plasma-fusion-launcherentry` (dock badges and download progress). The [installer](installer.md)
+   selects Fedora Copr, Arch AUR, Ubuntu PPA, KDE neon or Debian testing release `.deb`s, or
+   the NixOS flake or module. Fedora 44+ builds an optional ninth package,
+   `plasma-fusion-notifications`. The [full profile](../full-profile.md) adds a separate
+   `plasma-fusion-full` metapackage and pins the KWin fork on Fedora 44 and Arch Linux.
 2. **Login greeter styling** (`tools/system/greeter-apply.sh`, `greeter-restore.sh`): Plasma Fusion
    Dark for the plasma-login-manager 6.7.5 greeter, the way System Settings' "Apply Plasma
    Settings…" would do it, plus the greeter wallpaper. On SDDM they choose the
@@ -31,21 +31,21 @@ per-user step is `plasma-fusion setup` (`tools/device/fusion-config.sh`; not own
 
 | File | What |
 |---|---|
-| `VERSION` | the only version; `packaging/check-version.sh` checks that the spec, the PKGBUILD, the Debian changelog and `packaging/debian/control-fusion`'s uniform `VERSION-<debian-revision>` pins across all seven packages agree (build workflow, Packit) |
+| `VERSION` | the only version; `packaging/check-version.sh` checks that the spec, the PKGBUILD, the Debian changelog and `packaging/debian/control-fusion`'s uniform `VERSION-<debian-revision>` pins across all eight core packages agree (build workflow, Packit) |
 | `packaging/version.sh [--rpm\|--deb\|--plain]` | the version of a commit: `X.Y.Z` at the tag `vX.Y.Z`; before it `X.Y.Z~N.gitHASH` (N commits in all), after it `X.Y.Z^N.gitHASH` (rpm) or `X.Y.Z+N.gitHASH` (dpkg) with N commits since the tag. A snapshot sorts above the release before it and below the one it leads to |
-| `packaging/make-source.sh [--ref REF\|--worktree]` | `plasma-fusion-X.Y.Z.tar.gz`: `git archive` of a tag (the release asset every channel builds from) or the working tree (test builds); sorted, owners 0, the commit's time, `gzip -n`: the same commit gives the same bytes |
+| `packaging/make-source.sh [--ref REF\|--worktree]` | `plasma-fusion-X.Y.Z.tar.gz`: `git archive` of a tag (the release asset used for Debian, Ubuntu, KDE neon and the Arch restore recipe) or the working tree (test builds); sorted, owners 0, the commit's time, `gzip -n`: the same commit gives the same bytes |
 | `packaging/install-tree.sh` | requires `--stage DIR` (the HOME stage), `--plymouth DIR` (the built Plymouth theme) and `--sddm DIR` (the built `plasmafusion` theme directory, not its parent). Installs the shared part into a package root for every channel: what `tools/build.sh` staged (including compiled `.mo` locale catalogs when present), the Plymouth theme (as the source `plymouth-install.sh` installs, or on NixOS as a theme), the SDDM theme (with compiled `translations/*.qm` when present), the per-user templates, setup tools (including `tools/system/arch-full-restore.c` at mode `0644` in `share/plasma-fusion/tools/system/`), `plasma-fusion` in `bin/`, version records and documentation. Build requirements include `gettext` and Qt Linguist (`lrelease`) for translation compilation (`docs/parts/i18n.md`). `--libexecdir` (Arch: `/usr/lib`) and `--system-share` (NixOS: the system profile) set the helper, polkit, keyboard and icon paths; every replacement must find its text. It fails when the build staged anything it does not install. Installing the theme never selects or restarts a display manager |
-| `tools/system/arch-full-restore.c` | self-contained C11 `libalpm` transaction helper for Arch `--full-restore` and full-Arch `uninstall` (installer.md): installed at `/usr/share/plasma-fusion/tools/system/arch-full-restore.c` (mode `0644`, keeping `plasma-fusion` and `plasma-fusion-full` `arch=(any)`) and shipped as a signed release asset verified by `SHA256SUMS.asc`, compiled on demand against host `/usr/include` and `/usr/lib` (`-lalpm`). Unit tests: `tools/system/tests/arch-full-restore-unit.c` (7 suites, ASan/UBSan); container suite: `tools/tests/packages/arch-full-restore.sh` (19 scenarios) |
+| `tools/system/arch-full-restore.c` | self-contained C11 `libalpm` transaction helper for Arch `--full-restore` and full-Arch `uninstall` (installer.md): installed at `/usr/share/plasma-fusion/tools/system/arch-full-restore.c` (mode `0644`, keeping `plasma-fusion` and `plasma-fusion-full` `arch=(any)`) and shipped as a signed release asset verified by `SHA256SUMS.asc`, compiled on demand against host `/usr/include` and `/usr/lib` (`-lalpm`). Unit tests: `tools/system/tests/arch-full-restore-unit.c` (8 suites, ASan/UBSan); container suite: `tools/tests/packages/arch-full-restore.sh` (19 scenarios) |
 | `packaging/tested-plasma.txt` | the Plasma series this version was tested with (`6.7` and `6.8`); the login check records no other series as tested (gate.md) |
 | `packaging/fedora/plasma-fusion.spec` | the Fedora spec Copr builds (`.packit.yaml`) |
 | `packaging/arch/PKGBUILD` | the AUR package (split: `plasma-fusion` any, the compiled parts x86_64), from the signed tag. A pacman hook checks build records after `kwin`, `kdecoration`, `qt6-base` or `kconfig` updates. When it recommends a rebuild, use the split package it names (`yay -S --rebuild plasma-fusion-navigation`, for example). The widget style needs plain Qt and KConfig release numbers and a compatible KDE Frameworks series. Rebuilding the style cannot change the installed libraries' version strings or port it to another major series ([widget style](style-cpp.md), "Version rule"; tests: `tools/tests/packages/arch-hook-unit.sh`, `arch.sh`). The AUR `pkgrel` stays at or below 99, below the full repository's builds of the same packages (101 and above). The AUR recipe never names the fork package or uses `replaces` (`arch-full-stamp.sh` checks both). The full repository builds the same file stamped (`stamp.sh plasma-fusion`, below), without the hook |
 | `.github/arch-repo-signing-key.asc` | the full profile's Arch repository public key. `tools/tests/packages/arch-repo-key.sh` requires one armored public export matching the fingerprint in `docs/RELEASING.md`, distinct from the release key, and the installer's copy (`ARCH_KEY_ASC` and `ARCH_KEY_FP` in `scripts/install.sh`) to match it byte for byte. The [repository trial](release-tests.md#arch-repository-trial) checks the candidate database signature with it before trusting it in the guest |
 | `packaging/arch/kwin-fusion.PKGBUILD` | the fork's KWin for the full profile's Arch repository: archledger/plasma-fusion-full-arch builds it as a set with Plasma Fusion, separate from the AUR. The fork's dependencies follow Arch's own `kwin` (`arch-full-stamp.sh` compares them with `pacman -Si kwin`); it provides, conflicts with and replaces `kwin`, so one transaction swaps Arch's KWin for the fork; the pf sequence is part of `pkgver` (`6.8.4.pf1`), so a new tag of the same upstream version compares newer. Every build stamps it first (`stamp.sh kwin-fusion`, below) |
-| `packaging/arch/plasma-fusion-full.PKGBUILD` | the full profile's metapackage for that repository, never the AUR (`arch=(any)`, no install scriptlet): stamped for each set (`stamp.sh full`, below), it depends on the seven Plasma Fusion packages at exactly `pkgver-R` and on `kwin-fusion` at its exact version, holds Arch's `plasma` group in the series (versioned dependencies and conflicts) and installs the record `share/plasma-fusion/full-profile` (`kwin=`, `tag=`), as Fedora's metapackage does. Those pins replace `IgnorePkg`: pacman refuses an update that would break the set |
+| `packaging/arch/plasma-fusion-full.PKGBUILD` | the full profile's metapackage for that repository, never the AUR (`arch=(any)`, no install scriptlet): stamped for each set (`stamp.sh full`, below), it depends on the eight core packages at exactly `pkgver-R` and on `kwin-fusion` at its exact version, holds Arch's `plasma` group in the series (versioned dependencies and conflicts) and installs the record `share/plasma-fusion/full-profile` (`kwin=`, `tag=`), as Fedora's metapackage does. Those pins replace `IgnorePkg`: pacman refuses an update that would break the set |
 | `packaging/arch/full-repo/pins.sh --kwin-pkgbuild FILE --pf-pkgbuild FILE --gate FILE` | a set's pins, printed as the manifest's `{"pins": …, "built_against": …}`, from the recipes' `.SRCINFO` and the build root's sync databases (`pacman -Si`, `pacman -Sgq plasma`; nothing installed): Qt's version and the `qt6-*` modules kwin-fusion and the compiled packages depend on; plasma-workspace's version and its series bounds; Arch's `plasma` group, each member with its version and epoch; the members kwin-fusion bounds (`plasma_deps`), those the metapackage bounds (`plasma_held_depends`: what the set depends on, plus `plasma_watched`, the login check's `DB_PACKAGES[pacman]` names read as text from `--gate`) and those it holds by a conflict (`plasma_held_conflicts`: the rest but `kwin`); each compiled package's sonames (`so`); the versions built against. Exits 2 without a `plasma` group, with a member outside plasma-workspace's series (judged without its epoch), with a Qt module at another version than `qt6-base` (each is pinned at exactly `qt`), or when the login check watches a package outside the group |
 | `packaging/arch/full-repo/stamp.sh` | writes a set into a recipe. `pkgver-of-tag TAG`: `v6.8.4-pf1` gives `6.8.4.pf1`. `bounds VERSION`: `MIN MAX`, `6.8.4` gives `6.8.0 6.8.80` and a pre-release such as `6.8.90` gives `6.8.80 6.9.80`; the upper bound is always a series' own `X.Y.80`, since KDE numbers the next series' pre-releases from there. `kwin-fusion --pins FILE --tag TAG --commit SHA --from tag\|commit --recipes SHA --pkgrel R IN OUT`: `_upstream`, `_pfnum` and `pkgrel`; the source (the fork's commit for a candidate, its signed tag checked against the release key for a build that goes to live); `xdata` (`source=archledger/kwin@SHA`, `recipes=SHA`, `set=R`, which makepkg writes into `.PKGINFO`, not `.SRCINFO`); every `qt6-*` dependency pinned to the exact Qt (`'qt6-base=6.12.1'`, any Arch `pkgrel`), each `plasma_deps` name held in the series with its own epoch (`'libplasma>=6.8.0' 'libplasma<6.8.80'`), and the sonames added (`libinput.so`, which makepkg versions). `plasma-fusion --pins FILE --commit SHA --from tag\|commit --recipes SHA --pkgrel R IN OUT`: the same for Plasma Fusion's own PKGBUILD (`pkgrel`, `xdata` naming `archledger/plasma-fusion@SHA`, the source at the commit or at the PKGBUILD's own signed tag `v${pkgver}`); in each compiled package (a `package_NAME()` that does not set `arch=(any)`) every `qt6-*` is pinned to the exact Qt, `qt6-base` is added when absent and its sonames (`so`) are added, while the `any` package keeps its plain `qt6-declarative`; and the AUR's pacman hook is deleted, the two lines of `package_plasma-fusion()` that install it and its script and the comment above them (a layout without exactly those lines exits 2), since on a full machine the repository rebuilds the parts and the hook's advice, a rebuild from the AUR, is refused by the exact pins. Read back, every compiled package must have `qt6-base=QT` and no unpinned `qt6-*`, and the `any` one no pinned `qt6-*`. `full --pins FILE --pf-pkgbuild FILE --gate FILE --kwin VERSION-REL --kwin-tag TAG --recipes SHA --pkgrel R IN OUT`: the metapackage, with Plasma Fusion's `pkgver` and packages (`_pf_packages`) from `--pf-pkgbuild`; `depends` holds each of them at exactly `pkgver-R`, `kwin-fusion=VERSION-REL` (`REL` must be `R`, else exit 2: every package of a set shares it), and both series bounds of each `plasma_held_depends` name; `conflicts` holds `NAME>=MAX` for each `plasma_held_conflicts` name, which keeps an installed member in the series and never installs an absent one; every bound carries the member's epoch (`bluedevil>=1:6.8.80`: `vercmp 1:6.8.4 6.8.80` is 1); the record is `kwin=VERSION-REL` and `tag=TAG`. Before it writes anything it checks the coverage and exits 2 otherwise: every `plasma` group member but `kwin` is in exactly one of the two lists, and every package the login check (`--gate`, the file `pins.sh` read, read the same way) watches is held by a dependency (`kwin` by `kwin-fusion`'s, a Qt module by the Qt pins, any other name by its bounds), so the two cannot drift. It edits only one-line variables and whole `depends`/`conflicts` blocks of the forms the recipes use (`full` writes its blocks from the set), refuses anything else naming the line, and reads its result's `.SRCINFO` back. Each of the three refuses (exit 2) a pkgrel `R` below 101: the full repository's range, disjoint from the AUR's (99 and below). The version rules are `rules.sh`, of which the repository's publish gate (`check-set.sh`) sources a byte-identical copy (`lib/rules.sh` there, which its tests compare with this file at its `recipes.ref`); makepkg always runs as an unprivileged user (`run-makepkg.sh`: `builder`, or `PF_MAKEPKG_USER`), because the build runs both scripts as root. `pins.sh` and `stamp.sh` read the login check's `DB_PACKAGES[pacman]` line and the recipes' `.SRCINFO` through one sourced reader, `recipe-read.sh` (`gate_names`, `srcinfo_packages`, `read_packages`; it only defines them), so the pins and the stamped metapackage cannot read them differently. Test: `tools/tests/packages/arch-full-stamp.sh` (as root in an `archlinux:base` container; its usage line has the command) |
 | `packaging/arch/full-repo/records.tsv` | for each key of each compiled part's built-against record, the Arch package whose version it records and what a new version of it needs: `exact` (the decoration's `kdecoration`: a rebuild through the lane), `pinned` (every part's `qt`: the Qt pins), `set` (the navigation's `kwin`: rebuilt with every set) or `ignore` (the `kf` of the style, settings, quick look and copy text: recorded only; since #301 the login check keeps the style on for the same or a newer KDE Frameworks). The full repository's build reads each part's record values into its manifest, and its watch asks Arch only for the packages of `exact` and `ignore` rows ([full-profile.md](../full-profile.md), "Arch: the full profile's repository"). A change to how the login check compares a record changes its row in the same pull request (gate.md). `arch-full-stamp.sh` checks that each key the parts' `CMakeLists.txt` write has exactly one row, that no row names a key no part writes, and that each row's package is Arch's (or, for `set`, the set's own) |
-| `packaging/debian/`, `packaging/build-deb.sh` | one source package, seven binaries; `--target ubuntu:SERIES` (PPA, `X.Y.Z-0ppa1~SERIES1`), `neon`, `debian:testing` (`X.Y.Z-1~TARGET1`) or `plain` (`X.Y.Z-1`, the shared part for other Debian-family systems); `--source` makes the unsigned source package for Launchpad. Each build writes its own changelog entry (the target's version) above the release entries, dated from the source (`SOURCE_DATE_EPOCH`, else the commit's time), or a second after the newest release entry when that one is as late or later: the newest entry must be the newest (lintian's `latest-changelog-entry-without-new-date`, #180). The navigation package depends on the KWin series it was built against (`kwin-wayland (>= built, << next minor~)`). The main package depends on the programs its scripts run: `libkf6config-bin` (kreadconfig6, kwriteconfig6), `systemd` (busctl) and `libglib2.0-bin` (gdbus: the power tiers' event stream, the dock's tent posture, the login check's notification; #294); `tools/tests/packages/deb.sh` checks those Depends |
+| `packaging/debian/`, `packaging/build-deb.sh` | one source package, eight binaries; `--target ubuntu:SERIES` (PPA, `X.Y.Z-0ppa1~SERIES1`), `neon`, `debian:testing` (`X.Y.Z-1~TARGET1`) or `plain` (`X.Y.Z-1`, only the shared `.deb` is published for other Debian-family systems); `--source` makes the unsigned source package for Launchpad. Each build writes its own changelog entry (the target's version) above the release entries, dated from the source (`SOURCE_DATE_EPOCH`, else the commit's time), or a second after the newest release entry when that one is as late or later: the newest entry must be the newest (lintian's `latest-changelog-entry-without-new-date`, #180). The navigation package depends on the KWin series it was built against (`kwin-wayland (>= built, << next minor~)`). The main package depends on the programs its scripts run: `libkf6config-bin` (kreadconfig6, kwriteconfig6), `systemd` (busctl) and `libglib2.0-bin` (gdbus: the power tiers' event stream, the dock's tent posture, the login check's notification; #294); `tools/tests/packages/deb.sh` checks those Depends |
 | `packaging/nix/`, `flake.nix` | the Nix packages and the NixOS module (nixos.md) |
 | `packaging/stamp-installer.sh` | the release's installer (installer.md) |
 
@@ -86,8 +86,8 @@ present, greeter HiDPI status (SDDM `EnableHiDPI` or `plasma-login-manager` disp
 degrading cleanly when `/var/lib/plasmalogin` requires root), and a one-line
 `--electron-wayland` hint only when a display is scaled (`scale != 1`) and `ElectronWayland` is
 off (`tools/tests/status-unit.sh` case 30).
-The CI workflow `packages` builds, lints, installs and checks every channel in a container of
-its system (`tools/tests/packages/`); ci.md.
+The CI workflow `packages` checks Fedora, Arch, Debian testing, Ubuntu and KDE neon builds in
+containers (`tools/tests/packages/`). The [NixOS](nixos.md) package builds run separately.
 
 ## The profile and the compositor's capabilities
 
@@ -95,8 +95,8 @@ its system (`tools/tests/packages/`); ci.md.
 ([ADR 0001](../adr/0001-two-profile-distribution.md)):
 
 ```
-  installed KWin: 6.8.2
-  profile: full (the maintained KWin fork, pinned at 6.8.2-3.fc44.pf3, fork tag v6.8.2-pf3)
+  installed KWin: 6.8.4
+  profile: full (the maintained KWin fork, pinned at 6.8.4-3.fc44.pf2, fork tag v6.8.4-pf2)
   the running KWin's capabilities:
     thumbnail source lifecycle: version 1
     offscreen opacity: version 1
@@ -108,9 +108,9 @@ its system (`tools/tests/packages/`); ci.md.
   `tag=` the fork tag it is built from; the Fedora spec writes both from `kwin_full_pin`, and
   `packaging/check-full-profile.sh` checks what it writes). Without the file the profile is
   `stock (the distribution's KWin)`. The display keeps the exact pin and tag. For comparison
-  with the installed KWin, Fedora's `6.8.4-1.fc44.pf1` and Arch's `6.8.4.pf1-157` both pin
+  with the installed KWin, Fedora's `6.8.4-3.fc44.pf2` and Arch's `6.8.4.pf2-113` both pin
   `6.8.4`. The Arch suffix is removed only for a full set's release (101 or higher) and a
-  matching tag (`v6.8.4-pf1` here). A fourth upstream component counts. If the versions differ,
+  matching tag (`v6.8.4-pf2` here). A fourth upstream component counts. If the versions differ,
   a note names both. On Arch, check that KWin and Plasma Fusion come from the same full profile
   set, or log out of Plasma and run `install.sh --full-restore` from a TTY or SSH (confirmed Arch
   sets advise checking the set or `--full-restore`; case 6a). A pin
@@ -121,7 +121,7 @@ its system (`tools/tests/packages/`); ci.md.
   query is `pacman -Q kdecoration`, unaffected by `kwin-fusion` providing `kwin`, and that
   decoration and navigation mismatch notes point to the full repository).
 * **The capabilities** are asked of the running compositor, because a version string does
-  not tell the fork from stock KWin (both say 6.8.2). After an update, the session can still
+  not tell the fork from stock KWin (both say 6.8.4 here). After an update, the session can still
   run the previous KWin until the next login:
   * offscreen opacity (`plasmaFusionOffscreenOpacityVersion`) is a property of every scene
     effect, and KWin's support information (`org.kde.KWin /KWin supportInformation`) lists
@@ -176,13 +176,14 @@ packaging/build-rpm.sh [--topdir DIR] [--compiled] [--no-lint]   # default DIR: 
   release day) takes the commit's day in the snapshot's spec: rpm wants the `%changelog` newest
   first, and rpmlint fails an entry dated after the build (`changelog-time-in-future`).
 * Without `--compiled` it builds the shared part only (`rpmbuild --without compiled`; the build
-  workflow does this); with it all seven packages (KWin, KDecoration and KDE Frameworks development
-  packages needed: `dnf builddep packaging/fedora/plasma-fusion.spec`), and from Fedora 44 on the
-  optional `plasma-fusion-notifications`, which neither profile pulls in (the `notifications`
-  build option, off on Fedora 43: [notifications-cpp.md](notifications-cpp.md)).
-* An eighth package, the full profile's `plasma-fusion-full` metapackage, is built only by the
-  full profile's own Copr project, never by the stock repository: it needs `--with full` and
-  `%global kwin_full_pin <the fork tag's exact EVR>` (for example `6.8.2-3.fc44.pf2`; the pin's
+  workflow does this). With `--compiled` it builds all eight core packages. This needs KWin,
+  KDecoration and KDE Frameworks headers (`dnf builddep packaging/fedora/plasma-fusion.spec`).
+  Fedora 44+ also builds `plasma-fusion-notifications`, which neither profile pulls in (the
+  `notifications` build option, off on Fedora 43: [notifications-cpp.md](notifications-cpp.md)).
+* The `plasma-fusion-full` metapackage brings the Fedora 44 build to ten non-debug RPMs,
+  including the optional notification applet. Only the full profile's Copr project builds
+  the metapackage. It needs `--with full` and
+  `%global kwin_full_pin <the fork tag's exact EVR>` (for example `6.8.4-3.fc44.pf2`; the pin's
   pf suffix carries any number of digits, so `pf10` is as valid as `pf2`). A full build with the
   pin unset, or with a pin carrying another Fedora release, is a hard error rather than a silent
   skip; `packaging/check-full-profile.sh` exercises those gates
@@ -196,7 +197,7 @@ packaging/build-rpm.sh [--topdir DIR] [--compiled] [--no-lint]   # default DIR: 
   the pin's upstream version. `packaging/check-full-profile.sh` checks both.
 * A full build's packages sort above the stock project's builds of the same version: its dist tag
   is `.fc44.full` (`%global dist %{?dist}.full`), so they are `X.Y.Z-1.fc44.full`, and a machine
-  that switches from the stock profile has the seven replaced by the full project's builds (#197).
+  that switches from the stock profile takes the full project's eight core builds (#197).
   The suffix is in the dist tag rather than after it on the Release line, which keeps
   `%{?dist}` at its end: `build-rpm.sh` rewrites the line to `RELEASE%{?dist}`, and Packit's
   source packages find the dist tag only there. `packaging/check-full-profile.sh` checks the
@@ -209,11 +210,10 @@ packaging/build-rpm.sh [--topdir DIR] [--compiled] [--no-lint]   # default DIR: 
   build host is recorded as `reproducible`.
 * `%build` runs `tools/build.sh` into `_stage/` (no display, `QT_QPA_PLATFORM=offscreen`, session
   variables removed), the Plymouth generator and `packages/sddm-theme/build.sh` into `_sddm/`;
-  the installer takes its `_sddm/plasmafusion` child. With the compiled parts, it runs six CMake builds
-  (seven on Fedora 44 and later, with the notification applet)
-  (the settings page's, Quick Look's and copy text's overlay's QML get a time stamp derived from
-  their sources, kcm-cpp.md).
-* `%install` runs `packaging/install-tree.sh` and `cmake --install` of the six parts; then every
+  the installer takes its `_sddm/plasmafusion` child. With `--compiled` it runs seven CMake builds,
+  or eight with the notification applet on Fedora 44+. The settings page, Quick Look, Copy Text
+  overlay and notification applet derive their QML timestamps from their sources (kcm-cpp.md).
+* `%install` runs `packaging/install-tree.sh` and `cmake --install` for each compiled part; every
   QML/JS file of all packages gets a time derived from its content, before the clamp date.
   Qt's QML disk caches (`~/.cache/kwin/qmlcache`, `~/.cache/plasmashell/qmlcache`, ...) reuse a
   compiled file while its source's time is unchanged, and the clamp to the `%changelog` day gave
@@ -255,10 +255,11 @@ packaging/build-rpm.sh [--topdir DIR] [--compiled] [--no-lint]   # default DIR: 
 | `/usr/libexec/plasma-fusion/` (16 helpers: `plasma-fusion-app-icons`, `plasma-fusion-app-pair`, `plasma-fusion-camera-kill`, `plasma-fusion-charge-limit`, `plasma-fusion-clipboard-plain`, `plasma-fusion-config-write`, `plasma-fusion-copytext`, `plasma-fusion-dragshelf`, `plasma-fusion-gpu-launch`, `plasma-fusion-keyboard-keys`, `plasma-fusion-libreoffice`, `plasma-fusion-portal-login`, `plasma-fusion-powerfx`, `plasma-fusion-presentation`, `plasma-fusion-v4l2-readers`, `plasma-fusion-workspace-set`) | `.local/libexec/plasma-fusion/` of the build (`appicons`, `apppairs`, `privacy-killswitch`, `power/charge-limit`, `clipboard-plain`, `config-write`, `copytext`, `dragshelf`, `gpu-launch`, `keyboard`, `compat`, `portal-login`, `powerfx`, `presentation`, `livechips-v4l2`, `workspacesets`) | in each user unit's `ExecSearchPath` (installed under `/usr/lib/plasma-fusion/` on Arch and `$out/libexec/plasma-fusion/` on NixOS); nothing is enabled by the package ([`PACKAGING.md`](../PACKAGING.md)) |
 | `/usr/share/plasma-fusion/config/` | the build's `.config`: `gtk-{3,4}.0/{gtk.css,plasma-fusion.css}`, `fontconfig/conf.d/60-plasma-fusion-fallback.conf`, `systemd/user/plasma-fusion-powerfx.service` | templates for the per-user step only (the user unit is installed from `plasma-fusion/powerfx/` instead); the package writes nothing into a home directory |
 | `/usr/share/plasma-fusion/tools/{device,system,pen}/*.sh`, `tools/device/gate/plasma-fusion-gate.sh`, `tools/device/previous-theme.py`, `tools/system/arch-full-restore.c` | `tools/device`, `tools/system`, `tools/pen` | shebangs become `/usr/bin/bash` (Fedora's brp-mangle-shebangs); `arch-full-restore.c` is mode `0644`; the login check and "My previous desktop" generator sit where `fusion-config.sh` expects them |
-| `/usr/share/plasma-fusion/docs/` | `README.md`, `INDEX.md` (`docs/README.md`), `docs/*.md`, `docs/{user,parts,security,adr}/*.md`, `docs/assets/{*.svg,screenshots/*.webp}`, top-level policy docs, `design/README.md`, `po/README.md`, and signing keys (`docs/security/*.asc`) with offline-resolved links | `%doc` |
+| `/usr/share/plasma-fusion/docs/` | `README.md`, `INDEX.md` (the documentation index), guides, policy pages, `assets/` and `security/*.asc`. The installer rewrites links to bundled files for offline use. Source-only files and design previews link to the matching release tag online. | `%doc` |
 | `/usr/bin/plasma-fusion` | `tools/plasma-fusion` | `setup`, `update`, `status`, `gate`, `restore`, `export`, `import`, `tiling-shortcuts`, `workspace-sets`, `wallpaper-video`, `drop-user-copy`, `version` (device.md) |
 | `/usr/share/plasma-fusion/{version,tested-plasma.txt,items.txt}` | `VERSION`, `packaging/tested-plasma.txt`, install-tree.sh | the version, the tested Plasma series (login check), the package's top-level entries (`drop-user-copy`) |
-| `/usr/share/plasma-fusion/built-against/{decoration,style,settings,navigation,quicklook,copytext}` | the compiled parts' CMake | one per installed compiled part |
+| `/usr/share/plasma-fusion/built-against/{decoration,style,settings,navigation,quicklook,copytext,launcherentry,notifications}` | the compiled parts' CMake | one per installed compiled part; `notifications` only with the optional applet |
+| `/usr/lib64/qt6/qml/org/plasmafusion/launcherentry/` | `packages/launcherentry-cpp` | `plasma-fusion-launcherentry` supplies the [dock](shell-dock.md) with app badge counts and progress |
 | `/usr/share/licenses/plasma-fusion/{GPL-2.0-or-later,LGPL-2.0-or-later,CC-BY-SA-4.0,CC0-1.0,OFL-1.1}.txt` | `LICENSES/` | `%license` |
 
 Not in the RPM: per-user files (`~/.config/gtk-*`, the lock-screen systemd drop-in, kdeglobals and
@@ -296,13 +297,16 @@ reads `metadata.json` directly (no sycoca step).
 change notifications of `plasma-fusion-config-write`, docs/parts/config-write.md; `gdbus` runs the
 power tiers' event stream, the dock's tent posture, and the login check's notification, #294;
 `tools/tests/packages/fedora.sh` checks these Requires), `python3-pillow`, and
-`(librsvg2-tools or python3-pyside6)` (app icons). **Recommends**: the five compiled desktop parts
+`(librsvg2-tools or python3-pyside6)` (app icons). **Recommends**: the six compiled desktop parts
 of the same build (`plasma-fusion-decoration`, `plasma-fusion-settings`, `plasma-fusion-quicklook`,
-`plasma-fusion-copytext`, `plasma-fusion-style`), plus `tesseract`, `qt6-qtmultimedia`,
-`/usr/bin/ffmpeg`, and `/usr/bin/ffprobe`. **Suggests**: `plasma-fusion-navigation`, `xournalpp`
+`plasma-fusion-copytext`, `plasma-fusion-style`, `plasma-fusion-launcherentry`), plus `tesseract`,
+`qt6-qtmultimedia`, `/usr/bin/ffmpeg`, `/usr/bin/ffprobe`, `kde-gtk-config`, `breeze-gtk-gtk3`,
+`breeze-gtk-gtk4` and `xdg-desktop-portal-gtk`.
+**Suggests**: `plasma-fusion-navigation`, `xournalpp`
 (the pen menu's tiles; as a weak dependency it would bring TeX Live, about 300 MB, so `setup --pen`
 installs it without its own weak dependencies), `python3-pyside6`, `kate`, `marknote`, `konsole`,
-`plasma-login-manager`. Each compiled part requires `plasma-fusion` of the same version and release,
+`plasma-login-manager`, `plasma-integration-qt5`, `plasma-breeze-qt5`.
+Each compiled part requires `plasma-fusion` of the same version and release,
 and its KDE/Qt runtime libraries (see [`PACKAGING.md`](../PACKAGING.md)).
 
 **rpmlint**: no errors with the justified filters of `packaging/plasma-fusion.rpmlintrc`:
