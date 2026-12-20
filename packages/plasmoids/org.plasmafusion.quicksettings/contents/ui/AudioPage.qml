@@ -9,6 +9,7 @@ import QtQuick.Controls as QQC2
 
 import "components"
 import "components/Icons.js" as Icons
+import "../code/audio-favorites.js" as Favorites
 
 // Audio output chooser opened from the chevron next to the volume slider.
 ColumnLayout {
@@ -23,6 +24,12 @@ ColumnLayout {
     signal back()
 
     readonly property Item firstFocusItem: header.backButton
+    readonly property var favorites: backend.favoriteOutputs ?? null
+
+    Connections {
+        target: page.favorites
+        function onShowSound() { tabs.currentIndex = 0; }
+    }
 
     function portIcon(pulseObject) {
         if (!pulseObject || !pulseObject.ports || pulseObject.activePortIndex === undefined) {
@@ -55,8 +62,24 @@ ColumnLayout {
         QQC2.TabButton { id: appsTab; text: i18nc("@title:tab", "Applications") }
     }
 
+    FText {
+        objectName: "favorite-output-hint"
+        Layout.fillWidth: true
+        Layout.minimumWidth: 0
+        pal: page.pal
+        metrics: page.metrics
+        color: pal.body
+        px: 12
+        visible: tabs.currentIndex === 0 && text.length > 0
+        text: page.favorites ? page.favorites.message : ""
+        wrapMode: Text.Wrap
+        elide: Text.ElideNone
+        Accessible.role: Accessible.StaticText
+        Accessible.name: text
+    }
     ListView {
         id: list
+        objectName: "sound-device-list"
         Layout.fillWidth: true
         Layout.fillHeight: true
         Layout.preferredHeight: Math.min(contentHeight, page.listMaxHeight)
@@ -68,42 +91,75 @@ ColumnLayout {
         boundsBehavior: Flickable.StopAtBounds
         model: tabs.currentIndex === 1 ? page.backend.audio.sourceModel : page.backend.audio.sinkModel
 
-        delegate: ListRow {
+        delegate: RowLayout {
             id: deviceRow
             required property var model
             required property int index
-
+            readonly property var device: model.PulseObject
+            readonly property string key: tabs.currentIndex === 0 ? Favorites.outputKey(device) : ""
             width: ListView.view.width
-            // The stock Audio Volume widget's device menu: ports (speakers, headphones) and the
-            // card's profiles (HDMI, analog, Pro Audio, off), from plasma-pa's QML module in its
-            // own file: without that module the row has no menu and the page still lists the
-            // devices (AudioDeviceMenu.qml).
-            hasMenu: deviceMenu.item ? deviceMenu.item.hasContent : false
-            menuText: i18nc("@action:button", "Ports and profiles")
-            onMenuRequested: from => {
-                if (deviceMenu.item) {
-                    deviceMenu.item.visualParent = from;
-                    deviceMenu.item.openRelative();
+            spacing: page.metrics.px(4)
+            onActiveFocusChanged: {
+                if (activeFocus) {
+                    list.positionViewAtIndex(index, ListView.Contain);
                 }
             }
-            Loader {
-                id: deviceMenu
-                source: "AudioDeviceMenu.qml"
-                onLoaded: {
-                    item.pulseObject = Qt.binding(() => deviceRow.model.PulseObject);
-                    item.cardModel = Qt.binding(() => page.backend.audio.cardModel);
-                    item.input = Qt.binding(() => tabs.currentIndex === 1);
-                    item.sourceModel = Qt.binding(() => tabs.currentIndex === 1 ? page.backend.audio.sourceModel : page.backend.audio.sinkModel);
+
+            ListRow {
+                id: selection
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                pal: page.pal
+                metrics: page.metrics
+                text: deviceRow.model.Description || deviceRow.model.Name || ""
+                iconPath: tabs.currentIndex === 1 ? Icons.microphone : page.portIcon(deviceRow.device)
+                selected: !!(deviceRow.device && deviceRow.device.default)
+                status: deviceRow.model.Muted ? i18nc("@info:status", "Muted") : ""
+                trailingPath: selected ? Icons.check : ""
+                onClicked: {
+                    if (page.favorites && tabs.currentIndex === 0) {
+                        page.favorites.message = "";
+                    }
+                    page.backend.audio.setDefault(deviceRow.device);
+                }
+                // Keep the ports and profiles menu optional when plasma-pa is unavailable.
+                hasMenu: deviceMenu.item ? deviceMenu.item.hasContent : false
+                menuText: i18nc("@action:button", "Ports and profiles")
+                onMenuRequested: from => {
+                    if (deviceMenu.item) {
+                        deviceMenu.item.visualParent = from;
+                        deviceMenu.item.openRelative();
+                    }
+                }
+                Loader {
+                    id: deviceMenu
+                    source: "AudioDeviceMenu.qml"
+                    onLoaded: {
+                        item.pulseObject = Qt.binding(() => deviceRow.device);
+                        item.cardModel = Qt.binding(() => page.backend.audio.cardModel);
+                        item.input = Qt.binding(() => tabs.currentIndex === 1);
+                        item.sourceModel = Qt.binding(() => list.model);
+                    }
                 }
             }
-            pal: page.pal
-            metrics: page.metrics
-            text: model.Description || model.Name || ""
-            iconPath: tabs.currentIndex === 1 ? Icons.microphone : page.portIcon(model.PulseObject)
-            selected: !!(model.PulseObject && model.PulseObject.default)
-            status: model.Muted ? i18nc("@info:status", "Muted") : ""
-            trailingPath: selected ? Icons.check : ""
-            onClicked: page.backend.audio.setDefault(model.PulseObject)
+            IconButton {
+                objectName: "favorite-output-" + deviceRow.index
+                // The keyboard ring extends four pixels past the touch target.
+                Layout.rightMargin: 4
+                Layout.topMargin: 4
+                Layout.bottomMargin: 4
+                visible: !!page.favorites && deviceRow.key !== ""
+                pal: page.pal
+                size: page.metrics.px(30)
+                iconPath: Icons.star
+                iconFillPath: toggleOn ? Icons.star : ""
+                toggleOn: !!page.favorites && page.favorites.keys.includes(deviceRow.key)
+                text: toggleOn ? i18nc("@action:button", "Remove %1 from favorite outputs", selection.text)
+                               : i18nc("@action:button", "Add %1 to favorite outputs", selection.text)
+                Accessible.checkable: true
+                Accessible.checked: toggleOn
+                onClicked: page.favorites.toggle(deviceRow.device)
+            }
         }
     }
 

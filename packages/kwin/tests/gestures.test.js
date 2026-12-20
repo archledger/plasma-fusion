@@ -76,11 +76,12 @@ test("main.qml listens to each gesture with its direction and finger count, and 
     const want = { up: "Up", down: "Down", left: "Left", right: "Right", in: "Contracting", out: "Expanding" };
     assert.deepStrictEqual(found, GESTURES.map((g) => [g.key, g.kind, want[g.direction], g.fingers]));
 });
-test("main.qml registers unbound global shortcuts for Kill Switch and Presentation Mode", () => {
+test("main.qml registers unbound privacy and favorite output shortcuts", () => {
     const qml = fs.readFileSync(path.join(dir, "main.qml"), "utf8");
     const cases = [
         ["Plasma Fusion: Toggle Mic and Camera Kill Switch", "toggle-killswitch"],
         ["Plasma Fusion: Toggle Presentation Mode", "toggle-presentation"],
+        ["Plasma Fusion: Next Favorite Output", "next-favorite-output"],
     ];
     for (const [name, mode] of cases) {
         const re = new RegExp(

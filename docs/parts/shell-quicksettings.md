@@ -245,6 +245,11 @@ when there is a choice. The Sound page also selects the default input and expose
 controls. Empty inputs or streams have explicit placeholders and a Sound settings link.
 
 **Favorite outputs.** `FavoriteOutputs.qml` uses the same filtered sink model as Sound.
+The star on each supported Output row is a separate keyboard and touch target. It never
+selects the row. The unbound **Plasma Fusion: Next Favorite Output** shortcut sends
+`next-favorite-output` through `openRequest`. The active screen cycles connected favorites
+in the order they were added, wrapping after the last. When the default is outside that
+list it starts at the first favorite. If selection needs attention, Sound opens on Output.
 The shared `Instances` singleton stores up to 32 keys in `plasmafusion-audio.ini` in the
 user's configuration directory, outside exported panel layouts. A key uses the sink name and
 device serial when available, or the Bluetooth address in a BlueZ sink name. Audio server

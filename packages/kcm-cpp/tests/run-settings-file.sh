@@ -393,6 +393,7 @@ cat >"$work/kga-v2-src.json" <<'JSON'
     "Plasma Fusion: Toggle Sticky Floating Window": [[402653264, 0, 0, 0]],
     "Plasma Fusion: Toggle Mic and Camera Kill Switch": [[301989963, 0, 0, 0]],
     "Plasma Fusion: Toggle Presentation Mode": [[301989968, 0, 0, 0]],
+    "Plasma Fusion: Next Favorite Output": [[301989967, 0, 0, 0]],
     "Plasma Fusion: Use Columns Layout": [[301989955, 0, 0, 0]],
     "Plasma Fusion: Toggle Window Floating": [[301989958, 0, 0, 0]],
     "Plasma Fusion: Toggle Tile Zoom": [[301989978, 0, 0, 0]],
@@ -422,6 +423,7 @@ assert ("kwin", "Plasma Fusion: Assign Window to Scratchpad") in pairs
 assert ("kwin", "Plasma Fusion: Toggle Sticky Floating Window") in pairs
 assert ("kwin", "Plasma Fusion: Toggle Mic and Camera Kill Switch") in pairs
 assert ("kwin", "Plasma Fusion: Toggle Presentation Mode") in pairs
+assert ("kwin", "Plasma Fusion: Next Favorite Output") in pairs
 assert ("kwin", "Plasma Fusion: Use Columns Layout") in pairs
 assert ("kwin", "Plasma Fusion: Toggle Window Floating") in pairs
 assert ("kwin", "Plasma Fusion: Toggle Tile Zoom") in pairs
@@ -461,6 +463,7 @@ cat >"$work/kga-v2-dst.json" <<'JSON'
     "Plasma Fusion: Toggle Sticky Floating Window": [],
     "Plasma Fusion: Toggle Mic and Camera Kill Switch": [],
     "Plasma Fusion: Toggle Presentation Mode": [],
+    "Plasma Fusion: Next Favorite Output": [],
     "Plasma Fusion: Use Columns Layout": [],
     "Plasma Fusion: Toggle Window Floating": [],
     "Plasma Fusion: Toggle Tile Zoom": [],
@@ -517,6 +520,7 @@ assert s["components"]["kwin"]["Plasma Fusion: Assign Window to Scratchpad"] == 
 assert s["components"]["kwin"]["Plasma Fusion: Toggle Sticky Floating Window"] == [[402653264, 0, 0, 0]], s
 assert s["components"]["kwin"]["Plasma Fusion: Toggle Mic and Camera Kill Switch"] == [[301989963, 0, 0, 0]], s
 assert s["components"]["kwin"]["Plasma Fusion: Toggle Presentation Mode"] == [[301989968, 0, 0, 0]], s
+assert s["components"]["kwin"]["Plasma Fusion: Next Favorite Output"] == [[301989967, 0, 0, 0]], s
 assert s["components"]["kwin"]["Plasma Fusion: Use Columns Layout"] == [[301989955, 0, 0, 0]], s
 assert s["components"]["kwin"]["Plasma Fusion: Toggle Window Floating"] == [[301989958, 0, 0, 0]], s
 assert s["components"]["kwin"]["Plasma Fusion: Toggle Tile Zoom"] == [[301989978, 0, 0, 0]], s

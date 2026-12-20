@@ -24,7 +24,7 @@ import xml.etree.ElementTree as ET
 os.environ["QT_QPA_OFFSCREEN_NO_GLX"] = "1"
 os.environ.setdefault("QT_QUICK_BACKEND", "software")
 from PySide6.QtCore import (
-    Q_ARG, QMetaObject, QObject, QPoint, QPointF, Qt, QUrl, Slot,
+    Q_ARG, Q_RETURN_ARG, QMetaObject, QObject, QPoint, QPointF, Qt, QUrl, Slot,
 )  # noqa: E402
 from PySide6.QtGui import QFont, QGuiApplication  # noqa: E402
 from PySide6.QtQuick import QQuickItem, QQuickView  # noqa: E402
@@ -463,12 +463,12 @@ def touch_assert(root, page, what):
           "touch mode: %s reaches 44 x 44 (%d controls, small: %r)" % (what, len(found), small))
 
 
-def load(text):
+def load(text, translator=None):
     tmp = tempfile.NamedTemporaryFile("w", suffix=".qml", delete=False)
     tmp.write(text % {"ui": UI.as_uri()})
     tmp.close()
     view = QQuickView()
-    view.rootContext().setContextObject(context)
+    view.rootContext().setContextObject(translator or context)
     view.setSource(QUrl.fromLocalFile(tmp.name))
     os.unlink(tmp.name)
     if view.status() == QQuickView.Error:
@@ -1001,10 +1001,40 @@ view.close()
 FAVORITE_OUTPUTS = """
 import QtQuick
 import "%(ui)s"
-Item {
+import "%(ui)s/components"
+Rectangle {
     id: root
     width: 324
-    height: 180
+    height: 430
+    color: colors.dark ? "#192030" : "#f4f6fc"
+    property bool dark: true
+    property bool touch: false
+    property int selections: 0
+    property alias favoriteOutputs: favorites
+    FusionPalette { id: colors; dark: root.dark; touch: root.touch }
+    FusionMetrics { id: sizes }
+    property QtObject audio: QtObject {
+        readonly property ListModel sinkModel: ListModel {}
+        readonly property ListModel sourceModel: ListModel {}
+        readonly property ListModel cardModel: ListModel {}
+        readonly property var playbackModel: []
+        readonly property var recordingModel: []
+        function setDefault(device) { root.selections++; }
+        function openSettings() {}
+    }
+    Component.onCompleted: {
+        for (const output of outputs) {
+            audio.sinkModel.append({Name: output.name, Description: output.description, PulseObject: output, Muted: false});
+        }
+        audio.sourceModel.append({Name: "mic", Description: "Microphone", Muted: false});
+    }
+    AudioPage {
+        objectName: "sound"
+        width: root.width
+        backend: root
+        pal: colors
+        metrics: sizes
+    }
     component Output: QtObject { property string name; property string description }
     property Output speakers: Output { name: "alsa_output.analog"; description: "Speakers" }
     property Output headset: Output { name: "bluez_output.12_34_56_78_9A_BC.1"; description: "Headset" }
@@ -1031,7 +1061,6 @@ Item {
         onShowSound: root.fallbacks++
     }
     function cycle() { favorites.cycle(); }
-    function mark() { favorites.toggle(speakers); favorites.toggle(headset); }
     function complete() { callbacks.shift()(0, ""); }
     function refuse() { callbacks.shift()(1, ""); }
     function switched() { current = headset; }
@@ -1042,7 +1071,18 @@ Item {
 
 
 def test_favorite_outputs():
-    view, root = load(FAVORITE_OUTPUTS)
+    class SoundContext(QObject):
+        @Slot(str, result=str)
+        def i18n(self, text):
+            return text
+
+        @Slot(str, str, result=str)
+        @Slot(str, str, str, result=str)
+        def i18nc(self, context, text, value=""):
+            return text.replace("%1", value)
+
+    translator = SoundContext()
+    view, root = load(FAVORITE_OUTPUTS, translator)
 
     def act(name):
         assert QMetaObject.invokeMethod(root, name)
@@ -1051,7 +1091,36 @@ def test_favorite_outputs():
     act("cycle")
     check(root.property("fallbacks") == 1 and not array_value(root.property("calls")),
           "With no favorites the cycle opens Sound without a write")
-    act("mark")
+    sound = find(root, "sound")
+    tabs = next(i for i in items(sound) if "QQuickTabBar" in classes(i))
+    stars = [find(root, "favorite-output-" + str(i)) for i in range(3)]
+    check(all(stars) and all(not star.property("toggleOn") for star in stars),
+          "Sound offers an independent star on each output")
+    check("Speakers" in evaluated(stars[2], "Accessible.name"), "Favorite control names the device")
+    hint = find(root, "favorite-output-hint")
+    check(hint and "Star" in hint.property("text"), "Sound explains how to add favorites")
+    click(view, stars[2])
+    stars[1].forceActiveFocus(Qt.TabFocusReason)
+    QTest.keyClick(view, Qt.Key_Return)
+    QTest.qWait(80)
+    check(stars[1].property("toggleOn") and stars[2].property("toggleOn")
+          and not stars[0].property("toggleOn") and root.property("selections") == 0,
+          "Mouse and keyboard star devices without switching")
+    root.setProperty("touch", True)
+    root.setProperty("dark", False)
+    QTest.qWait(80)
+    check(all(star.width() >= 44 and star.height() >= 44 for star in stars), "Stars reach 44 px in touch mode")
+    bounds = find(root, "sound-device-list")
+    for star in (stars[0], stars[-1]):
+        star.forceActiveFocus(Qt.TabFocusReason)
+        QTest.qWait(30)
+        corner = star.mapToItem(bounds, QPointF(0, 0))
+        check(corner.x() + star.width() + 4 <= bounds.width() + 0.5 and corner.y() >= 3.5
+              and corner.y() + star.height() + 4 <= bounds.height() + 0.5,
+              "The list leaves room for the star's keyboard focus ring")
+    tabs.setProperty("currentIndex", 1)
+    QTest.qWait(60)
+    check(find(root, "favorite-output-0") is None, "Input devices cannot join the output cycle")
     act("cycle")
     act("cycle")
     calls = array_value(root.property("calls"))
@@ -1064,6 +1133,8 @@ def test_favorite_outputs():
     act("cycle")
     act("refuse")
     check(root.property("fallbacks") == 2, "A refused switch opens Sound")
+    check(tabs.property("currentIndex") == 0 and find(root, "favorite-output-hint"),
+          "A refusal returns an open Sound page to Output and shows guidance")
     act("cycle")
     act("disconnect")
     check(root.property("fallbacks") == 3, "A target that disappears opens Sound")
@@ -1076,6 +1147,13 @@ def test_favorite_outputs():
     QTest.qWait(3200)
     check(root.property("fallbacks") == 4 and array_value(root.property("results")) == ["Headset"],
           "An unconfirmed switch times out and opens Sound without announcing success")
+    view.close()
+    view, root = load(FAVORITE_OUTPUTS, translator)
+    check(find(root, "favorite-output-1").property("toggleOn") and find(root, "favorite-output-2").property("toggleOn"),
+          "A fresh engine reloads the saved favorites")
+    click(view, find(root, "favorite-output-1"))
+    check(not find(root, "favorite-output-1").property("toggleOn") and root.property("selections") == 0,
+          "Unstarring a favorite leaves playback alone")
     view.close()
 
 
@@ -1137,6 +1215,7 @@ Item {
     QtObject {
         id: backend
         property bool showEmptyNotifications: false
+        property string audioPage: "input"
         property QtObject night: QtObject {
             function toggle() { root.log("night.toggle"); }
         }
@@ -1159,6 +1238,10 @@ Item {
             function stripFormatting() { root.log("clipboard.stripFormatting"); }
         }
         function togglePresentation() { root.log("togglePresentation"); }
+        property QtObject favoriteOutputs: QtObject {
+            signal showSound()
+            function cycle() { root.log("favoriteOutputs.cycle"); }
+        }
         function toggleKillSwitch() { root.log("toggleKillSwitch"); }
     }
     function log(text: string) {
@@ -1189,6 +1272,10 @@ Item {
     function sendRequest(value: string) {
         config.openRequest = value;
     }
+    function failedSwitch(): string {
+        backend.favoriteOutputs.showSound();
+        return backend.audioPage;
+    }
     function resetState() {
         calls = "";
         popupOpen = false;
@@ -1211,6 +1298,7 @@ toggle_cases = [
     ("toggle-grayscale", "accessibility.toggle"),
     ("toggle-osk", "osk.toggle"),
     ("toggle-presentation", "togglePresentation"),
+    ("next-favorite-output", "favoriteOutputs.cycle"),
     ("toggle-killswitch", "toggleKillSwitch"),
 ]
 nonce = 1
@@ -1241,6 +1329,11 @@ for mode, expected_call in toggle_cases:
         and root.property("popupOpenCalls") == 0,
         f"openRequest {mode} without output calls {expected_call} on active output without opening popup",
     )
+
+QMetaObject.invokeMethod(root, "resetState")
+tab = QMetaObject.invokeMethod(root, "failedSwitch", Qt.DirectConnection, Q_RETURN_ARG(str))
+check(root.property("requestedPage") == "audio" and root.property("popupOpenCalls") == 1 and tab == "output",
+      "An unavailable favorite opens Sound on Output, even after an input visit")
 
 # Mismatched output skips toggle and keeps popup closed.
 QMetaObject.invokeMethod(root, "resetState")

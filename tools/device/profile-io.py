@@ -189,6 +189,7 @@ MANAGED_SHORTCUTS = (
     ("kwin", "Plasma Fusion: Toggle Sticky Floating Window"),
     ("kwin", "Plasma Fusion: Toggle Mic and Camera Kill Switch"),
     ("kwin", "Plasma Fusion: Toggle Presentation Mode"),
+    ("kwin", "Plasma Fusion: Next Favorite Output"),
     ("kwin", "Overview"),
     ("kwin", "Walk Through Windows"),
     ("kwin", "Walk Through Windows (Reverse)"),

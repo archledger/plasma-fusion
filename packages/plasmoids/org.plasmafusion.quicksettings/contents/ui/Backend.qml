@@ -740,6 +740,12 @@ Item {
         current: backend.audio.s ? backend.audio.s.sink : null
         outputs: backend.audio.sinkModel
         execService: backend.execService
+        onConfirmed: label => {
+            const message = label ? i18nc("@info:osd", "Audio output: %1", label)
+                                  : i18nc("@info:osd", "Audio output switched");
+            backend.dbus("org.kde.plasmashell", "/org/kde/osdService", "org.kde.osdService", "showText",
+                         [new DBus.string("audio-volume-high"), new DBus.string(message)], "(ss)");
+        }
     }
     readonly property var audio: QtObject {
         readonly property var s: audioLoader.item

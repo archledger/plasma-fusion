@@ -171,7 +171,12 @@ Script settings (System Settings > KWin Scripts > configure, or kwinrc):
 | `[Script-plasmafusion-presentation] Active` | false | toggles app-class screencast exclusion on or off (managed by `plasma-fusion-presentation`) |
 | `[Script-plasmafusion-presentation] ExcludedApps` | `keepassxc,1password,bitwarden,thunderbird,signal,element,polychromatic,org.gnome.seahorse.Application` | comma-separated app IDs / window classes excluded from screen capture while Presentation Privacy Curtain is active |
 
-`plasmafusion-snap` also registers two unbound (`sequence: ""`) KWin global shortcuts—**`Plasma Fusion: Toggle Mic and Camera Kill Switch`** and **`Plasma Fusion: Toggle Presentation Mode`**—which dispatch Quick Settings `openRequest` `toggle-killswitch:<nonce>` and `toggle-presentation:<nonce>` over `org.kde.PlasmaShell.evaluateScript`, so users can bind either action in System Settings > Keyboard > Shortcuts and carry those bindings in v2 exported profiles.
+`plasmafusion-snap` also registers three unbound (`sequence: ""`) KWin global shortcuts:
+**Plasma Fusion: Toggle Mic and Camera Kill Switch**, **Plasma Fusion: Toggle Presentation Mode**
+and **Plasma Fusion: Next Favorite Output**. They dispatch `toggle-killswitch:<nonce>`,
+`toggle-presentation:<nonce>` and `next-favorite-output:<nonce>` respectively via Quick Settings'
+`openRequest` over `org.kde.PlasmaShell.evaluateScript`. Bind them in System Settings > Keyboard >
+Shortcuts. The bindings travel in v2 exported profiles; favorite audio devices stay local.
 
 ## Behaviour
 

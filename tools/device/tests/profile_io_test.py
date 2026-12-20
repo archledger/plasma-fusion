@@ -124,6 +124,7 @@ class OfflineProfileIoTests(unittest.TestCase):
                 "Plasma Fusion: Tile Workspace=Meta+Shift+Space,none,Tile Workspace\n"
                 "Plasma Fusion: Toggle Mic and Camera Kill Switch=Meta+Shift+M,none,Toggle Kill Switch\n"
                 "Plasma Fusion: Toggle Presentation Mode=Meta+Shift+P,none,Toggle Presentation Mode\n"
+                "Plasma Fusion: Next Favorite Output=Meta+Shift+O,none,Next Favorite Output\n"
                 "Plasma Fusion: Tablet Window Mode=Meta+T,none,Tablet Window Mode\n\n"
                 "[services][org.plasmafusion.notifications.desktop]\n"
                 "_launch=Meta+N\n"
@@ -187,6 +188,7 @@ class OfflineProfileIoTests(unittest.TestCase):
         self.assertIn(("kwin", "Plasma Fusion: Snap Left"), sc_map)
         self.assertIn(("kwin", "Plasma Fusion: Toggle Mic and Camera Kill Switch"), sc_map)
         self.assertIn(("kwin", "Plasma Fusion: Toggle Presentation Mode"), sc_map)
+        self.assertIn(("kwin", "Plasma Fusion: Next Favorite Output"), sc_map)
         self.assertIn(("org.plasmafusion.notifications.desktop", "_launch"), sc_map)
         self.assertNotIn(("kwin", "Plasma Fusion: Tablet Window Mode"), sc_map)
 
@@ -240,6 +242,7 @@ class OfflineProfileIoTests(unittest.TestCase):
                 "Plasma Fusion: Tile Workspace=none,none,Tile Workspace\n"
                 "Plasma Fusion: Toggle Mic and Camera Kill Switch=none,none,Toggle Kill Switch\n"
                 "Plasma Fusion: Toggle Presentation Mode=none,none,Toggle Presentation Mode\n"
+                "Plasma Fusion: Next Favorite Output=none,none,Next Favorite Output\n"
                 "[services][org.plasmafusion.notifications.desktop]\n_launch=\n"
             )
 
@@ -256,6 +259,8 @@ class OfflineProfileIoTests(unittest.TestCase):
         self.assertIn("Glass=Reduced", pf_rc)
         self.assertIn("AppIcons=designs", pf_rc)
         self.assertIn("TilingPreset=vim", pf_rc)
+        with open(os.path.join(dst_env["XDG_CONFIG_HOME"], "kglobalshortcutsrc"), encoding="utf-8") as f:
+            self.assertIn("Plasma Fusion: Next Favorite Output=Meta+Shift+O,", f.read())
 
         # App pair .desktop preserves source id and pins to installed helper path (never old Exec).
         apps_dst = os.path.join(dst_env["XDG_DATA_HOME"], "applications")

@@ -490,6 +490,14 @@ PlasmoidItem {
     // output only the widget on KWin's active screen acts, and only the leader when that is not
     // known either (code/requests.js).
     Connections {
+        target: backend.favoriteOutputs
+        function onShowSound() {
+            backend.audioPage = "output";
+            root.requestedPage = "audio";
+            root.setPopupOpen(true);
+        }
+    }
+    Connections {
         target: Plasmoid.configuration
         function onOpenRequestChanged() {
             const request = Requests.parse(Plasmoid.configuration.openRequest);
@@ -611,6 +619,9 @@ PlasmoidItem {
             break;
         case "toggle-osk":
             backend.osk.toggle();
+            break;
+        case "next-favorite-output":
+            backend.favoriteOutputs.cycle();
             break;
         case "toggle-presentation":
             backend.togglePresentation();

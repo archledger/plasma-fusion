@@ -131,11 +131,11 @@ To adopt the Plasma Fusion shortcut set later, run:
 plasma-fusion setup --shortcuts
 ```
 
-## Scratchpad, sticky windows and privacy
+## Scratchpad, sticky windows, privacy and sound
 
-These five actions have no default keys on either profile. In **System Settings >
-Keyboard > Shortcuts > KWin**, search for `scratchpad`, `sticky`, `camera` or
-`presentation`. Assign separate keys to the first two actions.
+These six actions have no default keys on either profile. In **System Settings >
+Keyboard > Shortcuts > KWin**, search for `scratchpad`, `sticky`, `camera`,
+`presentation` or `favorite output`. Assign separate keys to the first two actions.
 
 | KWin action name | What it does |
 |---|---|
@@ -144,6 +144,15 @@ Keyboard > Shortcuts > KWin**, search for `scratchpad`, `sticky`, `camera` or
 | `Plasma Fusion: Toggle Sticky Floating Window` | Keep the active window above others on all workspaces. Repeat to return it to the current workspace. |
 | `Plasma Fusion: Toggle Mic and Camera Kill Switch` | Mute microphones and block PipeWire cameras, or turn the switch off. |
 | `Plasma Fusion: Toggle Presentation Mode` | Start Presentation with the default switches and saved app list, or end it. To apply current edits, activate **Presentation Privacy Curtain** on the Presentation page. |
+| `Plasma Fusion: Next Favorite Output` | Switch the default audio output to the next connected favorite. |
+
+Open Quick Settings (`Meta+A`), choose the arrow beside the volume slider and
+star devices in **Sound > Output**. The shortcut follows the order you starred
+them. Remove a star and add it again to move that device to the end. Ports
+and Bluetooth profiles still use the device menu. A disconnected favorite
+keeps its place. If Fusion cannot confirm a switch, it opens **Sound**.
+Automatic switching needs `pactl`. Your app-specific audio routes and
+microphone settings remain under your control.
 
 Check the [camera and capture limits](FAQ.md#what-do-the-privacy-tiles-cover)
 before a call. The camera switch cannot block direct access to `/dev/video*`.
