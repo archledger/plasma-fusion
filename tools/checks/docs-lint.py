@@ -119,9 +119,13 @@ LEAK_ANY_RE = re.compile("|".join(f"(?:{pat})" for _, pat in LEAK_PATTERNS), re.
 
 FENCE_OPEN_RE = re.compile(r"^[ \t]{0,3}(`{3,}|~{3,})")
 HTML_COMMENT_RE = re.compile(r"<!--.*?-->", re.DOTALL)
-MD_LINK_RE = re.compile(r"!?\[[^\]]*\]\(([^)\n]+)\)")
+# Start at the closing bracket so a linked image contributes both destinations.
+MD_LINK_RE = re.compile(r"\]\([ \t]*(<[^>\n]+>|[^\s)]+)(?:[ \t]+[^)\n]*)?\)")
 MD_REF_RE = re.compile(r"^[ \t]{0,3}\[([^\]]+)\]:[ \t]*<?([^>\s]+)>?", re.MULTILINE)
-HTML_LINK_RE = re.compile(r"""<(?:a|img)\b[^>]*?\b(?:href|src)=["']([^"']+)["']""", re.IGNORECASE)
+HTML_TAG_RE = re.compile(r"<(?:a|img|source)\b[^>]*>", re.IGNORECASE)
+HTML_LINK_RE = re.compile(r"""\s(href|src|srcset)\s*=\s*["']([^"']+)["']""", re.IGNORECASE)
+# Commas inside a URL (for example, a data: image) stay part of that candidate.
+SRCSET_RE = re.compile(r"(?:^|,)\s*(\S+?)(?=,?(?:\s|$))")
 SCHEME_RE = re.compile(r"^(?:#|[a-zA-Z][a-zA-Z0-9+.-]*:)")
 
 QML_EXEC_DOCS = (
@@ -301,12 +305,12 @@ def _blank_inline_code(line: str) -> str:
 
 
 def strip_markdown_non_prose(text: str) -> str:
-    """Blank fenced code blocks, inline code spans, and HTML comments while keeping line numbers."""
+    """Blank fenced code blocks, inline code spans, and HTML comments without moving link offsets."""
     out_lines: list[str] = []
     in_fence = False
     fence_char = ""
     fence_len = 0
-    for line in text.splitlines():
+    for line in text.split("\n"):
         m = FENCE_OPEN_RE.match(line)
         if m:
             marker = m.group(1)
@@ -315,33 +319,45 @@ def strip_markdown_non_prose(text: str) -> str:
             rest = line[m.end() :].strip()
             if not in_fence:
                 in_fence, fence_char, fence_len = True, ch, flen
-                out_lines.append("")
-                continue
-            if ch == fence_char and flen >= fence_len and rest == "":
+            elif ch == fence_char and flen >= fence_len and rest == "":
                 in_fence = False
-                out_lines.append("")
-                continue
-        if in_fence:
-            out_lines.append("")
+        if m or in_fence:
+            out_lines.append(" " * len(line))
         else:
             out_lines.append(_blank_inline_code(line))
     joined = "\n".join(out_lines)
     return HTML_COMMENT_RE.sub(lambda match: re.sub(r"[^\n]", " ", match.group(0)), joined)
 
 
-def _check_link_target(root_resolved: Path, doc_rel: str, lineno: int, raw_target: str) -> tuple[str, int, str, str] | None:
-    target = raw_target.strip()
-    if not target:
-        return None
-    if target.startswith("<") and ">" in target:
-        target = target[1 : target.index(">")].strip()
-    else:
-        target = target.split()[0]
-    if not target or SCHEME_RE.match(target):
-        return None
-    path_part = urllib.parse.unquote(target.split("#", 1)[0].split("?", 1)[0])
-    if not path_part:
-        return None
+def _link_targets(prose: str):
+    for m in MD_LINK_RE.finditer(prose):
+        if m[1].startswith("<") and m[1].endswith(">"):
+            yield m.start(1) + 1, m[1][1:-1]
+        else:
+            yield m.start(1), m[1]
+    for m in MD_REF_RE.finditer(prose):
+        yield m.start(2), m[2]
+    for tag in HTML_TAG_RE.finditer(prose):
+        for attr in HTML_LINK_RE.finditer(prose, *tag.span()):
+            if attr[1].lower() == "srcset":
+                for candidate in SRCSET_RE.finditer(attr[2]):
+                    yield attr.start(2) + candidate.start(1), candidate[1]
+            else:
+                yield attr.start(2), attr[2]
+
+
+def relative_link_paths(text: str):
+    """Yield character offsets and paths so packaging can rebase just the local part of a URL."""
+    for offset, target in _link_targets(strip_markdown_non_prose(text)):
+        offset += len(target) - len(target.lstrip())
+        target = target.strip()
+        path = target.split("#", 1)[0].split("?", 1)[0]
+        if path and not SCHEME_RE.match(target):
+            yield offset, path
+
+
+def _check_link_target(root_resolved: Path, doc_rel: str, lineno: int, target: str) -> tuple[str, int, str, str] | None:
+    path_part = urllib.parse.unquote(target)
     doc_dir = (root_resolved / doc_rel).parent
     candidate = (doc_dir / path_part).resolve()
     try:
@@ -364,13 +380,11 @@ def check_markdown_links(root: Path, files: list[str]) -> list[tuple[str, int, s
             raw = (root / rel).read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError):
             continue
-        prose = strip_markdown_non_prose(raw)
-        for pattern, group_idx in ((MD_LINK_RE, 1), (MD_REF_RE, 2), (HTML_LINK_RE, 1)):
-            for m in pattern.finditer(prose):
-                lineno = prose.count("\n", 0, m.start()) + 1
-                finding = _check_link_target(root_resolved, rel, lineno, m.group(group_idx))
-                if finding is not None:
-                    findings.append(finding)
+        for offset, target in relative_link_paths(raw):
+            lineno = raw.count("\n", 0, offset) + 1
+            finding = _check_link_target(root_resolved, rel, lineno, target)
+            if finding is not None:
+                findings.append(finding)
     return findings
 
 
