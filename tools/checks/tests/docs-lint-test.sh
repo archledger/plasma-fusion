@@ -61,6 +61,10 @@ EOF
 
 <a href="previews/Main.webp"><img src="previews/Main.webp" alt="Main"></a>
 <a href="boards/Main.dc.html">source</a>
+<picture>
+  <source srcset="previews/Main.webp 1x, https://example.invalid/Main.webp 2x">
+  <img src="previews/Main.webp" alt="Main">
+</picture>
 EOF
   cat >"$dir/.github/labeler.yml" <<'EOF'
 core:
@@ -162,6 +166,13 @@ t=$(make_clean_tree)
 printf '\n<a href="previews/Nope.webp">missing</a>\n' >>"$t/design/README.md"
 expect_fail "broken relative HTML href in markdown fails" 1 '^design/README\.md:[0-9]+: broken-link .*previews/Nope\.webp' --root "$t"
 
+printf 'img\n' >"$minimal/Main.webp"
+printf '<picture><source srcset="Main.webp 1x, Gone.webp 2x"><img src="Main.webp"></picture>\n' >"$minimal/README.md"
+expect_fail "missing second picture source fails" 1 '^README\.md:1: broken-link .*Gone\.webp' --root "$minimal"
+
+printf '[![badge](Main.webp)](MISSING)\n' >"$minimal/README.md"
+expect_fail "missing link around a badge fails" 1 '^README\.md:1: broken-link .*MISSING' --root "$minimal"
+
 t=$(make_clean_tree)
 printf '\n[escape](../../../../../etc/hosts)\n' >>"$t/docs/README.md"
 expect_fail "relative link escaping repository root fails" 1 '^docs/README\.md:[0-9]+: broken-link ' --root "$t"
@@ -242,45 +253,40 @@ printf '"/usr/share/applications/org.kde.plasma.keyboard.desktop"\n' \
 
 if (cd "$REPO_ROOT" && bash packaging/install-tree.sh \
     --stage "$stub_stage" --plymouth "$stub_ply" --sddm "$stub_sddm" \
-    --destdir "$stub_dest" --prefix /usr >/dev/null 2>&1); then
+    --destdir "$stub_dest" --prefix /usr >/dev/null); then
   inst_docs="$stub_dest/usr/share/plasma-fusion/docs"
-  handbook_out=$(python3 -B - "$inst_docs" <<'PY'
-import pathlib, re, sys
+  expect_pass "all installed handbook links resolve" --root "$inst_docs" --check-readme-width
+  # A live URL also passes the link check, but must not replace a bundled guide or picture.
+  if python3 -B - "$REPO_ROOT" "$inst_docs" <<'PY'
+from pathlib import Path
+import re
+import sys
 
-root = pathlib.Path(sys.argv[1]).resolve()
-link_re = re.compile(r"!?\[[^\]]*\]\(([^)]+)\)")
-checked = [root / "INDEX.md"] + sorted((root / "user").glob("*.md")) + sorted((root / "security").glob("*.md"))
-broken = []
-for f in checked:
-    if not f.is_file():
-        broken.append(f"missing: {f.relative_to(root)}")
-        continue
-    text = re.sub(r"```.*?```", "", f.read_text(encoding="utf-8"), flags=re.DOTALL)
-    for m in link_re.finditer(text):
-        raw = m.group(1).strip().split()[0].split("#")[0]
-        if not raw or raw.startswith(("http://", "https://", "mailto:", "#")):
-            continue
-        target = (f.parent / raw).resolve()
-        try:
-            target.relative_to(root)
-        except ValueError:
-            broken.append(f"{f.relative_to(root)}: escapes docs root: {raw}")
-            continue
-        if not target.exists():
-            broken.append(f"{f.relative_to(root)}: missing target: {raw}")
-if broken:
-    for line in broken:
-        print(line)
-    sys.exit(1)
-print(f"checked {len(checked)} installed handbook files, 0 broken links")
+source, installed = map(Path, sys.argv[1:])
+tag = "v" + (source / "VERSION").read_text().strip()
+repo = "https://github.com/archledger/plasma-fusion"
+readme = (installed / "README.md").read_text(encoding="utf-8")
+for link in ("](INDEX.md)", "](user/SETUP.md)", "](user/TROUBLESHOOTING.md#login-safe-mode)",
+             "](security/release-signing-key.asc)",
+             'srcset="assets/', 'src="assets/screenshots/', 'href="assets/screenshots/',
+             f"{repo}/tree/{tag}/packaging", f"{repo}/blob/{tag}/COPYING"):
+    if link not in readme:
+        sys.exit(f"installed README.md missing {link}")
+if "](README.md)" not in (installed / "INDEX.md").read_text(encoding="utf-8"):
+    sys.exit("installed INDEX.md missing link back to README.md")
+previews = f'https://raw.githubusercontent.com/archledger/plasma-fusion/{tag}/design/previews/'
+if f'src="{previews}' not in (installed / "design/README.md").read_text(encoding="utf-8"):
+    sys.exit("installed design previews need raw images from the release tag")
+examples = re.compile(r"^```.*?^```", re.MULTILINE | re.DOTALL)
+if examples.findall(readme) != examples.findall((source / "README.md").read_text(encoding="utf-8")):
+    sys.exit("packaging changed a README.md code example")
 PY
-  ) && {
-    echo "ok   docs-lint: installed offline handbook links resolve ($handbook_out)"
-  } || {
-    echo "FAIL docs-lint: installed offline handbook has broken links:"
-    printf '%s\n' "$handbook_out" | head -n 20 | sed 's/^/     /'
+  then
+    echo "ok   docs-lint: installed README keeps local content, pinned sources and code examples"
+  else
+    echo "FAIL docs-lint: installed README targets or code examples"
     fail=1
-  }
+  fi
 else
   echo "FAIL docs-lint: install-tree.sh failed on stub stage"
   fail=1

@@ -12,70 +12,94 @@ Global Theme, Plasmoid, KWin script, KDecoration3, KCM, and Qt style plugin
 interfaces. Your installed KDE applications, configuration tools, and files
 stay standard Plasma 6.
 
-## Can I undo everything?
+## How do I undo setup?
 
-Yes. Every `plasma-fusion setup` and `plasma-fusion update` takes a full backup
-first. You can switch back visually in System Settings, revert your entire
-account with `plasma-fusion restore`, return from the KWin fork with
-`install.sh --full-restore`, or remove all packages and optional system themes
-with `install.sh uninstall`. See
-[`UNINSTALL-AND-RECOVERY.md`](UNINSTALL-AND-RECOVERY.md).
+Setup and update back up the desktop settings they change. Use **Plasma Fusion >
+Backup & Reset** to restore the previous look, or `plasma-fusion restore` to
+restore your panels, shortcuts and other saved settings. Packages and the
+system-wide KWin choice stay in place. For switching back to Stock or removing
+packages, follow the [recovery guide](UNINSTALL-AND-RECOVERY.md).
+
+## How do I update Plasma Fusion?
+
+On Arch, complete a full system upgrade before building Stock packages from
+the AUR. On Arch Full, use the matching repository set. If pacman asks to
+remove `plasma-fusion-full`, answer **no** and wait for a compatible set.
+
+In your Plasma session, run `sh "$WORK/install.sh" update` with the
+[verified release installer](SETUP.md#verified-installer). This updates the
+packages, including new ones, then reapplies your account settings. On NixOS
+and Fedora Atomic the installer prints instructions instead.
+
+If you updated packages yourself, run `plasma-fusion update` to reapply
+settings. That command cannot install missing packages. Log out and back in.
 
 ## What happens when my distro updates Plasma or Qt?
 
-Before KWin starts at login, Plasma Fusion's login check
-(`plasma-fusion-gate.sh`, bounded to 4 seconds) compares your installed Plasma,
-KWin, KDecoration, and Qt versions against the tested record.
+Before KWin starts, the login check compares the installed versions and lock
+screen files with the last tested setup. If they differ, **Login Safe Mode**
+can switch to Plasma's lock screen, Folder View and Breeze style, use fallback
+title bars and turn off tablet navigation.
 
-If a version changed, the check switches version-sensitive parts into **Login
-Safe Mode**—using Plasma's own lock screen, Aurorae title bars, Breeze widget
-style, Folder View desktop, and disabling `plasma-fusion-navigation`—so you
-never hit a broken login or locked screen. A single notification explains what
-changed and whether to run `plasma-fusion update` or wait for a rebuilt package.
-
-### Per-distro Plasma / Qt / KWin upgrade survival matrix
-
-| Channel | On Plasma bugfix update (tested series) | On KDecoration / Qt / KWin ABI update | How you return from Safe Mode |
-|---|---|---|---|
-| **Fedora 44 / 45 (Copr)** | Safe Mode activates once; run `plasma-fusion update` | Held compiled part (`-decoration`, `-style`, or `-navigation`) falls back until Copr rebuild arrives | `sudo dnf upgrade` (when rebuilt), then `plasma-fusion update` |
-| **Arch Linux (AUR, stock)** | Safe Mode activates once; pacman hook prints any needed rebuild | Held compiled part falls back; AUR hook names the split package to rebuild | `yay -S --rebuild plasma-fusion-<part>`, then `plasma-fusion update` |
-| **Arch Linux (`[plasma-fusion-full]`)** | Pinned series holds Plasma group; `sudo pacman -Syu` moves the whole set | Wait for a matching set in `[plasma-fusion-full]` (answer **no** if `pacman` asks to remove `plasma-fusion-full`) | `sudo pacman -Syu` once published, then `plasma-fusion update` |
-| **Ubuntu / Kubuntu 26.10 (PPA)** | Safe Mode activates once; run `plasma-fusion update` | Held compiled part falls back until a matching PPA build is published | `sudo apt-get upgrade` (when rebuilt), then `plasma-fusion update` |
-| **Debian testing / KDE neon (`.deb`)** | Safe Mode activates once; run `plasma-fusion update` | Held compiled part falls back until a release `.deb` built for that Qt/KWin/KDecoration ships | Install the verified release `.deb` set, then `plasma-fusion update` |
-| **NixOS (unstable flake)** | `nixos-rebuild switch` compiles all parts against your system's `kdePackages` | No ABI drift within a generation (rebuilt together at `nixos-rebuild`); Safe Mode still checks the new Plasma versions | `plasma-fusion update` after `nixos-rebuild switch` |
+Run `plasma-fusion status` to see what changed. On a supported Plasma series,
+`plasma-fusion update` records the new versions. Incompatible plugins stay off
+until you install matching builds. See [Login Safe Mode](TROUBLESHOOTING.md#login-safe-mode).
 
 ## Why is there a KWin fork, and do I need it?
 
-Most users do **not** need it and should stay on the **Stock** profile.
+Stay on **Stock** for Snap Layouts (`Meta+Z`), Workspace Sets, the scratchpad,
+Drag Shelf and dock badges. The [Full profile](FULL-PROFILE.md) adds dynamic
+tiling, tablet swipe navigation, cleanup of hidden window thumbnails and
+capture exclusion for directly shared windows.
 
-The opt-in **Full** profile (Fedora 44 and Arch Linux only) pins a maintained
-KWin fork (`archledger/kwin`) in a separate repository solely for three
-compositor-side capabilities upstream KWin does not provide yet: per-workspace
-Master/Stack and Dwindle dynamic tiling, native offscreen opacity for the
-tablet swipe navigation effect, and reliable hidden window thumbnails.
+Full replaces KWin system-wide. Security fixes can lag your distribution by
+days. On Arch it places `[plasma-fusion-full]` above `[core]` and `[extra]`.
+Full is tested on Fedora 44 and Arch Linux `x86_64`. Arch derivatives may
+ship different builds and are untested for Full.
 
-The trade-off is honest: KWin security fixes arrive on the fork's integration
-cadence, which can lag distribution updates by days. On Arch Linux, the
-`[plasma-fusion-full]` repository is placed **above `[core]` and `[extra]`** in
-`/etc/pacman.conf` so `kwin-fusion` wins replacement transactions; review that
-trust trade-off in
-[`SECURITY-ASSURANCE.md`](../SECURITY-ASSURANCE.md#313-stock-vs-full-profile-trust-comparison-and-archledgerkwin)
-and [`docs/full-profile.md`](../full-profile.md).
+## How do I arrange windows on Full?
+
+Use the layout control beside the clock to choose **Master/Stack**, **Dwindle**
+or **Columns** for this workspace. Choose **Floating** to stop tiling. XWayland
+windows stay floating. For drag-to-swap, drop a tiled window in the center of
+another tile on the same screen. **Toggle Tile Zoom** expands the focused tile
+without losing the layout. Repeat to restore it.
+
+Under **System Settings > Appearance & Style > Plasma Fusion > Windows & Input >
+Tiling**, set the default for new workspaces, adjust gaps and master width, or
+choose a [shortcut preset](SHORTCUTS.md#unbound-dynamic-tiling-actions-full-profile).
+
+## What do the privacy tiles cover?
+
+Open Quick Settings (`Meta+A`), click the pencil and add **Pre-call check** and
+**Presentation** from **Hidden tiles**. Click **Done**. The tile face toggles
+the feature. The arrow opens its options.
+
+- **Pre-call check:** select **Test camera** to start a preview. The **Mic &
+  camera kill switch** mutes microphones and blocks PipeWire cameras through
+  WirePlumber, including portal streams. Apps can still open `/dev/video*`
+  directly. Use a physical shutter when you need to block the lens.
+- **Presentation:** configure **Exclude sensitive apps** and turn on
+  **Presentation Privacy Curtain** on that page. The tile face and keyboard
+  shortcut use the default switches and the saved app list, ignoring unsaved
+  changes. On stock KWin 6.8.4, matching windows are
+  hidden in full-screen and region captures and screenshots.
+  **Directly sharing a single window over PipeWire
+  requires Full for exclusion.** Check the shared view before showing private
+  content.
 
 ## What runs as root on the Stock profile?
 
-Almost all of Plasma Fusion runs as your normal user account. Installing the
-packages runs no install scriptlets, ships no setuid binaries, and starts no
-persistent system daemons. On the **Stock** profile, root privilege is limited
-to:
+The installer uses `sudo` for package and repository changes. The desktop
+runs as your normal user. These system features also use root privileges:
 
-- **Battery Charge Limit (`plasma-fusion-charge-limit`):** a 271-line helper
+- **Battery Charge Limit (`plasma-fusion-charge-limit`):** a helper
   invoked via `pkexec` (`org.plasmafusion.charge-limit`) plus a static
-  udev-triggered oneshot boot unit and 11-line `system-sleep` hook that persist
+  udev-triggered oneshot boot unit and `system-sleep` hook that persist
   a configured `50–99%` hardware threshold. By design, the **active local
   session** applies thresholds without a password prompt (`allow_active=yes`),
   while inactive and remote sessions are denied (`allow_inactive=no`,
-  `allow_any=no`). On shared or hardened machines, add the 3-line polkit rule
+  `allow_any=no`). On shared or hardened machines, add the polkit rule
   in [`AUDIT-GUIDE.md`](../security/AUDIT-GUIDE.md#requiring-authentication-for-charge-limit)
   to require an admin password prompt.
 - **Optional root-only visuals (never run automatically):** `greeter-apply.sh`
@@ -84,8 +108,7 @@ to:
 
 ## What network calls does Plasma Fusion make?
 
-Zero telemetry, zero listening sockets, and zero network traffic by default.
-Only three user-opted features make network requests:
+Plasma Fusion sends no telemetry. These features use the network:
 
 1. **Installer (`scripts/install.sh`):** only when you explicitly run it to
    fetch verified release assets or configure distribution repositories.
@@ -96,6 +119,8 @@ Only three user-opted features make network requests:
 3. **Captive Portal Sign in:** runs `plasma-fusion-portal-login` only when you
    explicitly click **Sign in** on a portal-flagged Wi-Fi network (never when
    opening or viewing Quick Settings).
+4. **Drag Shelf:** sends files over the local network when you choose a KDE
+   Connect or LocalSend target. Collecting files on the shelf stays local.
 
 For the full threat model and security boundaries, see
 [`docs/SECURITY-ASSURANCE.md`](../SECURITY-ASSURANCE.md).
@@ -114,10 +139,9 @@ automatic LibreOffice guard works around LibreOffice's Wayland scaling bug
 
 ## Does Plasma Fusion support multi-user computers?
 
-Yes. Installing the packages touches nothing inside any home directory. Each
-user opts in separately by running `plasma-fusion setup` in their own Plasma
-session. Only the optional root commands (`greeter-apply.sh` and
-`plymouth-install.sh`) change machine-wide login or boot visuals.
+Yes. Install packages once. Each user runs `plasma-fusion setup` in their own
+Plasma session. The KWin profile, optional login screen and boot splash apply
+to everyone on the machine.
 
 ## How does Dark / Light / Follow sunset work?
 

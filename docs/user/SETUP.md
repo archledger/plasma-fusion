@@ -5,14 +5,15 @@ SPDX-License-Identifier: CC-BY-SA-4.0
 
 # Installation & setup
 
-Plasma Fusion installs system packages cleanly and applies desktop settings per
-user account after taking a full backup. You can preview any step with
-`--dry-run` and undo account changes anytime with `plasma-fusion restore`.
+Choose one installation method: [native packages](#native-distribution-channels)
+or the [verified installer](#verified-installer). Packages apply to the whole
+machine. Setup backs up the desktop settings it changes for your account.
+Use `plasma-fusion restore` to put them back.
 
 <details>
-<summary><strong>Preview: Stock Plasma 6 Breeze vs. Plasma Fusion 0.11.0</strong></summary>
+<summary><strong>Preview: Plasma 6 Breeze and Plasma Fusion</strong></summary>
 
-![50/50 split comparing Stock Plasma 6 Breeze on the left with Plasma Fusion 0.11.0 on the right](../assets/screenshots/before-after.webp)
+![Plasma 6 Breeze and Plasma Fusion desktops side by side](../assets/screenshots/before-after.webp)
 
 </details>
 
@@ -36,11 +37,11 @@ plasmashell --version
 |---|---|
 | Fedora 44, 45 | Copr `archledger/plasma-fusion` (full profile on Fedora 44) |
 | Fedora Atomic (Kinoite) | Prints `rpm-ostree` steps (never mutates `/etc`) |
-| Arch Linux & derivatives | AUR `plasma-fusion` (`yay`/`paru`; full profile qualified on Arch) |
+| Arch Linux & derivatives | Stock via the AUR (`yay`/`paru`). Full is qualified only on Arch Linux `x86_64`, not its derivatives. |
 | Ubuntu / Kubuntu 26.10 | PPA `ppa:archledger/plasma-fusion` |
 | KDE neon | Release `.deb` packages (`~neon1`), GPG-verified |
 | Debian testing / unstable | Release `.deb` packages (`~testing1`), GPG-verified |
-| Other Debian/Ubuntu (Plasma 6.7+) | Shared `.deb` package only (no compiled plugins) |
+| Other Debian/Ubuntu (Plasma 6.7 or 6.8) | Shared `.deb` package only (no compiled plugins) |
 | NixOS (unstable) | Prints flake / module config ([`nixos.md`](../parts/nixos.md)) |
 | RHEL / Rocky / Alma / CentOS | **Refused** (no Copr chroot; nothing changed) |
 | SteamOS | **Refused** (read-only image; nothing changed) |
@@ -48,8 +49,11 @@ plasmashell --version
 
 ## Native distribution channels
 
-Install from your distribution's native package channel first, then run
-`plasma-fusion setup` inside your Plasma session.
+For a new Stock installation, follow the instructions for your distribution
+and run `plasma-fusion setup` inside your Plasma session. The complete
+`0.12.0` set has eight core packages: one shared package and seven compiled
+parts, including `plasma-fusion-launcherentry` for dock badges and progress.
+Fedora's `plasma-fusion-notifications` applet is optional.
 
 ### Fedora 44 & 45 (Copr)
 
@@ -63,6 +67,17 @@ plasma-fusion setup
 ```
 
 ### Arch Linux (AUR)
+
+If you already use **Full**, follow [Updating Full](FULL-PROFILE.md#updating-full)
+instead. For Stock, complete a full system upgrade before building the AUR
+packages. If the upgrade fails, stop. If KWin changed, log out and back in
+before setup.
+
+```sh
+sudo pacman -Syu
+```
+
+Use `yay` or substitute `paru`:
 
 ```sh
 yay -S --needed plasma-fusion plasma-fusion-decoration \
@@ -85,6 +100,9 @@ plasma-fusion setup
 ```
 
 ### Debian testing / unstable & KDE neon (`.deb`)
+
+On KDE neon, update the system in Discover first. Log out and back in after
+a Plasma upgrade.
 
 GitHub Releases rewrites `~` in `.deb` filenames to `.` on upload (`~testing1`
 → `.testing1`, `~neon1` → `.neon1`), while `SHA256SUMS` keeps the original `~`
@@ -113,104 +131,98 @@ with `nixos-rebuild switch`, then run `plasma-fusion setup` in your session.
 Full NixOS options (including SDDM, Plymouth, and `aarch64` builds) are in
 [`docs/parts/nixos.md`](../parts/nixos.md).
 
-## Alternative: verified one-step installer
+## Verified installer
 
-If you prefer a single automated script that detects your channel, verifies
-`.deb` downloads, or opts into the Full profile, download the release installer
-and its signed checksum file, verify the GPG signature against the pinned
-release key (`F350 5339 8E3C 80FE 2089 1B82 C10B 8492 BD7F 30C6`, also in
-[`.github/release-signing-key.asc`](../../.github/release-signing-key.asc)),
-inspect the script, and preview the plan before running:
+Before installing or updating:
 
-```bash
-(
-  set -euo pipefail
-  v=v0.12.0
-  fp=F35053398E3C80FE20891B82C10B8492BD7F30C6
-  base="https://github.com/archledger/plasma-fusion/releases/download/$v"
-  raw="https://raw.githubusercontent.com/archledger/plasma-fusion/$v"
-  work=$(mktemp -d)
-  gpg_tmp="$work/gnupg"
-  mkdir -p -m 700 "$gpg_tmp"
-  trap 'rm -rf "$work"' EXIT
+- On Stock Arch, complete `sudo pacman -Syu` and have `yay` or `paru` installed.
+  If KWin changed, log out and back in first.
+- On Arch Full, the installer runs `sudo pacman -Syu`. If pacman asks to
+  remove `plasma-fusion-full`, answer **no** and wait for a matching set.
+- On KDE neon, update in Discover first.
+- On NixOS and Fedora Atomic, the script prints instructions.
 
-  for f in install.sh SHA256SUMS SHA256SUMS.asc; do
-    curl -fsSL "$base/$f" -o "$work/$f"
-  done
-  curl -fsSL "$raw/.github/release-signing-key.asc" -o "$work/key.asc"
-  GNUPGHOME="$gpg_tmp" gpg --batch --import "$work/key.asc"
-  GNUPGHOME="$gpg_tmp" gpg --batch --status-fd 1 \
-    --verify "$work/SHA256SUMS.asc" "$work/SHA256SUMS" \
-    | grep -Eq "^\[GNUPG:\] VALIDSIG $fp "
-  (
-    cd "$work"
-    line=$(awk '$2=="install.sh"||$2=="*install.sh"' SHA256SUMS)
-    [ "$(printf '%s\n' "$line" | grep -c .)" = 1 ]
-    printf '%s\n' "$line" | sha256sum -c -
-  )
-  less "$work/install.sh"       # press q when done inspecting
-  sh "$work/install.sh" --dry-run
-  # sh "$work/install.sh"       # uncomment once satisfied
-)
+In a Bash terminal in your Plasma session, follow
+[step 1 of VERIFY.md](../security/VERIFY.md#1-verify-and-inspect-installsh-before-running-it)
+for `v0.12.0` through `less "$WORK/install.sh"`. Check the
+[release key](../../.github/release-signing-key.asc)
+fingerprint `F350 5339 8E3C 80FE 2089 1B82 C10B 8492 BD7F 30C6`, the signed
+checksums and the script. Stop if any check fails.
+
+Keep that shell open and leave `$WORK` in place until you finish. Choose **one**
+action below. Run the preview first, review the plan, then run the second line
+if you agree. Run the installer as your normal user. It requests `sudo` when
+needed.
+
+**New Stock installation** (on Fedora 44 press Enter for Stock):
+
+```sh
+sh "$WORK/install.sh" --dry-run
+sh "$WORK/install.sh"
 ```
 
-Full offline verification steps (including `.deb` packages, signed git tags,
-and the Arch full-profile key) are in
-[`docs/security/VERIFY.md`](../security/VERIFY.md).
+**Opt into [Full](FULL-PROFILE.md)** on Fedora 44 or Arch Linux `x86_64`:
 
-The installer runs as your normal user, asks for `sudo` only for the package
-step, shows its complete plan, and waits for confirmation. For the full option
-list, see [`docs/parts/installer.md`](../parts/installer.md).
+```sh
+sh "$WORK/install.sh" --full --dry-run
+sh "$WORK/install.sh" --full
+```
 
-> [!IMPORTANT]
-> **Log out and sign back in once after installing or updating.** KWin loads
-> declarative window scripts (Snap Layouts, placement memory, dynamic
-> workspaces, tablet posture), fonts, the lock screen drop-in, and session
-> environment variables (`GTK_USE_PORTAL=1` and grayscale Qt Quick text
-> antialiasing) at login.
+**Update an existing installation** on either profile:
 
-## System scope vs Account scope
+```sh
+sh "$WORK/install.sh" update --dry-run
+sh "$WORK/install.sh" update
+```
 
-Installing packages never writes into any user's home directory. Every user on
-the computer chooses whether to apply Plasma Fusion to their own account:
+`install.sh update` updates packages and runs `plasma-fusion update` for your
+account. Log out and back in after a successful install or update.
+
+When finished, use the cleanup step in [VERIFY.md](../security/VERIFY.md).
+In a new shell, repeat verification to create a fresh `$WORK`.
+
+## Account setup
+
+The installer normally runs setup for the current user after a fresh install.
+Other users can opt in separately:
 
 - **Packages only (SSH or multi-user):** pass `--package-only` to `install.sh`.
 - **Apply for your account:** run `plasma-fusion setup` inside a terminal in
-  your Plasma session. It backs up your current desktop first.
+  your Plasma session. It backs up the settings it changes.
 - **Common setup flags:** `--dry-run`, `--light`, `--dark`, `--auto` (Follow
   sunset), `--keep-layout`, `--keep-shortcuts`, `--pen`, `--hot-corner`.
-- **After later package updates:** run `plasma-fusion update` (keeps your dark/
-  light choice and custom settings).
+- **After updating packages manually:** run `plasma-fusion update` in each
+  configured account. It reapplies settings and keeps your theme choice.
+  It cannot download, repair or upgrade packages.
+
+### Optional app compatibility
+
+Pass these options to `plasma-fusion setup` in your Plasma session:
+
+- `--flatpak` shares GTK 3/4, font and icon settings read-only with Flatpak
+  apps for this user. `--no-flatpak` removes the overrides Plasma Fusion added.
+- `--electron-wayland` sets `ELECTRON_OZONE_PLATFORM_HINT=auto` at the next
+  login. Try it if legacy Electron 28–37 apps look blurry on scaled displays.
+  Use `--no-electron-wayland` to remove the hint.
 
 ## Stock vs Full profile
 
-Most users should stay on the **Stock** profile (the default). **Every `v0.12.0`
-productivity tool works on Stock**—including Clipboard & Snippets 2.0, Launcher
-2.0, Quick Settings ergonomics, Quick Look archive/Markdown/CSV previews,
-CopyText Pin/Color/QR/OCR, Drag Shelf, Workspace Sets, Scratchpad, Live Chips
-2.0, Presentation Privacy Curtain (full-screen, region, and screenshot capture
-exclusion on Stock; direct single-window PipeWire capture redaction requires
-Full), v2 profile export/import, and persistent Charge Limits. The **Full**
-profile is opt-in and ships only on Fedora 44 and Arch Linux.
+Stock is the default. Full replaces the system's KWin for every user.
+Read the [privacy limits](FAQ.md#what-do-the-privacy-tiles-cover) before
+relying on the microphone, camera or screen sharing controls.
 
 | Feature | Stock (default, recommended) | Full (opt-in: Fedora 44 & Arch) |
 |---|---|---|
 | Compositor | Your distribution's stock KWin | Pinned KWin fork (`archledger/kwin`) |
-| KWin security updates | Immediate from your distro | Fork cadence (can lag by days) |
+| KWin security updates | Your distribution's schedule | Fork schedule (can lag by days) |
 | Arch repo precedence | Standard `[core]`/`[extra]` + AUR | `[plasma-fusion-full]` placed above `[core]`/`[extra]` in `/etc/pacman.conf` |
 | Theme, widgets, Snap Layouts | Yes | Yes |
-| All `v0.12.0` tools (Quick Look, CopyText, Snippets, Launcher 2.0, Drag Shelf, Workspace Sets, Charge Limit, v2 profiles) | Yes | Yes |
-| Dynamic tiling (Master/Stack, Dwindle, Columns) | No | Yes (per-workspace) |
-| Native tablet swipe gestures, split-pair switcher cards & `FusionPenFilter` | Stock KWin edges / standard switcher | Yes (`plasma-fusion-navigation` on fork offscreen opacity) |
-| `WindowThumbnail` source lifecycle | Stock KWin thumbnail cache | Bounded per-(view, client) cleanup (`plasmaFusionThumbnailSourceLifecycleVersion`) |
-| Reversible | `plasma-fusion restore` | `install.sh --full-restore` *(TTY / SSH required on Arch)* |
-
-On a fresh Fedora 44 terminal install, `install.sh` asks which profile you want
-(Enter keeps Stock). On Fedora 44 or Arch, pass `--full` to opt in explicitly:
-
-```sh
-sh install.sh --full
-```
+| Workspace Sets, scratchpad, Drag Shelf, Quick Look, Copy Text and Snippets | Yes | Yes |
+| Presentation: exclude listed apps from capture | Full screen, regions and screenshots on KWin 6.8.4 | Also direct single-window PipeWire sharing |
+| Dynamic tiling (Master/Stack, Dwindle, Columns) | No | Per workspace, with Tile Zoom and drag-to-swap |
+| Tablet navigation | Standard KWin edges and switcher | Swipe gestures, split-pair switcher cards and pen scrolling |
+| Hidden window previews | Standard KWin thumbnail cache | Releases unused thumbnail sources |
+| Return to the distribution's KWin | Already in use | `install.sh --full-restore` (TTY or SSH outside Plasma on Arch) |
 
 See [`FULL-PROFILE.md`](FULL-PROFILE.md) for the user overview and trade-offs,
 [`docs/full-profile.md`](../full-profile.md) for packaging pins, and
@@ -218,8 +230,8 @@ See [`FULL-PROFILE.md`](FULL-PROFILE.md) for the user overview and trade-offs,
 
 ## Optional: login screen & boot splash
 
-Package installation and `plasma-fusion setup` never touch your login screen or
-boot splash. Both are optional root commands and can be undone independently.
+These optional changes apply to everyone and can be undone independently.
+On NixOS, use the [module options](../parts/nixos.md) instead.
 
 ### Login screen (`plasma-login-manager` or SDDM)
 
@@ -227,9 +239,11 @@ boot splash. Both are optional root commands and can be undone independently.
 sudo /usr/share/plasma-fusion/tools/system/greeter-apply.sh
 ```
 
-On HiDPI displays running `plasma-login-manager`, pass your session display
-configuration so the greeter matches your desktop scale instead of rendering at
-100 %:
+For `plasma-login-manager`, this command automatically copies your
+`~/.config/kwinoutputconfig.json` if it contains an enabled display scaled
+above or below 100% and the greeter has no scaled display of its own.
+Pass `--no-display-sync` to skip this copy. To replace an existing greeter
+layout with yours, use `--display-from` instead:
 
 ```sh
 sudo /usr/share/plasma-fusion/tools/system/greeter-apply.sh \
@@ -251,7 +265,7 @@ bootloader. Undo with `plymouth-uninstall.sh`.
 
 ## Finish: log out and back in once
 
-After `plasma-fusion setup` finishes, log out and sign back in once. That lets
+After installing or updating, log out and sign back in once. That lets
 the session environment (grayscale Qt Quick text antialiasing and
 `GTK_USE_PORTAL=1`), fonts, lock screen, and KWin scripts start cleanly.
 

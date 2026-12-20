@@ -1,8 +1,11 @@
 # Login check (update safety) and switching back
 
-Status: **shipped on all six distribution channels** (Fedora Copr, Arch AUR and `[plasma-fusion-full]`,
-Ubuntu PPA, Debian testing, KDE neon, and NixOS) and verified across the six-distro release VM
-matrix for `v0.11.0`. Covers the lock screen, `decoration-cpp` (`#305`, exact `kdecoration` + `qt`),
+The `v0.12.0` [release tests](release-tests.md) checked login on six stock systems: Fedora 44,
+Arch Linux, Ubuntu 26.10, Debian testing, KDE neon and NixOS 26.11. All six reported
+`launcherentry: installed` and `switched off: nothing`. The [dock](shell-dock.md) loads
+LauncherEntry when available; it has no separate login check.
+
+The check covers the lock screen, `decoration-cpp` (`#305`, exact `kdecoration` + `qt`),
 `style-cpp` (exact `qt` + minimum `kf`), `navigation-cpp` (exact `kwin`), desktop containment, and
 tested Plasma series (`packaging/tested-plasma.txt`). Historical initial build and review notes
 from 2026-09-30 are preserved in the log below.
@@ -89,12 +92,13 @@ parts before the stub's 4 s timeout (`tests/gate-unit.sh`, `r9`).
 | style | effective `kdeglobals [KDE] widgetStyle=PlasmaFusion` (user file or kdedefaults) | tested versions, `styles/plasmafusionstyle.so` installed, `built-against/style` usable: exactly its `qt`, and its `kf` release or a later one of the same major version (`docs/parts/style-cpp.md`, "Version rule") |
 | navigation (TABLET2 N1) | installed effect and `kwinrc [Plugins] plasmafusion_navigationEnabled` enabled according to KConfig (see "Navigation effect") | Fusion theme, tested versions, one `kwin` in `built-against/navigation` matching installed KWin exactly |
 | desktop (TABLET2 H1) | a top-level `[Containments][N]` group of the user's `plasma-org.kde.plasma.desktop-appletsrc` has `plugin=org.plasmafusion.desktop` (the Folder View fork, `docs/parts/desktop.md`) | Fusion theme, tested versions, the package installed |
-| snap, attach, placement, workspaces | `kwinrc [Plugins] plasmafusion-snapEnabled` / `plasmafusion-attachEnabled` / `plasmafusion-placementEnabled` / `plasmafusion-workspacesEnabled` = true (the dynamic workspaces only where the user turned them on) | Fusion theme |
+| snap, attach, placement, workspaces, scratchpad, presentation | the corresponding `kwinrc [Plugins] plasmafusion-<name>Enabled` key is `true` (dynamic workspaces only where the user turned them on) | Fusion theme |
 | outline | `kwinrc [Outline] QmlPath` contains `plasmafusion` | Fusion theme |
 | switcher | effective `kwinrc [TabBox]` or `[TabBoxAlternative] LayoutName=org.plasmafusion.switcher` | Fusion theme |
 | tablet (DEVICE-1) | effective `kwinrc [Plugins] plasmafusion-tabletEnabled=true` | Fusion theme |
 | inputmethod (DEVICE-1) | user `kwinrc [Wayland] InputMethod` empty or plasma-keyboard (the Fusion keyboard policy's values: `org.kde.plasma.keyboard.desktop` in the `applications/` directory of `/usr/share` or another system data directory in `XDG_DATA_DIRS`, where the policy looks, such as the NixOS system profile; test `t4b`. A copy in the user's own data directory is the user's: `t4c`) | Fusion theme |
 | powerfx, pengarage (DEVICE-1) | `~/.config/systemd/user/graphical-session.target.wants/plasma-fusion-{powerfx,pen-garage}.service` exists | Fusion theme |
+| gtkcss | `~/.config/gtk-3.0/gtk.css` or `~/.config/gtk-4.0/gtk.css` imports `plasma-fusion.css` | Fusion theme |
 
 "Fusion theme": `kdeglobals [KDE] LookAndFeelPackage` is `org.plasmafusion.dark.desktop` or
 `org.plasmafusion.light.desktop` ("My previous desktop" is not), or automatic light/dark switching
@@ -121,7 +125,7 @@ Switching off (recorded first in `gate/off`, then written):
 | decoration | when `~/.config/kdedefaults` (the Global Theme) names `org.kde.kwin.aurorae.v2` with `__aurorae__svg__PlasmaFusion{Dark,Light}`: the user's `library` and `theme` keys are removed, so the title bars follow a light/dark switch startplasma makes after the check (with Follow sunset it writes only kdedefaults). Otherwise user `kwinrc` `library=org.kde.kwin.aurorae.v2`, `theme=__aurorae__svg__PlasmaFusion{Dark,Light}` (variant from the Global Theme, else the colour scheme's name or window colour); with `plasmafusionrc [Decoration] ButtonStyle=LeftCircles` the `-Left` theme and `ButtonsOnLeft=XIA`, `ButtonsOnRight=_` as the settings module does; Breeze if the Aurorae themes are missing. A missing `.so` falls back quietly without a notification; an unusable `built-against/decoration` or a KDecoration/Qt mismatch holds it across logins and `deploy` and queues channel-aware recovery advice naming "the Aurorae title bars" (or "the Breeze title bars" when Aurorae is missing; see "A window decoration built for another KDecoration or Qt" below) |
 | shadowcsd | pure-awk edit under bounded `flock -x -w 1` on `~/.local/state/plasma-fusion/shadow-csd-rules.lock` (zero Python at login): saves each managed `[<uuid>]` block verbatim to `gate/saved/shadowcsd-<uuid>.ini`, strips the two managed groups and removes their UUIDs from `[General] Order=` (and legacy `rules=` if present, never touching `count=` or creating `rules=`), removing an emptied `kwinrulesrc` (record kind `shadowcsd`, allowlisted strictly to the two UUIDs). On return to Plasma Fusion with Plasma `>= 6.8` and `org.plasmafusion.decoration` active (including restoring in the same login as `decoration`), appends the saved blocks back at the end of `Order=` (and legacy non-empty `rules=`) so any user rules added during the hold stay ahead, unless `plasmafusionrc [Decoration] ShadowCsd=false` (which clears the hold and saved copies without restoring). Unit tests: `tests/gate-unit.sh` cases `sc1`–`sc6` |
 | style | writes `kdeglobals [KDE] widgetStyle=Breeze` (or drops the user override when kdedefaults already sets `Breeze` under another theme). A missing `styles/plasmafusionstyle.so` falls back quietly without a notification; an unusable `built-against/style` or a Plasma/Qt update queues one notification naming "the Breeze widget style". The notice explains which Qt build or compatible KDE Frameworks release the style needs ("A widget style built for another Qt" below) |
-| snap, attach, placement, workspaces | the `[Plugins]` key removed (the scripts are `EnabledByDefault: false`) |
+| snap, attach, placement, workspaces, scratchpad, presentation | the corresponding `[Plugins]` key removed (the scripts are `EnabledByDefault: false`) |
 | outline | `[Outline] QmlPath` removed (KWin's own outline) |
 | switcher | `LayoutName` removed, or set to KWin's default `thumbnail_grid` where kdedefaults still names the Fusion switcher (a Global Theme without a switcher of its own, such as Breeze, leaves it there); `DesktopMode=0` and `HighlightWindows=false` (fusion-config.sh's values for the Fusion switcher) removed |
 | tablet | `plasmafusion-tabletEnabled=false` written (not removed: the script's EnabledByDefault is not the check's to know) |
@@ -187,7 +191,8 @@ A part switched off because of the Global Theme is switched off once: if the use
 again under that theme (for example snap layouts under Breeze), it stays on. Parts held off because
 of an update are enforced at every login.
 
-Notification: when the check holds the lock screen or the decoration off because of an update,
+Notification: when the check holds the lock screen, decoration, widget style, navigation effect
+or desktop off because of an update,
 it writes `gate/notify` (summary "Safe mode after a Plasma change", body with the changed versions
 and what the session uses, and the command recorded by `deploy` as the way back — `plasma-fusion
 update` for packaged installs, or the calling `fusion-config.sh` path for source-tree checkouts,

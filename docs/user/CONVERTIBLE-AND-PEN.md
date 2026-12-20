@@ -42,7 +42,7 @@ tablet posture.
 
 ## Split screen & saved App Pairs
 
-![Tablet posture split screen showing 44 px touch Top Bar, on-screen keyboard button, borderless Dolphin and Kate, and white center split divider handle](../assets/screenshots/tablet-split.webp)
+![Tablet posture with a touch top bar, on-screen keyboard button and a white divider between borderless Dolphin and KWrite windows](../assets/screenshots/tablet-split.webp)
 
 In full-screen tablet mode, apps fill the screen without title bars (the
 top-bar app pill holds the window controls, and the top bar shows a dedicated

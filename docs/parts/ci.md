@@ -342,8 +342,9 @@ clean, `1` on findings, `2` on usage errors):
   across tracked Markdown files and scripts (including extensionless shebang scripts).
 - `board-missing`: requires every `design/boards/<Name>.dc.html` board to be referenced in
   `design/README.md`.
-- `broken-link`: validates relative Markdown (`[...](...)`, reference-style `[id]: ...`) and HTML
-  (`href=`, `src=`) links across tracked Markdown files and rejects links that escape the
+- `broken-link`: validates relative Markdown links (including both targets of linked badges,
+  and reference-style `[id]: ...`) and HTML `href`, `src` and `srcset` paths across tracked
+  Markdown files. It rejects links that escape the
   repository root or point to missing targets.
 - `unlabelled-package`: requires every top-level directory under `packages/` to match a glob in
   `.github/labeler.yml`.
@@ -356,6 +357,9 @@ clean, `1` on findings, `2` on usage errors):
 Run it locally with `python3 tools/checks/docs-lint.py --check-readme-width` (`--root DIR` checks
 an alternate tree). Its fixture and installed-handbook self-test suite lives in
 `tools/checks/tests/docs-lint-test.sh` and runs as part of `tools/checks/tests/run.sh`.
+The test stages the handbook and checks every installed Markdown file, including the
+top-level README. It also checks local pictures and guides, versioned source links
+and preservation of the README's fenced examples.
 
 ## Dynamic analysis
 

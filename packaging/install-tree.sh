@@ -207,35 +207,64 @@ done | LC_ALL=C sort >"$dest/plasma-fusion/items.txt"
 # The command (setup, update, status, restore, drop-user-copy).
 install -Dm 0755 tools/plasma-fusion "$DESTDIR$PREFIX/bin/plasma-fusion"
 
-# Documentation: install the offline handbook and its referenced guides, policies, and signing
-# keys under share/plasma-fusion/docs/ so relative links in INDEX.md, user/*.md, and security/*.md
-# resolve locally without escaping the installed documentation tree.
-mkdir -p "$dest/plasma-fusion/docs"/{parts,user,security,adr,design,po,assets/screenshots}
-install -m 0644 README.md AGENTS.md CHANGELOG.md CODE_OF_CONDUCT.md CONTRIBUTING.md GOVERNANCE.md \
-  SECURITY.md "$dest/plasma-fusion/docs/"
-for f in docs/*.md; do
-  [ "${f##*/}" = README.md ] && continue
-  install -m 0644 "$f" "$dest/plasma-fusion/docs/"
-done
-install -m 0644 docs/README.md "$dest/plasma-fusion/docs/INDEX.md"
-install -m 0644 docs/user/*.md "$dest/plasma-fusion/docs/user/"
-install -m 0644 docs/parts/*.md "$dest/plasma-fusion/docs/parts/"
-install -m 0644 docs/security/*.md .github/release-signing-key.asc .github/arch-repo-signing-key.asc \
-  "$dest/plasma-fusion/docs/security/"
-install -m 0644 docs/adr/*.md "$dest/plasma-fusion/docs/adr/"
-install -m 0644 docs/assets/*.svg "$dest/plasma-fusion/docs/assets/"
-install -m 0644 docs/assets/screenshots/*.webp "$dest/plasma-fusion/docs/assets/screenshots/"
-install -m 0644 design/README.md "$dest/plasma-fusion/docs/design/"
-install -m 0644 po/README.md "$dest/plasma-fusion/docs/po/"
-# Adjust repo-root relative links in the installed handbook copies so every target resolves offline.
-replace "$dest/plasma-fusion/docs/INDEX.md" "](../" "]("
-replace "$dest/plasma-fusion/docs/user/FAQ.md" "](../../po/README.md)" "](../po/README.md)"
-replace "$dest/plasma-fusion/docs/user/SETUP.md" "](../../.github/release-signing-key.asc)" \
-  "](../security/release-signing-key.asc)"
-replace "$dest/plasma-fusion/docs/security/VERIFY.md" "](../../.github/" "]("
-replace "$dest/plasma-fusion/docs/ARCHITECTURE.md" "](../design/README.md)" "](design/README.md)"
-replace "$dest/plasma-fusion/docs/SECURITY-ASSURANCE.md" "](../" "]("
-replace "$dest/plasma-fusion/docs/changelog-archive.md" "](../CHANGELOG.md)" "](CHANGELOG.md)"
+# The repository and docs/ share one installed directory. Resolve links in the source layout
+# first so a reference to either README still reaches the right page after the move.
+python3 -B - "$dest/plasma-fusion/docs" \
+  README.md AGENTS.md CHANGELOG.md CODE_OF_CONDUCT.md CONTRIBUTING.md GOVERNANCE.md SECURITY.md \
+  docs/*.md docs/{user,parts,security,adr}/*.md design/README.md po/README.md \
+  docs/assets/*.svg docs/assets/screenshots/*.webp \
+  .github/release-signing-key.asc .github/arch-repo-signing-key.asc <<'PY'
+import os
+from pathlib import Path
+import runpy
+import shutil
+import sys
+from urllib.parse import quote, unquote
+
+root = Path(sys.argv[1])
+source = Path.cwd()
+links = runpy.run_path("tools/checks/docs-lint.py")["relative_link_paths"]
+tag = "v" + Path("VERSION").read_text().strip()
+files = {}
+for name in sys.argv[2:]:
+    if name == "docs/README.md":
+        dest = "INDEX.md"
+    elif name.startswith(".github/"):
+        dest = "security/" + Path(name).name
+    else:
+        dest = name.removeprefix("docs/")
+    files[Path(name)] = Path(dest)
+bundled = {src.parent: dst.parent for src, dst in files.items() if src.parent != Path(".github")}
+bundled.update(files)
+
+
+def destination(src, dst, path):
+    target = Path(os.path.normpath(src.parent / unquote(path)))
+    if target.is_absolute() or not target.resolve().is_relative_to(source) or not target.exists():
+        sys.exit(f"install-tree: invalid link in {src}: {path}")
+    if target in bundled:
+        local = os.path.relpath(bundled[target], dst.parent)
+        return quote(local) + ("/" if path.endswith("/") else "")
+    # A GitHub file page cannot serve as an embedded design preview.
+    url_path = quote(str(target))
+    if target.suffix == ".webp":
+        return f"https://raw.githubusercontent.com/archledger/plasma-fusion/{tag}/{url_path}"
+    kind = "tree" if target.is_dir() else "blob"
+    return f"https://github.com/archledger/plasma-fusion/{kind}/{tag}/{url_path}"
+
+
+for src, dst in files.items():
+    output = root / dst
+    output.parent.mkdir(parents=True, exist_ok=True)
+    if src.suffix != ".md":
+        shutil.copyfile(src, output)
+        continue
+    text = src.read_text(encoding="utf-8")
+    # Work backwards so earlier offsets survive replacements of different lengths.
+    for offset, path in sorted(links(text), reverse=True):
+        text = text[:offset] + destination(src, dst, path) + text[offset + len(path):]
+    output.write_text(text, encoding="utf-8")
+PY
 
 # Plain permissions everywhere (links keep theirs), executable scripts only in tools/, system-sleep and libexec.
 find "$dest" -type d -exec chmod 0755 {} +

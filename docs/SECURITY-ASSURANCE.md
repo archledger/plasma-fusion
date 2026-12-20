@@ -3,7 +3,7 @@
 Why Plasma Fusion's security requirements are met, and where they are not yet. It covers what
 users can and cannot expect, the threat model, the trust boundaries, the secure design principles
 applied, the common weaknesses countered, input validation, and hardening. The claims point to
-the files that show them. Updated 2026-12-19 for release `0.12.0`; report problems as
+the files that show them. Updated 2026-12-20 for release `0.12.0`; report problems as
 [`SECURITY.md`](../SECURITY.md) says.
 
 For release verification commands, see [`security/VERIFY.md`](security/VERIFY.md). For a 30-minute
@@ -345,7 +345,7 @@ Each boundary, what crosses it, and how it is guarded.
 
 ### 3.11 The installer and Arch full-profile restore (`scripts/install.sh`, `arch-full-restore.c`)
 
-- `scripts/install.sh` (3,316 lines, POSIX `sh`) runs as the unprivileged user, performs read-only
+- `scripts/install.sh` (POSIX `sh`) runs as the unprivileged user, performs read-only
   system checks first, prints the exact commands it will run, and asks for confirmation before
   calling `sudo` for package installation or repository setup (`--dry-run` stops before any change).
 - By default, all downloaded release files (`.deb` packages, release tarball for Arch
@@ -356,14 +356,18 @@ Each boundary, what crosses it, and how it is guarded.
   only against unsigned `SHA256SUMS`. For Arch `--full`, `install.sh` embeds and verifies the Arch
   repository key (`1F324F69214A9DCCCDD8B33857056F29967C6E0E`) and validates any pre-existing
   `[plasma-fusion-full]` section before modifying `/etc/pacman.conf`.
-- For Arch `--full-restore` and full-Arch `uninstall`, `scripts/install.sh` refuses to run inside a
-  live graphical Plasma session (exit 3, requiring a TTY or SSH session), builds the seven stock
-  packages inside a clean chroot using an inline 115-line C namespace helper (`ns-chroot.c`,
-  `CLONE_NEWUSER | CLONE_NEWNS`) from the GPG-verified release tarball's `packaging/arch/PKGBUILD`
-  (never an unauthenticated AUR snapshot), and executes `tools/system/arch-full-restore.c` (2,947
-  lines of C linking `libalpm`) as root to atomically replace the full-profile set and restore stock
-  `kwin` in a single `libalpm` transaction. Pre-flight checks refuse version/snapshot drift before
-  removing any package.
+- On Arch, a full-profile restore or uninstall requires a TTY or SSH session outside Plasma
+  (exit 3 inside Plasma, except for `--dry-run`). Only `--full-restore` builds the eight stock
+  packages. It takes `packaging/arch/PKGBUILD` from the verified release tarball and builds
+  in a clean chroot. The inline `ns-chroot.c` helper (`CLONE_NEWUSER | CLONE_NEWNS`) is a
+  fallback when the usual chroot mounts are unavailable.
+- Both operations compile `arch-full-restore.c` against the host's `libalpm`. If the installed
+  source is missing or lacks a core package name such as `plasma-fusion-launcherentry`, the
+  installer fetches the signed release asset and checks the names again. The helper runs as
+  root and restores stock `kwin` in one transaction. Restore checks package versions and
+  repository snapshots before the swap; uninstall removes Plasma Fusion. A failed commit can
+  leave a partial installation. The [installer](parts/installer.md) keeps the recovery record
+  until it verifies the result and finishes cleanup.
 
 ### 3.12 In-process C++ plugins, SDDM theme, and notifications wrapper
 
@@ -387,9 +391,8 @@ Each boundary, what crosses it, and how it is guarded.
   ([`parts/notifications-cpp.md`](parts/notifications-cpp.md)).
 - **`packages/quicklook-cpp` (`plasma-fusion-quicklook`):** Runs as a regular user Qt/QML process
   rendering local files selected in Dolphin via Qt Quick, Qt PDF, Qt Multimedia, and KIO
-  thumbnailers; it holds no extra privileges and exposes no network server. In `v0.11.0` it parses
-  three untrusted local file formats with explicit defensive bounds (exercised by `quicklook-fuzz`
-  under ASan/UBSan):
+  thumbnailers; it holds no extra privileges and exposes no network server. `quicklook-fuzz`
+  exercises the bounds of three local file parsers under ASan/UBSan:
   - **Streaming archive inspector (`archivelist.cpp`):** uses an explicit `libarchive` format/filter
     allowlist (`zip`, `tar`, `7z`, `cpio`, `ar`/`deb`, `rar`/`rar5`; `gzip`, `bzip2`, `xz`, `zstd`,
     `lzma`, `none`), never extracts files to disk or follows symlinks, strips leading slashes,
@@ -433,7 +436,7 @@ Plasma Fusion ships two explicitly separate distribution profiles
 | **Repository trust & precedence** | Standard distro repos + Copr (`archledger/plasma-fusion`) / AUR / PPA / signed release `.deb` / NixOS | **Fedora:** separate unlisted Copr `archledger/plasma-fusion-full` with DNF versionlock on KWin.<br>**Arch:** separate signed repo `[plasma-fusion-full]` placed **above `[core]` and `[extra]`** in `/etc/pacman.conf` and locally signed via `pacman-key --lsign-key` |
 | **Root package-shadowing authority** | None (Plasma Fusion packages do not provide or replace distro base packages) | **High on Arch:** because `[plasma-fusion-full]` precedes `[core]`/`[extra]`, anyone who compromises the Arch repo signing key (`1F324F69214A9DCCCDD8B33857056F29967C6E0E`) and can publish repository files can sign and serve arbitrary package names out of band to `pacman -Syu`; pinned CI provenance attestations and single-purpose release workflows in `archledger/plasma-fusion-full-arch` guard the legitimate build/signing workflow, not theft of the signing key itself |
 | **Maintainer / signing bus factor** | 1 maintainer (`GOVERNANCE.md`) | 1 maintainer across `plasma-fusion`, `archledger/kwin`, and `plasma-fusion-full-arch` |
-| **Reversibility** | `plasma-fusion restore` + standard package uninstall | **Arch:** `install.sh --full-restore` replaces the full-profile set and restores stock `kwin` in a single atomic `libalpm` transaction.<br>**Fedora:** `install.sh --full-restore` removes the DNF version lock, `plasma-fusion-full`, and the full-profile Copr repo before running `dnf distro-sync`, so a mid-step `dnf` failure can leave the fork installed with those earlier steps already applied until re-run |
+| **Reversibility** | `plasma-fusion restore` + standard package uninstall | **Arch:** `install.sh --full-restore` installs stock `kwin` and the eight stock Plasma Fusion packages in one `libalpm` transaction. A failed commit can require recovery (section 3.11).<br>**Fedora:** `install.sh --full-restore` removes the DNF version lock, `plasma-fusion-full`, and the full-profile Copr repo before running `dnf distro-sync`, so a mid-step `dnf` failure can leave the fork installed with those earlier steps already applied until re-run |
 
 Users who require immediate upstream distribution KWin security updates or who do not wish to place
 a third-party pacman repository above `[core]`/`[extra]` should stay on the **stock profile**.
@@ -473,7 +476,7 @@ The principles of Saltzer and Schroeder, as the OpenSSF Best Practices criteria 
 | CWE-798 | Hard-coded credentials | None in the code; secret scanning and push protection on the repository. |
 | CWE-829, CWE-1357 | Untrusted or unreliable third-party components | Actions pinned by hash, audited by `zizmor`, updated by Dependabot after a 7-day cooldown; release tags and `SHA256SUMS.asc` signed by pinned Ed25519 keys; Arch full-profile sets require verified build-provenance attestations before signing. |
 | CWE-1104 | Unmaintained third-party components | Dependabot for actions; `plasma-watch` opens an issue when Fedora 44 ships a newer Plasma or Qt or when the Arch full-repo watch stalls ([`parts/ci.md`](parts/ci.md)). |
-| CWE-787, CWE-416, CWE-134 | Memory safety and format strings in C/C++ | All 7 C++ packages run under ASan+LSan+UBSan (`sanitizers.yml`, including randomized `pfdeco-fuzz`, `kcmctl-fuzz`, and `quicklook-fuzz`), and `arch-full-restore-unit.c` runs under ASan+UBSan (`packages.yml`); RPMs build with Fedora hardened flags (section 7); CodeQL scans C/C++ (`build-mode: none`). |
+| CWE-787, CWE-416, CWE-134 | Memory safety and format strings in C/C++ | `sanitizers.yml` runs tests for all eight C++ projects under ASan+LSan+UBSan, including randomized `pfdeco-fuzz`, `kcmctl-fuzz`, and `quicklook-fuzz`. `arch-full-restore-unit.c` runs under ASan+UBSan (`packages.yml`); RPMs build with Fedora hardened flags (section 7); CodeQL scans C/C++ (`build-mode: none`). |
 
 ## 6. Input validation at each boundary
 
@@ -503,7 +506,7 @@ Widget files named here without a path are under
 | Portable profile CLI (`tools/device/profile-io.py`) | Imported v1/v2 JSON profiles and shortcut presets | `O_NOFOLLOW \| O_NONBLOCK` regular-file read capped at 8 MiB (stdin capped too), strict allowlist of Plasma Fusion shortcuts, snippet count/length caps, App Pair `Exec` injection refusal, Workspace Set schema/bounds validation, atomic `0600` writes |
 | Notifications wrapper (`plasma-fusion-notifications-select`) | vendor systemd unit, `built-against/notifications`, `plasmashell` exit status | verifies SHA-256 digest of vendor unit, strict `^[0-9]+\.[0-9]+\.[0-9]+$` match of installed `plasma-workspace` against both recorded versions, exact single-line path match under `lastpipe` + `pipefail`, and `pidfd`-bound `SIGUSR2` fallback watcher |
 | Captive-portal sign-in (`plasma-fusion-portal-login`, `PortalLogin.qml`) | DHCP option 114/103 URI, HTTP redirect / HTML meta-refresh / script target from untrusted network | constant zero-arg shell lookup command; strict `https://`/`http://` allowlist (`https://` only for CAPPORT with default strict TLS), rejects control chars, whitespace, credentials, length > 2048, loopback/unspecified/numeric-shorthand IPs and HSTS probe hosts in both Python and `portal.js`; 4 s timeout, 64 KiB read cap, `allow_redirects=False`, zero cookies; browser opened via `Qt.openUrlExternally` |
-| Arch `--full-restore` build recipe (`scripts/install.sh`) | `PKGBUILD` built in the clean chroot and installed as root via `libalpm` | fetched only from the GPG-signed release tarball (`plasma-fusion-$PF_VERSION.tar.gz`) verified against `SHA256SUMS.asc` with the pinned release key (never an unauthenticated AUR snapshot); single-member extraction of `packaging/arch/PKGBUILD` into a fresh regular file; verifies `pkgbase`, all seven `pkgname` entries, `pkgver == $PF_VERSION`, `validpgpkeys` against the release key, no `install=` / `install+=` scriptlet assignments, and single-file `PKGBUILD` staging |
+| Arch `--full-restore` build recipe (`scripts/install.sh`) | `PKGBUILD` used in the clean chroot to build packages installed as root via `libalpm` | fetched only from the release tarball (`plasma-fusion-$PF_VERSION.tar.gz`); by default the installer verifies `SHA256SUMS.asc` with the pinned release key and checks the tarball against `SHA256SUMS` (section 3.11). Single-member extraction of `packaging/arch/PKGBUILD` into a fresh regular file; verifies `pkgbase`, all eight expected `pkgname` entries, `pkgver == $PF_VERSION`, `validpgpkeys` against the release key, no `install=` / `install+=` scriptlet assignments, and single-file `PKGBUILD` staging |
 
 ## 7. Hardening
 
@@ -557,7 +560,7 @@ Widget files named here without a path are under
   `plasma-fusion-notifications-select` keep mismatched compiled plugins from loading after
   KDecoration, KWin, Qt, or `plasma-workspace` updates (sections 3.8, 3.12).
 - **Shell strict mode:** The root tools, charge-limit helper, `fusion-config.sh`, and
-  `fusion-restore.sh` enable `set -euo pipefail` (217 of 252 tracked bash scripts overall). Three
+  `fusion-restore.sh` enable `set -euo pipefail`. Three
   installed helpers intentionally omit `-e`: the login check (`plasma-fusion-gate.sh`, must always
   exit 0), `plasma-fusion-powerfx` (`set -u`, restores values on error), and
   `plasma-fusion-libreoffice` (`set -u`); the two POSIX `sh` scripts (`scripts/install.sh` and
@@ -594,12 +597,13 @@ Widget files named here without a path are under
   release runs end-to-end KVM VM lanes across all six distributions (`tools/tests/release-vm/`,
   [`parts/release-tests.md`](parts/release-tests.md)).
 - **Sanitizers (ASan + LSan + UBSan):** `.github/workflows/sanitizers.yml` builds and runs CTest
-  under AddressSanitizer, LeakSanitizer, and UndefinedBehaviorSanitizer for all seven compiled C++
-  packages (`decoration-cpp`, `kcm-cpp`, `navigation-cpp`, `quicklook-cpp`, `copytext-cpp`,
-  `notifications-cpp`, `style-cpp`), including randomized `pfdeco-fuzz` (200 scenes on PR, 1,000
+  under AddressSanitizer, LeakSanitizer, and UndefinedBehaviorSanitizer for all eight C++ projects:
+  the seven core parts (`decoration-cpp`, `kcm-cpp`, `navigation-cpp`, `quicklook-cpp`,
+  `copytext-cpp`, `style-cpp`, `launcherentry-cpp`) and the optional Fedora `notifications-cpp`
+  applet. The tests include randomized `pfdeco-fuzz` (200 scenes on PR, 1,000
   weekly), `kcmctl-fuzz` (25 rounds on PR, 100 weekly), and `quicklook-fuzz` (200 rounds on PR, 500
   weekly). In `.github/workflows/packages.yml`, `tools/system/tests/arch-full-restore-unit.c`
-  (1,195 lines) also builds and runs under ASan+UBSan against real `libalpm`.
+  also runs eight suites under ASan+UBSan against real `libalpm`.
 - **Static analysis:** CodeQL (Actions, C/C++ with `build-mode: none`, JavaScript, Python),
   `zizmor`, `actionlint`, ShellCheck (`tools/checks/shellcheck.sh`), `ruff`, `clang-format`, and
   OpenSSF Scorecard.

@@ -5,113 +5,130 @@ SPDX-License-Identifier: CC-BY-SA-4.0
 
 # Full Profile (optional KWin fork)
 
-Most users should stay on the **Stock** profile—the default on every
-distribution. This page explains what already works on Stock, what the opt-in
-**Full Profile** adds, its honest trade-offs, and how to switch in either
-direction.
+**Stock** keeps your distribution's KWin. **Full** replaces it for every
+user on the machine. Choose Full if you need automatic tiling by workspace,
+tablet swipe navigation or capture exclusion for a directly shared window.
 
 ## What already works on Stock
 
-Over 95 % of Plasma Fusion runs on your distribution's stock KWin with zero
-compositor changes—including **every `v0.12.0` productivity tool**:
+Stock includes:
 
-- Top Bar, Global Menu, Live Chips 2.0 & Dynamic Island, Wayland Drag Shelf,
-  Floating Dock (with Unity LauncherEntry badges and download rings), Desktop
-  Cards, Dark/Light/Sunset themes, `KDecoration3` title bars, and
-  `PlasmaFusion` Qt widget style.
-- Launcher 2.0, Quick Look (Markdown, CSV, streaming archives), Copy Text
-  4-mode overlay (OCR, Pin-to-Screen, OKLCH color loupe, offline QR), Clipboard
-  & Snippets 2.0, Quick Settings (adjustable width, VPN/Tailscale, A2DP lock,
-  Mic & Camera Kill Switch, Presentation Privacy Curtain—with full-screen,
-  region, and screenshot capture exclusion on Stock, while redacting a directly
-  selected single window from PipeWire screencasting requires Full—Charge Limit),
-  Named Workspace Sets, Drop-down Scratchpad, and v2 JSON profile export/import.
+- The Top Bar, Live Activity pill, Drag Shelf, dock badges and progress rings,
+  Desktop Cards, themes, title bars and Qt widget style.
+- Launcher, Quick Look, Copy Text, Clipboard & Snippets, Quick Settings,
+  Workspace Sets, the drop-down scratchpad and profile export/import.
 - Snap Layouts (`Meta+Z` and `Meta+Arrows`), window placement memory, tablet
-  posture, paged Home screen, borderless split screen with center divider, and
-  the Pen menu.
+  posture, split screen with a center divider and the Pen menu.
 
 ## What `--full` adds
 
-Opt into the Full Profile only if you run **Fedora 44** or **Arch Linux
-(`x86_64`)** and want compositor-native features that upstream KWin does not
-provide yet:
+### Dynamic tiling on Wayland
 
-1. **Per-workspace dynamic tiling (`Master/Stack`, `Dwindle` & `Columns`):**
-   Auto-tile windows per workspace from the Top Bar tiling pill or guided
-   19-action keyboard presets (`plasma-fusion tiling-shortcuts apply vim` or
-   `arrows`).
+Open two resizable Wayland windows on the same screen. Use the layout control
+beside the clock to change the current workspace:
 
-![Full Profile Master/Stack dynamic tiling showing Top Bar Global Menu, Master/Stack pill, and Konsole running plasma-fusion status alongside Kate and Dolphin](../assets/screenshots/tiling-snap.webp)
+- **Master/Stack** puts one window beside a vertical stack.
+- **Dwindle** splits the available space into smaller tiles.
+- **Columns** places windows side by side in full-height columns.
+- **Floating** turns off automatic tiling. XWayland windows stay outside
+  automatic layouts in every mode.
 
-*Full Profile (`kwin-6.8.4-3.fc44.pf2`) with `Master/Stack` active across
-Konsole, Kate, and Dolphin.*
+![Master/Stack with Konsole on the left and Dolphin above KWrite on the right](../assets/screenshots/tiling-snap.webp)
 
-2. **Native tablet swipe gestures, split-pair switcher cards & pen scrolling:**
-   Enables `plasma-fusion-navigation` (bottom-edge swipe to Home, dock peek,
-   app switcher, side-swipe between apps, combined split-pair switcher cards
-   with **Save pair**) and `FusionPenFilter` (pen-as-finger touch scrolling).
-3. **Bounded `WindowThumbnail` cleanup:** Cleans up hidden thumbnail sources
-   per `(view, client)` cleanly (`plasmaFusionThumbnailSourceLifecycleVersion`).
+![Columns with the same three apps side by side](../assets/screenshots/tiling-columns.webp)
 
-![Tablet posture split screen showing 44 px touch Top Bar, on-screen keyboard button, borderless Dolphin and Kate, and white center split divider](../assets/screenshots/tablet-split.webp)
+For **drag-to-swap**, drag a tiled window to the center of another tile on
+the same screen and release. Screen edges still trigger snapping. With two or
+more tiles, use **Toggle Tile Zoom** to fill the work area with the focused
+window. Repeat the shortcut or focus another tile to restore the layout.
 
-*Tablet split screen works on Stock too; the Full Profile adds bottom-edge
-swipe navigation, combined split-pair switcher cards, and pen-as-finger
-scrolling.*
+[Watch KWrite swap places with Dolphin, zoom in and return to Columns](../assets/screenshots/tiling-zoom-anim.webp).
 
-## Honest trade-offs
+In **System Settings > Appearance & Style > Plasma Fusion > Windows & Input >
+Tiling**, choose the default layout for new workspaces, set gaps and master
+width, or list app IDs under **Auto-float apps**. The
+[19 tiling actions](SHORTCUTS.md#unbound-dynamic-tiling-actions-full-profile)
+start unbound. Choose **Vim-style** (`Meta+Shift+Z` for zoom) or **Arrow-style**
+(`Meta+Alt+Z`) under **Dynamic tiling shortcuts**, or assign individual keys.
+
+![Windows & Input with workspace layout, gaps, master width, borders, auto-float apps and shortcut presets](../assets/screenshots/kcm-tiling.webp)
+
+### Tablet navigation and window previews
+
+![Tablet split screen with a center divider](../assets/screenshots/tablet-split.webp)
+
+Both profiles support tablet split screen. Full adds
+[swipe navigation](CONVERTIBLE-AND-PEN.md#swipe-navigation-stock-vs-full-profile),
+combined split-pair switcher cards with **Save pair**, and pen-as-finger
+scrolling. The fork also releases hidden window thumbnail sources.
+
+### Presentation mode
+
+On stock KWin 6.8.4, **Exclude sensitive apps** hides matching windows in
+full-screen captures, regions and screenshots. If you select a single window
+directly for PipeWire sharing, exclusion requires Full (`v6.8.4-pf2`). Check
+the [privacy limits](FAQ.md#what-do-the-privacy-tiles-cover) before sharing.
+
+## Before switching
 
 > [!WARNING]
-> Review these trade-offs before opting into `--full`:
->
-> - **Supported platforms only:** Ships on **Fedora 44** and **Arch Linux
->   (`x86_64`)** only. Fedora 45, Ubuntu, Debian, KDE neon, and NixOS remain
->   Stock-only.
-> - **KWin security cadence:** Replaces stock KWin with the pinned
->   [`archledger/kwin`](https://github.com/archledger/kwin) fork. KWin security
->   fixes arrive on the fork's build-and-qualification cadence, which can lag
->   your distribution's KWin updates by days.
+> - **Qualified systems:** Fedora 44 and Arch Linux `x86_64`. The installer
+>   warns on Arch derivatives. Their builds have not been tested for Full.
+>   Fedora 45, Ubuntu, Debian, KDE neon and NixOS remain Stock-only.
+> - **Security updates:** The pinned [`archledger/kwin`](https://github.com/archledger/kwin)
+>   fork can receive security fixes days after your distribution.
 > - **Arch repository priority:** On Arch Linux, `[plasma-fusion-full]` is
 >   placed **above `[core]` and `[extra]`** in `/etc/pacman.conf` (signed with
 >   its own repository key; see
 >   [`VERIFY.md`](../security/VERIFY.md#4-verify-the-arch-plasma-fusion-full-repository-key)).
->   If `pacman -Syu` asks `Remove plasma-fusion-full? [y/N]`, answer **n** and
->   wait for a matching set.
+>   The initial switch also upgrades the rest of the system.
 > - **Arch rollback uses a TTY or SSH:** On Arch, returning to stock KWin
 >   (`--full-restore`) or uninstalling must be run after logging out of Plasma
 >   from a text console (`Ctrl+Alt+F3`) or over SSH.
 
-## Opt in, update, or return to Stock
+## Opt into Full
 
-First download, GPG-verify, and inspect `install.sh` following
-[`docs/security/VERIFY.md`](../security/VERIFY.md). Then preview and run the
-action you want:
+In your Plasma session, [verify and inspect the release installer](SETUP.md#verified-installer).
+Use the same Bash shell and `$WORK` directory for the action you choose.
+Review the dry run before running the second command:
 
 ```sh
-# Opt into the Full Profile (Fedora 44 or Arch x86_64)
 sh "$WORK/install.sh" --full --dry-run
 sh "$WORK/install.sh" --full
-
-# Update the pinned Full Profile set cleanly (one transaction)
-sh "$WORK/install.sh" update
-
-# Optional: bind zero-collision dynamic-tiling shortcuts (vim or arrows)
-plasma-fusion tiling-shortcuts check vim
-plasma-fusion tiling-shortcuts apply vim
 ```
 
-Log out and sign back in once after opting in or updating so the new KWin build
-and scripts load. Verify active compositor capabilities anytime with
-`plasma-fusion status`.
+Log out and sign back in. Run `plasma-fusion status` to check the running
+KWin capabilities before configuring tiling or tablet gestures.
 
-### Returning to Stock KWin
+## Updating Full
 
-You can return to your distribution's stock KWin at any time while keeping all
-eight Plasma Fusion packages and your settings intact:
+On Fedora, the installer moves the KWin version lock with the package set.
+On Arch, it runs `sudo pacman -Syu` for the whole system. **Answer no if
+pacman asks to remove `plasma-fusion-full`** and wait for a compatible set.
+Avoid partial upgrades and AUR rebuilds on Full.
+
+[Verify the installer](SETUP.md#verified-installer) for the new release,
+then preview and run the update:
 
 ```sh
-# Fedora 44 (Plasma terminal, TTY, or SSH)
-# Arch Linux (log out of Plasma first; run from Ctrl+Alt+F3 TTY or SSH)
+sh "$WORK/install.sh" update --dry-run
+sh "$WORK/install.sh" update
+```
+
+After a successful package update, the installer runs `plasma-fusion update`
+for your account. That command reapplies settings without upgrading packages.
+Log out and back in once.
+
+## Returning to Stock KWin
+
+`--full-restore` keeps your settings. Fedora keeps the installed core
+packages without adding missing ones. Arch replaces the core packages with
+Stock builds. On Arch, log out of Plasma first and use a text console
+(`Ctrl+Alt+F3`) or SSH.
+[Verify the installer](UNINSTALL-AND-RECOVERY.md#before-running-the-installer-for-tiers-3-and-4)
+in that shell before running:
+
+```sh
 sh "$WORK/install.sh" --full-restore --dry-run
 sh "$WORK/install.sh" --full-restore
 ```

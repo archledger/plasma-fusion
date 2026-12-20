@@ -5,12 +5,10 @@ runs where, and where it keeps its state. Each part has its own page in [`parts/
 page links them. The names and install paths of every part are in the naming table of
 [`PLAN.md`](PLAN.md).
 
-Plasma Fusion is not a program of its own. It is a set of KDE Plasma 6 add-ons (themes, widgets,
-KWin scripts, a lock screen, a few small services, five compiled C++ plugins — decoration, widget
-style, settings module, tablet navigation effect, and optional Fedora notification applet — plus
-two compiled C++ programs: Quick Look and copy text's selection overlay) that Plasma, KWin, System
-Settings, Qt 6 apps, Dolphin, the screen locker, and Plymouth load in their usual places. It
-changes the look and the shell; it does not replace Plasma.
+Plasma Fusion is a set of KDE Plasma 6 add-ons: themes, widgets, KWin scripts, a lock screen,
+user services and compiled plugins. Plasma, KWin, System Settings, Qt 6 apps, Dolphin, the screen
+locker and Plymouth load them in their usual places. Quick Look and Copy Text's selection overlay
+run as separate programs.
 
 ## Layers
 
@@ -30,12 +28,12 @@ stage/home/                      a HOME tree: .local/share, .local/libexec, .con
         |
         +--> per user:   tools/device/fusion-config.sh --install stage/home
         |                (backup, copy into ~/.local, configure the session, login check)
-        +--> system:     packaging/ -> 7 core packages per channel (+ optional notifications on
-                         Fedora 44+; docs/PACKAGING.md), installed by scripts/install.sh;
-                         each user runs plasma-fusion setup
+        +--> system:     packaging/ -> 8 core packages per channel (1 shared, 7 compiled)
+                         plus optional notifications on Fedora 44+; docs/PACKAGING.md
+                         scripts/install.sh selects the channel; each user runs plasma-fusion setup
 
-packages/{decoration,style,kcm,navigation,quicklook,copytext,notifications}-cpp/  (C++, CMake)
-        -> compiled plugins & programs against KDE/Qt libraries (7 C++ parts total)
+packages/{decoration,style,kcm,navigation,quicklook,copytext,launcherentry,notifications}-cpp/
+        -> compiled plugins & programs against KDE/Qt libraries (8 CMake projects)
 tools/system/  (run as root)     login greeter styling, boot splash install, Arch full-restore
 ```
 
@@ -64,7 +62,7 @@ files: icon themes ([`parts/icons.md`](parts/icons.md)), cursor themes
 | Global Themes (dark, light), desktop layout script, splash, layout templates | `packages/look-and-feel` | Plasma's Global Theme machinery, plasmashell | [`lookandfeel.md`](parts/lookandfeel.md) |
 | Shell widgets (plasmoids): top bar, drag shelf, live chips, quick settings, launcher, dock, desktop cards, pen menu, desktop and tablet home screen | `packages/plasmoids/org.plasmafusion.*` | plasmashell | [`shell-topbar.md`](parts/shell-topbar.md), [`shell-dragshelf.md`](parts/shell-dragshelf.md), [`shell-livechips.md`](parts/shell-livechips.md), [`shell-quicksettings.md`](parts/shell-quicksettings.md), [`shell-launcher.md`](parts/shell-launcher.md), [`shell-dock.md`](parts/shell-dock.md), [`desktop-cards.md`](parts/desktop-cards.md), [`pen.md`](parts/pen.md), [`desktop.md`](parts/desktop.md) |
 | Shared QML blocks (text scale, motion, tablet posture, glass, accent, icon tile, shadow, app-open zoom) | `packages/common` | copied into each package by `tools/build-lib/shared-qml.sh` | [`shared-blocks.md`](parts/shared-blocks.md), [`text-scale.md`](parts/text-scale.md) |
-| KWin window switcher, snap layouts, attached dialogs, placement memory, opt-in dynamic workspaces, snap outline, tablet window policy | `packages/kwin` | KWin | [`kwin.md`](parts/kwin.md), [`kwin-tablet.md`](parts/kwin-tablet.md) |
+| KWin window switcher, snap layouts, attached dialogs, placement memory, tiling, opt-in dynamic workspaces, scratchpad, presentation privacy, snap outline, tablet window policy | `packages/kwin` | KWin | [`kwin.md`](parts/kwin.md), [`kwin-tablet.md`](parts/kwin-tablet.md) |
 | Lock screen shell | `packages/lockscreen` | kscreenlocker's greeter | [`lockscreen.md`](parts/lockscreen.md) |
 | SDDM login theme | `packages/sddm-theme` | SDDM (`sddm` greeter user, opt-in via `greeter-apply.sh`) | [`sddm.md`](parts/sddm.md) |
 | Boot splash script | `packages/plymouth` | Plymouth (in the initramfs) | [`plymouth.md`](parts/plymouth.md) |
@@ -73,6 +71,8 @@ files: icon themes ([`parts/icons.md`](parts/icons.md)), cursor themes
 | Charge-limit helper, polkit action & boot/resume persistence | `packages/power/charge-limit` | pkexec (from quick settings), static systemd unit/udev rule, `system-sleep` hook | [`charge-limit.md`](parts/charge-limit.md) |
 | On-screen keyboard keys, per-app fixes | `packages/keyboard`, `packages/compat` | fusion-config.sh, the apps | [`keyboard.md`](parts/keyboard.md), [`compat.md`](parts/compat.md) |
 | Saved app pairs helper | `packages/apppairs` | the app switcher, the home screen | [`apppairs.md`](parts/apppairs.md) |
+| Named Workspace Sets helper | `packages/workspacesets` | launcher, `plasma-fusion workspace-sets` | [`apppairs.md`](parts/apppairs.md) |
+| Camera activity detection, software camera control and presentation privacy helpers | `packages/livechips-v4l2`, `privacy-killswitch`, `presentation` | Live Chips, Quick Settings | [`shell-livechips.md`](parts/shell-livechips.md), [`shell-quicksettings.md`](parts/shell-quicksettings.md) |
 | Settings writer (a setting the running session follows, and its change notification) | `packages/config-write` | quick settings, the pen menu, the dock, the power tiers, the setup tools | [`config-write.md`](parts/config-write.md) |
 | Copy Text OCR Bash helper | `packages/copytext` | `plasma-fusion-copytext-overlay`, top bar, quick settings, clipboard sheet | [`copytext-cpp.md`](parts/copytext-cpp.md) |
 | Captive-portal sign-in resolver | `packages/portal-login` | Quick Settings Wi-Fi **Sign in** action (click-initiated only) | [`portal-login.md`](parts/portal-login.md) |
@@ -81,11 +81,11 @@ files: icon themes ([`parts/icons.md`](parts/icons.md)), cursor themes
 
 ### Compiled parts
 
-Seven compiled C++ parts (five C++ plugins and two C++ programs), each with a CMake project and
-CTest suite, built in a Fedora 44 container (`tools/container/`) or by the `compiled` and
-`sanitizers` workflows ([`parts/ci.md`](parts/ci.md), [`PACKAGING.md`](PACKAGING.md)). Six ship on
-every channel (`decoration-cpp`, `style-cpp`, `kcm-cpp`, `navigation-cpp`, `quicklook-cpp`,
-`copytext-cpp`), and the seventh (`notifications-cpp`) is an optional Fedora 44+ RPM:
+All six channels ship seven compiled C++ parts: five plugins, including the dock's LauncherEntry
+QML module, and two programs. Fedora 44+ also builds the optional `plasma-fusion-notifications`
+applet, the eighth compiled part and ninth package. Each part has a CMake project and CTest
+suite. The `compiled` and `sanitizers` workflows cover all eight projects
+([`parts/ci.md`](parts/ci.md), [`PACKAGING.md`](PACKAGING.md)).
 
 | Part | Loaded by | Bound to | Page |
 |---|---|---|---|
@@ -95,6 +95,7 @@ every channel (`decoration-cpp`, `style-cpp`, `kcm-cpp`, `navigation-cpp`, `quic
 | `packages/navigation-cpp`: tablet gestures, a KWin effect derived from Plasma Mobile's task switcher | KWin | KWin's internal library, exact version | [`navigation-cpp.md`](parts/navigation-cpp.md) |
 | `packages/quicklook-cpp`: Quick Look, `plasma-fusion-quicklook` (a program; its service menu) | Dolphin (Space, context menu), the desktop's context menu | KDE Frameworks, `libarchive` | [`quicklook-cpp.md`](parts/quicklook-cpp.md) |
 | `packages/copytext-cpp`: capture overlay, `plasma-fusion-copytext-overlay` (OCR, Pin-to-Screen on `LayerTop`, OKLCH color picker, QR/barcode decoder; KWin's screenshot permission) | the session bus, started on demand (`plasma-fusion-copytext` / `Meta+Shift+T`) | KDE Frameworks, LayerShellQt, ZXing (optional) | [`copytext-cpp.md`](parts/copytext-cpp.md) |
+| `packages/launcherentry-cpp`: `org.plasmafusion.launcherentry`, app badges and download progress | dock in `plasmashell` | public Qt 6 Core, D-Bus and QML libraries (`built-against/launcherentry` records Qt) | [`shell-dock.md`](parts/shell-dock.md) |
 | `packages/notifications-cpp`: Plasma's notification applet with banner keyboard triage; optional Fedora RPM | an individually admitted `plasma-plasmashell.service` launch; stock otherwise | both recorded Plasma Workspace versions, verified plugin load, and a Fusion theme | [`notifications-cpp.md`](parts/notifications-cpp.md) |
 
 The navigation effect stays idle when the running KWin is not the one it was built against
@@ -118,14 +119,15 @@ and writes only below `$STAGE` (default `stage/home`), in the paths the naming t
   Theme, panels, shortcuts, fonts, KWin scripts, user services, the login check). It records a
   configuration version and only changes keys the user has not changed since
   ([`parts/device.md`](parts/device.md)). `tools/device/fusion-restore.sh` puts a backup back.
-- **Packages:** one version (`VERSION`) and one source tarball; every channel (the Fedora spec, the
+- **Packages:** one version (`VERSION`) and one source tree; every channel (the Fedora spec, the
   Arch PKGBUILD, the Debian packaging, the Nix packages) runs the same build and installs the stage
   with `packaging/install-tree.sh` under `/usr/share` and the helper directory, with the polkit
   action and the `plasma-fusion` command. The compiled parts (`plasma-fusion-decoration`,
   `plasma-fusion-settings`, `plasma-fusion-navigation`, `plasma-fusion-quicklook`,
-  `plasma-fusion-copytext`, `plasma-fusion-style`) come from the same source, installed into Qt's plugin directories
-  (Quick Look: a program and a service menu; copy text: a program in the helper directory and its
-  D-Bus service). `scripts/install.sh` picks the channel; each user runs
+  `plasma-fusion-copytext`, `plasma-fusion-style`, `plasma-fusion-launcherentry`) come from the
+  same source. The plugins install into Qt's plugin and QML directories. Quick Look ships a
+  program and a service menu; Copy Text ships an overlay in the helper directory and a D-Bus
+  service. `scripts/install.sh` picks the channel; each user runs
   `plasma-fusion setup` once ([`parts/system.md`](parts/system.md),
   [`parts/installer.md`](parts/installer.md)).
 - **As root, optional:** `tools/system/greeter-apply.sh` styles the plasma-login-manager greeter
@@ -136,7 +138,7 @@ and writes only below `$STAGE` (default `stage/home`), in the paths the naming t
 
 | Process | Plasma Fusion code in it | Privileges |
 |---|---|---|
-| `plasmashell` | the widgets, the Global Theme's layout script | the user |
+| `plasmashell` | the widgets, the dock's LauncherEntry module, the Global Theme's layout script, the optional Fedora notification applet when admitted | the user |
 | `kwin_wayland` | KWin scripts, the switcher, the decoration (Aurorae or C++), the navigation effect | the user (the compositor: it sees all input) |
 | `systemsettings` | the settings module | the user |
 | `kscreenlocker_greet` | the lock screen QML | the user; PAM checks the password, not this code |
@@ -162,9 +164,9 @@ and writes only below `$STAGE` (default `stage/home`), in the paths the naming t
   with a time limit. The check compares the installed Plasma, KWin, kscreenlocker, libplasma,
   KDecoration and Qt versions (read from rpm, pacman, dpkg or Nix) with the ones recorded
   as tested; after an update it switches the version-bound parts off (lock screen, compiled
-  decoration, navigation effect, desktop containment) and queues a notification, which
+  decoration, widget style, navigation effect, desktop containment) and queues a notification, which
   `plasma-fusion-gate-notify.service` shows once the desktop is up. `fusion-config.sh` records
-  the new versions and turns the parts back on ([`parts/gate.md`](parts/gate.md)).
+  the new versions on a tested series and restores [compatible parts](parts/gate.md).
 - **Power tiers.** `plasma-fusion-powerfx` listens to UPower and power-profiles-daemon on D-Bus and
   makes the desktop lighter at low battery; it gives every value back when the battery recovers or
   the service stops ([`parts/powerfx.md`](parts/powerfx.md)).

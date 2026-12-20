@@ -1,32 +1,37 @@
 # Part: NixOS
 
-Plasma Fusion on NixOS through a Nix package and a NixOS module in `packaging/nix/`: the shared
-part (what `tools/build.sh` stages) and the six compiled parts, built from the system's own
-`kdePackages`, so every `nixos-rebuild` builds them against the KWin it ships.
+The NixOS module in `packaging/nix/` installs the shared `plasma-fusion` package and, by default,
+seven compiled packages. They use the system's own `kdePackages`, so `nixos-rebuild` builds
+the navigation effect against the KWin it ships. Set `programs.plasma-fusion.compiledParts = false`
+to install only the shared part.
 
 ## Requirements
 
-Plasma 6.7 or later. NixOS 26.05 ships Plasma 6.6.6, which the compiled parts and several widgets
-do not support (`find_package(KWin 6.7)`; 6.7-only QML interfaces), so until a NixOS release has
-6.7 the system follows `nixos-unstable` (Plasma 6.7.5, KDE Frameworks 6.30, Qt 6.11.2 on
-2026-10-02). The module stops the rebuild with a message on an older Plasma.
+Enable `services.desktopManager.plasma6.enable`. The module requires KWin 6.7 or later even
+with `compiledParts = false`: several widgets need Plasma 6.7 interfaces. NixOS 26.05's
+Plasma 6.6.6 is too old. The [v0.12.0 release tests](release-tests.md) used a NixOS 26.11
+image built with the locked nixpkgs revision `c59305ba` (KWin 6.7.5, KDE Frameworks 6.30.0,
+Qt 6.11.2).
 
 ## Files
 
 | File | What |
 |---|---|
-| `packaging/nix/plasma-fusion.nix` | `{ pkgs, src, version }` -> `plasma-fusion` (the shared part, including `plasma-fusion-charge-limit` wrapped with immutable Nix store `PATH` entries plus its static `plasma-fusion-charge-limit.service` and `90-plasma-fusion-charge-limit.rules`), `plasma-fusion-decoration`, `plasma-fusion-settings`, `plasma-fusion-navigation`, `plasma-fusion-quicklook` (a program: wrapped with the QML modules of its viewers), `plasma-fusion-copytext` (a program, not wrapped: KWin gives its screenshot permission to the executable its desktop file names; a link to the shared package's `plasma-fusion-copytext` beside it, where it hands the area over; docs/parts/copytext-cpp.md), `plasma-fusion-style` (the Qt 6 `PlasmaFusion` widget style plugin with `kdePackages.breeze` runtime dependency; docs/parts/style-cpp.md) |
+| `packaging/nix/plasma-fusion.nix` | `{ pkgs, src, version }` -> `plasma-fusion` (the shared part, including `plasma-fusion-charge-limit` wrapped with immutable Nix store `PATH` entries plus its static `plasma-fusion-charge-limit.service` and `90-plasma-fusion-charge-limit.rules`), `plasma-fusion-decoration`, `plasma-fusion-settings`, `plasma-fusion-navigation`, `plasma-fusion-quicklook` (a program: wrapped with the QML modules of its viewers), `plasma-fusion-copytext` (a program, not wrapped: KWin gives its screenshot permission to the executable its desktop file names; a link to the shared package's `plasma-fusion-copytext` beside it, where it hands the area over; docs/parts/copytext-cpp.md), `plasma-fusion-style` (the Qt 6 `PlasmaFusion` widget style plugin with `kdePackages.breeze` runtime dependency; docs/parts/style-cpp.md), `plasma-fusion-launcherentry` (the [dock's](shell-dock.md) QML module for app badges and download progress, built with `qtbase` and `qtdeclarative`) |
 | `packaging/nix/module.nix` | `programs.plasma-fusion = { enable; src; compiledParts; plymouth; sddm; }`; wires charge-limit persistence across reboots and suspend/resume via `systemd.packages`, `services.udev.packages`, and `powerManagement.resumeCommands` (calling `plasma-fusion-charge-limit apply` when `/var/lib/plasma-fusion/charge-limit.conf` exists); with `compiledParts`, copy text's overlay in `services.dbus.packages` too (the session bus starts it on the first copy text); with `sddm`, SDDM's theme `plasmafusion` and `[Theme] CursorTheme=PlasmaFusion-cursors` (needs `services.displayManager.sddm.enable`) |
 | `packaging/nix/kwin-fusion.nix` | Full-profile scaffolding: `{ pkgs, src, version }` -> `kwin-fusion` derivation for the pinned KWin fork with SPDX license list and Linux platform metadata |
-| `packaging/nix/plasma-fusion-full.nix` | Full-profile scaffolding: `{ pkgs, plasmaFusion, kwinFusion, kwinTag ? "v${pkgs.lib.removePrefix \"v\" kwinFusion.version}" }` -> `plasma-fusion-full` `symlinkJoin` metapackage (all seven Plasma Fusion packages, `kdePackages.breeze`, and `kwinFusion`, `license = lib.licenses.gpl2Plus`, `platforms = lib.platforms.linux`) and `systemPackages`. Writes `$out/share/plasma-fusion/full-profile` with `kwin=<kwinFusion.version>` and `tag=<kwinTag>` so `plasma-fusion status` discovers the profile; `kwinTag` defaults to `v` plus `kwinFusion.version` without duplicating a leading `v` and can be overridden explicitly |
+| `packaging/nix/plasma-fusion-full.nix` | Full-profile scaffolding: `{ pkgs, plasmaFusion, kwinFusion, kwinTag ? "v${pkgs.lib.removePrefix \"v\" kwinFusion.version}" }` -> `plasma-fusion-full` `symlinkJoin` metapackage (all eight core packages, `kdePackages.breeze`, and `kwinFusion`, `license = lib.licenses.gpl2Plus`, `platforms = lib.platforms.linux`) and `systemPackages`. Writes `$out/share/plasma-fusion/full-profile` with `kwin=<kwinFusion.version>` and `tag=<kwinTag>` so `plasma-fusion status` discovers the profile; `kwinTag` defaults to `v` plus `kwinFusion.version` without duplicating a leading `v` and can be overridden explicitly |
 | `packaging/nix/test_full_profile.py` | Offline regression suite run by `.github/workflows/build.yml` (`python3 packaging/nix/test_full_profile.py`): checks `plasma-fusion-full.nix`'s default (unprefixed and `v`-prefixed) and overridden `kwinTag`, the generated `$out/share/plasma-fusion/full-profile` record, package closure and metadata, discovery by `tools/plasma-fusion status`, rejection of the legacy `share/doc/plasma-fusion-full/PROFILE` layout, and real `nix-instantiate` evaluation when Nix is on `PATH` |
+
+The released flake and module offer the stock profile only. The full-profile files above
+are separate from the module's `compiledParts` option.
 
 The shared package is installed by `packaging/install-tree.sh`, as on every channel
 (system.md): the same files under `$out/share`, `$out/libexec/plasma-fusion` and
 `$out/bin/plasma-fusion`, with the paths set for NixOS: the charge limit's polkit action and the
 quick settings tile name the helper's store path (pkexec matches the action's `exec.path`), the
 icon names handed back to Breeze and hicolor and the on-screen keyboard's desktop file point into
-`/run/current-system/sw/share`, and the Plymouth theme names its store path. All seven packages take
+`/run/current-system/sw/share`, and the Plymouth theme names its store path. All eight packages take
 their version from `VERSION`. The per-user
 templates (`share/plasma-fusion/config`) and the setup scripts (`share/plasma-fusion/tools`) come
 along; `fusion-config.sh` finds the templates through `XDG_DATA_DIRS`, and the helpers through

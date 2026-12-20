@@ -5,17 +5,12 @@ SPDX-License-Identifier: CC-BY-SA-4.0
 
 # Uninstall & recovery
 
-Choose the level of undo you actually need—you do not have to uninstall
-packages just to revert your desktop look or return from the KWin fork.
+You can restore your desktop or return to the distribution's KWin while
+keeping Plasma Fusion installed.
 
 > [!TIP]
-> **Fastest exits (no uninstall needed):**
-> - **One-click visual undo (Tier 1):** Open **System Settings > Appearance &
->   Style > Plasma Fusion > Backup & Reset** and click **Restore my previous
->   desktop…**.
-> - **One-command full account undo (Tier 2):** Run `plasma-fusion restore` in
->   your Plasma terminal to put back your pre-Fusion panels, widgets,
->   shortcuts, and fonts, then log out and back in.
+> Use **Backup & Reset** for appearance only, or `plasma-fusion restore` in
+> your Plasma terminal to restore panels, widgets, shortcuts and fonts too.
 
 ## 4-tier rollback decision table
 
@@ -23,8 +18,8 @@ packages just to revert your desktop look or return from the KWin fork.
 |---|---|---|---|---|
 | **1. Look only** | KCM **Backup & Reset > Restore my previous desktop…** | Applies saved `org.plasmafusion.previous.desktop` Global Theme (colors, icons, style, fonts, cursor, decoration); login check disables Fusion scripts & lock screen on next login | Panels, desktop widgets, shortcuts, workspaces, packages | Plasma session |
 | **2. Account undo** | `plasma-fusion restore` | Restores pre-Fusion panels, widgets, shortcuts, workspaces, fonts, services, login check, and pen defaults from backup | Installed `plasma-fusion*` packages | Plasma session (`--list` anywhere) |
-| **3. Leave KWin fork** | `install.sh --full-restore` | Returns from KWin fork to stock distro KWin; removes full-profile pin and repo | All 7 Plasma Fusion packages & settings (running on stock KWin) | Fedora: session or TTY/SSH; **Arch: TTY or SSH outside Plasma only** |
-| **4. Full removal** | `install.sh uninstall` | Undoes account setup, login greeter & Plymouth splash, leaves full profile if active, removes all packages & repos | Your personal files and saved App Pairs | Stock & Fedora: Plasma session; **Arch full: 2-step sequence below** |
+| **3. Leave KWin fork** | `install.sh --full-restore` | Restores the distribution's KWin and removes the Full profile | Your settings and Plasma Fusion (Fedora keeps installed packages; Arch installs Stock builds) | Fedora: session or TTY/SSH; **Arch: TTY or SSH outside Plasma only** |
+| **4. Full removal** | `install.sh uninstall` | Restores your desktop, undoes optional system themes, leaves Full and removes installed core packages | Personal files, saved App Pairs and any Stock Copr or PPA configuration | Stock or Fedora Full: Plasma session; **Arch Full: two steps below** |
 
 ## Tier 1: Restore appearance only (KCM)
 
@@ -37,6 +32,13 @@ light/dark switching off. At the next login, the login check switches off
 Fusion's lock screen, title bars, and KWin scripts automatically.
 
 ## Tier 2: Full account undo (`plasma-fusion restore`)
+
+Before restoring your account or uninstalling, end screen sharing and calls.
+Turn off **Presentation Privacy Curtain**. If you used **Pre-call check**,
+turn off **Mic & camera kill switch** and **Block cameras** before removing
+the controls. The WirePlumber camera override can outlast package removal.
+Check the microphone and camera state you want in **Sound settings** and
+your calling app.
 
 To restore panels, widgets, shortcuts, workspaces, user services, and fonts to
 your pre-Fusion state while keeping the packages installed, run from a terminal
@@ -52,26 +54,42 @@ Use `plasma-fusion restore --latest` to undo only the most recent setup or
 update, or pass a specific backup directory path. Log out and back in once so
 all apps, fonts, and the lock screen match the restored state.
 
-## Tier 3: Return from KWin fork to stock KWin (`--full-restore`)
+## Before running the installer for tiers 3 and 4
 
-Download and verify `install.sh` (see [`SETUP.md`](SETUP.md)) or reuse your
-verified copy. You can preview with `--dry-run` before changing anything.
+In the Bash shell where you will run the commands, follow
+[step 1 of VERIFY.md](../security/VERIFY.md#1-verify-and-inspect-installsh-before-running-it)
+through `less "$WORK/install.sh"`. Stop if verification fails. Keep `$WORK`
+until you finish. Use the dry run for your chosen action below in place of the
+default install preview. Review the plan before running the second command.
+
+Some `0.12.0` installer messages still say “seven packages”. The release has
+eight core packages, including `plasma-fusion-launcherentry`. Fedora's optional
+notification applet is separate.
+
+## Tier 3: Return from KWin fork to stock KWin (`--full-restore`)
 
 ### Fedora 44 full profile
 
 Run from a Plasma terminal, TTY, or SSH:
 
 ```sh
-sh install.sh --full-restore --dry-run
-sh install.sh --full-restore
+sh "$WORK/install.sh" --full-restore --dry-run
+sh "$WORK/install.sh" --full-restore
 ```
 
-This removes the `dnf versionlock`, `plasma-fusion-full`, and the full Copr
-repository, then `dnf distro-sync`s `kwin`, `kwin-common`, and `kwin-libs` back
-to your recorded stock EVRs (falling back explicitly to current stock if Fedora
-no longer serves the older build). All 7 Plasma Fusion packages stay installed.
-If KWin's upstream version changed, run `plasma-fusion update` in your Plasma
-session and log out and back in.
+The installer removes the KWin version lock, `plasma-fusion-full` and the Full
+Copr repository. It runs `dnf distro-sync` to restore the recorded versions of
+`kwin`, `kwin-common` and `kwin-libs`, or the current Fedora builds if those
+versions are unavailable. Fedora keeps the core packages you already have.
+
+If KWin's upstream version changed, the installer runs `plasma-fusion update`
+in Plasma or asks you to run it in your next Plasma session. Log out and back
+in to load stock KWin.
+
+Restoring an older seven-package installation leaves
+`plasma-fusion-launcherentry` absent. To add it after signing back in,
+enable the [Stock Copr](SETUP.md#fedora-44--45-copr) and
+[update the packages](SETUP.md#verified-installer).
 
 ### Arch Linux full profile (TTY or SSH outside Plasma)
 
@@ -80,34 +98,44 @@ because stopping Plasma would terminate the terminal mid-transaction.
 
 1. Log out of Plasma completely.
 2. Switch to a text console (`Ctrl+Alt+F3`) or connect over SSH.
-3. Run:
+3. Verify the installer in that shell as described above, then run:
 
 ```sh
-sh install.sh --full-restore --dry-run
-sh install.sh --full-restore
+sh "$WORK/install.sh" --full-restore --dry-run
+sh "$WORK/install.sh" --full-restore
 ```
 
-The installer verifies and builds stock `plasma-fusion` packages against stock
-`kwin` in a clean chroot from the GPG-signed release tarball, stops any
-remaining Plasma user units, swaps back to stock `kwin` and stock packages in
-one `libalpm` transaction, and removes `[plasma-fusion-full]` and its signing
-key. Log back into Plasma and run `plasma-fusion update` if prompted.
+The installer checks the release tarball against the signed checksums and
+builds the Stock packages in a clean chroot. It stops remaining Plasma user
+units and restores stock `kwin` and the core packages as part of a full
+system upgrade. After verification, it removes the
+`[plasma-fusion-full]` section and key if it added them. Log back into Plasma
+and run `plasma-fusion update` if prompted.
 
 ## Tier 4: Complete removal (`install.sh uninstall`)
 
-### Stock profile (all distros) & Fedora full profile
+First [turn off any active privacy controls](#tier-2-full-account-undo-plasma-fusion-restore)
+in each configured account.
 
-Run from a terminal inside your Plasma session:
+On a shared machine, have other users run `plasma-fusion restore` in their
+own Plasma sessions before you remove packages. On NixOS, restore your account,
+remove the [module configuration](../parts/nixos.md) and rebuild. On Fedora
+Atomic, undo the package layering with `rpm-ostree` after restoring the account.
+
+### Stock packages (Copr, AUR, PPA or `.deb`) and Fedora Full
+
+For the last configured account, run the verified installer inside Plasma.
+It restores this account before removing packages. If you already restored
+all accounts or only installed packages, add `--package-only` to both lines.
 
 ```sh
-sh install.sh uninstall --dry-run
-sh install.sh uninstall
+sh "$WORK/install.sh" uninstall --dry-run
+sh "$WORK/install.sh" uninstall
 ```
 
-This restores your account (`plasma-fusion restore`), reverts the login screen
-and Plymouth boot splash if you enabled them, returns Fedora full-profile
-machines to stock KWin, removes all Plasma Fusion packages, and disables the
-channel repository. Log out and back in once.
+The installer reverts the optional login screen and boot splash, returns
+Fedora Full to stock KWin and removes the installed core packages. It leaves
+the Stock Copr or PPA configured. Log out and back in once.
 
 ### Arch Linux full profile (2-step sequence)
 
@@ -121,19 +149,19 @@ Plasma so your desktop settings are restored safely first:
 plasma-fusion restore
 ```
 
-2. **Log out of Plasma completely**, switch to a TTY (`Ctrl+Alt+F3`) or SSH
-   into the machine, and remove the full profile and packages in one
-   `libalpm` transaction:
+2. **Log out of Plasma completely**, switch to a TTY (`Ctrl+Alt+F3`) or
+   connect over SSH. Verify the installer in that shell, then run:
 
 ```sh
-sh install.sh uninstall --package-only --dry-run
-sh install.sh uninstall --package-only
+sh "$WORK/install.sh" uninstall --package-only --dry-run
+sh "$WORK/install.sh" uninstall --package-only
 ```
 
-This stops any lingering Plasma user units, removes `plasma-fusion-full`,
-`kwin-fusion`, and all `plasma-fusion*` packages while restoring stock `kwin`
-(without rebuilding AUR packages), and cleans up `[plasma-fusion-full]` and its
-signing key. Reboot or start your display manager afterward.
+The installer stops remaining Plasma user units and undoes optional system
+themes. One system upgrade restores stock `kwin` and removes `kwin-fusion`,
+`plasma-fusion-full` and the core packages without rebuilding AUR packages.
+It then removes the repository section and key it added. Start your display
+manager or log back in after the installer confirms success.
 
 ## Manual undo of optional system-wide themes
 
