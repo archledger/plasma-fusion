@@ -577,6 +577,15 @@ def test_presentation():
     reply(dict(failed, error="restore_failed"), 1)
     check(root.property("summary") == "Restore failed", "Failed exit stays distinct from activation")
     run("refresh")
+    reply(dict(active=False, error="state_read_failed", message="Could not read state file"), 1)
+    retry = find(root, "presentation-retry")
+    impact = find(root, "presentation-impact").property("text")
+    check(root.property("summary") == "Restore failed" and retry and retry.property("text") == "Retry restore"
+          and "Do Not Disturb" in impact and "Could not read state file" in impact
+          and not find(root, "presentation-exclude-apps-switch")
+          and not find(root, "presentation-excluded-apps-field"),
+          "A failed check keeps the pending restore and says the check failed")
+    run("refresh")
     reply(failed)
     check("Do Not Disturb" in find(root, "presentation-impact").property("text"),
           "Reopening identifies the setting that still needs restoring")

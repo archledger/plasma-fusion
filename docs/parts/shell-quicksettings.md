@@ -1870,7 +1870,8 @@ adds a new `plasma5support` `executable` DataSource: both reuse `Backend.execSer
 - The page and tile use the same `PresentationController.qml` even when the page closes during
   a request. **Partial** means a requested setting failed. **Unverified** covers other warnings,
   unreadable status and an exclusion that cannot be confirmed. **Restore failed** takes priority
-  over activation warnings. The tile uses its full foreground color for the status to maintain
+  over activation warnings and stays through a failed check until a readable status shows the
+  restore finished. The tile uses its full foreground color for the status to maintain
   contrast on an active tile. **Active** describes the mode; always check the receiving view.
 - The page lists warnings before virtual-screen tips. **Check again** reads status only.
   **Retry failed settings** and **Retry restore** appear when the helper supports those actions.

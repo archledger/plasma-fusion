@@ -194,6 +194,9 @@ ColumnLayout {
             if (!report.canRetryRestore) {
                 lines.push(i18nc("@info:status", "Turn Presentation off again to finish restoring your settings."));
             }
+            if (!result.ok && result.error !== "restore_failed") {
+                lines.push(result.message || i18nc("@info:status", "Could not check Presentation settings."));
+            }
         } else if (result.missingHelper) {
             lines.push(i18nc("@info:status", "The presentation privacy helper is not installed."));
         } else if (!result.ok) {

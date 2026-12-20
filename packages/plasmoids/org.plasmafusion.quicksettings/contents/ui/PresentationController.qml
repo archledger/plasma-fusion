@@ -57,6 +57,9 @@ QtObject {
         const parsed = Presentation.parseHelperResult(code, stdout);
         if (parsed.ok || parsed.error === "restore_failed") {
             active = parsed.state.active;
+        } else if (kind === "restore") {
+            // A failed reply cannot show that restoring finished, so keep the steps still pending.
+            parsed.state = result.state;
         }
         result = parsed;
         // Screen shares can include the OSD. Never pass through helper diagnostics.
