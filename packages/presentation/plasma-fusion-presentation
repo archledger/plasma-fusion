@@ -980,20 +980,22 @@ def _read_list(bridge):
 
 
 def _save_list(bridge, applied, value):
-    """Save ExcludedApps, or keep it pending with the value it was to replace. True once saved."""
-    current = value
+    """Save ExcludedApps, or keep it pending with the list it was to replace. True once saved."""
+    return _write_list(bridge, applied, value, _read_list(bridge))
+
+
+def _write_list(bridge, applied, value, before):
+    """Write ExcludedApps over `before`, the list read just before (None if unreadable)."""
     # A failed write can still have saved the value.
-    if not bridge.kwrite("kwinrc", f"Script-{KWIN_SCRIPT_NAME}", "ExcludedApps", value):
-        current = _read_list(bridge)
-    if current == value:
-        applied.pop("pendingExcludedApps", None)
-        applied.pop("pendingExcludedAppsOver", None)
-        return True
-    # The newest list replaces an older pending one. A retry writes it only over this value, so a
-    # list saved since then, also in KWin's own settings, wins. None means it was unreadable.
-    applied["pendingExcludedApps"] = value
-    applied["pendingExcludedAppsOver"] = current
-    return False
+    if not bridge.kwrite("kwinrc", f"Script-{KWIN_SCRIPT_NAME}", "ExcludedApps", value) and _read_list(bridge) != value:
+        # The newest list replaces an older pending one. A retry writes it only over the list read
+        # before this attempt, so a list saved since, also in KWin's own settings, is kept.
+        applied["pendingExcludedApps"] = value
+        applied["pendingExcludedAppsOver"] = before
+        return False
+    applied.pop("pendingExcludedApps", None)
+    applied.pop("pendingExcludedAppsOver", None)
+    return True
 
 
 def _replay_pending_list(bridge, applied):
@@ -1007,10 +1009,11 @@ def _replay_pending_list(bridge, applied):
     if current != pending:
         over = applied.get("pendingExcludedAppsOver")
         if over is None or current != over:
-            # A newer list may have been saved since; never overwrite it with an older request.
+            # A newer list may have been saved since; do not replace it with an older request.
             bridge.warnings.append("An unsaved list of excluded apps was dropped because the saved list may have changed.")
         else:
-            return _save_list(bridge, applied, pending)
+            # The list just read is the original one, so a failure keeps that as the baseline.
+            return _write_list(bridge, applied, pending, current)
     applied.pop("pendingExcludedApps", None)
     applied.pop("pendingExcludedAppsOver", None)
     return True

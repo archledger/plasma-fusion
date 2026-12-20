@@ -1911,12 +1911,15 @@ adds a new `plasma5support` `executable` DataSource: both reuse `Backend.execSer
   reload KWin may not have done: retry saves the list and reloads the script without enabling it
   or recording it as Presentation's. A script that is not loaded needs no reload, and an unknown
   state counts as a failed one.
-- A list that could not be saved stays pending with the value it was to replace, and a retry
-  writes it only over that value. If the list has changed since, also through the script's own
-  settings in KWin, or could not be read at the time, the pending list is dropped with a warning
-  instead. A failed read keeps it pending, and a list that a reported failure saved anyway counts
-  as saved. The newest list from `enter` or `update-apps` replaces an older pending one, even if
-  it could not be saved either, and a pending list ends with its session.
+- Before each save the helper reads the list it is about to replace. A list that could not be
+  saved stays pending with that earlier list, also after further failed attempts. A retry reads
+  the saved list again and writes only if it still matches. If it has changed, also through the
+  script's own settings in KWin, or the earlier list could not be read, the pending list is
+  dropped with a warning instead. A failed read at retry keeps it pending without writing, and a
+  list that a reported failure saved anyway counts as saved. KWin's settings can still change
+  between that read and the write, outside the helper's lock. The newest list from `enter` or
+  `update-apps` replaces an older pending one, even if it could not be saved either, and a
+  pending list ends with its session.
 - **Five reversible privacy controls (`packages/presentation/plasma-fusion-presentation`):**
   persists an atomic `0600` (`O_NOFOLLOW`) restoration snapshot to
   `${XDG_CONFIG_HOME:-~/.config}/plasmafusion-presentation-state.json` before mutating any session

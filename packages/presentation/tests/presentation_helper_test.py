@@ -1060,6 +1060,70 @@ class PresentationHelperTests(unittest.TestCase):
         self.assertEqual(retried.get("failedEnterSteps", []), [])
         self.assertFalse(any("dropped" in warning for warning in retried["warnings"]))
 
+    def _failing_list_writes(self, change_to=None):
+        """Fail list writes from now on, optionally while KWin saves another list meanwhile."""
+        original = self.fake.run
+
+        def run(argv, timeout=5.0):
+            if self._list_write(argv):
+                if change_to is not None:
+                    self.fake.kconfig[self._list_key] = change_to
+                return subprocess.CompletedProcess(argv, 1, "", "failed write")
+            return original(argv, timeout=timeout)
+
+        self.fake.run = run
+        return original
+
+    def test_list_saved_in_kwin_during_a_failed_save_is_kept(self):
+        session = self._session_next_to_users_script()
+        self.fake.kconfig[self._list_key] = "original"
+        original = self._failing_list_writes(change_to="newer")
+        self.assertEqual(self._run_cli(["enter", "--excluded-apps", "editor"])[1]["failedEnterSteps"], ["excludeApps"])
+        self.assertEqual(self._state()["applied"]["pendingExcludedAppsOver"], "original")
+        self.fake.run = original
+        _, retried = self._run_cli(["retry", "--session", session])
+        self.assertEqual(self.fake.kconfig[self._list_key], "newer")
+        self.assertEqual(retried.get("failedEnterSteps", []), [])
+        self.assertTrue(any("dropped" in warning for warning in retried["warnings"]))
+
+    def test_failed_replays_keep_the_list_they_were_to_replace(self):
+        session = self._session_next_to_users_script()
+        self.fake.kconfig[self._list_key] = "original"
+        original = self._failing_list_writes()
+        self.assertEqual(self._run_cli(["enter", "--excluded-apps", "editor"])[1]["failedEnterSteps"], ["excludeApps"])
+        self.assertEqual(self._run_cli(["retry", "--session", session])[1]["failedEnterSteps"], ["excludeApps"])
+        self.assertEqual(self._state()["applied"]["pendingExcludedAppsOver"], "original")
+        self.fake.run = original
+        self._failing_list_writes(change_to="newer")
+        self.assertEqual(self._run_cli(["retry", "--session", session])[1]["failedEnterSteps"], ["excludeApps"])
+        self.assertEqual(self._state()["applied"]["pendingExcludedAppsOver"], "original")
+        self.fake.run = original
+        self._run_cli(["retry", "--session", session])
+        self.assertEqual(self.fake.kconfig[self._list_key], "newer")
+        self.assertNotIn("pendingExcludedApps", self._state()["applied"])
+
+    def test_unreadable_check_after_a_failed_save_keeps_the_known_baseline(self):
+        session = self._session_next_to_users_script()
+        self.fake.kconfig[self._list_key] = "original"
+        original = self.fake.run
+        attempted = []
+
+        def run(argv, timeout=5.0):
+            if self._list_write(argv):
+                attempted.append(argv)
+                return subprocess.CompletedProcess(argv, 1, "", "failed write")
+            if attempted and self._list_read(argv):
+                return subprocess.CompletedProcess(argv, 1, "", "unavailable")
+            return original(argv, timeout=timeout)
+
+        self.fake.run = run
+        self.assertEqual(self._run_cli(["enter", "--excluded-apps", "editor"])[1]["failedEnterSteps"], ["excludeApps"])
+        self.assertEqual(self._state()["applied"]["pendingExcludedAppsOver"], "original")
+        self.fake.run = original
+        _, retried = self._run_cli(["retry", "--session", session])
+        self.assertEqual(self.fake.kconfig[self._list_key], "editor")
+        self.assertEqual(retried.get("failedEnterSteps", []), [])
+
     def test_failed_list_update_replaces_an_older_unsaved_list(self):
         original = self._user_script_with_unsaved_list()
         self._failing(self._list_write)
