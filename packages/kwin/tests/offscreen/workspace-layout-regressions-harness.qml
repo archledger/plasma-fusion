@@ -201,6 +201,7 @@ Item {
         property bool simulateFractionalScaleSnap: false
         property bool forceNextSuperseded: false
         property bool deferNextWorkspaceCommit: false
+        property bool deferNextWorkspaceRestore: false
         property int deferredWorkspaceRevision: 0
         readonly property var leaf: ({ transient: true })
 
@@ -364,8 +365,12 @@ Item {
             if (forceNextSuperseded) {
                 forceNextSuperseded = false;
                 workspaceLayoutStatuses[String(revision)] = 3;
-            } else if (deferNextWorkspaceCommit && !restoring) {
-                deferNextWorkspaceCommit = false;
+            } else if (restoring ? deferNextWorkspaceRestore : deferNextWorkspaceCommit) {
+                if (restoring) {
+                    deferNextWorkspaceRestore = false;
+                } else {
+                    deferNextWorkspaceCommit = false;
+                }
                 deferredWorkspaceRevision = revision;
                 workspaceLayoutStatuses[String(revision)] = 0;
             } else {
@@ -707,6 +712,14 @@ Item {
         expect(scSwapLeft !== null && scSwapRight !== null && scSwapUp !== null && scSwapDown !== null,
             "P1: Spatial swap shortcuts registered");
 
+        // The full-profile VM lanes read these events from KWin's journal.
+        const tileOn = "plasmafusion-placement: tiling: on (";
+        const tileOff = "plasmafusion-placement: tiling: off";
+        scTileWs.activated();
+        scTileWs.activated();
+        expect(KWin.journalLines(tileOn).length === 0 && KWin.journalLines(tileOff).length === 0,
+            "An empty workspace does not report tiling or restoring windows");
+
         // =====================================================================
         // BE-1 + BE-4: Per-workspace shortcuts (selectPolicy, focus*, toggle) & icon
         // =====================================================================
@@ -736,15 +749,34 @@ Item {
         expect(script.desktopLayout("desk-1") === "dwindle", "BE-1: Use Dwindle switches per-workspace layout");
         expect(!facade.treeAlive, "BE-1: Use Dwindle creates no transient tree");
 
-        // Tile Workspace toggles cleanly between Dwindle -> Floating -> Dwindle (remembering last tiled mode!).
+        // Tile Workspace restores the floats, then remembers Dwindle on the next toggle.
+        const beforeOn = KWin.journalLines(tileOn).length;
+        const beforeOff = KWin.journalLines(tileOff).length;
         scTileWs.activated();
         expect(script.desktopLayout("desk-1") === "floating", "BE-1/BE-4: Tile Workspace toggles tiled desktop to Floating");
         expect(!facade.treeAlive, "BE-1/BE-4: Tile Workspace never creates conflicting transient tree");
         expect(sameRect(w1.frameGeometry, Qt.rect(80, 100, 500, 400)), "BE-1: Floating toggle restores w1 baseline");
+        const offLines = KWin.journalLines(tileOff);
+        expect(offLines.length === beforeOff + 1 && offLines[beforeOff] === tileOff,
+            "Tile Workspace reports the restored floats");
 
+        w1.minSize = { width: 1500, height: 100 };
+        scTileWs.activated();
+        expect(script.desktopLayout("desk-1") === "floating" && KWin.journalLines(tileOn).length === beforeOn,
+            "A refused workspace layout does not report success");
+        w1.minSize = { width: 1, height: 1 };
+
+        facade.deferNextWorkspaceCommit = true;
         scTileWs.activated();
         expect(script.desktopLayout("desk-1") === "dwindle", "BE-1: Tile Workspace re-toggle restores remembered Dwindle mode");
         expect(!facade.treeAlive, "BE-1/BE-4: Tile Workspace re-toggle uses workspace layout, not transient tree");
+        expect(KWin.journalLines(tileOn).length === beforeOn, "An unsettled toggle does not report success");
+        const toggleRevision = facade.deferredWorkspaceRevision;
+        facade.workspaceLayoutStatuses[String(toggleRevision)] = 1;
+        facade.workspaceLayoutSettled(toggleRevision);
+        const onLines = KWin.journalLines(tileOn);
+        expect(onLines.length === beforeOn + 1 && onLines[beforeOn] === tileOn + "dwindle)",
+            "Tile Workspace reports the settled layout once");
 
         // BE-4 defense-in-depth: if a legacy transient session IS active when selectPolicy/setDesktopLayout runs,
         // it tears down cleanly instead of deadlocking with layout-busy.
@@ -1083,6 +1115,37 @@ Item {
         closeWin(wafPeer);
         closeWin(wafCalc);
         closeWin(wafPip);
+
+        // After restoring the manually tiled window, only the second screen tiles again.
+        ws.screens = [out1, out2];
+        ws.outputAreas = { "Virtual-2": Qt.rect(1440, 34, 1440, 866) };
+        ws.screensChanged();
+        const manual = addWin("manual-a", "kcalc", Qt.rect(100, 80, 320, 300), d1, out1);
+        const peer = addWin("peer-b", "org.kde.kate", Qt.rect(1500, 80, 480, 360), d1, out2);
+        focusWin(manual);
+        scUseMs.activated();
+        scToggleFloat.activated();
+        expect(manual.frameGeometry.width === 1440 && peer.frameGeometry.width === 1440,
+            "Both screens tile before the deferred restore");
+        const priorOff = KWin.journalLines(tileOff).length;
+        const priorOn = KWin.journalLines(tileOn).length;
+        facade.deferNextWorkspaceRestore = true;
+        scTileWs.activated();
+        const restoreRevision = facade.deferredWorkspaceRevision;
+        expect(facade.workspaceLayoutStatus(restoreRevision) === 0 && !facade.deferNextWorkspaceRestore
+            && KWin.journalLines(tileOff).length === priorOff, "The first screen is still restoring");
+        scTileWs.activated();
+        expect(manual.frameGeometry.width === 320 && peer.frameGeometry.width === 1440
+            && KWin.journalLines(tileOn).length === priorOn + 1, "Only the second screen tiles again");
+        facade.workspaceLayoutStatuses[String(restoreRevision)] = 1;
+        facade.workspaceLayoutSettled(restoreRevision);
+        expect(KWin.journalLines(tileOff).length === priorOff, "A late restore cannot announce a stale toggle");
+        scTileWs.activated();
+        closeWin(manual);
+        closeWin(peer);
+        ws.screens = [out1];
+        ws.outputAreas = ({});
+        ws.screensChanged();
         KWin.writeConfig("AutoFloatApps", "");
         KWinStubs.Options.configChanged();
 
@@ -1846,7 +1909,11 @@ Item {
         scUseCol.activated();
         scTileZoom.activated();
         scTileZoom.activated();
+        const silentOff = KWin.journalLines(tileOff).length;
         scTileWs.activated();
+        const silentLines = KWin.journalLines(tileOff);
+        expect(silentLines.length === silentOff + 1 && silentLines[silentOff] === tileOff,
+            "Hiding the OSD does not hide or duplicate the restore event");
         expect(osdCalls().length === 0, "P2 OSD: LayoutSwitchOsd=false suppresses all shortcut OSD calls");
         KWin.writeConfig("LayoutSwitchOsd", true);
         KWinStubs.Options.configChanged();

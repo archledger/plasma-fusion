@@ -80,6 +80,8 @@ function planWorkspaceMasterStack(ids, focusedId, area, gap, fraction, minimumFo
             return null;
         }
         let stackMaxMinW = 1;
+        const rowMinimums = [];
+        let remainingMin = 0;
         for (let i = 1; i < ordered.length; ++i) {
             const m = minimumFor(ordered[i]);
             if (!m || !Number.isFinite(m.width) || !Number.isFinite(m.height)) {
@@ -88,6 +90,9 @@ function planWorkspaceMasterStack(ids, focusedId, area, gap, fraction, minimumFo
             if (m.width > stackMaxMinW) {
                 stackMaxMinW = m.width;
             }
+            const minHeight = Math.max(1, Math.ceil(m.height));
+            rowMinimums.push(minHeight);
+            remainingMin += minHeight;
         }
         const halfGap = Math.ceil(gap / 2);
         const colGap = halfGap * 2;
@@ -107,19 +112,21 @@ function planWorkspaceMasterStack(ids, focusedId, area, gap, fraction, minimumFo
             return null;
         }
         const stackCount = ordered.length - 1;
+        const rowGap = halfGap * 2;
+        if (remainingMin + rowGap * (stackCount - 1) > area.height) {
+            return null;
+        }
         rects = [{ x: area.x, y: area.y, width: masterWidth, height: area.height }];
+        let y = 0;
         for (let i = 0; i < stackCount; ++i) {
-            const y0 = area.y + Math.round((area.height * i) / stackCount);
-            const y1 = i === stackCount - 1 ? area.y + area.height
-                : area.y + Math.round((area.height * (i + 1)) / stackCount);
-            const topGap = i === 0 ? 0 : halfGap;
-            const bottomGap = i === stackCount - 1 ? 0 : halfGap;
-            const y = y0 + topGap;
-            const height = y1 - y0 - topGap - bottomGap;
-            if (height <= 0 || y < area.y || y + height > area.y + area.height) {
-                return null;
-            }
-            rects.push({ x: stackX, y: y, width: stackWidth, height: height });
+            // Keep the equal split unless this row or a later one needs more space.
+            remainingMin -= rowMinimums[i];
+            const below = stackCount - i - 1;
+            const desired = below === 0 ? area.height
+                : Math.round(area.height * (i + 1) / stackCount) - halfGap;
+            const bottom = clamp(desired, y + rowMinimums[i], area.height - remainingMin - below * rowGap);
+            rects.push({ x: stackX, y: area.y + y, width: stackWidth, height: bottom - y });
+            y = bottom + rowGap;
         }
     }
     const inBounds = rect => rect.width > 0 && rect.height > 0
