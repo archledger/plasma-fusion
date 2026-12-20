@@ -744,6 +744,9 @@ Left/Right/Up/Down` require `applyWorkspaceLayout`:
   desktop switches, window opens, Workspace Set applies, refusals, deferred mismatches or
   supersessions, no-ops, auto-exits, and recovery
   never trigger the OSD.
+  The Fedora and Arch full-profile tests read `tiling: on (<mode>)` and `tiling: off` from
+  KWin's journal. `Tile Workspace` reports these events once the affected outputs have settled,
+  even with the OSD disabled. Changing the preference on an empty desktop emits neither event.
 - **Monocle / Tile Zoom:** `Plasma Fusion: Toggle Tile Zoom` (`applyWorkspaceLayout` only)
   temporarily expands the active tiled
   window to `MaximizeArea` (keeping the Top Bar and Clock Pill visible) with a 1-window

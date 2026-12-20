@@ -2350,14 +2350,21 @@ Item {
             }
         }
 
+        function finishShortcutOsd(osd: var): void {
+            osd.fired = true;
+            if (osd.tilingEvent) {
+                log(osd.tilingEvent);
+            }
+            showLayoutOsd(osd.icon, osd.label);
+        }
+
         function settleShortcutOsd(osd: var): void {
             if (!osd || osd.cancelled || osd.fired) {
                 return;
             }
             osd.remaining = Math.max(0, osd.remaining - 1);
             if (osd.armed && osd.remaining === 0) {
-                osd.fired = true;
-                showLayoutOsd(osd.icon, osd.label);
+                finishShortcutOsd(osd);
             }
         }
 
@@ -2367,8 +2374,7 @@ Item {
             }
             osd.armed = true;
             if (osd.remaining === 0) {
-                osd.fired = true;
-                showLayoutOsd(osd.icon, osd.label);
+                finishShortcutOsd(osd);
             }
         }
 
@@ -2408,6 +2414,7 @@ Item {
                     mode: nextMode,
                     window: active,
                     scope: "desktop",
+                    toggle: true,
                     osd: osd
                 }, () => {});
                 if (Tiling.alive(active) && Workspace.activeWindow !== active) {
@@ -5420,6 +5427,10 @@ Item {
                 untoggleKeepingFocus(request.window || Workspace.activeWindow, true);
             }
             reportSession();
+            // A saved preference on an empty desktop is not a tiling transition.
+            if (request.toggle && osd && applied.some(plan => plan.next?.cells.length || plan.restores?.length)) {
+                osd.tilingEvent = request.mode === "floating" ? "tiling: off" : "tiling: on (" + request.mode + ")";
+            }
             armShortcutOsd(osd);
             done("done");
         }
