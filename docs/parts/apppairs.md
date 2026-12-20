@@ -257,6 +257,9 @@ dock-pinned pairs stay completely untouched and continue to run through `plasma-
   Workspace Set` and `Plasma Fusion: Capture Workspace Set`) and exchange plans and captures through
   separate `${XDG_CONFIG_HOME:-~/.config}/plasmafusion-workspacesets-apply.ini` and
   `plasmafusion-workspacesets-capture.ini` files via `QtCore.Settings`.
+  KWin writes its reply into the same apply file, which the helper reads back up to 256 KiB.
+  The helper refuses a plan that leaves less than 1 KiB for that reply before asking KWin to
+  apply it, so no window moves for a set that is too large to send.
 - On apply, `plasmafusion-placement` ensures target virtual desktops (`1..25`), resolves target
   outputs by monitor name (falling back to the active screen when a saved monitor is unavailable),
   repositions matching running windows in `--reuse` mode, and queues unmatched rules within each

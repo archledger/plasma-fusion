@@ -482,6 +482,21 @@ ini.write_text(
         # Larger than the launcher's former 8 KiB result limit.
         self.assertGreater(len(result.stdout), 8192)
 
+    def test_oversized_plan_fails_before_kwin_moves_windows(self) -> None:
+        # KWin writes its reply into the same 256 KiB exchange file. Reading it back failed only
+        # after matching windows had moved.
+        ids = ["a" * 22000 + f"{i}.desktop" for i in range(12)]
+        saved = self.run_cli("save", "Huge", *[arg for app in ids for arg in ("--app", app + "@full")])
+        self.assertEqual(saved.returncode, 0, saved.stderr)
+        calls = self.root / "busctl-calls"
+        make_executable(self.bin_dir / "busctl", f"#!{sys.executable}\nopen({str(calls)!r}, 'a').write('x')\n")
+        result = self.run_cli("open", "huge", "--json")
+        self.assertFalse(calls.exists(), "KWin was asked to apply a plan whose reply cannot be read")
+        self.assertFalse(self.apply_ipc_path.exists())
+        self.assertEqual(result.returncode, 1, result.stderr[-400:])
+        self.assertIn("too large to send to KWin", result.stderr)
+        self.assertEqual(result.stdout, "")
+
     def test_open_reuse_and_new_modes_with_kstart_and_exec_fallback(self) -> None:
         for app in ("org.kde.konsole.desktop", "org.kde.kate.desktop", "org.kde.dolphin.desktop"):
             self.install_entry(app)

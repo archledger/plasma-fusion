@@ -39,6 +39,8 @@ from typing import Iterator
 STORE_VERSION = 1
 MAX_STORE_BYTES = 1024 * 1024  # 1 MiB
 MAX_IPC_BYTES = 256 * 1024  # 256 KiB
+# Room for the [Apply] header, scalar keys and KWin's reply (12 indices, display flag, nonce).
+IPC_REPLY_RESERVE = 1024
 MAX_SETS = 32
 MIN_APPS = 1
 MAX_APPS = 12
@@ -1167,6 +1169,11 @@ def apply_plan_in_kwin(ws: dict[str, object], reuse: bool, env: dict[str, str] |
         separators=(",", ":"),
         ensure_ascii=True,
     )
+    payload = encode_qsettings_value(plan_json)
+    # KWin applies the plan, then adds its reply to this file. Refuse before any window moves
+    # if the reply could not be read back within MAX_IPC_BYTES.
+    if len(payload) + IPC_REPLY_RESERVE > MAX_IPC_BYTES:
+        raise ValueError("workspace set is too large to send to KWin; shorten its desktop IDs")
     with _ipc_lock(apply_ipc_lock_path(env_map)):
         write_ipc_section(
             app_ipc,
@@ -1175,7 +1182,7 @@ def apply_plan_in_kwin(ws: dict[str, object], reuse: bool, env: dict[str, str] |
                 "Nonce": nonce,
                 "ExpiresAtMs": str(expires_at_ms),
                 "Reuse": "true" if reuse else "false",
-                "Payload": encode_qsettings_value(plan_json),
+                "Payload": payload,
             },
         )
         if not invoke_kwin_shortcut(SHORTCUT_APPLY, env_map):
