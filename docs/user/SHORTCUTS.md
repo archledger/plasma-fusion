@@ -47,9 +47,10 @@ Layouts > Configure**.
 
 ## Launcher search & scope keys
 
-Inside the centered Launcher (`Meta+Space` or `Meta`), typing anywhere searches
-immediately across apps, local files, open windows, and 12 built-in offline OS
-Quick Actions (plus any custom **Quick Keys** configured in Launcher Settings):
+Open the Launcher with `Meta+Space` or `Meta`. Type to search apps, local files,
+open windows, 12 built-in Quick Actions and your **Quick Keys**. To open a saved
+Workspace Set, type at least two characters of its name in **All** or **Actions**
+and select the set.
 
 | Shortcut | Action |
 |---|---|
@@ -111,12 +112,12 @@ On a floating **Pin-to-Screen** window:
 
 ## Preserving KDE's default shortcuts
 
-To keep KDE's stock shortcuts (Quick Settings stays on `Meta+N`, Klipper keeps
-`Meta+V`, and KWin keeps its stock tiling keys), pass `--keep-shortcuts`:
+On first setup, `--keep-shortcuts` leaves Klipper on `Meta+V` and preserves
+KWin's tiling keys. Quick Settings uses `Meta+N` if available. Pass the flag
+to the [verified installer](SETUP.md#verified-installer) or, after installing packages manually,
+run:
 
 ```sh
-sh install.sh --keep-shortcuts
-# or for an existing install:
 plasma-fusion setup --keep-shortcuts
 ```
 
@@ -126,14 +127,30 @@ To adopt the Plasma Fusion shortcut set later, run:
 plasma-fusion setup --shortcuts
 ```
 
+## Scratchpad, sticky windows and privacy
+
+These five actions have no default keys on either profile. In **System Settings >
+Keyboard > Shortcuts > KWin**, search for `scratchpad`, `sticky`, `camera` or
+`presentation`. Assign separate keys to the first two actions.
+
+| KWin action name | What it does |
+|---|---|
+| `Plasma Fusion: Assign Window to Scratchpad` | Use the active, resizable window as the scratchpad. Repeat on that window to release it. |
+| `Plasma Fusion: Toggle Scratchpad` | Show or hide the window you assigned. |
+| `Plasma Fusion: Toggle Sticky Floating Window` | Keep the active window above others on all workspaces. Repeat to return it to the current workspace. |
+| `Plasma Fusion: Toggle Mic and Camera Kill Switch` | Mute microphones and block PipeWire cameras, or turn the switch off. |
+| `Plasma Fusion: Toggle Presentation Mode` | Start Presentation with the default switches and saved app list, or end it. To apply current edits, activate **Presentation Privacy Curtain** on the Presentation page. |
+
+Check the [camera and capture limits](FAQ.md#what-do-the-privacy-tiles-cover)
+before a call. The camera switch cannot block direct access to `/dev/video*`.
+
 ## Unbound dynamic tiling actions (full profile)
 
-On the full profile (KWin fork), Plasma Fusion registers **19 dynamic tiling
-actions** with no default keys so they never collide with your bindings. You can
-bind them individually under **System Settings > Keyboard > Shortcuts > KWin**,
-or apply one of two guided zero-collision presets from **System Settings >
-Appearance & Style > Plasma Fusion > Windows & Input > Dynamic tiling
-shortcuts** or via the CLI (`plasma-fusion tiling-shortcuts`):
+The [Full profile](FULL-PROFILE.md) has 19 dynamic tiling actions. Bind them
+individually under **System Settings > Keyboard > Shortcuts > KWin**, or choose
+**Vim-style** or **Arrow-style** under **System Settings > Appearance & Style >
+Plasma Fusion > Windows & Input > Tiling > Dynamic tiling shortcuts**. The
+default is **Off (manual)**.
 
 | KWin action name | What it does | `vim` preset | `arrows` preset |
 |---|---|---|---|
@@ -141,8 +158,8 @@ shortcuts** or via the CLI (`plasma-fusion tiling-shortcuts`):
 | `Plasma Fusion: Use Master/Stack Layout` | Switch the tiling session to Master/Stack | `Meta+Shift+M` | `Meta+Alt+M` |
 | `Plasma Fusion: Use Dwindle Layout` | Switch the tiling session to Dwindle | `Meta+Shift+D` | `Meta+Alt+D` |
 | `Plasma Fusion: Use Columns Layout` | Switch the tiling session to Columns | `Meta+Shift+C` | `Meta+Alt+C` |
-| `Plasma Fusion: Toggle Master Column Width` | Toggle the width of the tiling master column | `Meta+Shift+L` | `Ctrl+Meta+Alt+Right` |
-| `Plasma Fusion: Promote Window to Master` | Swap the focused window with the Master/Stack master | `Meta+Shift+Return` | `Meta+Alt+Return` |
+| `Plasma Fusion: Toggle Master Column Width` | Change the master width or switch between equal columns and a wider focused column | `Meta+Shift+L` | `Ctrl+Meta+Alt+Right` |
+| `Plasma Fusion: Promote Window to Master` | Swap with the master in Master/Stack or move the focused column to the first position | `Meta+Shift+Return` | `Meta+Alt+Return` |
 | `Plasma Fusion: Tile Focus Master` | Focus the tiling master window | `Meta+Shift+H` | `Ctrl+Meta+Alt+Left` |
 | `Plasma Fusion: Tile Focus Next` | Focus the next window in the tiling cycle | `Meta+Shift+J` | `Ctrl+Meta+Alt+Down` |
 | `Plasma Fusion: Tile Focus Previous` | Focus the previous window in the tiling cycle | `Meta+Shift+K` | `Ctrl+Meta+Alt+Up` |
@@ -157,16 +174,18 @@ shortcuts** or via the CLI (`plasma-fusion tiling-shortcuts`):
 | `Plasma Fusion: Tile Swap Up` | Swap the focused tile with the tile above | `Ctrl+Meta+Shift+K` | `Ctrl+Meta+Alt+Shift+Up` |
 | `Plasma Fusion: Tile Swap Right` | Swap the focused tile with the tile to the right | `Ctrl+Meta+Shift+L` | `Ctrl+Meta+Alt+Shift+Right` |
 
-Both presets never overwrite existing custom bindings (unless `--force` is passed
-to the CLI), never steal keys held by another application or action, and skip
-actions not registered by your KWin build:
+Both presets skip unavailable actions and keys held by other actions. They keep
+your custom bindings unless you pass `--force` to `apply`. Preview conflicts
+before applying a preset:
 
 ```sh
 plasma-fusion tiling-shortcuts status     # inspect current bindings
 plasma-fusion tiling-shortcuts check vim  # preview conflicts (no writes)
-plasma-fusion tiling-shortcuts apply vim  # or: arrows (--dry-run, --force)
-plasma-fusion tiling-shortcuts clear      # clear preset keys (--all for 19)
+plasma-fusion tiling-shortcuts apply vim  # or: arrows
 ```
+
+To remove preset keys later, run `plasma-fusion tiling-shortcuts clear`.
+Adding `--all` also clears custom bindings for these 19 actions.
 
 ## Unbound split-screen presets
 

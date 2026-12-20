@@ -5,9 +5,8 @@ SPDX-License-Identifier: CC-BY-SA-4.0
 
 # Troubleshooting
 
-Start with a quick status check from a terminal inside your Plasma session—it
-reports installed versions, profile, compiled-part build mismatches, per-user
-overrides, and Login Safe Mode holds:
+Start in a terminal inside your Plasma session. Check your installed versions,
+profile, plugin mismatches, per-user overrides and Login Safe Mode holds:
 
 ```sh
 plasma-fusion status
@@ -22,6 +21,7 @@ login check would keep or turn off.
 - [Desktop switched to Breeze / Login Safe Mode](#login-safe-mode)
 - [Window management changes did not take effect after an update](#window-management-changes-did-not-take-effect-after-an-update)
 - [Package update did not appear (old home copy hides package)](#package-update-did-not-appear-old-per-user-copy-hides-package)
+- [Missing dock badges or download progress on Stock Arch](#missing-dock-badges-or-download-progress-on-stock-arch)
 - [Login screen is too small on a HiDPI display](#login-screen-is-too-small-on-a-hidpi-display)
 - [LibreOffice is twice too big on an external 100 % monitor](#libreoffice-is-twice-too-big-on-an-external-100--monitor)
 - [Battery Charge Limit tile is dimmed (TLP)](#battery-charge-limit-tile-is-dimmed-tlp-stops-at-)
@@ -39,44 +39,36 @@ KDecoration, or Qt version (or modified lock-screen files) and switched
 version-sensitive parts to safe fallbacks (Plasma's stock lock screen, Aurorae
 title bars, Breeze widget style, Folder View desktop, navigation effect off).
 
-**How to fix:**
+**How to fix:** Run `plasma-fusion status`. For an untested Plasma series, wait
+for a release that supports it. On a tested series, run `plasma-fusion update`
+in your Plasma session, then log out and back in. This records the new versions
+and reapplies settings. It does not download packages.
 
-1. Run `plasma-fusion status` to see which component triggered the hold.
-2. **Normal tested Plasma update:** run `plasma-fusion update` in your Plasma
-   session to record the new versions and re-enable held parts, then log out
-   and back in.
-3. **KDecoration or Qt mismatch on `plasma-fusion-decoration`:** running
-   `plasma-fusion update` keeps Aurorae (or Breeze if Aurorae is missing) until
-   a build matching both your installed KDecoration and Qt arrives. Update from
-   Copr (`sudo dnf upgrade`), update `[plasma-fusion-full]` (`sudo pacman -Syu`
-   on Arch full), or rebuild on stock Arch:
+If a hold remains, check which build you need:
+
+| Component | Requirement | Fallback |
+|---|---|---|
+| `plasma-fusion-decoration` | Matching KDecoration and Qt | Aurorae or Breeze title bars |
+| `plasma-fusion-style` | Matching Qt and compatible KDE Frameworks | Breeze widget style |
+| `plasma-fusion-navigation` | Matching KWin and Full's offscreen opacity support | Standard KWin edges |
+
+On **Stock Arch**, complete `sudo pacman -Syu` first. Rebuild the AUR packages
+named by the pacman hook. For example, for a decoration mismatch:
 
 ```sh
 yay -S --rebuild plasma-fusion-decoration
 ```
 
-4. **Qt mismatch on `plasma-fusion-style`:** running `plasma-fusion update`
-   keeps Breeze until a build matching your installed Qt arrives. Update from
-   Copr (`sudo dnf upgrade`), update `[plasma-fusion-full]` (`sudo pacman -Syu`
-   on Arch full), or rebuild on stock Arch:
-
-```sh
-yay -S --rebuild plasma-fusion-style
-```
-
-5. **KWin mismatch on `plasma-fusion-navigation`:** stays off until
-   `plasma-fusion-navigation` is rebuilt for your installed KWin version
-   (`yay -S --rebuild plasma-fusion-navigation` on stock Arch).
-6. **Untested Plasma series:** wait for a Plasma Fusion release supporting that
-   series.
+On **Full**, follow [Updating Full](FULL-PROFILE.md#updating-full).
+Elsewhere, install matching builds from your [distribution channel](SETUP.md#native-distribution-channels)
+when available. After manual package changes, run `plasma-fusion update` and
+log out and back in.
 
 ## Window management changes did not take effect after an update
 
-**Why it happened:** KWin runs declarative scripts (`plasmafusion-snap`,
-`plasmafusion-placement`, `plasmafusion-workspaces`, `plasmafusion-tablet`) in
-one shared QML engine whose component cache lasts for the whole session.
-Toggling them off and on in **System Settings > KWin Scripts** does not reload
-the new code. (Only the JavaScript script `plasmafusion-attach` reloads live.)
+**Why it happened:** KWin caches declarative scripts such as Snap Layouts,
+placement and the scratchpad for the session. Toggling them in **System
+Settings > KWin Scripts** may leave the previous version running.
 
 **How to fix:** Log out of Plasma and sign back in once.
 
@@ -92,19 +84,38 @@ aside (they are backed up, not deleted) and log out and back in:
 plasma-fusion drop-user-copy
 ```
 
+## Missing dock badges or download progress on Stock Arch
+
+Some early `0.12.0` AUR installs missed `plasma-fusion-launcherentry`. If
+`plasma-fusion status` shows `launcherentry: not installed` on **Stock Arch**,
+complete `sudo pacman -Syu` first. If KWin changed, log out and back in.
+
+With `yay` or `paru` installed, [verify the `v0.12.0` installer](SETUP.md#verified-installer).
+In the same Plasma terminal, run:
+
+```sh
+sh "$WORK/install.sh" update --dry-run
+sh "$WORK/install.sh" update
+```
+
+Log out and back in, then check `plasma-fusion status` again. Only apps that
+publish LauncherEntry updates show those badges or rings. On **Arch Full**,
+use the [Full repository update](FULL-PROFILE.md#updating-full).
+
 ## Login screen is too small on a HiDPI display
 
-**Why it happened:** `plasma-login-manager` defaults to 100 % scale unless
-given your display layout.
+`greeter-apply.sh` copies your display layout to `plasma-login-manager` when
+you have an enabled scaled display and the greeter has none. It skips the
+copy with `--no-display-sync` or if the greeter already has a scaled display.
 
-**How to fix (`plasma-login-manager`):** Re-apply with `--display-from`:
+To replace the greeter's layout with your current one, run:
 
 ```sh
 sudo /usr/share/plasma-fusion/tools/system/greeter-apply.sh \
   --display-from ~/.config/kwinoutputconfig.json
 ```
 
-**How to fix (SDDM):** Open **System Settings > Login Screen (SDDM)** and click
+For SDDM, open **System Settings > Login Screen (SDDM)** and click
 **Apply Plasma Settings…**.
 
 ## LibreOffice is twice too big on an external 100 % monitor
@@ -185,21 +196,23 @@ on NixOS):
 # Fedora
 sudo dnf install tesseract tesseract-langpack-eng
 # Arch
-sudo pacman -S tesseract tesseract-data-eng
+sudo pacman -Syu tesseract tesseract-data-eng
 # Debian / Ubuntu / KDE neon
 sudo apt-get install tesseract-ocr tesseract-ocr-eng
 ```
 
 ## Arch full profile: `pacman -Syu` asks to remove `plasma-fusion-full`
 
-Answer **n** (no) and wait for `[plasma-fusion-full]` to publish a matching
-set, or return to stock KWin with `install.sh --full-restore` (see
-[`UNINSTALL-AND-RECOVERY.md`](UNINSTALL-AND-RECOVERY.md)).
+Answer **n** (no). Wait for `[plasma-fusion-full]` to publish a matching set
+and retry the full upgrade. Avoid partial upgrades or AUR replacements.
+To leave Full, log out of Plasma and follow the [Arch recovery steps](UNINSTALL-AND-RECOVERY.md#arch-linux-full-profile-tty-or-ssh-outside-plasma)
+from a text console or SSH.
 
 ## Collecting a clean bug report
 
-Run the commands below in your Plasma session and attach the output (none of
-these commands print passwords or tokens) along with steps to reproduce:
+Run these commands in your Plasma session. Review the output, especially the
+journal, for private paths, account details and secrets. Share only relevant,
+redacted lines and the steps to reproduce the issue.
 
 ```sh
 plasma-fusion status

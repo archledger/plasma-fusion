@@ -5,24 +5,60 @@ SPDX-License-Identifier: CC-BY-SA-4.0
 
 # First 5 minutes
 
-After logging back in, you are running a standard KDE Plasma 6 desktop arranged
-with Plasma Fusion's panels, widgets, and built-in tools. Here is a visual tour
-of what sits on screen and where to tweak every setting.
+After signing back in, open a folder in Dolphin and a document in your
+editor. You can save their positions, collect files for a meeting and check
+your sharing settings without leaving this workspace.
 
-![Plasma Fusion 0.11.0 dark desktop showing Top Bar, Keep Awake Live Chip, Dolphin, Kate, Desktop Cards, and Floating Dock](../assets/screenshots/hero-dark.webp)
+![Dolphin and KWrite with the top bar, Keep Awake timer, desktop cards and dock](../assets/screenshots/hero-dark.webp)
 
-*Unedited Fedora 44 · KDE Plasma 6.8.4 Wayland (`v0.11.0`):*
+*Plasma Fusion 0.12.0 on Fedora 44, Plasma 6.8.4 Wayland. The Full profile
+adds the layout control beside the clock. These exercises also work on Stock.*
 
-1. **Top Bar & Clock Pill (top):** Active app name (`Kate ≡`), workspace dots,
-   date and time, and status controls.
-2. **Live Chips (top right, beside tray):** Appear only while active (here:
-   `50 min` Keep Awake timer).
-3. **Open apps with Fusion chrome (center):** Dolphin and Kate using compiled
-   `KDecoration3` title bars and the `PlasmaFusion` Qt widget style.
-4. **Desktop Cards (right edge):** Local weather (`London 10°`), Calendar
-   (`Dec 18`), and CPU / Memory (`1.9 / 7.7 GiB`).
-5. **Floating Dock (bottom):** Pinned apps, running indicator dots, Downloads,
-   and Trash.
+## Save this workspace
+
+Arrange the windows where you want them. In a terminal inside Plasma, run:
+
+```sh
+plasma-fusion workspace-sets save "Review desk" --id reviewdesk
+plasma-fusion workspace-sets show reviewdesk
+```
+
+Check the list for the apps you want. A set records the positions of up to
+12 eligible apps, including their desktops and monitors. Save your documents
+separately. A workspace set stores the layout only.
+
+Move a window, press `Meta+Space`, type `review desk` and select **Open
+Workspace Set: Review desk**. Plasma Fusion repositions matching windows
+and launches missing apps. You can also run
+`plasma-fusion workspace-sets open reviewdesk` or append `--new` to launch
+fresh instances. [Watch the three-window example](../assets/screenshots/workspace-sets-anim.webp).
+
+## Keep a terminal within reach
+
+In **System Settings > Keyboard > Shortcuts > KWin**, assign different
+keys to **Assign Window to Scratchpad** and **Toggle Scratchpad**. Both
+start unbound. Focus a terminal, press the first shortcut, then use the
+second to hide it or bring it back. To release the terminal, focus it and
+press the assignment shortcut again.
+
+![A drop-down Konsole window above Dolphin and KWrite](../assets/screenshots/scratchpad.webp)
+
+[Watch the scratchpad](../assets/screenshots/scratchpad-anim.webp).
+To keep a different window above other apps on every desktop, bind
+**Toggle Sticky Floating Window** in the same [shortcut list](SHORTCUTS.md#scratchpad-sticky-windows-and-privacy).
+
+## Collect files on the Drag Shelf
+
+Drag local files or folders from Dolphin onto the folder icon near the
+right end of the top bar. Drop another selection from a different folder
+or workspace. Use **Drag all** to take the batch to another app, **Copy Paths**
+for a text list, or **Create ZIP** to put an archive beside the first item
+and add it to the shelf. Choose a KDE Connect or LocalSend target to send
+the files if one is available.
+
+![Five items on the Drag Shelf with Drag all, Copy Paths and Create ZIP](../assets/screenshots/drag-shelf.webp)
+
+[Watch the selection and ZIP creation](../assets/screenshots/drag-shelf-anim.webp).
 
 ## Desktop tour
 
@@ -36,7 +72,7 @@ Menu) on the left, a centered **Clock Pill**, and status controls on the right.
 - **Calendar pop-up** opens when you click the date and time.
 - **Dynamic tiling switcher** ([Full Profile](FULL-PROFILE.md) only) appears
   beside the workspace dots so you can switch a workspace between Floating,
-  Master/Stack, and Dwindle.
+  Master/Stack, Dwindle and Columns. [Try Tile Zoom and drag-to-swap](FULL-PROFILE.md#dynamic-tiling-on-wayland).
 
 ### Live Chips & Dynamic Island
 
@@ -45,24 +81,31 @@ active: microphone, camera, screen sharing, remote desktop / SSH logins, screen
 recording, or Keep Awake. Clicking a chip shows which app holds the device and
 lets you mute or stop sharing.
 
-When you turn on **Hide the top bar automatically** in **System Settings >
-Appearance & Style > Plasma Fusion > Desktop**, Live Chips turn into a centered
-**Dynamic Island** whenever the top bar is hidden. The island shows active
-privacy indicators, recordings, Keep Awake timers, playing media, and
-volume/brightness notices. It stays off when the top bar is visible or in tablet
-posture.
+With **Hide the top bar automatically**, the floating **Dynamic Island**
+shows activity while the bar is hidden. For a persistent pill, open **System
+Settings > Appearance & Style > Plasma Fusion > Desktop** and enable **Always
+show the Live Activity pill**. It can show privacy indicators, Keep Awake
+timers, playing media and volume or brightness changes.
 
 ### Floating Dock
 
 The bottom dock floats above the screen edge with pinned and running apps,
-hover magnification, and circular progress rings during Dolphin file transfers.
+hover magnification and progress rings during Dolphin file transfers.
+Apps that publish LauncherEntry updates can also show download progress,
+unread counts and urgency hints. [Check missing badges on Arch](TROUBLESHOOTING.md#missing-dock-badges-or-download-progress-on-stock-arch).
 You can resize it (Small, Medium, Large), move it to the left or right edge,
 toggle window grouping, or place a dock on every screen from Plasma Fusion
 Settings.
 
+![Dock with an example download ring on the browser and a count of four on Mail](../assets/screenshots/dock-badges.webp)
+
+*The dock’s test controls supplied the example count and progress.*
+
 ### Centered Launcher (`Meta+Space`)
 
-![Launcher 2.0 searching "dark" with All, Apps, Files, Actions, and Windows scope chips, Toggle Dark Mode action, System Settings, Documents, and Alex Local account footer](../assets/screenshots/launcher-v011.webp)
+![Launcher search for Workshop showing the saved workspace, open window and matching files](../assets/screenshots/launcher.webp)
+
+[Watch the launcher search](../assets/screenshots/launcher-anim.webp).
 
 Press `Meta+Space` (or `Meta`) to open the centered launcher. It combines your
 pinned apps, a **Recent** apps chip, a **Places** chip for folders and drives,
@@ -87,7 +130,7 @@ directly to KDE's full command runner (**KRunner**, `Alt+F2`):
 
 ### Quick Settings (`Meta+A`)
 
-![Wide Quick Settings glass sheet showing Volume and Brightness sliders and 8 full-label tiles: Wi-Fi, Night light, Do not disturb, Power mode, Dark style, Keep awake, Tablet mode, and Accessibility](../assets/screenshots/quicksettings-v011.webp)
+![Quick Settings with Presentation and Pre-call check added on the bottom row](../assets/screenshots/quicksettings.webp)
 
 Press `Meta+A` or click the top-right status pill (network, active VPN shield
 indicator, audio, and battery) to open Quick Settings.
@@ -98,6 +141,29 @@ indicator, audio, and battery) to open Quick Settings.
 > **Accessibility**, **On-screen keyboard**, and **Tablet mode** (useful for
 > testing tablet mode on a regular laptop or desktop). Keyboard editing works
 > too (`Ctrl+Arrows`, `Ctrl+Home`/`End`, `Delete`).
+
+### Before a call
+
+Add **Pre-call check** and **Presentation** from **Hidden tiles**. Use the
+arrow on each tile to inspect its options. The tile face toggles the feature.
+
+![Pre-call check with the microphone meter and Test camera button, alongside Presentation options for notifications, desktop icons and excluded apps](../assets/screenshots/privacy-controls.webp)
+
+In **Pre-call check**, speak and watch the microphone level. To change
+inputs, open **Sound settings**. **Test camera** starts a preview. The
+software camera switch covers PipeWire and portal streams. A program that
+opens a video device directly can still use it.
+
+In **Presentation**, choose which notifications, icons and apps to hide.
+Turn on **Presentation Privacy Curtain** on that page to apply your choices.
+The tile face and shortcut use the default switches and the saved app
+list. They skip unsaved edits.
+On Stock KWin 6.8.4, exclusions apply to screenshots, regions and full
+screens. Excluding a window you share directly over PipeWire requires Full.
+Check the [privacy limits](FAQ.md#what-do-the-privacy-tiles-cover) and the
+actual shared view before presenting.
+
+### Other Quick Settings
 
 - **Daily quick tiles & drawers:** Toggle **Airplane mode** directly from the
   grid; quick-toggle your last **VPN / WireGuard** profile or open the VPN
@@ -121,7 +187,7 @@ indicator, audio, and battery) to open Quick Settings.
   count from UPower only while the pop-up is open (zero background polling) and
   displays them in the header and tooltips. **Charge Limit** sets hardware
   start/stop charge thresholds (active local sessions apply via polkit without
-  a password prompt; inactive/remote sessions are denied—to require an admin
+  a password prompt; inactive/remote sessions are denied. To require an admin
   password prompt, add the 3-line polkit override in
   [`AUDIT-GUIDE.md`](../security/AUDIT-GUIDE.md#requiring-authentication-for-charge-limit))
   and persists them across reboots and suspend/resume automatically while
@@ -129,11 +195,13 @@ indicator, audio, and battery) to open Quick Settings.
 
 ### Quick Look (`Space` in Dolphin)
 
-![Quick Look previewing rendered Markdown architecture-notes.md over Dolphin with Rendered and Source toggle buttons and Open with Kate](../assets/screenshots/quicklook-v011.webp)
+![Quick Look showing formatted Workshop.md and the Source button](../assets/screenshots/quicklook.webp)
+
+[Watch the Markdown, CSV and archive previews](../assets/screenshots/quicklook-anim.webp).
 
 > [!TIP]
 > Select one or more files in Dolphin and press `Space` for an instant offline
-> preview—or right-click any file in Dolphin or on the desktop and choose
+> preview. You can also right-click a file in Dolphin or on the desktop and choose
 > **Quick Look**.
 
 - **Supported formats:**
@@ -147,19 +215,19 @@ indicator, audio, and battery) to open Quick Settings.
     syntax-highlighted text and source code, audio, video, folder sizes, and
     thumbnails for other file types.
 - **Keyboard controls:**
-  - `Left` / `Right` — step through multiple selected files.
-  - `M` — switch between **Rendered** and **Source** on Markdown files.
-  - `Ctrl+C` — copy visible text, archive listings, or table cells.
-  - `Enter` — open the file in its default application.
-  - `Space` or `Esc` — close Quick Look.
+  - `Left` / `Right`: step through multiple selected files.
+  - `M`: switch between **Rendered** and **Source** on Markdown files.
+  - `Ctrl+C`: copy visible text, archive listings, or table cells.
+  - `Enter`: open the file in its default application.
+  - `Space` or `Esc`: close Quick Look.
 
 ### Clipboard & Snippets (`Meta+V`)
 
-![Clipboard and Snippets sheet on the Snippets tab showing Daily standup, DCO sign-off, and Bug report template with tag pills and Alt-hold 1, 2, 3 badges](../assets/screenshots/clipboard-snippets.webp)
+![Snippets for a review agenda, meeting notes and reproduction steps with Alt number badges](../assets/screenshots/clipboard-snippets.webp)
 
-Press `Meta+V` to open the Clipboard sheet with **All**, **Starred**, and
-**Snippets** tabs, word search (ignoring case and accents), and full keyboard
-navigation.
+Press `Meta+V` to open the Clipboard sheet. Switch between **All** and
+**Snippets** or type a search. The search ignores case and accents.
+The **Starred** tab appears when you star an entry.
 
 > [!TIP]
 > Hold `Alt` anywhere inside the Clipboard sheet to reveal `1`–`9` badges on
@@ -177,7 +245,9 @@ navigation.
 
 ### Copy Text & Capture Overlay (`Meta+Shift+T`)
 
-![Copy Text 4-mode Wayland overlay in Color mode showing Text 1, Pin 2, Color 3, QR 4 strip and 15x15 pixel loupe displaying oklch(56.3% 0.131 150.1)](../assets/screenshots/copytext-overlay.webp)
+![Color mode magnifying pixels from the spreadsheet icon in Dolphin](../assets/screenshots/copytext-overlay.webp)
+
+[Watch the switch from Text to Color and QR](../assets/screenshots/copytext-overlay-anim.webp).
 
 Press `Meta+Shift+T` (or click the Copy Text button in the top bar, Quick
 Settings header, or `Meta+V` Clipboard sheet) to freeze the screen in Plasma
@@ -227,13 +297,13 @@ Appearance & Style > Plasma Fusion** (or run `systemsettings kcm_plasmafusion`):
 |:--|:--|:--|
 | **Plasma Fusion > Appearance** | System Settings > Appearance & Style > Plasma Fusion | Light/Dark/Sunset mode, accent color, glass transparency, high contrast, motion, app icons |
 | **Plasma Fusion > Desktop** | System Settings > Appearance & Style > Plasma Fusion | Dock size/edge/multi-screen, Quick Settings width, auto-hide bar & Dynamic Island, meters, global menu, launcher, desktop icons/drag |
-| **Plasma Fusion > Windows & Input** | System Settings > Appearance & Style > Plasma Fusion | Window buttons, Snap Layouts trigger, dynamic tiling shortcut presets, tablet mode, touchpad gestures |
+| **Plasma Fusion > Windows & Input** | System Settings > Appearance & Style > Plasma Fusion | Window buttons, Snap Layouts, [Tiling settings](FULL-PROFILE.md#dynamic-tiling-on-wayland), tablet mode, touchpad gestures |
 | **Plasma Fusion > Power & Session** | System Settings > Appearance & Style > Plasma Fusion | Lock-screen notifications, 10 % battery saver, file indexing |
 | **Plasma Fusion > Backup & Reset** | System Settings > Appearance & Style > Plasma Fusion | v2 profile export/import, **Restore my previous desktop**, **Reset Fusion layout** |
 | **Right-click widget dialogs** | Right-click a widget > Configure… | Launcher search sources & Quick Keys; Quick Settings `popupWidth` (`356–560 px`) & start page; Clock Pill date format; Pen `showButton`; Weather city & units; System Meters sensors |
 | **Window scripts (KWin Scripts)** | System Settings > Window Management > KWin Scripts | Snap Layouts (`Gap`, `FillOtherHalf`, `PairWindows`, `LegacyWidthCycle`), Attached Dialogs, Placement Memory (`RememberSize`, `IgnoreApps`), Dynamic Workspaces (opt-in), Tablet `InternalOutputs` |
 | **In-surface controls** | Directly inside pop-ups | Quick Settings pencil-icon tile editor, Wi-Fi/Bluetooth/Audio/Keep Awake/Charge Limit pages, Pen menu gear settings, Top-bar tiling menu, `Alt+Tab` workspace tabs |
-| **CLI (`plasma-fusion`)** | Terminal inside Plasma session | `setup`, `update`, `status`, `gate`, `restore`, `export`, `import`, `tiling-shortcuts`, `wallpaper-video fit`, `drop-user-copy`; root-only `greeter-apply.sh` & `plymouth-install.sh` |
+| **CLI (`plasma-fusion`)** | Terminal inside Plasma session | `setup`, `update`, `status`, `gate`, `restore`, `export`, `import`, `workspace-sets`, `tiling-shortcuts`, `wallpaper-video fit`, `drop-user-copy` |
 
 ### Power CLI examples
 

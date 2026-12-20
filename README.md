@@ -3,13 +3,13 @@
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/banner-dark.svg">
   <source media="(prefers-color-scheme: light)" srcset="docs/assets/banner.svg">
-  <img src="docs/assets/banner.svg" alt="Plasma Fusion: a KDE Plasma 6 desktop" width="382">
+  <img src="docs/assets/banner.svg" alt="Plasma Fusion: a KDE Plasma 6 desktop" width="382" height="72">
 </picture>
 
-### Turn KDE Plasma 6 into a calm, fast Wayland desktop — with built-in productivity tools and one-command rollback.
+### A KDE Plasma 6 desktop for Wayland
 
-Floating Dock, Top Bar & Live Chips, Launcher 2.0, Quick Look, 4-mode OCR/Pin/Color/QR capture,
-Clipboard & Snippets, Dynamic Tiling, and Tablet Posture — shipped as native packages across 6 distros.
+Reopen a workspace from the launcher, collect files on the top bar, and check what
+you’re sharing before a call. Plasma Fusion keeps a backup of your previous desktop.
 
 [![Version](https://img.shields.io/github/v/release/archledger/plasma-fusion?label=version&color=2b7de9)](https://github.com/archledger/plasma-fusion/releases)
 ![Platform](https://img.shields.io/badge/platform-Plasma%206.7%E2%80%936.8%20Wayland-1f2328)
@@ -21,24 +21,27 @@ Clipboard & Snippets, Dynamic Tiling, and Tablet Posture — shipped as native p
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshots/hero-dark.webp">
   <source media="(prefers-color-scheme: light)" srcset="docs/assets/screenshots/hero-light.webp">
-  <img src="docs/assets/screenshots/hero-dark.webp" width="880" alt="Plasma Fusion 0.11.0 desktop on Fedora 44 KDE Plasma 6.8.4 Wayland showing Dolphin and Kate with custom KDecoration3 chrome, Top Bar Keep Awake Live Chip, Desktop Cards, and Floating Dock">
+  <img src="docs/assets/screenshots/hero-dark.webp" width="880" height="550" alt="Dolphin and KWrite beside the calendar and system meters, with the workspace switcher above and floating dock below">
 </picture>
 
-*Unedited Fedora 44 · KDE Plasma 6.8.4 Wayland (v0.11.0) — Dolphin & Kate with custom KDecoration3 chrome, PlasmaFusion Qt style, Top Bar Keep Awake Live Chip, Desktop Cards, and Floating Dock. Adapts to your GitHub theme ([dark](docs/assets/screenshots/hero-dark.webp) · [light](docs/assets/screenshots/hero-light.webp)).*
+*Plasma Fusion 0.12.0 on Fedora 44, Plasma 6.8.4 Wayland, Full profile.
+[Dark](docs/assets/screenshots/hero-dark.webp) · [Light](docs/assets/screenshots/hero-light.webp)*
 
 <details>
-<summary><strong>Compare: Stock Plasma 6 Breeze vs. Plasma Fusion 0.11.0</strong></summary>
+<summary><strong>Compare the Breeze and Plasma Fusion desktops</strong></summary>
 
-<a href="docs/assets/screenshots/before-after.webp"><img src="docs/assets/screenshots/before-after.webp" width="880" alt="50/50 split comparing Stock Plasma 6 Breeze on the left with Plasma Fusion 0.11.0 on the right"></a>
+<a href="docs/assets/screenshots/before-after.webp"><img src="docs/assets/screenshots/before-after.webp" width="880" height="275" alt="Breeze on the left and Plasma Fusion on the right, both showing the same workshop files and notes"></a>
 
 </details>
 
 </div>
 
 > [!TIP]
-> - **Safe to try, one click to undo:** Installing packages never touches your home folder. `plasma-fusion setup` takes an automatic pre-install backup first; restore your previous KDE setup anytime from System Settings or `plasma-fusion restore`.
-> - **Survives Plasma & Qt updates:** Pre-login [Login Safe Mode](docs/user/TROUBLESHOOTING.md#login-safe-mode) verifies compiled ABI records (`style`, `decoration`, `navigation`) before `plasmashell` starts and falls back cleanly on mismatch.
-> - **One logout after setup:** Log out and back in once after `plasma-fusion setup` so window chrome and scripts activate.
+> Start with **Stock** to keep your distribution’s KWin. After `plasma-fusion setup`,
+> log out and back in, then run `plasma-fusion status` to check what loaded.
+> [Login Safe Mode](docs/user/TROUBLESHOOTING.md#login-safe-mode) can disable incompatible
+> components after an update. `plasma-fusion restore` restores your account settings.
+> [Returning from the Full profile](docs/user/UNINSTALL-AND-RECOVERY.md) is a separate step.
 
 ## See it in action
 
@@ -46,67 +49,90 @@ Clipboard & Snippets, Dynamic Tiling, and Tablet Posture — shipped as native p
 
 <table>
 <tr>
-<td align="center" width="50%"><a href="docs/assets/screenshots/launcher-v011.webp"><img src="docs/assets/screenshots/launcher-v011-anim.webp" width="420" alt="Launcher 2.0 cycling across All, Apps, Files, Actions, and Windows scopes with Toggle Dark Mode action"></a><br><sub><b>Launcher 2.0</b> — <code>All / Apps / Files / Actions / Windows</code> scopes &amp; OS Quick Actions</sub></td>
-<td align="center" width="50%"><a href="docs/assets/screenshots/quicklook-v011.webp"><img src="docs/assets/screenshots/quicklook-v011-anim.webp" width="420" alt="Quick Look previewing rendered Markdown, Markdown source, CSV table, and streaming tar.gz archive over Dolphin"></a><br><sub><b>Quick Look (<code>Space</code>)</b> — offline Markdown, CSV tables &amp; streaming archives</sub></td>
+<td align="center" width="50%"><a href="docs/assets/screenshots/launcher.webp"><img src="docs/assets/screenshots/launcher.webp" width="416" height="260" alt="Launcher search showing the saved Workshop workspace above matching files and windows"></a><br><b>Workspace Sets</b><br><a href="docs/assets/screenshots/workspace-sets-anim.webp">Watch three windows return to their saved positions</a></td>
+<td align="center" width="50%"><a href="docs/assets/screenshots/drag-shelf.webp"><img src="docs/assets/screenshots/drag-shelf.webp" width="416" height="260" alt="Dolphin selection collected in the Drag Shelf with Copy Paths and Create ZIP actions"></a><br><b>Drag Shelf</b><br><a href="docs/assets/screenshots/drag-shelf-anim.webp">Watch a selection become a ZIP</a></td>
 </tr>
 <tr>
-<td align="center" width="50%"><a href="docs/assets/screenshots/copytext-overlay.webp"><img src="docs/assets/screenshots/copytext-overlay-anim.webp" width="420" alt="Copy Text 4-mode Wayland overlay demonstrating Text OCR, 15x15 OKLCH color loupe, and floating Pin-to-Screen"></a><br><sub><b>Copy Text &amp; Capture (<code>Meta+Shift+T</code>)</b> — OCR, Pin-to-Screen, <code>15×15</code> OKLCH loupe &amp; QR</sub></td>
-<td align="center" width="50%"><a href="docs/assets/screenshots/clipboard-snippets.webp"><img src="docs/assets/screenshots/clipboard-snippets.webp" width="420" alt="Clipboard and Snippets sheet showing All, Starred, and Snippets tabs, tagged templates, and Alt-hold 1-3 badges"></a><br><sub><b>Clipboard &amp; Snippets (<code>Meta+V</code>)</b> — <code>{{date}}</code> snippets, plain-text strip &amp; <code>Alt+1–9</code></sub></td>
+<td align="center"><a href="docs/assets/screenshots/scratchpad.webp"><img src="docs/assets/screenshots/scratchpad.webp" width="416" height="260" alt="Konsole drops down over the editor and files without changing their positions"></a><br><b>Scratchpad</b><br><a href="docs/assets/screenshots/scratchpad-anim.webp">Show and hide a terminal</a></td>
+<td align="center"><a href="docs/assets/screenshots/tiling-columns.webp"><img src="docs/assets/screenshots/tiling-columns.webp" width="416" height="260" alt="Konsole, Dolphin and KWrite in three full-height columns"></a><br><b>Columns (Full)</b><br><a href="docs/assets/screenshots/tiling-zoom-anim.webp">Swap tiles, zoom in and restore the layout</a></td>
 </tr>
 <tr>
-<td align="center" width="50%"><a href="docs/assets/screenshots/quicksettings-v011.webp"><img src="docs/assets/screenshots/quicksettings-v011.webp" width="420" alt="Wide Quick Settings glass sheet with Volume and Brightness sliders and 8 full-label tiles including Dark style, Keep awake, Tablet mode, and Accessibility"></a><br><sub><b>Quick Settings (<code>Meta+A</code>)</b> — adjustable width, editable tiles, VPN/Tailscale &amp; power tools</sub></td>
-<td align="center" width="50%"><a href="docs/assets/screenshots/tablet-split.webp"><img src="docs/assets/screenshots/tablet-split.webp" width="420" alt="Tablet posture split screen showing touch Top Bar, on-screen keyboard button, borderless Dolphin and Kate, and white center split divider"></a><br><sub><b>Tablet Posture &amp; Split Screen</b> — touch Top Bar, OSK &amp; center split divider</sub></td>
+<td align="center"><a href="docs/assets/screenshots/quicksettings.webp"><img src="docs/assets/screenshots/quicksettings.webp" width="416" height="260" alt="Quick Settings with the optional Presentation and Pre-call check tiles visible"></a><br><b>Quick Settings (<code>Meta+A</code>)</b><br><a href="docs/user/FAQ.md#what-do-the-privacy-tiles-cover">Check privacy controls before sharing</a></td>
+<td align="center"><a href="docs/assets/screenshots/quicklook.webp"><img src="docs/assets/screenshots/quicklook.webp" width="416" height="260" alt="Quick Look displaying formatted workshop notes over Dolphin"></a><br><b>Quick Look (<code>Space</code> in Dolphin)</b><br><a href="docs/assets/screenshots/quicklook-anim.webp">Preview Markdown, a CSV and an archive</a></td>
 </tr>
 </table>
 
 <details>
-<summary><strong>More screenshots: Dynamic Tiling, Lock Screen &amp; Settings</strong></summary>
+<summary><strong>Capture, clipboard, tablet and lock screen</strong></summary>
 
 <table>
 <tr>
-<td align="center" width="33%"><a href="docs/assets/screenshots/tiling-snap.webp"><img src="docs/assets/screenshots/tiling-snap.webp" width="280" alt="Full Profile Master/Stack dynamic tiling with Top Bar Global Menu and Konsole, Kate, and Dolphin tiled"></a><br><sub><b>Dynamic Tiling (Full)</b> — Global Menu, <code>Master/Stack</code> &amp; 3 tiled apps</sub></td>
-<td align="center" width="33%"><a href="docs/assets/screenshots/lock-dark.webp"><img src="docs/assets/screenshots/lock-dark.webp" width="280" alt="Dark Lock Screen showing date, clock, glass unlock pill, and bottom-left frosted MPRIS2 media control card"></a><br><sub><b>Lock Screen</b> — clock, unlock pill &amp; frosted media controls</sub></td>
-<td align="center" width="33%"><a href="docs/assets/screenshots/kcm-backup-restore.webp"><img src="docs/assets/screenshots/kcm-backup-restore.webp" width="280" alt="Plasma Fusion Settings Backup and Reset tab showing Export, Import, Restore my previous desktop, and Reset Fusion layout"></a><br><sub><b>Settings &amp; Restore</b> — v2 profile export/import &amp; one-click restore</sub></td>
+<td align="center"><a href="docs/assets/screenshots/copytext-overlay.webp"><img src="docs/assets/screenshots/copytext-overlay.webp" width="416" height="260" alt="Copy Text color picker magnifying a spreadsheet icon"></a><br><a href="docs/assets/screenshots/copytext-overlay-anim.webp">Copy Text modes</a> (<code>Meta+Shift+T</code>)</td>
+<td align="center"><a href="docs/assets/screenshots/clipboard-snippets.webp"><img src="docs/assets/screenshots/clipboard-snippets.webp" width="416" height="260" alt="Clipboard snippets with numbered quick picks"></a><br>Clipboard &amp; Snippets (<code>Meta+V</code>)</td>
+</tr>
+<tr>
+<td align="center"><a href="docs/assets/screenshots/tablet-split.webp"><img src="docs/assets/screenshots/tablet-split.webp" width="416" height="260" alt="Dolphin and KWrite separated by a draggable tablet divider"></a><br>Tablet split screen</td>
+<td align="center"><a href="docs/assets/screenshots/lock-dark.webp"><img src="docs/assets/screenshots/lock-dark.webp" width="416" height="260" alt="Dark lock screen with a clock and media controls"></a><br>Lock screen (earlier capture)</td>
 </tr>
 </table>
 
-<sub>Every colour, metric, and surface follows the 36 reference design boards in <a href="design/README.md"><code>design/README.md</code></a> (<a href="design/boards/"><code>design/boards/</code></a>).</sub>
+<sub>See the <a href="design/README.md">36 reference designs</a> and their <a href="design/boards/">source files</a>.</sub>
 
 </details>
 
 </div>
 
-## More than a theme
+## Choose a profile
 
-- **Desktop shell & posture:** Top Bar with Clock Pill & Global Menu, [Live Chips & Dynamic Island](docs/parts/shell-livechips.md), Floating Dock with transfer rings, Desktop Cards, Dark/Light/Sunset themes, compiled `KDecoration3` titlebars + `PlasmaFusion` Qt style, 407 custom app icon tiles (plus automatic tile framing for other installed apps), Lock Screen with media controls, optional SDDM/login greeter & Plymouth boot splash, and Tablet Posture with Pen support ([`CONVERTIBLE-AND-PEN.md`](docs/user/CONVERTIBLE-AND-PEN.md)).
-- **Built-in compiled C++ tools & daily utilities:** Quick Look (`libarchive` streaming archives, offline GFM Markdown, CSV/TSV tables, PDF, media), CopyText 4-mode Wayland overlay (OCR + Pin-to-Screen + `15×15` OKLCH color loupe + offline `ZXing` QR), Launcher 2.0 (5 category scopes, Quick Keys, 12 offline OS Quick Actions, dedicated-GPU launch), Clipboard & Snippets 2.0 (`{{date}}`, plain-text strip, `Alt+1–9`), Quick Settings (adjustable width, Bluetooth A2DP lock, VPN/Tailscale, live UPower battery wattage/health & persistent Charge Limit, HSTS-safe captive portal, Bedside grayscale), v2 JSON profile export/import, and guided dynamic-tiling shortcut presets.
+Both profiles include the floating dock, [Live Chips](docs/parts/shell-livechips.md),
+light and dark themes, [tablet and pen controls](docs/user/CONVERTIBLE-AND-PEN.md),
+and the tools in the [desktop tour](docs/user/FIRST-5-MINUTES.md). Apps that support
+LauncherEntry can show unread counts and download progress on the dock.
 
-**Everything above works on Stock KWin (the default across all 6 distros).** The opt-in **Full Profile** (Fedora 44 & Arch `x86_64` only) swaps KWin for a pinned fork solely for compositor-native extras — see [`docs/user/FULL-PROFILE.md`](docs/user/FULL-PROFILE.md):
+Choose [Full](docs/user/FULL-PROFILE.md) on Fedora 44 or Arch Linux (`x86_64`)
+if you want automatic tiling. It replaces KWin with a pinned fork. Security updates
+for the fork can arrive days after distribution updates.
 
 | Capability | Stock *(default)* | Full *(opt-in: Fedora 44 & Arch)* |
 |:--|:--|:--|
-| Shell, themes, Snap Layouts & all `v0.12.0` C++ tools | Yes | Yes |
+| Snap Layouts, Workspace Sets, scratchpad and Drag Shelf | Yes | Yes |
 | Compositor & security updates | Stock distro KWin | Pinned [`archledger/kwin`](https://github.com/archledger/kwin) fork |
 | Dynamic tiling (`Master/Stack`, `Dwindle`, `Columns`) | No | Yes (per-workspace) |
+| Tile Zoom and drag-to-swap | No | Yes |
+| Presentation mode: exclude an explicitly shared single window from PipeWire capture | No | Yes |
 | Native tablet edge swipes, split-pair cards & pen scroll | Stock KWin edges | Yes (`plasma-fusion-navigation`) |
 | Return to Stock | Already Stock | `install.sh --full-restore` |
 
 ## Install
 
-**Requirements:** `x86_64` Linux (`aarch64` on NixOS) running **KDE Plasma 6.7–6.8 on Wayland** (`kinfo` checks your version). Unsupported systems (Plasma < 6.7, Fedora <= 43, Ubuntu <= 26.04, Debian 13, RHEL-family, SteamOS) are refused without changing anything.
+Use **KDE Plasma 6.7 or 6.8 on Wayland** on `x86_64` Linux (`aarch64` is also
+available on NixOS). Check your version with `kinfo`. The table lists channels
+with the complete package set. See [system requirements](docs/user/SETUP.md#requirements)
+for Fedora Atomic, shared-package-only Debian and Ubuntu builds, and systems
+the installer refuses.
 
 | Distro | Channel | Stock | Full *(opt-in)* |
 |:--|:--|:--|:--|
 | **Fedora 44** | Copr `archledger/plasma-fusion` | 8 core RPMs | `archledger/plasma-fusion-full` |
 | **Fedora 45** | Copr `archledger/plasma-fusion` | 8 core RPMs | Stock only |
-| **Arch & derivatives** | AUR `plasma-fusion` | 8 core packages | `[plasma-fusion-full]` repo |
+| **Arch & derivatives** | AUR `plasma-fusion` | 8 core packages | `[plasma-fusion-full]` (tested on Arch itself) |
 | **Ubuntu / Kubuntu 26.10** | PPA `ppa:archledger/plasma-fusion` | 8 core `.deb`s | Stock only |
 | **Debian testing & KDE neon** | Signed release `.deb`s | 8 core `.deb`s | Stock only |
 | **NixOS (unstable)** | Flake / NixOS module | 8 core derivations | Stock only |
 
-Install from your native channel, run `plasma-fusion setup` in your Plasma session, and **log out and back in once**:
+**Upgrading?** Follow the [verified installer steps](docs/user/SETUP.md#verified-installer)
+to run `sh "$WORK/install.sh" update` and log out and back in. This also
+installs new packages such as `plasma-fusion-launcherentry`. If you upgrade
+through your package manager, check that all eight core packages are present,
+then run `plasma-fusion update` to refresh your account settings. On NixOS,
+update your [flake input and rebuild](docs/parts/nixos.md).
+
+For a fresh install, use your native channel, run `plasma-fusion setup` in your
+Plasma session, and **log out and back in once**:
 
 **Fedora 44 & 45 (Copr):**
+
+The `plasma-fusion-notifications` applet is optional.
 ```sh
 sudo dnf copr enable archledger/plasma-fusion
 sudo dnf install plasma-fusion plasma-fusion-decoration \
@@ -116,7 +142,8 @@ sudo dnf install plasma-fusion plasma-fusion-decoration \
 plasma-fusion setup
 ```
 
-**Arch Linux (AUR; `yay`, `paru`, or `makepkg`):**
+**Arch Linux (Stock, AUR):** Complete a [full system upgrade](docs/user/SETUP.md#arch-linux-aur)
+before building. For an existing Full installation, use the [Full update procedure](docs/user/FULL-PROFILE.md#updating-full).
 ```sh
 yay -S --needed plasma-fusion plasma-fusion-decoration \
   plasma-fusion-settings plasma-fusion-navigation \
@@ -136,19 +163,22 @@ sudo apt-get install plasma-fusion plasma-fusion-decoration \
 plasma-fusion setup
 ```
 
-**Debian testing / unstable** *(verify `SHA256SUMS.asc` into `$WORK` first — GitHub rewrites `~testing1` to `.testing1`; see [`VERIFY.md`](docs/security/VERIFY.md)):*
+**Debian testing / unstable:** [Download and verify](docs/security/VERIFY.md) the
+`~testing1` set in `$WORK` first. GitHub renames `~testing1` to `.testing1`.
 ```sh
 sudo apt-get install "$WORK"/plasma-fusion*testing1*.deb
 plasma-fusion setup
 ```
 
-**KDE neon** *(verify `SHA256SUMS.asc` into `$WORK` first — GitHub rewrites `~neon1` to `.neon1`; see [`VERIFY.md`](docs/security/VERIFY.md)):*
+**KDE neon:** Update in Discover first, then [download and verify](docs/security/VERIFY.md)
+only the `~neon1` set in `$WORK`. GitHub renames `~neon1` to `.neon1`.
 ```sh
 sudo apt-get install "$WORK"/plasma-fusion*neon1*.deb
 plasma-fusion setup
 ```
 
-- **NixOS (unstable):** enable `programs.plasma-fusion.enable = true;` from the flake ([`docs/parts/nixos.md`](docs/parts/nixos.md)). Optional Fedora 44+ extra: `plasma-fusion-notifications`.
+**NixOS (unstable):** enable `programs.plasma-fusion.enable = true;` from
+the [flake](docs/parts/nixos.md).
 
 <details>
 <summary><strong>Verified one-step installer &amp; opt-in <code>--full</code> (inspect first)</strong></summary>
@@ -187,7 +217,10 @@ Download the pinned script and signed checksums, verify in an isolated GPG keyri
 )
 ```
 
-Pass `--full` to the final `sh "$work/install.sh"` call on Fedora 44 or Arch for the Full Profile (or `--full-restore` to return to stock KWin). Full flags: [`docs/parts/installer.md`](docs/parts/installer.md).
+The preview removes its temporary directory when it exits. To install, uncomment
+the last command before running the block. For Full, add `--full` to both the
+preview and install commands. For [rollback](docs/user/UNINSTALL-AND-RECOVERY.md)
+on Arch, log out of Plasma first and use a TTY or SSH.
 
 </details>
 
@@ -197,6 +230,7 @@ Pass `--full` to the final `sh "$work/install.sh"` call on Fedora 44 or Arch for
 plasma-fusion setup                          # apply to an account (backs up)
 plasma-fusion update                         # refresh config after upgrade
 plasma-fusion status                         # versions, profile & Safe Mode
+plasma-fusion workspace-sets list             # show saved layouts and IDs
 plasma-fusion gate check                     # preview next login ABI check
 plasma-fusion export profile.json            # export v2 portable profile
 plasma-fusion import --dry-run profile.json  # preview profile import
@@ -212,10 +246,13 @@ Optional login greeter and Plymouth boot splash steps live in [`docs/user/SETUP.
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/archledger/plasma-fusion/badge)](https://scorecard.dev/viewer/?uri=github.com/archledger/plasma-fusion)
 [![OpenSSF Best Practices](https://www.bestpractices.dev/projects/15168/badge)](https://www.bestpractices.dev/projects/15168)
 
-- **Zero hidden footprint:** No setuid binaries, no package install scriptlets, no persistent system daemons, and zero telemetry or background network calls by default.
-- **Scoped Stock root surface:** Limited to `plasma-fusion-charge-limit` (active local session via polkit + boot/resume persistence; add the 3-line admin-prompt rule in [`AUDIT-GUIDE.md`](docs/security/AUDIT-GUIDE.md#requiring-authentication-for-charge-limit) on shared machines) plus optional manual greeter and Plymouth scripts.
-- **Honest Full Profile trade-offs:** Opt-in `--full` pins a KWin fork whose security updates can lag distro KWin by days, and on Arch places `[plasma-fusion-full]` above `[core]`/`[extra]` in `/etc/pacman.conf` ([`FULL-PROFILE.md`](docs/user/FULL-PROFILE.md), [`SECURITY-ASSURANCE.md`](docs/SECURITY-ASSURANCE.md)).
-- **Signed & hardened:** Single-maintainer project with GPG-signed tags and `SHA256SUMS.asc` ([`VERIFY.md`](docs/security/VERIFY.md)), plus ASan/UBSan and ClusterFuzzLite suites across C++ parsers.
+- [Verify the signed tag and checksums](docs/security/VERIFY.md) before installing.
+- [Check which features use the network](docs/user/FAQ.md#what-network-calls-does-plasma-fusion-make).
+  Plasma Fusion sends no telemetry.
+- Battery charge limits use a privileged helper. On shared machines you can
+  [require an administrator prompt](docs/security/AUDIT-GUIDE.md#requiring-authentication-for-charge-limit).
+- Arch Full puts `[plasma-fusion-full]` above `[core]` and `[extra]` in `/etc/pacman.conf`.
+  Review the [repository and KWin update policy](docs/user/FULL-PROFILE.md#before-switching).
 
 <details>
 <summary><strong>Build from source (Fedora 44 development)</strong></summary>
