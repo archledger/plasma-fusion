@@ -910,17 +910,29 @@ def _wrap_terminal(argv: list[str], env: dict[str, str]) -> list[str]:
     return argv
 
 
+def _may_have_service_name(desktop_id: str, env: dict[str, str]) -> bool:
+    # KService also indexes applications/vendor/editor.desktop as "editor". Only kstart
+    # may resolve such a name. Leave the decision to it if the search budget runs out.
+    remaining = MAX_DESKTOP_SCAN_FILES
+    for root in _xdg_application_dirs(env):
+        for directory, dirs, files in os.walk(root, followlinks=False):
+            if desktop_id in files:
+                return True
+            remaining -= len(files) + 1
+            if remaining <= 0 or (dirs and len(Path(directory).relative_to(root).parts) >= MAX_SUBDIR_DEPTH):
+                return True
+    return False
+
+
 def launch_desktop_app(desktop_id: str, env: dict[str, str] | None = None) -> tuple[bool, str]:
     if not is_safe_desktop_id(desktop_id):
         return False, f"invalid desktopId: {desktop_id!r}"
     env_map = dict(os.environ) if env is None else dict(env)
     # kstart can sit in its event loop for the full timeout when a saved app is gone.
     desktop_file = find_desktop_file(desktop_id, env_map)
-    if desktop_file is None:
-        return False, f"desktop entry not found: {desktop_id}"
     path_env = env_map.get("PATH")
     kstart_bin = shutil.which("kstart", path=path_env)
-    if kstart_bin:
+    if kstart_bin and (desktop_file is not None or _may_have_service_name(desktop_id, env_map)):
         service = desktop_id[: -len(".desktop")]
         try:
             res = subprocess.run(
@@ -938,6 +950,8 @@ def launch_desktop_app(desktop_id: str, env: dict[str, str] | None = None) -> tu
         except (OSError, subprocess.SubprocessError):
             pass
 
+    if desktop_file is None:
+        return False, f"desktop entry not found: {desktop_id}"
     try:
         entry = parse_desktop_entry(desktop_file)
         argv = build_exec_argv(entry)

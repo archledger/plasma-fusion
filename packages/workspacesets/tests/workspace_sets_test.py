@@ -408,6 +408,20 @@ ini.write_text(
         self.assertEqual(json.loads(result.stdout)["failed"], ["removed.desktop"])
         self.assertEqual(calls.read_text().splitlines(), ["editor"])
 
+    def test_kstart_can_resolve_a_service_moved_into_a_vendor_folder(self) -> None:
+        self.install_entry("editor.desktop")
+        self.assertEqual(self.run_cli("save", "Work", "--app", "editor.desktop@full").returncode, 0)
+        apps = self.data_home / "applications"
+        (apps / "vendor").mkdir()
+        (apps / "editor.desktop").rename(apps / "vendor/editor.desktop")
+        calls = self.root / "calls"
+        make_executable(self.bin_dir / "kstart", f'#!/bin/sh\necho "$@" >> "{calls}"\n')
+        env = {"PATH": str(self.bin_dir), "DBUS_SESSION_BUS_ADDRESS": ""}
+        result = self.run_cli("open", "work", "--json", env_override=env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(calls.read_text().splitlines(), ["--application editor"])
+        self.assertEqual(json.loads(result.stdout)["requested"], 1)
+
     def test_open_reuse_and_new_modes_with_kstart_and_exec_fallback(self) -> None:
         for app in ("org.kde.konsole.desktop", "org.kde.kate.desktop", "org.kde.dolphin.desktop"):
             self.install_entry(app)

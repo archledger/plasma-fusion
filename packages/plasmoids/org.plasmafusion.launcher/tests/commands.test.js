@@ -5,6 +5,8 @@
 // (not installed). Run: node tests/commands.test.js
 "use strict";
 const fs = require("fs");
+const os = require("os");
+const { spawnSync } = require("child_process");
 const path = require("path");
 const assert = require("assert");
 const vm = require("vm");
@@ -689,5 +691,26 @@ for (const app of ["<b>x</b>.desktop", "../bad.desktop", "hidden\u202e.desktop",
     assert.strictEqual(parseWorkspaceSetResult(1, JSON.stringify({ ...okResult, failed: [app] })), null);
 }
 assert.ok(openCmd.includes("--json"), "launcher requests structured open results");
+
+// An older helper in the user's home can shadow a newer package. Never retry a launch.
+const home = fs.mkdtempSync(path.join(os.tmpdir(), "pf-workspace-launcher-"));
+try {
+    const dir = path.join(home, ".local/libexec/plasma-fusion");
+    fs.mkdirSync(dir, { recursive: true });
+    const helper = path.join(dir, "plasma-fusion-workspace-set");
+    for (const modern of [false, true]) {
+        fs.writeFileSync(helper, `#!/bin/sh
+if [ "$*" = "open --help" ]; then echo 'open id ${modern ? "[--json]" : ""}'; exit 0; fi
+echo "$*" >> "$HOME/calls"
+exit 1
+`, { mode: 0o755 });
+        const result = spawnSync("sh", ["-c", openCmd], { env: { ...process.env, HOME: home } });
+        assert.strictEqual(result.status, 1);
+        assert.strictEqual(fs.readFileSync(path.join(home, "calls"), "utf8"), modern ? "open coding --json\n" : "open coding\n");
+        fs.unlinkSync(path.join(home, "calls"));
+    }
+} finally {
+    fs.rmSync(home, { recursive: true, force: true });
+}
 
 console.log("commands: all checks passed");

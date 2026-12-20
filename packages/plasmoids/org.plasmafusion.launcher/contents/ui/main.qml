@@ -1100,21 +1100,23 @@ PlasmoidItem {
             root.showOsd("dialog-error", i18nc("@info:osd workspace set open failed", "Could not open workspace set"));
             return;
         }
-        const warnings = [];
-        if (result && result.failed.length) {
-            const names = result.failed.map(id => id.slice(0, -8)).join(", ");
-            warnings.push(names.length <= 48
-                ? i18nc("@info:osd failed workspace app IDs", "Could not start: %1", names)
-                : i18ncp("@info:osd failed workspace apps", "%1 app could not start", "%1 apps could not start", result.failed.length));
-        }
+        let placement = "";
         if (!result || !result.acknowledged) {
-            warnings.push(i18nc("@info:osd workspace set", "Window placement unconfirmed"));
+            placement = i18nc("@info:osd workspace set", "Layout unconfirmed");
         } else if (result.missingScreen) {
-            warnings.push(i18nc("@info:osd workspace set", "Saved display unavailable. Check window positions."));
+            placement = i18nc("@info:osd workspace set", "Saved display missing");
         }
-        if (warnings.length) {
-            root.showOsd("dialog-warning", warnings.join("\n"));
+        if (!result || !result.failed.length) {
+            if (placement) {
+                root.showOsd("dialog-warning", placement);
+            }
+            return;
         }
+        // The Live Activity pill elides long messages. Put both outcomes before any IDs.
+        const names = result.failed.map(id => id.slice(0, -8)).join(", ");
+        const count = i18ncp("@info:osd failed workspace apps", "%1 app failed", "%1 apps failed", result.failed.length);
+        const summary = placement ? count + " · " + placement : count;
+        root.showOsd("dialog-warning", names.length <= 48 ? summary + "\n" + names : summary);
     }
 
     BackdropWindow {

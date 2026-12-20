@@ -232,9 +232,10 @@ dock-pinned pairs stay completely untouched and continue to run through `plasma-
   - `plasma-fusion workspace-sets open <id> [--reuse | --new] [--json]`: arm the KWin placement plan
     (`--reuse` default repositions matching running windows 1-to-1 and only launches unmatched apps;
     `--new` requests fresh instances for all slots). Before each launch the helper looks up the
-    desktop ID in the XDG application directories and Flatpak exports. A missing entry fails
-    that slot immediately so `kstart` cannot hold up later apps. Entries that exist still use
-    `kstart --application` with a shell-free local `.desktop` `Exec=` fallback.
+    desktop ID in the XDG application directories and Flatpak exports. If the ID is absent,
+    a bounded scan checks for a matching filename in a subdirectory. A match or an
+    exhausted search budget leaves name resolution to `kstart --application`. A confirmed
+    miss skips its timeout. Only a resolved desktop ID allows the local `Exec=` fallback.
     `--json` writes one result to stdout after launch attempts. `reused` counts matched
     windows, `requested` counts successful launch requests, and `failed` lists the desktop
     IDs of failed requests in order, including repeated IDs. A request can succeed before

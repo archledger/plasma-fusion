@@ -224,6 +224,12 @@ Item {
     assert unconfirmed and unavailable and unconfirmed != unavailable
     partial, = reopen(1, json.dumps(dict(no_ack, failed=["org.example.Editor.desktop"])))
     assert unconfirmed in partial and "org.example.Editor" in partial
+    # Live Chips joins OSD lines and elides the end. Both outcomes must precede app names.
+    long_id = "org.example.VeryLongApplicationNameForAnEditor"
+    for reply, reason in ((no_ack, unconfirmed), (dict(normal, missingScreen=True), unavailable)):
+        combined, = reopen(1, json.dumps(dict(reply, failed=[long_id + ".desktop"])))
+        summary = combined.splitlines()[0]
+        assert reason in summary and "1" in summary and long_id not in summary, combined
     generic, = reopen(127, "")
     assert generic and "private" not in reopen(1, "private path")[0]
     print("Workspace Set feedback: quiet success, combined warnings, missing display and helper failures passed")

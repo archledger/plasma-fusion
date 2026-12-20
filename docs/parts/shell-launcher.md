@@ -547,9 +547,12 @@ packages or background daemons:
   search results; `query:` aliases populate the search field in place without closing the launcher.
   Saved Named Workspace Sets ([`apppairs.md`](apppairs.md#named-workspace-sets-3-apps)) also match
   in `All` and `Actions` search scopes and open via the canonical `HELPER_DIRS` lookup for
-  `plasma-fusion-workspace-set open <id> --json` through the existing `runExec`. A normal
+  `plasma-fusion-workspace-set open <id> --json` through the existing `runExec`. The launcher
+  checks the selected helper's `open --help` first. An older helper gets one plain `open`;
+  without a result the launcher cannot confirm the layout. A normal
   acknowledgement stays quiet. One on-screen message combines failed launch requests
-  with an unconfirmed layout or a missing saved display. Long lists show a count.
+  with an unconfirmed layout or a missing saved display. The count and layout warning
+  precede app IDs so both fit in the Live Activity pill. Long lists show a count.
   The launcher validates the result before displaying app IDs and keeps raw diagnostics
   out of the message. The optional `.desktop` entry calls the helper directly and does
   not use the launcher's feedback path.

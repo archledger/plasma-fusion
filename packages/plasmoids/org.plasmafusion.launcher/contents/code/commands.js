@@ -679,9 +679,11 @@ function workspaceSetCommand(rawId) {
     if (!WORKSPACE_SET_ID_RE.test(id)) {
         return "";
     }
+    // A staged helper may predate open --json. Probe before launching, never retry an open.
     return "sh -c 'for d in " + HELPER_DIRS_SH + "; do "
-        + "if [ -x \"$d/" + WORKSPACE_SET_HELPER + "\" ]; then exec \"$d/" + WORKSPACE_SET_HELPER
-        + "\" open \"$1\" --json; fi; done; exit 127' "
+        + "h=\"$d/" + WORKSPACE_SET_HELPER + "\"; [ -x \"$h\" ] || continue; "
+        + "case \"$(\"$h\" open --help 2>/dev/null)\" in *--json*) set -- \"$1\" --json;; esac; "
+        + "exec \"$h\" open \"$@\"; done; exit 127' "
         + WORKSPACE_SET_HELPER + " '" + id + "'";
 }
 
