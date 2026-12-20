@@ -57,9 +57,9 @@ class ScriptConfig(QObject):
     def writeConfig(self, key, value):
         self.settings[key] = value
 
-    @Slot(str, result=int)
-    def journalCount(self, prefix):
-        return sum(line.startswith(prefix) for line in messages)
+    @Slot(str, result="QStringList")
+    def journalLines(self, prefix):
+        return [line for line in messages if line.startswith(prefix)]
 
     @Slot(str, str, str, str)
     def callDBus(self, service, path, interface, method):

@@ -447,6 +447,12 @@ Item {
 
     function setDesktopLayout(desktopId: string, mode: string): void {
         if (desktopLayout(desktopId) !== mode) {
+            // An output with no new frames can still settle a previous toggle later.
+            for (const batch of Object.values(tiler.workspaceDwindleBatches)) {
+                if (batch.osd?.tilingEvent && String(batch.view.desktop?.id) === desktopId) {
+                    tiler.cancelShortcutOsd(batch.osd);
+                }
+            }
             layoutWriteRevision += 1;
             if (mode === "floating") {
                 // Avoid writing explicit "=floating" defaults: clear locally and delete the
