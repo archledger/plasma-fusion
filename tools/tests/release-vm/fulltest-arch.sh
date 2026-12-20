@@ -319,8 +319,8 @@ run_verify_meta() {
 }
 
 stamp_arch_installer() {
-  local repo_spec=$1 out_path=$2 log_path=$3 rc=0
-  "$ROOT/packaging/stamp-installer.sh" \
+  local repo_spec=$1 out_path=$2 log_path=$3 stamp_root=${4:-$ROOT} rc=0
+  "$stamp_root/packaging/stamp-installer.sh" \
     --copr "${PF_COPR_FEDORA:-44 45}" \
     --ppa "${PF_PPA_SERIES:-stonking}" \
     --deb "${PF_DEB_TARGETS:-neon testing}" \
@@ -365,8 +365,43 @@ fi
 stamp_arch_installer "$TARGET_DB=$server" "$PREFLIGHT_TMP/install.sh" \
   "$PREFLIGHT_TMP/00-stamp.log"
 if [ "$mode" = update ]; then
+  # The current installer correctly rejects a full set without launcherentry. Bootstrap an
+  # older set with its own template; run only this checkout's stamping tools on the host.
+  start_root=$ROOT
+  start_commit=$(python3 -I - "$PREFLIGHT_TMP/verified-start/verified.json" <<'PY'
+import json
+import sys
+
+with open(sys.argv[1], encoding="utf-8") as fh:
+    manifest = json.load(fh)["manifest"]
+if "launcherentry" not in manifest["records"]:
+    print(manifest["sources"]["plasma_fusion"]["commit"])
+PY
+  ) || die_usage "could not read the verified starting set"
+  if [ -n "$start_commit" ]; then
+    history=(env GIT_NO_LAZY_FETCH=1 git -C "$ROOT")
+    [[ $start_commit =~ ^[0-9a-f]{40}$ ]] &&
+      "${history[@]}" merge-base --is-ancestor "$start_commit" HEAD ||
+      die_usage "legacy installer source must be in this checkout's history: $start_commit"
+    # Only candidate metadata has a signed binding to the source commit.
+    if [ "$start_kind" = live ]; then
+      start_tag="refs/tags/v${START_PF_VERSION%-*}"
+      tagged=$("${history[@]}" rev-parse --verify "$start_tag^{commit}") &&
+        [ "$tagged" = "$start_commit" ] ||
+        die_usage "legacy installer source does not match local release tag $start_tag"
+    fi
+    start_root=$PREFLIGHT_TMP/start
+    mkdir -p "$start_root/scripts" "$start_root/packaging/fedora"
+    cp "$ROOT"/packaging/{stamp-installer,version}.sh "$start_root/packaging/"
+    for path in VERSION scripts/install.sh packaging/tested-plasma.txt packaging/fedora/plasma-fusion.spec; do
+      "${history[@]}" show "$start_commit:$path" >"$start_root/$path" ||
+        die_usage "could not read $path at $start_commit"
+    done
+    [ "$(cat "$start_root/VERSION")-$START_SET" = "$START_PF_VERSION" ] ||
+      die_usage "legacy installer version does not match $START_PF_VERSION"
+  fi
   stamp_arch_installer "$START_DB=$start_server" "$PREFLIGHT_TMP/install-start.sh" \
-    "$PREFLIGHT_TMP/00-stamp-start.log"
+    "$PREFLIGHT_TMP/00-stamp-start.log" "$start_root"
 fi
 
 rm -rf "$OUT" && mkdir -p "$OUT"
