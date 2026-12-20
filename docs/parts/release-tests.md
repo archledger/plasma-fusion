@@ -444,7 +444,13 @@ or `plasmashell` alive over SSH, and polling up to `30` s until `kwin_wayland`, 
 
 Pre-flight verifies target (and `update` starting) metadata and stamps `install.sh` (plus
 `install-start.sh` in `update`) via `packaging/stamp-installer.sh --full-arch --full-arch-repo
-<db>=<server>`. The VM then boots a disposable overlay of `base.qcow2`, applies KDE bug 524392's
+<db>=<server>`. For a verified nine-package starting set that predates `launcherentry`, the
+current stamping tools use the installer template and version data from the starting commit.
+That commit must be an ancestor of the checkout and its version must match the starting set.
+Use a checkout with the release history. The target installer still comes from the current
+checkout and verification requires all ten packages.
+
+The VM then boots a disposable overlay of `base.qcow2`, applies KDE bug 524392's
 `kde-baloo.service` workaround (`02-workarounds.log`) and `powerdevilrc`, and checks the clean
 stock base (`01-snap/`). Repository transitions depend on mode: `fresh` switches guest Arch repos
 to `<R>`'s `target`; `live-check` uses `extra`; `switch` stays on `extra` to install stock AUR

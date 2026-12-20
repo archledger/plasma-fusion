@@ -435,9 +435,11 @@ if not full_arch or "=" not in arch_repo or not out_path:
     sys.stderr.write("stamp-installer.sh: missing --full-arch or --full-arch-repo\n")
     sys.exit(2)
 
+template = (Path(__file__).resolve().parents[1] / "scripts/install.sh").read_text()
 script = (
     "#!/bin/sh\n"
     "PF_VERSION='0.9.1'\n"
+    f"export FIXTURE_LEGACY={int(template.startswith('# legacy installer'))}\n"
     "PF_FULL_ARCH='1'\n"
     f"PF_FULL_ARCH_REPO={shlex.quote(arch_repo)}\n"
     "export PF_FULL_ARCH_REPO\n"
@@ -853,6 +855,8 @@ def write_full_set(manifest, is_update=False):
             rec.write_text(rec_text, encoding="utf-8")
 
     deps_map = pkg_depends(kwin_ver, pf_ver)
+    if "launcherentry" not in manifest["records"]:
+        deps_map["plasma-fusion-full"].remove(f"plasma-fusion-launcherentry={pf_ver}")
     qi_blocks = {}
     for pkg in manifest["packages"]:
         name = pkg["name"]
@@ -938,6 +942,8 @@ def write_full_set(manifest, is_update=False):
                 f"[2026-12-14T10:05:01+0000] [ALPM] installed kwin-fusion ({kwin_ver})"
             )
             for n in SEVEN:
+                if n not in qi_blocks:
+                    continue
                 log_lines.append(
                     f"[2026-12-14T10:05:01+0000] [ALPM] installed {n} ({pf_ver})"
                 )
@@ -1226,6 +1232,8 @@ if "--full" in args and "--yes" in args:
         sys.exit(1)
     key = f"{section}={server}"
     manifest = catalog[key]
+    if "launcherentry" not in manifest["records"] and os.environ.get("FIXTURE_LEGACY") != "1":
+        sys.exit("starting installer expected plasma-fusion-launcherentry")
     if fault == "midrun-replace" and "midrun_alt" in catalog and not state.get("installed_start"):
         manifest = catalog["midrun_alt"]
     write_full_set(manifest, is_update=False)
@@ -2468,6 +2476,44 @@ lane_installer
             0,
             "lane_installer must propagate yay setup failure",
         )
+
+    def test_update_bootstraps_the_legacy_roster_only_for_the_starting_set(self):
+        old = make_manifest(set_num=110, pf_tag="v0.11.0")
+        del old["records"]["launcherentry"]
+        old["packages"] = [p for p in old["packages"] if p["name"] != "plasma-fusion-launcherentry"]
+        source = self._serve_candidate("old", old, "plasma-fusion-full-candidates")
+        new = make_manifest(set_num=112, pf_tag="v0.12.0")
+        target = self._serve_candidate("new", new, "plasma-fusion-full-candidates")
+        args = ["arch", "update", "--from-repo", f"plasma-fusion-full-candidates={source}",
+                "--from-set", "110", "--set", "112", "--server", target]
+        git = self.home / "bin/git"
+        git.write_text(f"""#!/bin/sh
+case "$3 $4 $5" in
+  "merge-base --is-ancestor {SHA_PF}") exit 0 ;;
+  "show {SHA_PF}:VERSION ") echo 0.11.0 ;;
+  "show {SHA_PF}:scripts/install.sh ") echo '# legacy installer' ;;
+  "show {SHA_PF}:packaging/"*) exit 0 ;;
+  *) exit 1 ;;
+esac
+""")
+        git.chmod(0o755)
+        (self.home / "repo/packaging/version.sh").write_text("#!/bin/sh\n")
+        res = self._run_lane(args)
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        out = self.home / "results/arch-arch-full-update"
+        self.assertNotIn("plasma-fusion-launcherentry", (out / "06-snap/packages.txt").read_text())
+        self.assertIn("plasma-fusion-launcherentry 0.12.0-112", (out / "12-snap/packages.txt").read_text())
+        git.write_text(git.read_text().replace("echo 0.11.0", "echo 0.12.0"))
+        wrong_version = self._run_lane(args)
+        self.assertEqual(wrong_version.returncode, 2, wrong_version.stdout + wrong_version.stderr)
+        self.assertIn("legacy installer version", wrong_version.stderr)
+        self.assertFalse(out.exists())
+
+        git.write_text("#!/bin/sh\nexit 1\n")
+        denied = self._run_lane(args)
+        self.assertEqual(denied.returncode, 2, denied.stdout + denied.stderr)
+        self.assertIn("legacy installer source", denied.stderr)
+        self.assertFalse(out.exists())
 
     def test_update_from_promoted_testing_live_and_from_candidate_override(self):
         live_approval = [{
