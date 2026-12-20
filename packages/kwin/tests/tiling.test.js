@@ -671,6 +671,28 @@ assert.deepStrictEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, -1].filter(admitAgain), [3, 7
     const tooWideTotal = planWorkspaceMasterStack(["settings", "huge"], "settings",
         rect(0, 34, 1440, 866), 8, 0.55, id => id === "settings" ? { width: 907, height: 200 } : { width: 600, height: 200 });
     assert.strictEqual(tooWideTotal, null, "refuses cleanly when combined minimums exceed work area width");
+
+    // Arch full profile: Alt-Tab leaves Dolphin focused and System Settings in the stack.
+    const archMinimum = id => ({
+        dolphin: { width: 150, height: 200 },
+        settings: { width: 907, height: 684 },
+        konsole: { width: 175, height: 200 }
+    })[id];
+    const rows = (stack, height) => planWorkspaceMasterStack(["dolphin", ...stack], "dolphin",
+        rect(0, 34, 1920, height), 8, 0.5, archMinimum);
+    const tallFirst = rows(["settings", "konsole"], 1166);
+    assert.ok(tallFirst, "a tall stack window fits by moving the divider");
+    assert.deepStrictEqual(tallFirst.cells.map(c => c.rect), [
+        rect(0, 34, 956, 1166), rect(964, 34, 956, 684), rect(964, 726, 956, 474)
+    ]);
+    const tallLast = rows(["konsole", "settings"], 892);
+    assert.deepStrictEqual(tallLast.cells.slice(1).map(c => c.rect), [
+        rect(964, 34, 956, 200), rect(964, 242, 956, 684)
+    ], "reserve the last row's minimum and the gap at an exact fit");
+    assert.strictEqual(rows(["konsole", "settings"], 891), null, "one pixel too short must still fail");
+    const roomy = rows(["settings", "konsole"], 1401);
+    assert.deepStrictEqual(roomy.cells.map(c => c.rect.height), [1401, 697, 696],
+        "preserve endpoint rounding when equal rows fit");
 }
 
 // BE-6: X11/XWayland detection supports both explicit x11Client flag and KWin's QObject class string.
