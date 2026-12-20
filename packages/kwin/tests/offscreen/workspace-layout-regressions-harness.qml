@@ -1911,7 +1911,9 @@ Item {
         scTileZoom.activated();
         const silentOff = KWin.journalLines(tileOff).length;
         scTileWs.activated();
-        expect(KWin.journalLines(tileOff)[silentOff] === tileOff, "Hiding the OSD does not hide the restore event");
+        const silentLines = KWin.journalLines(tileOff);
+        expect(silentLines.length === silentOff + 1 && silentLines[silentOff] === tileOff,
+            "Hiding the OSD does not hide or duplicate the restore event");
         expect(osdCalls().length === 0, "P2 OSD: LayoutSwitchOsd=false suppresses all shortcut OSD calls");
         KWin.writeConfig("LayoutSwitchOsd", true);
         KWinStubs.Options.configChanged();
