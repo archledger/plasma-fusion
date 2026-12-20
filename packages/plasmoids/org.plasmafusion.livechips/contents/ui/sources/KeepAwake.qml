@@ -43,21 +43,37 @@ Item {
     onQuickSettingsChanged: console.debug(log, "livechips: quick settings " + (quickSettings ? "found in the bar" : "not in the bar"))
     // qmllint disable missing-property
     readonly property double until: quickSettings && quickSettings.keepAwakeUntil > 0 ? quickSettings.keepAwakeUntil : 0
+    readonly property var quiet: quickSettings?.quietSession ?? null
     // qmllint enable missing-property
+    readonly property string quietText: {
+        if (!quiet || (!quiet.active && !quiet.paused)) {
+            return "";
+        }
+        if (quiet.message) {
+            return i18nc("@info:status quiet session", "Check session");
+        }
+        if (quiet.untimed) {
+            return quiet.paused ? i18nc("@info:status quiet session", "Paused")
+                                : i18nc("@info:status quiet session", "Quiet");
+        }
+        const minutes = Math.ceil(quiet.remainingMs / 60000);
+        return quiet.paused ? i18nc("@info:status quiet session", "Paused · %1 min", minutes)
+                            : i18nc("@info:status quiet session", "%1 min", minutes);
+    }
 
     // The clock as last looked at: the time left follows it, once a minute.
     property double now: Date.now()
     readonly property var remaining: Chips.timeLeft(until, now)
     readonly property bool inUse: until > 0 && remaining.total > 0
 
-    function open(): void {
+    function open(mode: string): void {
         if (quickSettings) {
-            console.debug(log, "livechips: open Keep awake in quick settings");
+            console.debug(log, "livechips: open " + mode + " in quick settings");
             // With the widget's own output: only the widget on KWin's active screen acts on a
             // request without one, and this bar may be on another screen.
             // qmllint disable missing-property
             const output = String(quickSettings.screenName || "");
-            quickSettings.plasmoid.configuration.openRequest = "keepawake:" + Date.now() + (output !== "" ? ":" + output : "");
+            quickSettings.plasmoid.configuration.openRequest = mode + ":" + Date.now() + (output !== "" ? ":" + output : "");
             // qmllint enable missing-property
         }
     }

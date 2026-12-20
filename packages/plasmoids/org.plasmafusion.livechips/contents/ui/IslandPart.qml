@@ -14,7 +14,7 @@ Item {
     id: part
 
     required property Island island
-    // "privacy", "recording", "keepawake", "music", "phone" or "notice"
+    // "privacy", "recording", "quiet", "keepawake", "music", "phone" or "notice"
     required property string item
     required property bool leading
 
@@ -72,8 +72,8 @@ Item {
         }
         LineIcon {
             anchors.centerIn: parent
-            visible: part.leading && part.item === "keepawake"
-            path: Chips.GLYPHS.keepawake
+            visible: part.leading && (part.item === "keepawake" || part.item === "quiet")
+            path: part.item === "quiet" ? Chips.GLYPHS.bellOff : Chips.GLYPHS.keepawake
             color: "#ffffff"
             size: part.island.metrics.px(16)
         }
@@ -135,10 +135,11 @@ Item {
             }
             Text {
                 anchors.verticalCenter: parent.verticalCenter
-                visible: !part.leading && (part.item === "recording" || part.item === "keepawake")
+                visible: !part.leading && ["recording", "keepawake", "quiet"].includes(part.item)
                 // Names and times from other apps: plain text.
                 textFormat: Text.PlainText
                 text: part.item === "recording" ? (part.island.recording ? part.island.recording.time : "")
+                    : part.item === "quiet" ? part.island.quietText
                     : part.island.leftText(part.island.keepAwakeLeft)
                 color: part.item === "recording" ? part.island.glyphColor("recording") : "#ffffff"
                 font.family: part.island.metrics.displayFamily

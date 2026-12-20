@@ -64,6 +64,20 @@ and Presentation mode unchanged.
 | `Menu` (or right-click) | Open item context menu (`Pin`, `Keep in Dock`, `Copy Path` for local files/folders, `Launch on Dedicated GPU` on multi-GPU systems) |
 | `Esc` | Clear search and reset scope to **All**, return to Home, then close |
 
+## Quiet Sessions
+
+Open Quick Settings (`Meta+A`), choose the arrow beside **Do not disturb**
+and select **Start Quiet Session…**. Choose 30 minutes, 1 hour, 4 hours or
+**Until I end it**. You can do this in a windowed game, too.
+
+Select the crossed-out bell in the top bar or the **Quiet Session** row in
+Quick Settings. **Pause** saves the time left. **Resume** continues from there.
+**End** discards the remaining time. Running timers count time asleep.
+
+Another app, a schedule, a fullscreen window or mirrored displays can still
+silence notifications. The session page shows the reason. Your urgent alert
+and automatic locking settings stay the same.
+
 ## Quick Settings edit-mode keys
 
 Open Quick Settings (`Meta+A`) and click the **pencil icon** in the header to
