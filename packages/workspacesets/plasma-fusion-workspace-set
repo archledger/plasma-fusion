@@ -6,7 +6,7 @@
     plasma-fusion-workspace-set list [--json]
     plasma-fusion-workspace-set show <id> [--json]
     plasma-fusion-workspace-set save <name> [--id <slug>] [--app <spec>]... [--desktop-entry]
-    plasma-fusion-workspace-set open <id> [--reuse | --new]
+    plasma-fusion-workspace-set open <id> [--reuse | --new] [--json]
     plasma-fusion-workspace-set remove <id>
 
 Stores named multi-app layouts in `${XDG_CONFIG_HOME:-~/.config}/plasmafusion-workspacesets.json`
@@ -914,6 +914,10 @@ def launch_desktop_app(desktop_id: str, env: dict[str, str] | None = None) -> tu
     if not is_safe_desktop_id(desktop_id):
         return False, f"invalid desktopId: {desktop_id!r}"
     env_map = dict(os.environ) if env is None else dict(env)
+    # kstart can sit in its event loop for the full timeout when a saved app is gone.
+    desktop_file = find_desktop_file(desktop_id, env_map)
+    if desktop_file is None:
+        return False, f"desktop entry not found: {desktop_id}"
     path_env = env_map.get("PATH")
     kstart_bin = shutil.which("kstart", path=path_env)
     if kstart_bin:
@@ -934,9 +938,6 @@ def launch_desktop_app(desktop_id: str, env: dict[str, str] | None = None) -> tu
         except (OSError, subprocess.SubprocessError):
             pass
 
-    desktop_file = find_desktop_file(desktop_id, env_map)
-    if desktop_file is None:
-        return False, f"desktop entry not found: {desktop_id}"
     try:
         entry = parse_desktop_entry(desktop_file)
         argv = build_exec_argv(entry)
@@ -1121,7 +1122,7 @@ def _desktop_startup_wm_class(desktop_id: str, env: dict[str, str]) -> str:
     return cleaned[:128]
 
 
-def apply_plan_in_kwin(ws: dict[str, object], reuse: bool, env: dict[str, str] | None = None) -> tuple[set[int], bool]:
+def apply_plan_in_kwin(ws: dict[str, object], reuse: bool, env: dict[str, str] | None = None) -> tuple[set[int], bool, bool | None]:
     env_map = dict(os.environ) if env is None else dict(env)
     app_ipc = apply_ipc_path(env_map)
     nonce = secrets.token_hex(12)
@@ -1158,25 +1159,25 @@ def apply_plan_in_kwin(ws: dict[str, object], reuse: bool, env: dict[str, str] |
             },
         )
         if not invoke_kwin_shortcut(SHORTCUT_APPLY, env_map):
-            return set(), False
+            return set(), False, None
         deadline = time.monotonic() + APPLY_ACK_TIMEOUT_S
         while True:
             sections = read_ipc_sections(app_ipc)
             apply_sec = sections.get("Apply", {})
             if apply_sec.get("AckNonce", "").strip() == nonce:
-                if not reuse:
-                    return set(), True
-                raw_matched = decode_qsettings_value(apply_sec.get("MatchedIndices", "[]"))
-                try:
-                    parsed = json.loads(raw_matched)
-                except ValueError:
-                    return set(), True
-                if isinstance(parsed, list):
-                    matched = {idx for idx in parsed if _is_whole_int(idx) and 0 <= idx < len(apps)}
-                    return matched, True
-                return set(), True
+                # Older placement scripts acknowledge plans without reporting display availability.
+                missing_screen = {"true": True, "false": False}.get(apply_sec.get("MissingScreen", ""))
+                matched = set()
+                if reuse:
+                    try:
+                        parsed = json.loads(decode_qsettings_value(apply_sec.get("MatchedIndices", "[]")))
+                    except ValueError:
+                        parsed = []
+                    if isinstance(parsed, list):
+                        matched = {idx for idx in parsed if _is_whole_int(idx) and 0 <= idx < len(apps)}
+                return matched, True, missing_screen
             if time.monotonic() >= deadline:
-                return set(), False
+                return set(), False, None
             time.sleep(POLL_INTERVAL_S)
 
 
@@ -1303,16 +1304,18 @@ def cmd_open(args: argparse.Namespace) -> int:
 
     reuse = not bool(args.new)
     try:
-        matched_indices, placement_confirmed = apply_plan_in_kwin(found, reuse=reuse)
+        matched_indices, acknowledged, missing_screen = apply_plan_in_kwin(found, reuse=reuse)
     except ValueError as exc:
         sys.stderr.write(f"plasma-fusion-workspace-set: {exc}\n")
         return 1
 
-    if not placement_confirmed:
+    if not acknowledged:
         sys.stderr.write(
             "plasma-fusion-workspace-set: warning: KWin did not acknowledge placement plan; "
             "launching apps without confirmed layout\n"
         )
+    elif missing_screen:
+        sys.stderr.write("plasma-fusion-workspace-set: warning: a saved display is unavailable; check window positions\n")
 
     failures: list[str] = []
     for idx, app in enumerate(found["apps"]):
@@ -1320,12 +1323,17 @@ def cmd_open(args: argparse.Namespace) -> int:
             continue
         ok, err = launch_desktop_app(str(app["desktopId"]))
         if not ok:
-            failures.append(f"{app['desktopId']}: {err}")
-    if failures:
-        for msg in failures:
-            sys.stderr.write(f"plasma-fusion-workspace-set: failed to launch {msg}\n")
-        return 1
-    return 0
+            failures.append(app["desktopId"])
+            sys.stderr.write(f"plasma-fusion-workspace-set: failed to launch {app['desktopId']}: {err}\n")
+    if args.json:
+        print(json.dumps({
+            "acknowledged": acknowledged,
+            "missingScreen": missing_screen,
+            "reused": len(matched_indices),
+            "requested": len(found["apps"]) - len(matched_indices) - len(failures),
+            "failed": failures,
+        }))
+    return 1 if failures else 0
 
 
 def cmd_remove(args: argparse.Namespace) -> int:
@@ -1393,6 +1401,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_open = sub.add_parser("open", help="Open a saved workspace set and position its windows", allow_abbrev=False)
     p_open.add_argument("id", help="Workspace set ID slug")
+    p_open.add_argument("--json", action="store_true", help="Report plan acknowledgement and launch requests as JSON")
     mode = p_open.add_mutually_exclusive_group()
     mode.add_argument("--reuse", action="store_true", help="Reposition matching running windows first (default)")
     mode.add_argument("--new", action="store_true", help="Launch all apps without repositioning existing windows")

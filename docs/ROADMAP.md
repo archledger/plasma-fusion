@@ -1,9 +1,25 @@
 # Roadmap, October 2026 to October 2027
 
 This is the maintainer's plan for the year from October 2026, written on 2026-10-02 and updated on
-2026-12-19 for 0.12.0. It is a plan, not a promise: priorities can change, and when they do this
+2026-12-20 after 0.12.0. Priorities can change, and when they do this
 file changes with them. Ideas and requests are welcome in GitHub Discussions; the way decisions are
 made is in [`GOVERNANCE.md`](../GOVERNANCE.md).
+
+## What we want people to be able to do
+
+Our goal is one KDE desktop people can keep using as their needs change. Someone moving
+from macOS or Windows 11 should be able to find familiar ways to organize windows, preview
+files and switch between tasks. Someone already using Plasma should be able to keep their
+shortcuts, apps and desktop layout.
+
+We judge a feature by the task it helps someone finish. Can you unplug a monitor and find
+your project windows again? Switch from speakers to a headset for a game without moving
+voice chat? See what a client might see before sharing a screen?
+
+Start with the capabilities Plasma already provides. Make them easy to find, keep everyday
+workflows available on Stock where possible, and make changes easy to undo. When only part
+of a task succeeds, show what still needs attention. Workspace Sets are the first example:
+asking an app to start and confirming its window position are separate steps.
 
 ## Where the project stands
 

@@ -1089,15 +1089,31 @@ PlasmoidItem {
         } else if (kind === "workspace-set") {
             const wsCmd = Commands.workspaceSetCommand(value);
             if (wsCmd.length > 0) {
-                runExec(wsCmd, code => {
-                    if (code !== 0) {
-                        root.showOsd(
-                            "dialog-error",
-                            i18nc("@info:osd workspace set open failed", "Could not open workspace set")
-                        );
-                    }
-                });
+                runExec(wsCmd, (code, out) => root.showWorkspaceSetResult(code, out));
             }
+        }
+    }
+
+    function showWorkspaceSetResult(code: int, out: string): void {
+        const result = Commands.parseWorkspaceSetResult(code, out);
+        if (!result && code !== 0) {
+            root.showOsd("dialog-error", i18nc("@info:osd workspace set open failed", "Could not open workspace set"));
+            return;
+        }
+        const warnings = [];
+        if (result && result.failed.length) {
+            const names = result.failed.map(id => id.slice(0, -8)).join(", ");
+            warnings.push(names.length <= 48
+                ? i18nc("@info:osd failed workspace app IDs", "Could not start: %1", names)
+                : i18ncp("@info:osd failed workspace apps", "%1 app could not start", "%1 apps could not start", result.failed.length));
+        }
+        if (!result || !result.acknowledged) {
+            warnings.push(i18nc("@info:osd workspace set", "Window placement unconfirmed"));
+        } else if (result.missingScreen) {
+            warnings.push(i18nc("@info:osd workspace set", "Saved display unavailable. Check window positions."));
+        }
+        if (warnings.length) {
+            root.showOsd("dialog-warning", warnings.join("\n"));
         }
     }
 

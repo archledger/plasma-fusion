@@ -51,6 +51,7 @@ const {
     removeQuickKey,
     matchQuickKey,
     parseWorkspaceSets,
+    parseWorkspaceSetResult,
     workspaceSetListCommand,
     workspaceSetCommand,
     matchCommands,
@@ -666,5 +667,27 @@ for (const dir of [
 assert.ok(openCmd.includes("'coding'"), "open command single-quotes validated slug");
 assert.strictEqual(workspaceSetCommand("../evil"), "", "open command rejects invalid slug");
 assert.strictEqual(workspaceSetCommand("a;id"), "", "open command rejects shell metacharacters");
+
+const okResult = { acknowledged: true, missingScreen: null, reused: 1, requested: 2, failed: [] };
+assert.deepStrictEqual(parseWorkspaceSetResult(0, JSON.stringify(okResult)), okResult);
+for (const change of [{ acknowledged: false, reused: 0 }, { missingScreen: true }]) {
+    const issue = { ...okResult, ...change };
+    assert.deepStrictEqual(parseWorkspaceSetResult(0, JSON.stringify(issue)), issue);
+    const partial = { ...issue, failed: ["org.example.Missing.desktop"] };
+    assert.deepStrictEqual(parseWorkspaceSetResult(1, JSON.stringify(partial)), partial);
+    assert.strictEqual(parseWorkspaceSetResult(0, JSON.stringify(partial)), null);
+}
+assert.strictEqual(parseWorkspaceSetResult(1, JSON.stringify(okResult)), null);
+for (const bad of ["", "{", "null", "[]", "x".repeat(8193)]) {
+    assert.strictEqual(parseWorkspaceSetResult(0, bad), null);
+}
+for (const change of [{ acknowledged: "false" }, { missingScreen: 1 }, { reused: 12 },
+    { requested: -1 }, { requested: 1.5 }, { failed: "failed" }]) {
+    assert.strictEqual(parseWorkspaceSetResult(0, JSON.stringify({ ...okResult, ...change })), null);
+}
+for (const app of ["<b>x</b>.desktop", "../bad.desktop", "hidden\u202e.desktop", ".hidden.desktop"]) {
+    assert.strictEqual(parseWorkspaceSetResult(1, JSON.stringify({ ...okResult, failed: [app] })), null);
+}
+assert.ok(openCmd.includes("--json"), "launcher requests structured open results");
 
 console.log("commands: all checks passed");

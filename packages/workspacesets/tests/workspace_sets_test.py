@@ -389,7 +389,28 @@ ini.write_text(
         self.assertEqual(shown["apps"][2]["desktopId"], "code.desktop")
         self.assertIn("AckNonce=keep-me", self.apply_ipc_path.read_text(encoding="utf-8"))
 
+    def install_entry(self, desktop_id: str) -> None:
+        apps = self.data_home / "applications"
+        apps.mkdir(exist_ok=True)
+        (apps / desktop_id).write_text(
+            "[Desktop Entry]\nType=Application\nName=Test\nExec=example-app\n", encoding="utf-8"
+        )
+
+    def test_missing_entry_does_not_send_kstart_an_unresolvable_request(self) -> None:
+        self.install_entry("editor.desktop")
+        saved = self.run_cli("save", "Desk", "--app", "removed.desktop@left", "--app", "editor.desktop@right")
+        self.assertEqual(saved.returncode, 0, saved.stderr)
+        calls = self.root / "calls"
+        make_executable(self.bin_dir / "kstart", f'#!/bin/sh\necho "$2" >> "{calls}"\n[ "$2" = editor ]\n')
+        result = self.run_cli("open", "desk", "--new", "--json",
+                              env_override={"PATH": str(self.bin_dir), "DBUS_SESSION_BUS_ADDRESS": ""})
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(json.loads(result.stdout)["failed"], ["removed.desktop"])
+        self.assertEqual(calls.read_text().splitlines(), ["editor"])
+
     def test_open_reuse_and_new_modes_with_kstart_and_exec_fallback(self) -> None:
+        for app in ("org.kde.konsole.desktop", "org.kde.kate.desktop", "org.kde.dolphin.desktop"):
+            self.install_entry(app)
         res = self.run_cli(
             "save",
             "Trio",
@@ -504,6 +525,60 @@ ini.write_text("\\n".join(lines) + "\\n", encoding="utf-8")
         self.assertTrue("\n" in raw_fb, "fallback .desktop Exec= launcher did not write complete record")
         args_seen = json.loads(raw_fb.splitlines()[0])
         self.assertEqual(args_seen, ["--tag", "$(touch /tmp/nope)", "--name", "Probe App"])
+
+    def test_open_reports_failures_even_without_placement_ack(self) -> None:
+        self.install_entry("org.example.Editor.desktop")
+        self.install_entry("org.example.Missing.desktop")
+        saved = self.run_cli("save", "Desk", "--app", "org.example.Editor.desktop@left",
+                             "--app", "org.example.Missing.desktop@right")
+        self.assertEqual(saved.returncode, 0, saved.stderr)
+        make_executable(self.bin_dir / "kstart", '#!/bin/sh\n[ "$2" = org.example.Editor ]\n')
+        env = {"PATH": str(self.bin_dir), "DBUS_SESSION_BUS_ADDRESS": ""}
+        result = self.run_cli("open", "desk", "--json", env_override=env)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("did not acknowledge", result.stderr)
+        self.assertIn("failed to launch org.example.Missing.desktop", result.stderr)
+        self.assertEqual(json.loads(result.stdout), {
+            "acknowledged": False, "missingScreen": None, "reused": 0,
+            "requested": 1, "failed": ["org.example.Missing.desktop"],
+        })
+
+    def test_open_screen_report_requires_the_matching_ack(self) -> None:
+        self.install_entry("editor.desktop")
+        saved = self.run_cli("save", "Dock", "--app", "editor.desktop@left:1:DP-1",
+                             "--app", "editor.desktop@right")
+        self.assertEqual(saved.returncode, 0, saved.stderr)
+        make_executable(self.bin_dir / "kstart", "#!/bin/sh\nexit 0\n")
+        make_executable(self.bin_dir / "busctl", f"""#!{sys.executable}
+import os
+from pathlib import Path
+ini = Path({str(self.apply_ipc_path)!r})
+nonce = next(s[6:] for s in ini.read_text().splitlines() if s.startswith("Nonce="))
+with ini.open("a") as f:
+    f.write("MatchedIndices=[0]\\n" + os.environ["SCREEN"] + "\\nAckNonce=" + os.getenv("ACK", nonce) + "\\n")
+""")
+        for screen, ack, mode, acknowledged, missing, reused in (
+            ("MissingScreen=true", "", "--reuse", True, True, 1),
+            ("MissingScreen=false", "", "--reuse", True, False, 1),
+            ("MissingScreen=true", "", "--new", True, True, 0),
+            ("", "", "--reuse", True, None, 1),
+            ("MissingScreen=true", "old", "--reuse", False, None, 0),
+        ):
+            with self.subTest(screen=screen, ack=ack, mode=mode):
+                env = {"SCREEN": screen, "PATH": str(self.bin_dir)}
+                if ack:
+                    env["ACK"] = ack
+                result = self.run_cli("open", "dock", mode, "--json", env_override=env)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(json.loads(result.stdout), {
+                    "acknowledged": acknowledged, "missingScreen": missing, "reused": reused,
+                    "requested": 2 - reused, "failed": [],
+                })
+                self.assertEqual("display" in result.stderr, missing is True)
+        plain = self.run_cli("open", "dock", env_override={"SCREEN": "MissingScreen=true"})
+        self.assertEqual(plain.returncode, 0, plain.stderr)
+        self.assertEqual(plain.stdout, "")
+        self.assertIn("display", plain.stderr)
 
     def test_auto_slug_plain_output_and_symlink_ipc_refusal(self) -> None:
         res = self.run_cli("save", "Morning Routine!", "--app", "org.kde.konsole.desktop@left")

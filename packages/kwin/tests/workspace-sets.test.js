@@ -19,6 +19,7 @@ vm.runInThisContext(
 
 const {
     parsePlan,
+    hasMissingScreen,
     isExpired,
     hasRemaining,
     prunePlans,
@@ -54,6 +55,11 @@ assert.strictEqual(isExpired(parsedFromJson, 2000000), true);
 assert.strictEqual(isExpired(parsedFromJson, 2000001), true);
 assert.strictEqual(isExpired(null, 1000), true);
 assert.strictEqual(hasRemaining(parsedFromJson), true);
+const outputs = [{ name: "eDP-1" }, { name: "DP-1" }];
+assert.strictEqual(hasMissingScreen(parsedFromJson, outputs), false, "unnamed targets accept any output");
+assert.strictEqual(hasMissingScreen(parsedFromJson, [outputs[0]]), true, "unplugged DP-1");
+assert.strictEqual(hasMissingScreen(parsedFromJson, [{ name: "DP-10" }]), true, "screen names must match exactly");
+assert.strictEqual(hasMissingScreen(parsedFromJson, outputs), false, "a reconnect clears the warning");
 
 // Invalid plans rejected cleanly.
 for (const bad of [
