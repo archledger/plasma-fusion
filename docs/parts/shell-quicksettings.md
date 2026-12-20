@@ -1885,7 +1885,8 @@ adds a new `plasma5support` `executable` DataSource: both reuse `Backend.execSer
   `retry --restore` resumes an unfinished exit only, so a stale retry cannot end a new session.
   The snapshot records the desktop switch, app exclusion key and both Do Not Disturb keys
   separately. A partial restore leaves completed operations alone on the next attempt. If the
-  helper disabled the plugin, it waits for confirmation that the script unloaded.
+  helper disabled the plugin, it waits for confirmation that the script unloaded. An older
+  helper ignores these checkpoints, so finish a pending restore before downgrading.
 - `excludedAppsKnown` distinguishes an unreadable list from an unset key with valid defaults.
   The page sends a list on entry only after an edit. If KWin cannot reload a live list change,
   `excludeApps` stays in `failedEnterSteps` for retry. A failed restore takes priority over
