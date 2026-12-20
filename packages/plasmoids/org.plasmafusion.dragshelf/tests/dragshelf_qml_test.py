@@ -67,6 +67,7 @@ from PySide6.QtGui import (  # noqa: E402
     QIcon,
 )
 from PySide6.QtQml import QQmlApplicationEngine, QQmlComponent, QQmlEngine  # noqa: E402
+from PySide6.QtQuick import QQuickItem  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
@@ -460,6 +461,7 @@ Window {
 
     ShelfContent {
         id: shelf
+        objectName: "shelf"
         x: 12
         y: 12
         metrics: m
@@ -722,6 +724,8 @@ def test_pocket(ui_dir, i18n):
         # KWin 6.8.4 SeatInterface DnD Survival: close requested during drag MUST defer hiding!
         check(h.dragEnter(True) is True, "dragEnter(true) accepted on pocket")
         check(st()["containsDrag"] is True, "containsDrag is true while hovering")
+        add = pw.findChild(QQuickItem, "addFilesButton")
+        check(add is not None and not add.isEnabled(), "An active drop cannot launch a file picker")
         h.closePocket()
         QTest.qWait(100)
         sd = st()
@@ -804,6 +808,24 @@ def test_content(ui_dir, i18n):
             return
         h = eng.rootObjects()[0]
         QTest.qWait(120)
+
+        # Both controls stay in the tab order across the empty-to-populated transition.
+        shelf = h.findChild(QQuickItem, "shelf")
+        pickers = [shelf.findChild(QQuickItem, name) for name in ("addFilesButton", "addFolderButton")]
+        check(all(pickers), "Drag Shelf offers file and folder pickers")
+        if all(pickers):
+            original = js_val(h, "items")
+            for batch in ([], original):
+                h.setItemsJson(json.dumps(batch))
+                QTest.qWait(60)
+                for button in pickers:
+                    check(button.isVisible() and button.isEnabled() and button.activeFocusOnTab()
+                          and button.width() >= 44 and button.height() >= 44 and button.property("accessibleName"),
+                          f"{button.objectName()} is named, keyboard accessible and touch sized with {len(batch)} items")
+            for state in ("busy", "dragHovering", "draggingOut"):
+                shelf.setProperty(state, True)
+                check(all(not b.isEnabled() for b in pickers), f"{state} prevents opening a picker")
+                shelf.setProperty(state, False)
 
         # PlainText rendering check for markup payloads in filename, submenu, action, KDE Connect device.
         report = json.loads(h.plainTextReport())
@@ -1518,6 +1540,52 @@ def test_real_helper_integration(pkg_dir, helper_path, i18n):
                 and "Skipped 2" in str(root.property("statusMessage") or ""),
                 f"real-helper: mixed drop staged local file and reported 2 skipped ({mixed_item}, status={root.property('statusMessage')!r})",
             )
+
+            content = harness.property("contentObj")
+            add = content.findChild(QQuickItem, "addFilesButton")
+            folder = content.findChild(QQuickItem, "addFolderButton")
+            check(add is not None and folder is not None, "real-helper: both picker controls are present")
+            if add and folder:
+                pocket.open(True)
+                wait_for(lambda: pocket.property("focusWanted"), "Picker parent accepts keyboard focus")
+                for button, name in ((add, "shelfFilesDialog"), (folder, "shelfFolderDialog")):
+                    button.forceActiveFocus(Qt.TabFocusReason)
+                    QTest.keyClick(pocket, Qt.Key_Return)
+                    wait_for(lambda: (dialog := content.findChild(QObject, name)) is not None
+                             and dialog.property("visible"), f"Enter opens {name}")
+                    dialog = content.findChild(QObject, name)
+                    if dialog is None:
+                        continue
+                    dialog.reject()
+                    QTest.qWait(150)
+                    check(button.hasActiveFocus() and pocket.property("actuallyOpen")
+                          and js_val(root, "stagedItems") == staged_mixed,
+                          f"Cancelling {name} restores the button and leaves the batch alone")
+
+                other = home_path / "other #1"
+                other.mkdir()
+                photo = other / "photo 100% #1?.txt "
+                photo.write_text("synthetic", encoding="utf-8")
+                Path(str(photo).rstrip()).write_text("different file", encoding="utf-8")
+                for button, name, prop, path, count in (
+                    (add, "shelfFilesDialog", "selectedFile", photo, 2),
+                    (folder, "shelfFolderDialog", "selectedFolder", other, 3),
+                ):
+                    button.forceActiveFocus(Qt.TabFocusReason)
+                    QTest.keyClick(pocket, Qt.Key_Space)
+                    QTest.qWait(120)
+                    dialog = content.findChild(QObject, name)
+                    check(dialog is not None and dialog.property("visible"), f"Space opens {name}")
+                    if dialog is None:
+                        continue
+                    check(dialog.setProperty(prop, QUrl.fromLocalFile(str(path))), "The picker accepts a local URL")
+                    # FileDialog.accept() replaces selectedFile from the platform chooser.
+                    # Finish with Dialog.Accepted using the synthetic selection instead.
+                    dialog.done(1)
+                    wait_for(lambda: len(js_val(root, "stagedItems")) == count, "Picker appends the accepted item")
+                items = js_val(root, "stagedItems")
+                check([i["path"] for i in items] == [str(mixed_file), str(photo), str(other)]
+                      and items[-1]["isDir"], "Real picker selections preserve escaping, order and a single folder entry")
 
             harness.deleteLater()
             QCoreApplication.sendPostedEvents(harness, QEvent.DeferredDelete)

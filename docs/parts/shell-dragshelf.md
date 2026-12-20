@@ -28,7 +28,8 @@ it runs zero helper processes, zero D-Bus probes, and zero network traffic.
 | `packages/plasmoids/org.plasmafusion.dragshelf/metadata.json` | `Plasma/Applet` metadata (`org.plasmafusion.dragshelf`) |
 | `.../contents/ui/main.qml` | Top-bar 22 px DropArea chip, `Plasmoid.activated` shortcut toggle, `hoverActivateTimer`, D-Bus `FileManager1.ShowItems` / Klipper calls, and helper orchestration |
 | `.../contents/ui/ShelfPocket.qml` | Floating `PlasmaCore.Dialog` pocket (`CriticalNotification`, `Floating`, `NoBackground`, no `visualParent`), `focusWanted` flag switching with `fit()`, and KWin 6.8.4 DnD survival |
-| `.../contents/ui/ShelfContent.qml` | Staged file list with thumbnails, outgoing `Drag.Automatic` handles (`text/uri-list`), built-in quick actions, grouped Dolphin service actions, and KDE Connect / LocalSend targets |
+| `.../contents/ui/ShelfContent.qml` | File and folder controls, staged file list with thumbnails, outgoing `Drag.Automatic` handles (`text/uri-list`), built-in quick actions, grouped Dolphin service actions, and KDE Connect / LocalSend targets |
+| `.../contents/ui/ShelfPicker.qml` | On-demand Qt Quick file and folder dialogs for the pocket and desktop widget |
 | `.../contents/ui/Exec.qml` | Serial-tagged `plasma5support` `executable` runner with per-command 12 s watchdog and `org.plasmafusion.dragshelf` `LoggingCategory` |
 | `.../contents/ui/ConfigGeneral.qml` | Settings page bound to `contents/config/main.xml` (`maxItems`, `pocketEdge`, `openOnDrop`, `autoClearOnDragOut`) |
 | `.../contents/code/shelf.js` | Pure state machine, CWE-78-safe command builders (`shellQuote`), RFC 2483 `text/uri-list` helpers, and KWin DnD state machine (no QML) |
@@ -39,6 +40,12 @@ it runs zero helper processes, zero D-Bus probes, and zero network traffic.
 
 ## Architecture and interaction flow
 
+- **Add files… and Add folder…:** choose multiple files or a single folder. Both the pocket and
+  the desktop widget use the same controls. Only acceptance forwards URLs to `stageUris`, which
+  checks local paths and merges them under the same item limit as a drop. The picker encodes
+  whitespace before URI-list processing so a trailing space cannot change the selected path.
+  Cancel returns keyboard focus without modifying the list. The chooser cannot start during a
+  drag. The dialog module loads on demand so dragging still works if it is missing.
 - **Top-bar chip (`main.qml`):** 22 px scaled pill (`FusionMetrics.px(22)`, matching Live Chips)
   accepting local `file://` `text/uri-list` drops (`Shelf.hasFileUrl(drag.urls)` in `DropArea`
   `onEntered` on both the chip and `ShelfPocket` rejects pure web link, tab, image, `chrome://`, and

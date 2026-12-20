@@ -114,7 +114,7 @@ PlasmoidItem {
     }
 
     function handleChipDragEnter(hasUrls: bool): bool {
-        if (pocket.draggingOut) {
+        if (pocket.draggingOut || pocket.content.picking) {
             return false;
         }
         const res = Shelf.onDragEnter(chipDragState, "chip", hasUrls);
@@ -248,6 +248,10 @@ PlasmoidItem {
         } else {
             pocket.open(withFocus);
         }
+    }
+
+    function pickerFailed(): void {
+        setStatus(i18nc("@info:status", "Could not open the chooser. Drag files or folders here instead."), true);
     }
 
     function stageUris(uris: var, openAfter: bool): void {
@@ -495,6 +499,7 @@ PlasmoidItem {
         dark: root.dark
         availableArea: root.availableArea
         pocketEdge: root.cfgPocketEdge
+        chipDragHover: root.chipDragHover
         items: root.stagedItems
         actions: root.serviceActions
         actionsLoading: root.actionsLoading
@@ -516,6 +521,8 @@ PlasmoidItem {
             }
         }
         onFilesDropped: uris => root.stageUris(uris, false)
+        onFilesChosen: urls => root.stageUris(urls, false)
+        onPickerFailed: root.pickerFailed()
         onClearAllRequested: root.clearAll()
         onRemoveItemRequested: itemPath => root.removeStagedPath(itemPath)
         onRemoveItemsRequested: paths => root.removeStagedPaths(paths)
@@ -697,6 +704,8 @@ PlasmoidItem {
             autoClearOnDragOut: root.cfgAutoClearOnDragOut
             showCloseButton: false
 
+            onFilesChosen: urls => root.stageUris(urls, false)
+            onPickerFailed: root.pickerFailed()
             onClearAllRequested: root.clearAll()
             onRemoveItemRequested: itemPath => root.removeStagedPath(itemPath)
             onRemoveItemsRequested: paths => root.removeStagedPaths(paths)

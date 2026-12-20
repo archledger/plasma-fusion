@@ -46,6 +46,8 @@ PlasmaCore.Dialog {
 
     // Logical open state (respects deferred hide during drag).
     property bool actuallyOpen: false
+    onActuallyOpenChanged: if (!actuallyOpen) shelfContent.pickerButton = null
+    property bool chipDragHover: false
     // Explicit DnD state machine from shelf.js (survives KWin pre-#62 orphaned drops).
     property var dragState: Shelf.createDragState()
     readonly property bool containsDrag: pocketDrop.containsDrag || Boolean(dragState.dragActive)
@@ -53,6 +55,8 @@ PlasmaCore.Dialog {
     readonly property bool draggingOut: shelfContent.draggingOut
 
     signal filesDropped(var uris)
+    signal filesChosen(var urls)
+    signal pickerFailed()
     signal clearAllRequested()
     signal removeItemRequested(string path)
     signal removeItemsRequested(var paths)
@@ -131,7 +135,7 @@ PlasmaCore.Dialog {
     }
 
     function handleDragEnter(hasUrls: bool): bool {
-        if (draggingOut) {
+        if (draggingOut || shelfContent.picking) {
             return false;
         }
         const res = Shelf.onDragEnter(dragState, "pocket", hasUrls);
@@ -173,7 +177,7 @@ PlasmaCore.Dialog {
     onFocusWantedChanged: {
         fit();
         Qt.callLater(pocket.fit);
-        if (focusWanted) {
+        if (focusWanted && !shelfContent.picking) {
             Qt.callLater(() => {
                 pocket.requestActivate();
                 shelfContent.forceActiveFocus();
@@ -287,12 +291,20 @@ PlasmaCore.Dialog {
                 busy: pocket.busy
                 statusMessage: pocket.statusMessage
                 statusError: pocket.statusError
-                dragHovering: pocket.containsDrag
+                dragHovering: pocket.containsDrag || pocket.chipDragHover
                 autoClearOnDragOut: pocket.autoClearOnDragOut
                 maxHeight: pocket.maxContentHeight
                 showCloseButton: true
 
                 onCloseRequested: pocket.requestClose()
+                onPickingChanged: {
+                    if (picking && !pocket.containsDrag) {
+                        takeFocusTimer.stop();
+                        pocket.focusWanted = true;
+                    }
+                }
+                onFilesChosen: urls => pocket.filesChosen(urls)
+                onPickerFailed: pocket.pickerFailed()
                 onClearAllRequested: pocket.clearAllRequested()
                 onRemoveItemRequested: path => pocket.removeItemRequested(path)
                 onRemoveItemsRequested: paths => pocket.removeItemsRequested(paths)

@@ -97,8 +97,13 @@ FocusScope {
     // True while an outgoing Drag.Automatic session started from this shelf is active.
     // DropAreas on the pocket and top-bar chip reject self-drops while this is true.
     property bool draggingOut: false
+    property Item pickerButton: null
+    readonly property bool picking: pickerButton !== null
+    readonly property bool canPick: !busy && !draggingOut && !dragHovering && !picking
 
     signal closeRequested()
+    signal filesChosen(var urls)
+    signal pickerFailed()
     signal clearAllRequested()
     signal removeItemRequested(string path)
     signal removeItemsRequested(var paths)
@@ -141,6 +146,40 @@ FocusScope {
     Accessible.name: i18nc("@title", "Drag Shelf")
 
     Keys.onEscapePressed: content.closeRequested()
+
+    function finishPicking(urls: var): void {
+        const button = pickerButton;
+        if (!button) {
+            return;
+        }
+        pickerButton = null;
+        if (urls.length) {
+            filesChosen(urls);
+        }
+        Qt.callLater(() => {
+            if (button && button.visible && button.enabled && content.Window.window?.visible) {
+                content.Window.window.requestActivate();
+                button.forceActiveFocus(Qt.TabFocusReason);
+            }
+        });
+    }
+
+    Loader {
+        id: pickerLoader
+        active: content.picking
+        source: "ShelfPicker.qml"
+        onLoaded: item.open(content.pickerButton === addFolder)
+        onStatusChanged: {
+            if (status === Loader.Error) {
+                content.pickerFailed();
+                content.finishPicking([]);
+            }
+        }
+    }
+    Connections {
+        target: pickerLoader.item
+        function onFinished(urls) { content.finishPicking(urls); }
+    }
 
     // Shared drag-out completion path for both Drag All and per-item drag handles.
     function finishDragOut(paths: var, dropAction: int): void {
@@ -343,6 +382,7 @@ FocusScope {
 
         // Exact height of non-scrolling siblings + ColumnLayout gaps when items are staged.
         readonly property real fixedSectionsHeight: headerRow.implicitHeight
+            + pickerRow.implicitHeight + mainColumn.spacing
             + (statusBanner.visible ? statusBanner.implicitHeight + mainColumn.spacing : 0)
             + dragAllHandle.implicitHeight
             + quickActionsRow.implicitHeight
@@ -410,6 +450,38 @@ FocusScope {
                 iconName: "window-close-symbolic"
                 accessibleName: i18nc("@action:button", "Close Drag Shelf")
                 onClicked: content.closeRequested()
+            }
+        }
+
+        GridLayout {
+            id: pickerRow
+            Layout.fillWidth: true
+            columns: addFiles.implicitWidth + addFolder.implicitWidth + columnSpacing <= width ? 2 : 1
+            columnSpacing: content.metrics.px(8)
+            rowSpacing: columnSpacing
+
+            ShelfPillButton {
+                id: addFiles
+                objectName: "addFilesButton"
+                Layout.fillWidth: true
+                Layout.minimumHeight: 44
+                accentStyle: true
+                iconName: "document-open-symbolic"
+                label: i18nc("@action:button", "Add files…")
+                accessibleName: i18nc("@action:button", "Add files to Drag Shelf")
+                buttonEnabled: content.canPick
+                onClicked: if (content.canPick) content.pickerButton = addFiles
+            }
+            ShelfPillButton {
+                id: addFolder
+                objectName: "addFolderButton"
+                Layout.fillWidth: true
+                Layout.minimumHeight: 44
+                iconName: "folder-open-symbolic"
+                label: i18nc("@action:button", "Add folder…")
+                accessibleName: i18nc("@action:button", "Add a folder to Drag Shelf")
+                buttonEnabled: content.canPick
+                onClicked: if (content.canPick) content.pickerButton = addFolder
             }
         }
 
@@ -484,7 +556,7 @@ FocusScope {
                     horizontalAlignment: Text.AlignHCenter
                     text: content.dragHovering
                         ? i18nc("@info:placeholder", "Release to stage files")
-                        : i18nc("@info:placeholder", "Drop files here to stage")
+                        : i18nc("@info:placeholder", "Or drop files and folders here")
                     color: content.ink
                     font.family: content.metrics.family
                     font.weight: Font.Bold
@@ -494,7 +566,7 @@ FocusScope {
                     Layout.fillWidth: true
                     horizontalAlignment: Text.AlignHCenter
                     wrapMode: Text.Wrap
-                    text: i18nc("@info:placeholder", "Drag files back out to any app, create a ZIP, or send with one click.")
+                    text: i18nc("@info:placeholder", "Collect items from different folders, then copy their paths or create a ZIP.")
                     color: content.secondaryInk
                     font.family: content.metrics.family
                     font.pixelSize: content.metrics.font(11.5)
