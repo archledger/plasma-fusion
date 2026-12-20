@@ -938,6 +938,13 @@ def cmd_enter(args, state_path, bridge):
     return _start_presentation(state_path, bridge, options, custom_excluded, reduced_motion, vs_info)
 
 
+def _reload_exclusion_list(bridge):
+    """Ask a loaded exclusion script to read ExcludedApps again; False if it may not have."""
+    # The user can enable the script in KWin without Presentation, and it reads the list only
+    # on reconfigure.
+    return bridge.probe_kwin_script_loaded() is True and bridge.kwin_reconfigure()
+
+
 def _retry_settings(action, state, state_path, bridge, custom_excluded=None):
     # A shortcut may have exited Presentation since the page offered Retry.
     if not state or not state.get("active") or not isinstance(state.get("previous"), dict):
@@ -958,8 +965,9 @@ def _retry_settings(action, state, state_path, bridge, custom_excluded=None):
             else:
                 wrote_custom_excluded = True
                 applied.pop("pendingExcludedApps", None)
-                if "excludeApps" not in pending_retry and applied.get("excludeApps"):
-                    if not bridge.probe_kwin_script_loaded() or not bridge.kwin_reconfigure():
+                if "excludeApps" not in pending_retry:
+                    reloaded = _reload_exclusion_list(bridge)
+                    if applied.get("excludeApps") and not reloaded:
                         still_failed.append("excludeApps")
         for step in pending_retry:
             if step == "dnd" and applied.get("dnd"):
@@ -1413,12 +1421,11 @@ def cmd_update_apps(args, state_path, bridge):
             "Could not save excluded apps configuration.",
             exit_code=1,
         )
+    reloaded = _reload_exclusion_list(bridge)
     if state and state.get("active"):
         applied = state.get("applied") if isinstance(state.get("applied"), dict) else {}
         changed = applied.pop("pendingExcludedApps", None) is not None
-        # The user can enable the script in KWin without Presentation, and it reads the list only
-        # on reconfigure. Only a failure for exclusions Presentation applied needs a retry.
-        reloaded = bridge.probe_kwin_script_loaded() is True and bridge.kwin_reconfigure()
+        # Only a failure for exclusions Presentation applied needs a retry.
         if applied.get("excludeApps") and not reloaded:
             pending = applied.setdefault("failedEnterSteps", [])
             if "excludeApps" not in pending:

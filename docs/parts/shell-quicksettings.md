@@ -1891,8 +1891,9 @@ adds a new `plasma5support` `executable` DataSource: both reuse `Backend.execSer
   The page sends a list on entry only after an edit. If KWin cannot reload a live list change,
   `excludeApps` stays in `failedEnterSteps` for retry. A failed restore takes priority over
   activation failures and hides the earlier switch positions, since some settings may be off.
-  The active flag alone does not confirm that all settings took effect. During a session,
-  `update-apps` also reloads a script the user enabled in KWin without Presentation.
+  The active flag alone does not confirm that all settings took effect. `update-apps` and a list
+  passed to `enter` during a session also reload a script the user enabled in KWin without
+  Presentation.
 - **Five reversible privacy controls (`packages/presentation/plasma-fusion-presentation`):**
   persists an atomic `0600` (`O_NOFOLLOW`) restoration snapshot to
   `${XDG_CONFIG_HOME:-~/.config}/plasmafusion-presentation-state.json` before mutating any session
