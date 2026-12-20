@@ -2488,9 +2488,11 @@ lane_installer
                 "--from-set", "110", "--set", "112", "--server", target]
         git = self.home / "bin/git"
         git.write_text(f"""#!/bin/sh
+[ "$GIT_NO_LAZY_FETCH" = 1 ] || exit 1
 case "$3 $4 $5" in
-  "merge-base --is-ancestor {SHA_PF}") exit 0 ;;
-  "show {SHA_PF}:VERSION ") echo 0.11.0 ;;
+  "merge-base --is-ancestor {SHA_PF}") test "$FAKE_NO_HISTORY" != 1 ;;
+  "rev-parse --verify refs/tags/v0.11.0^{{commit}}") echo "${{FAKE_TAG:-{SHA_HEAD}}}" ;;
+  "show {SHA_PF}:VERSION ") echo "${{FAKE_VERSION:-0.11.0}}" ;;
   "show {SHA_PF}:scripts/install.sh ") echo '# legacy installer' ;;
   "show {SHA_PF}:packaging/"*) exit 0 ;;
   *) exit 1 ;;
@@ -2503,14 +2505,29 @@ esac
         out = self.home / "results/arch-arch-full-update"
         self.assertNotIn("plasma-fusion-launcherentry", (out / "06-snap/packages.txt").read_text())
         self.assertIn("plasma-fusion-launcherentry 0.12.0-112", (out / "12-snap/packages.txt").read_text())
-        git.write_text(git.read_text().replace("echo 0.11.0", "echo 0.12.0"))
-        wrong_version = self._run_lane(args)
+
+        # A live database signs the packages but does not bind the manifest's source commit.
+        old["approval"] = [{
+            "repo": KWIN_REPO, "commit": SHA_KWIN, "context": "full-profile/arch",
+            "state": "success", "description": "set=110", "target_url": None,
+            "created_at": "2026-12-14T09:00:00Z",
+        }]
+        live = self._serve_live("old-live", old)
+        live_args = [*args[:3], f"plasma-fusion-full={live}", *args[4:]]
+        mismatch = self._run_lane(live_args)
+        self.assertEqual(mismatch.returncode, 2, mismatch.stdout + mismatch.stderr)
+        self.assertIn("local release tag", mismatch.stderr)
+        self.assertFalse(out.exists())
+
+        matching = self._run_lane(live_args, env_extra={"FAKE_TAG": SHA_PF})
+        self.assertEqual(matching.returncode, 0, matching.stdout + matching.stderr)
+
+        wrong_version = self._run_lane(args, env_extra={"FAKE_VERSION": "0.12.0"})
         self.assertEqual(wrong_version.returncode, 2, wrong_version.stdout + wrong_version.stderr)
         self.assertIn("legacy installer version", wrong_version.stderr)
         self.assertFalse(out.exists())
 
-        git.write_text("#!/bin/sh\nexit 1\n")
-        denied = self._run_lane(args)
+        denied = self._run_lane(args, env_extra={"FAKE_NO_HISTORY": "1"})
         self.assertEqual(denied.returncode, 2, denied.stdout + denied.stderr)
         self.assertIn("legacy installer source", denied.stderr)
         self.assertFalse(out.exists())

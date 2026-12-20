@@ -379,14 +379,22 @@ if "launcherentry" not in manifest["records"]:
 PY
   ) || die_usage "could not read the verified starting set"
   if [ -n "$start_commit" ]; then
+    history=(env GIT_NO_LAZY_FETCH=1 git -C "$ROOT")
     [[ $start_commit =~ ^[0-9a-f]{40}$ ]] &&
-      git -C "$ROOT" merge-base --is-ancestor "$start_commit" HEAD ||
+      "${history[@]}" merge-base --is-ancestor "$start_commit" HEAD ||
       die_usage "legacy installer source must be in this checkout's history: $start_commit"
+    # Only candidate metadata has a signed binding to the source commit.
+    if [ "$start_kind" = live ]; then
+      start_tag="refs/tags/v${START_PF_VERSION%-*}"
+      tagged=$("${history[@]}" rev-parse --verify "$start_tag^{commit}") &&
+        [ "$tagged" = "$start_commit" ] ||
+        die_usage "legacy installer source does not match local release tag $start_tag"
+    fi
     start_root=$PREFLIGHT_TMP/start
     mkdir -p "$start_root/scripts" "$start_root/packaging/fedora"
     cp "$ROOT"/packaging/{stamp-installer,version}.sh "$start_root/packaging/"
     for path in VERSION scripts/install.sh packaging/tested-plasma.txt packaging/fedora/plasma-fusion.spec; do
-      git -C "$ROOT" show "$start_commit:$path" >"$start_root/$path" ||
+      "${history[@]}" show "$start_commit:$path" >"$start_root/$path" ||
         die_usage "could not read $path at $start_commit"
     done
     [ "$(cat "$start_root/VERSION")-$START_SET" = "$START_PF_VERSION" ] ||
