@@ -791,14 +791,15 @@ def _build_status_payload(action, state, bridge, dry_run=False, virtual_screen_i
     persisted_failed = [
         str(s) for s in (applied.get("failedEnterSteps") or []) if isinstance(s, str) and s
     ]
-    if active and persisted_failed:
+    restore_failures = applied.get("failedRestoreSteps")
+    if active and persisted_failed and not restore_failures:
         failed_msg = (
             f"Presentation subsystem(s) did not apply cleanly ({', '.join(persisted_failed)}); "
             "re-enter or exit to recover."
         )
         if failed_msg not in warnings:
             warnings.append(failed_msg)
-    if active and applied.get("excludeApps") and not kwin_script_loaded:
+    if active and not restore_failures and applied.get("excludeApps") and not kwin_script_loaded:
         not_loaded_msg = (
             f"Presentation mode is active, but KWin script {KWIN_SCRIPT_NAME} is not loaded; "
             "exit and re-enter to restore app exclusions."
@@ -833,9 +834,13 @@ def _build_status_payload(action, state, bridge, dry_run=False, virtual_screen_i
         "virtualScreen": vs_info,
         "warnings": warnings,
     }
-    if active and persisted_failed:
+    if active and restore_failures:
+        payload["failedSteps"] = restore_failures
+        payload["canRetryRestore"] = True
+    elif active and persisted_failed:
         payload["partial"] = True
         payload["failedEnterSteps"] = persisted_failed
+        payload["canRetry"] = True
     if planned is not None:
         payload["plannedActions"] = planned
     return payload
@@ -924,14 +929,25 @@ def cmd_enter(args, state_path, bridge):
 
     # Preserve original pre-presentation snapshot if enter is called while already active!
     if already_active and isinstance(existing.get("previous"), dict):
-        state = existing
-        applied = state.setdefault("applied", {})
+        return _retry_settings("enter", existing, state_path, bridge, custom_excluded if options["excludeApps"] else None)
+
+    return _start_presentation(state_path, bridge, options, custom_excluded, reduced_motion, vs_info)
+
+
+def _retry_settings(action, state, state_path, bridge, custom_excluded=None):
+    # A shortcut may have exited Presentation since the page offered Retry.
+    if not state or not state.get("active") or not isinstance(state.get("previous"), dict):
+        return _build_status_payload(action, state, bridge)
+    applied = state.setdefault("applied", {})
+    if applied.get("failedRestoreSteps"):
+        return _build_status_payload(action, state, bridge)
+    pending_retry = list(applied.get("failedEnterSteps") or [])
+    if pending_retry or custom_excluded is not None:
         prev_ex = state.get("previous", {}).get("excludeApps", {})
         prev_plugin_enabled = str(prev_ex.get("pluginEnabledRaw", ""))
-        pending_retry = list(applied.get("failedEnterSteps") or [])
         still_failed = []
         wrote_custom_excluded = False
-        if custom_excluded is not None and options["excludeApps"]:
+        if custom_excluded is not None:
             if not bridge.kwrite("kwinrc", f"Script-{KWIN_SCRIPT_NAME}", "ExcludedApps", custom_excluded):
                 applied["pendingExcludedApps"] = custom_excluded
                 still_failed.append("excludeApps")
@@ -1000,15 +1016,12 @@ def cmd_enter(args, state_path, bridge):
             elif step not in ("dnd", "hideIcons", "excludeApps", "virtualDesktop"):
                 if step not in still_failed:
                     still_failed.append(step)
-        if pending_retry or still_failed or custom_excluded is not None:
-            applied["failedEnterSteps"] = still_failed
-            save_state_atomic(state_path, state)
-        payload = _build_status_payload("enter", state, bridge)
-        if still_failed:
-            payload["partial"] = True
-            payload["failedEnterSteps"] = still_failed
-        return payload
+        applied["failedEnterSteps"] = still_failed
+        save_state_atomic(state_path, state)
+    return _build_status_payload(action, state, bridge)
 
+
+def _start_presentation(state_path, bridge, options, custom_excluded, reduced_motion, vs_info):
     # 1. Read ALL pre-existing state before mutating anything; abort on kreadconfig6 failure
     # so we never snapshot empty values and delete the user's real settings on exit.
     ok_crit, prev_crit = bridge.kread_checked("plasmanotifyrc", "Notifications", "CriticalInDndMode")
@@ -1194,6 +1207,8 @@ def cmd_exit(args, state_path, bridge):
         return _build_status_payload("exit", None, bridge, dry_run=bool(args.dry_run))
 
     applied = state.get("applied", {}) if isinstance(state.get("applied"), dict) else {}
+    if args.command == "retry" and not applied.get("failedRestoreSteps"):
+        return _build_status_payload("retry", state, bridge)
     previous = state.get("previous", {}) if isinstance(state.get("previous"), dict) else {}
 
     if args.dry_run:
@@ -1351,6 +1366,7 @@ def cmd_exit(args, state_path, bridge):
             failures.append("dnd_restore")
 
     if failures:
+        applied["failedRestoreSteps"] = failures
         state["applied"] = applied
         save_state_atomic(state_path, state)
         payload = _build_status_payload("exit", state, bridge)
@@ -1358,7 +1374,6 @@ def cmd_exit(args, state_path, bridge):
         payload["message"] = (
             f"Failed to restore presentation state ({', '.join(failures)}); saved snapshot retained for retry."
         )
-        payload["failedSteps"] = failures
         return payload
 
     remove_state_safe(state_path)
@@ -1396,6 +1411,9 @@ def build_parser():
     sub = parser.add_subparsers(dest="command", required=True)
 
     sub.add_parser("status", help="Inspect presentation curtain status and session capabilities.")
+    retry_p = sub.add_parser("retry", help="Retry failed settings without starting a new Presentation session.")
+    retry_p.add_argument("--restore", action="store_true", help="Retry only an unfinished exit.")
+    retry_p.set_defaults(dry_run=False)
 
     def add_enter_flags(p):
         p.add_argument("--no-dnd", action="store_true", help="Do not enable Strict Do Not Disturb.")
@@ -1453,6 +1471,10 @@ def main(
     def _dispatch():
         if args.command == "status":
             return cmd_status(st_path, bridge)
+        if args.command == "retry":
+            if args.restore:
+                return cmd_exit(args, st_path, bridge)
+            return _retry_settings("retry", load_state(st_path), st_path, bridge)
         if args.command == "enter":
             return cmd_enter(args, st_path, bridge)
         if args.command == "exit":

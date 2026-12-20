@@ -538,15 +538,81 @@ class PresentationHelperTests(unittest.TestCase):
         self.assertTrue(retained["applied"]["dnd"])
         self.assertFalse(retained["applied"]["hideIcons"], "already-restored subsystems should not repeat")
         self.assertFalse(retained["applied"]["cursorFx"])
+        code, status = self._run_cli(["status"])
+        self.assertEqual(code, 0)
+        self.assertEqual(status["failedSteps"], ["dnd_restore"])
+        self.assertTrue(status["canRetryRestore"])
+        self.assertFalse(status.get("canRetry", False))
 
         # Restore runner and retry exit: DND restores cleanly and state snapshot is removed.
         self.fake.run = orig_run
+        self.fake.calls.clear()
+        code, stale_retry = self._run_cli(["retry"])
+        self.assertEqual(code, 0)
+        self.assertEqual(stale_retry["failedSteps"], ["dnd_restore"])
+        self.assertEqual(json.loads(state_file.read_text()), retained)
         code_ok, ex_ok = self._run_cli(["exit"])
         self.assertEqual(code_ok, 0)
         self.assertFalse(ex_ok["active"])
+        self.assertNotIn("failedSteps", ex_ok)
+        self.assertFalse(any("evaluateScript" in call for call in self.fake.calls))
         self.assertIsNone(self.fake.kconfig[("plasmanotifyrc", ("DoNotDisturb",), "Until")])
         self.assertIsNone(self.fake.kconfig[("plasmanotifyrc", ("Notifications",), "CriticalInDndMode")])
         self.assertFalse(state_file.exists(), "state snapshot must be removed once restoration succeeds")
+
+    def test_retry_only_replays_failed_settings_and_cannot_start_presentation(self):
+        original = self.fake.run
+
+        def fail_apps(argv, timeout=5.0):
+            if "ExcludedApps" in argv and os.path.basename(argv[0]) == "plasma-fusion-config-write":
+                return subprocess.CompletedProcess(argv, 1, "", "write failed")
+            return original(argv, timeout=timeout)
+
+        self.fake.run = fail_apps
+        code, entered = self._run_cli(["enter", "--excluded-apps", "editor", "--virtual-desktop"])
+        self.assertEqual(code, 0)
+        self.assertEqual(entered["failedEnterSteps"], ["excludeApps"])
+        self.assertTrue(entered["canRetry"])
+        snapshot = self.cfg_dir / "plasmafusion-presentation-state.json"
+        previous = json.loads(snapshot.read_text())["previous"]
+        self.assertTrue(self._run_cli(["retry"])[1]["canRetry"])
+        self.fake.run = original
+        self.fake.calls.clear()
+        code, retried = self._run_cli(["retry"])
+        self.assertEqual(code, 0)
+        self.assertTrue(retried["active"])
+        self.assertEqual(retried["excludedApps"], "editor")
+        self.assertFalse(retried.get("partial", False))
+        self.assertFalse(retried.get("canRetry", False))
+        self.assertEqual(json.loads(snapshot.read_text())["previous"], previous)
+        self.assertFalse(any("evaluateScript" in call or "createDesktop" in call for call in self.fake.calls))
+        self.assertEqual(self._run_cli(["exit"])[0], 0)
+        code, stale = self._run_cli(["retry"])
+        self.assertEqual(code, 0)
+        self.assertFalse(stale["active"])
+        self.assertFalse(snapshot.exists())
+
+    def test_restore_retry_does_not_exit_a_new_session(self):
+        self.assertEqual(self._run_cli(["enter"])[0], 0)
+        original = self.fake.run
+
+        def fail_icons(argv, timeout=5.0):
+            if "evaluateScript" in argv:
+                return subprocess.CompletedProcess(argv, 1, "", "unavailable")
+            return original(argv, timeout=timeout)
+
+        self.fake.run = fail_icons
+        self.assertEqual(self._run_cli(["exit"])[1]["failedSteps"], ["desktop_show_icons"])
+        self.fake.run = original
+        code, restored = self._run_cli(["retry", "--restore"])
+        self.assertEqual(code, 0)
+        self.assertFalse(restored["active"])
+        self.assertFalse(self.fake.desktop_icons_hidden)
+        self.assertEqual(self._run_cli(["enter"])[0], 0)
+        code, current = self._run_cli(["retry", "--restore"])
+        self.assertEqual(code, 0)
+        self.assertTrue(current["active"])
+        self.assertTrue(self.fake.desktop_icons_hidden)
 
     def test_kwin_plugin_enabled_save_restore_and_false_roundtrip(self):
         # 1. Previously absent [Plugins] plasmafusion-presentationEnabled: enter enables + reconfigures,

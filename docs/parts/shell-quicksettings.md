@@ -1866,6 +1866,12 @@ adds a new `plasma5support` `executable` DataSource: both reuse `Backend.execSer
 
 ### Presentation Privacy Curtain (`PresentationPage.qml`, `plasma-fusion-presentation`)
 
+- `status` reports `partial`, `failedEnterSteps` and `canRetry` for pending activation steps.
+  `retry` takes the session lock and retries only those steps, using the original snapshot and
+  any pending app list. It cannot start a new session. After a failed `exit`, `status` reports
+  the remaining `failedSteps` and `canRetryRestore` until `exit` finishes restoration.
+  `retry --restore` resumes an unfinished exit only, so a stale retry cannot end a new session.
+  The active flag alone does not confirm that all settings took effect.
 - **Five reversible privacy controls (`packages/presentation/plasma-fusion-presentation`):**
   persists an atomic `0600` (`O_NOFOLLOW`) restoration snapshot to
   `${XDG_CONFIG_HOME:-~/.config}/plasmafusion-presentation-state.json` before mutating any session
