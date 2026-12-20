@@ -97,7 +97,8 @@ Item {
     readonly property bool sharedSession: !!service.quietSession && service.quietSession === otherBar.quietSession
     function cancelQuiet() { Stock.Globals.revokeInhibitions(); }
     // Reading it makes the stock applet's singleton, as its applet does in the session.
-    readonly property bool stockInhibited: Stock.Globals.inhibited
+    property bool loadPolicy: false
+    readonly property bool stockInhibited: loadPolicy && Stock.Globals.inhibited
     function inhibit(on: bool) {
         NotificationManager.Server.inhibited = on;
     }
@@ -186,6 +187,35 @@ def session(action, *args):
     wait_for(lambda: not quiet.property("busy"), action + " never finished")
 
 
+# A registered notification server can accept a request without an applet enforcing it.
+session("start", 30)
+check(not quiet.property("active") and quiet.property("message") and not service.property("inhibitedByApp"),
+      "Unconfirmed start releases the cookie and keeps the explanation")
+quiet.setProperty("paused", True)
+quiet.setProperty("remainingMs", 1200000.0)
+session("resume")
+check(quiet.property("paused") and quiet.property("remainingMs") == 1200000 and quiet.property("message")
+      and not service.property("inhibitedByApp"), "An unconfirmed Resume preserves the break and the explanation")
+session("end")
+root.setProperty("loadPolicy", True)
+call(root, "untilAt", time.time() * 1000 + 3600000)
+wait_for(lambda: service.property("dndActive"), "The global schedule did not start")
+call(quiet, "start", 30)
+call(root, "cancelQuiet")
+QTest.qWait(200)
+check(not quiet.property("active") and not service.property("inhibitedByApp") and not service.property("dndActive"),
+      "Global Off during acquisition cannot re-enable quiet mode")
+other = client("inhibit", "org.kde.kdenlive", "Rendering")
+try:
+    wait_for(lambda: service.property("dndActive"), "The other app did not inhibit")
+    call(quiet, "start", 30)
+    call(root, "cancelQuiet")
+    QTest.qWait(200)
+    check(not quiet.property("active") and not service.property("inhibitedByApp"),
+          "Global Off revoking another app also cancels an in-flight start")
+finally:
+    other.stdin.close()
+    wait_for(lambda: other.poll() is not None, "Other app did not exit")
 session("start", 12)
 check(not quiet.property("active") and not service.property("inhibitedByApp"), "Invalid durations have no effect")
 call(quiet, "start", 30)
@@ -220,6 +250,12 @@ quiet.setProperty("owner", actual_owner)
 session("end")
 check(not quiet.property("active") and not service.property("inhibitedByApp"), "Retry releases the same hold")
 session("start", 30)
+quiet.setProperty("deadline", float(time.time() * 1000 + 90 * 60000))
+session("refresh")
+before = quiet.property("remainingMs")
+QTest.qWait(100)
+session("refresh")
+check(quiet.property("remainingMs") < before, "A clock rollback cannot freeze the next countdown tick")
 quiet.setProperty("deadline", 1.0)
 session("refresh")
 check(not service.property("inhibitedByApp") and not quiet.property("active"), "An overdue session ends on wake")
@@ -227,6 +263,18 @@ session("start", 0)
 session("pause")
 session("end")
 check(not quiet.property("paused") and not quiet.property("active"), "End discards paused untimed sessions")
+same = client("inhibit", "Plasma Fusion", "Quiet Session")
+try:
+    wait_for(lambda: service.property("inhibitedByApp"), "The second matching client did not start")
+    session("start", 30)
+    check(len(prop(service, "dndReasons")) == 2, "A display label can identify multiple requests")
+    session("end")
+    check(not quiet.property("active") and len(prop(service, "dndReasons")) == 1,
+          "A successful cookie release wins over an identical display label")
+finally:
+    same.stdin.close()
+    wait_for(lambda: same.poll() is not None, "Second matching client did not exit")
+wait_for(lambda: not service.property("inhibitedByApp"), "Second matching client's hold did not end")
 
 # ---- Do Not Disturb: an end that has passed (choices read long ago) is refused; written, nothing
 # would end it.

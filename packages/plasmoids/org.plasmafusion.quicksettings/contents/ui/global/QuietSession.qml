@@ -26,6 +26,8 @@ Item {
     readonly property string service: "org.freedesktop.Notifications"
     readonly property string reason: i18nc("@info notification inhibition reason", "Quiet Session")
     readonly property bool available: NotificationManager.Server.valid
+    readonly property bool inhibited: NotificationManager.Server.inhibited
+    readonly property bool hasSchedule: Dnd.valid(settings.notificationsInhibitedUntil)
     readonly property bool held: settings.notificationInhibitionApplications.some((name, i) =>
         name === "Plasma Fusion" && settings.notificationInhibitionReasons[i] === reason)
 
@@ -45,6 +47,18 @@ Item {
     }
 
     // Plasma's global Off revokes application requests too. Never reacquire after cancellation.
+    onInhibitedChanged: {
+        if (!inhibited && busy && !active) {
+            clear();
+        }
+    }
+    // The schedule change can arrive after Inhibit but before its reply. In that case
+    // the aggregate inhibited flag never fell, even though the user just turned it off.
+    onHasScheduleChanged: {
+        if (!hasSchedule && busy && !active) {
+            clear();
+        }
+    }
     onHeldChanged: {
         if (active && !busy && !held) {
             clear();
@@ -93,7 +107,7 @@ Item {
             if (request !== generation) {
                 return;
             }
-            const address = String(reply.value.value ?? reply.value);
+            const address = String(reply.value?.value ?? reply.value);
             if (!address.startsWith(":")) {
                 failed();
                 return;
@@ -103,7 +117,7 @@ Item {
                 member: "Inhibit", signature: "(ssa{sv})",
                 arguments: [new DBus.string("Plasma Fusion"), new DBus.string(reason), new DBus.dict({})]
             }, result => {
-                const id = Number(result.value.value ?? result.value);
+                const id = Number(result.value?.value ?? result.value);
                 if (!Number.isInteger(id) || id <= 0 || id > 0xffffffff) {
                     failed();
                     return;
@@ -114,16 +128,16 @@ Item {
                 }
                 owner = address;
                 cookie = id;
+                const resuming = paused;
+                paused = false;
+                if (!held || !inhibited) {
+                    stop(resuming, i18nc("@info:status", "Could not confirm quiet mode. Check Do Not Disturb."));
+                    return;
+                }
                 untimed = duration === 0;
                 remainingMs = duration;
                 deadline = untimed ? 0 : Date.now() + duration;
-                paused = false;
                 busy = false;
-                if (!held || !NotificationManager.Server.inhibited) {
-                    stop(false);
-                    message = i18nc("@info:status", "Could not confirm quiet mode. Check Do Not Disturb.");
-                    return;
-                }
                 refresh();
             }, failed);
         }, failed);
@@ -140,7 +154,7 @@ Item {
         if (active && !busy) {
             refresh();
             if (active && !busy) {
-                stop(true);
+                stop(true, "");
             }
         }
     }
@@ -149,19 +163,20 @@ Item {
         if (!busy && paused) {
             clear();
         } else if (!busy && active) {
-            stop(false);
+            stop(false, "");
         }
     }
 
-    function stop(freeze: bool): void {
+    function stop(freeze: bool, explanation: string): void {
         tick.stop();
         busy = true;
         const request = ++generation;
-        const finished = () => {
+        const finished = released => {
             if (request !== generation) {
                 return;
             }
-            if (held) {
+            // Only a failed call needs a cross-check. Another client can have the same name.
+            if (!released && held) {
                 busy = false;
                 message = i18nc("@info:status", "Could not release quiet mode. Try End again.");
                 return;
@@ -169,20 +184,24 @@ Item {
             const left = remainingMs;
             const indefinite = untimed;
             clear();
+            message = explanation;
             if (freeze) {
                 paused = true;
                 remainingMs = left;
                 untimed = indefinite;
             }
         };
-        release(owner, cookie, finished, finished);
+        release(owner, cookie, () => finished(true), () => finished(false));
     }
 
     function refresh(): void {
         if (!active || busy || untimed) {
             return;
         }
-        remainingMs = Dnd.quietRemaining(deadline, Date.now(), remainingMs);
+        const now = Date.now();
+        remainingMs = Dnd.quietRemaining(deadline, now, remainingMs);
+        // After the wall clock moves back, subsequent ticks must keep counting down.
+        deadline = now + remainingMs;
         if (remainingMs <= 0) {
             end();
         } else {

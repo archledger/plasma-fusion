@@ -84,7 +84,7 @@ ForegroundLink, #2359c4, is a little darker than the board's #2f6fdf: the scheme
 
 The panel opens from the capsule (a click, or the widget's shortcut if the user gives it one) and
 closes when nothing is left in it; on hover it shows as the capsule's interactive tooltip. From the
-keyboard, Tab reaches the Keep awake chip, the recording's stop button and the capsule, and Space or
+keyboard, Tab reaches Quiet Session, Keep awake, the recording's stop button and the capsule. Space or
 Return runs each, as the panel's buttons. Application permissions (System Settings, `kcm_app-permissions`)
 shows only where flatpak-kcm installed it.
 

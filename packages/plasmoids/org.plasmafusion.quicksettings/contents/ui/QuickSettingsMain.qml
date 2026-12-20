@@ -37,6 +37,7 @@ ColumnLayout {
     readonly property alias wifiDetails: wifiTile.detailsButton
     readonly property alias bluetoothDetails: bluetoothTile.detailsButton
     readonly property alias audioDetails: audioChevron
+    readonly property Item quietReturnTarget: dndTile.visible ? dndTile.detailsButton : firstFocusItem
     readonly property var quiet: backend.quietSession ?? null
     readonly property bool hasQuietSession: !!quiet && (quiet.active || quiet.paused)
 
@@ -1567,6 +1568,7 @@ ColumnLayout {
     }
 
     ListRow {
+        id: quietEntry
         objectName: "open-quiet-session"
         Layout.fillWidth: true
         Layout.minimumWidth: 0
@@ -1580,7 +1582,7 @@ ColumnLayout {
         status: !page.hasQuietSession ? "" : page.quiet.paused ? i18nc("@info:status", "Paused")
             : page.quiet.untimed ? i18nc("@info:status", "On")
             : i18nc("@info:status", "%1 min left", Math.ceil(page.quiet.remainingMs / 60000))
-        onClicked: page.openPage("quiet-session", dndTile.visible ? dndTile.detailsButton : page.firstFocusItem)
+        onClicked: page.openPage("quiet-session", quietEntry)
     }
 
     // Charge limit choices.

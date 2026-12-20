@@ -53,6 +53,9 @@ Item {
     // view (review 4253488189).
     function syncPage(): void {
         const name = content.backend.page;
+        if (name === "quiet-session" && name !== _shownPage) {
+            scroller.contentY = 0;
+        }
         let forceSubStart = false;
         if (name === "clipboard") {
             if (!clipboardPage.active) {
@@ -140,7 +143,8 @@ Item {
     // Focus moves with the page. The focus ring shows only when the page was opened
     // or closed from the keyboard, not after a click.
     function openPage(name: string, opener: Item) {
-        pageOpener = opener;
+        // Opening a session folds the duration choices and can hide the initiating row.
+        pageOpener = name === "quiet-session" ? mainPage.quietReturnTarget : opener;
         const reason = opener && opener.visualFocus ? Qt.TabFocusReason : Qt.OtherFocusReason;
         backend.pageDirect = false;
         backend.page = name;
@@ -199,6 +203,26 @@ Item {
             scroller.contentY = Math.max(0, top - innerTop);
         } else if (bottom > scroller.contentY + scroller.height) {
             scroller.contentY = Math.min(scroller.contentHeight - scroller.height, bottom - scroller.height + innerBottom);
+        }
+    }
+    function followFocus(): void {
+        const item = content.Window.window?.activeFocusItem;
+        if (!item || !item.activeFocus || !content.open) {
+            return;
+        }
+        for (let parent = item; parent; parent = parent.parent) {
+            if (parent === column) {
+                content.ensureVisible(item);
+                return;
+            }
+        }
+    }
+    Connections {
+        target: content.Window.window
+        function onActiveFocusItemChanged() {
+            if (scroller.interactive && (content.backend.page === "main" || content.backend.page === "quiet-session")) {
+                Qt.callLater(content.followFocus);
+            }
         }
     }
     onOpenChanged: {
