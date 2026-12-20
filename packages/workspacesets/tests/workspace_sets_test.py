@@ -21,6 +21,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 HELPER_PATH = Path(__file__).resolve().parent.parent / "plasma-fusion-workspace-set"
 
@@ -62,6 +63,81 @@ class WorkspaceSetValidationTest(unittest.TestCase):
         self.assertEqual(self.mod.sanitize_screen(""), "")
         with self.assertRaises(ValueError):
             self.mod.sanitize_screen("s" * 65)
+
+    def test_vendor_lookup_skips_prefixes_too_long_for_a_directory(self) -> None:
+        # Probing every hyphen prefix of a 100 KB saved ID took seconds per lookup.
+        with tempfile.TemporaryDirectory(prefix="pf-workspacesets-names-") as tmp:
+            apps = Path(tmp) / "applications"
+            (apps / "vendor").mkdir(parents=True)
+            (apps / "vendor" / "editor.desktop").write_text("[Desktop Entry]\n", encoding="utf-8")
+            env = {"HOME": tmp, "XDG_DATA_HOME": tmp, "XDG_DATA_DIRS": tmp}
+            probed: list[str] = []
+            real_isdir = os.path.isdir
+
+            def isdir(path: object) -> bool:
+                probed.append(os.path.basename(path))
+                return real_isdir(path)
+
+            with mock.patch.object(os.path, "isdir", isdir):
+                self.assertIsNone(self.mod.find_desktop_file("a-" * 1000 + "x.desktop", env))
+                self.assertEqual(self.mod.find_desktop_file("vendor-editor.desktop", env),
+                                 apps / "vendor" / "editor.desktop")
+        self.assertIn("vendor", probed)
+        self.assertLessEqual(max(map(len, probed)), 255)
+
+    def test_plan_is_refused_when_kwin_reply_would_not_fit(self) -> None:
+        # The helper reads the apply file back, KWin's reply included, up to 256 KiB. The reply
+        # now carries MissingScreen, so a request whose older reply just fitted became unreadable
+        # after KWin had applied it.
+        limit = 256 * 1024
+        flag = "MissingScreen=false\n"
+        with tempfile.TemporaryDirectory(prefix="pf-workspacesets-reply-") as tmp:
+            env = {"HOME": tmp, "XDG_CONFIG_HOME": tmp, "XDG_DATA_HOME": tmp, "XDG_DATA_DIRS": tmp}
+            ini = self.mod.apply_ipc_path(env)
+
+            def exchange(padding: int) -> tuple[dict[str, int], object]:
+                ini.unlink(missing_ok=True)
+                apps = [self.mod.parse_app_spec("editor.desktop@left:1:DP-1")]
+                for i in range(11):
+                    size = padding // 11 + int(i < padding % 11)
+                    apps.append(self.mod.parse_app_spec("a" * size + f"{i}.desktop@full"))
+                ws = self.mod.validate_workspace_set({"name": "Desk", "id": "desk", "apps": apps})
+                seen: dict[str, int] = {}
+
+                def kwin(name: str, _env: object) -> bool:
+                    # Adds the bytes the placement script's QSettings writer adds.
+                    request = self.mod.read_ipc_sections(ini)["Apply"]
+                    legacy = f"MatchedIndices=[0]\nAckNonce={request['Nonce']}\n"
+                    seen.update(request=ini.stat().st_size, payload=len(request["Payload"]), legacy=len(legacy))
+                    with ini.open("a", encoding="ascii") as f:
+                        f.write(flag + legacy)
+                    return True
+
+                with mock.patch.object(self.mod, "invoke_kwin_shortcut", kwin):
+                    try:
+                        return seen, self.mod.apply_plan_in_kwin(ws, True, env)
+                    except ValueError as exc:
+                        return seen, exc
+
+            sample, result = exchange(1100)
+            self.assertEqual(result, ({0}, True, False))
+            # A request that fits with the older reply one byte short of the limit, but not
+            # with the flag as well.
+            edge_request = limit - 1 - sample["legacy"]
+            self.assertGreater(edge_request + sample["legacy"] + len(flag), limit)
+            refused, error = exchange(1100 + edge_request - sample["request"])
+            self.assertEqual(refused, {}, "KWin was asked to apply a plan whose reply cannot be read")
+            self.assertIsInstance(error, ValueError)
+            self.assertIn("too large to send to KWin", str(error))
+            self.assertFalse(ini.exists())
+            # The largest plan the helper sends, 1 KiB short of the limit, still opens.
+            padding = 1100 + limit - 1024 - sample["payload"]
+            sent, result = exchange(padding)
+            self.assertEqual(result, ({0}, True, False))
+            self.assertEqual(sent["payload"], limit - 1024)
+            self.assertLessEqual(ini.stat().st_size, limit)
+        # Each padding byte adds one request byte, so the refused request was exactly edge_request.
+        self.assertEqual(sent["request"] - sample["request"], padding - 1100)
 
     def test_desktop_id_and_app_validation(self) -> None:
         good = {
@@ -389,7 +465,101 @@ ini.write_text(
         self.assertEqual(shown["apps"][2]["desktopId"], "code.desktop")
         self.assertIn("AckNonce=keep-me", self.apply_ipc_path.read_text(encoding="utf-8"))
 
+    def install_entry(self, desktop_id: str) -> None:
+        apps = self.data_home / "applications"
+        apps.mkdir(exist_ok=True)
+        (apps / desktop_id).write_text(
+            "[Desktop Entry]\nType=Application\nName=Test\nExec=example-app\n", encoding="utf-8"
+        )
+
+    def test_missing_entry_does_not_send_kstart_an_unresolvable_request(self) -> None:
+        self.install_entry("editor.desktop")
+        saved = self.run_cli("save", "Desk", "--app", "removed.desktop@left", "--app", "editor.desktop@right")
+        self.assertEqual(saved.returncode, 0, saved.stderr)
+        calls = self.root / "calls"
+        make_executable(self.bin_dir / "kstart", f'#!/bin/sh\necho "$2" >> "{calls}"\n[ "$2" = editor ]\n')
+        result = self.run_cli("open", "desk", "--new", "--json",
+                              env_override={"PATH": str(self.bin_dir), "DBUS_SESSION_BUS_ADDRESS": ""})
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(json.loads(result.stdout)["failed"], ["removed.desktop"])
+        self.assertEqual(calls.read_text().splitlines(), ["editor"])
+
+    def test_kstart_can_resolve_a_service_moved_into_a_vendor_folder(self) -> None:
+        self.install_entry("editor.desktop")
+        self.assertEqual(self.run_cli("save", "Work", "--app", "editor.desktop@full").returncode, 0)
+        apps = self.data_home / "applications"
+        (apps / "vendor").mkdir()
+        (apps / "editor.desktop").rename(apps / "vendor/editor.desktop")
+        calls = self.root / "calls"
+        make_executable(self.bin_dir / "kstart", f'#!/bin/sh\necho "$@" >> "{calls}"\n')
+        env = {"PATH": str(self.bin_dir), "DBUS_SESSION_BUS_ADDRESS": ""}
+        result = self.run_cli("open", "work", "--json", env_override=env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(calls.read_text().splitlines(), ["--application editor"])
+        self.assertEqual(json.loads(result.stdout)["requested"], 1)
+
+    def test_exec_fallback_finds_an_entry_moved_while_kstart_ran(self) -> None:
+        self.install_entry("editor.desktop")
+        self.assertEqual(self.run_cli("save", "Move", "--app", "editor.desktop@full").returncode, 0)
+        marker = self.root / "launched"
+        make_executable(self.bin_dir / "example-app", f"#!{sys.executable}\nopen({str(marker)!r}, 'w').close()\n")
+        # An update replaces the entry in another data directory before kstart gives up.
+        old, new = self.data_home / "applications", self.root / "system/applications"
+        new.mkdir(parents=True)
+        make_executable(self.bin_dir / "kstart", f"#!{sys.executable}\nimport os, sys\n"
+                        f"os.rename({str(old / 'editor.desktop')!r}, {str(new / 'editor.desktop')!r})\n"
+                        "sys.exit(1)\n")
+        env = {"PATH": str(self.bin_dir), "DBUS_SESSION_BUS_ADDRESS": "",
+               "XDG_DATA_DIRS": f"{self.data_home}:{new.parent}"}
+        result = self.run_cli("open", "move", "--json", env_override=env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)["requested"], 1)
+        deadline = time.monotonic() + 3.0
+        while not marker.exists() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        self.assertTrue(marker.exists(), "Exec= fallback did not use the moved entry")
+
+    def test_twelve_overlong_ids_fail_cleanly_with_a_full_result(self) -> None:
+        # No filesystem accepts these names. Python before 3.14 raised from the lookup, so run
+        # the helper with this suite's interpreter to cover the older pathlib too.
+        ids = ["a" * 700 + f"{i}.desktop" for i in range(12)]
+        saved = self.run_cli("save", "Long", *[arg for app in ids for arg in ("--app", app + "@full")])
+        self.assertEqual(saved.returncode, 0, saved.stderr)
+        result = subprocess.run(
+            [sys.executable, str(HELPER_PATH), "open", "long", "--json"],
+            env={**self.env, "PATH": str(self.bin_dir), "DBUS_SESSION_BUS_ADDRESS": ""},
+            stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=15, check=False,
+        )
+        self.assertEqual(result.returncode, 1, result.stderr[-400:])
+        self.assertNotIn("Traceback", result.stderr)
+        self.assertEqual(json.loads(result.stdout)["failed"], ids)
+        # Larger than the launcher's former 8 KiB result limit.
+        self.assertGreater(len(result.stdout), 8192)
+
+    def test_oversized_plan_fails_before_kwin_moves_windows(self) -> None:
+        # KWin writes its reply into the same 256 KiB exchange file. Reading it back failed only
+        # after matching windows had moved.
+        ids = ["a" * 22000 + f"{i}.desktop" for i in range(12)]
+        saved = self.run_cli("save", "Huge", *[arg for app in ids for arg in ("--app", app + "@full")])
+        self.assertEqual(saved.returncode, 0, saved.stderr)
+        calls = self.root / "busctl-calls"
+        make_executable(self.bin_dir / "busctl", f"#!{sys.executable}\nopen({str(calls)!r}, 'a').write('x')\n")
+        result = self.run_cli("open", "huge", "--json")
+        self.assertFalse(calls.exists(), "KWin was asked to apply a plan whose reply cannot be read")
+        self.assertFalse(self.apply_ipc_path.exists())
+        self.assertEqual(result.returncode, 1, result.stderr[-400:])
+        self.assertIn("too large to send to KWin", result.stderr)
+        self.assertEqual(result.stdout, "")
+        # Without KWin the set is still refused rather than launched unplaced.
+        no_kwin = self.run_cli("open", "huge", "--json", env_override={"DBUS_SESSION_BUS_ADDRESS": ""})
+        self.assertEqual(no_kwin.returncode, 1, no_kwin.stderr[-400:])
+        self.assertIn("too large to send to KWin", no_kwin.stderr)
+        self.assertEqual(no_kwin.stdout, "")
+        self.assertFalse(self.apply_ipc_path.exists())
+
     def test_open_reuse_and_new_modes_with_kstart_and_exec_fallback(self) -> None:
+        for app in ("org.kde.konsole.desktop", "org.kde.kate.desktop", "org.kde.dolphin.desktop"):
+            self.install_entry(app)
         res = self.run_cli(
             "save",
             "Trio",
@@ -504,6 +674,64 @@ ini.write_text("\\n".join(lines) + "\\n", encoding="utf-8")
         self.assertTrue("\n" in raw_fb, "fallback .desktop Exec= launcher did not write complete record")
         args_seen = json.loads(raw_fb.splitlines()[0])
         self.assertEqual(args_seen, ["--tag", "$(touch /tmp/nope)", "--name", "Probe App"])
+
+    def test_open_reports_failures_even_without_placement_ack(self) -> None:
+        self.install_entry("org.example.Editor.desktop")
+        self.install_entry("org.example.Missing.desktop")
+        saved = self.run_cli("save", "Desk", "--app", "org.example.Editor.desktop@left",
+                             "--app", "org.example.Missing.desktop@right")
+        self.assertEqual(saved.returncode, 0, saved.stderr)
+        make_executable(self.bin_dir / "kstart", '#!/bin/sh\n[ "$2" = org.example.Editor ]\n')
+        env = {"PATH": str(self.bin_dir), "DBUS_SESSION_BUS_ADDRESS": ""}
+        result = self.run_cli("open", "desk", "--json", env_override=env)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("did not acknowledge", result.stderr)
+        self.assertIn("failed to launch org.example.Missing.desktop", result.stderr)
+        self.assertEqual(json.loads(result.stdout), {
+            "acknowledged": False, "missingScreen": None, "reused": 0,
+            "requested": 1, "failed": ["org.example.Missing.desktop"],
+        })
+
+    def test_open_screen_report_requires_the_matching_ack(self) -> None:
+        self.install_entry("editor.desktop")
+        saved = self.run_cli("save", "Dock", "--app", "editor.desktop@left:1:DP-1",
+                             "--app", "editor.desktop@right")
+        self.assertEqual(saved.returncode, 0, saved.stderr)
+        make_executable(self.bin_dir / "kstart", "#!/bin/sh\nexit 0\n")
+        make_executable(self.bin_dir / "busctl", f"""#!{sys.executable}
+import os
+from pathlib import Path
+ini = Path({str(self.apply_ipc_path)!r})
+nonce = next(s[6:] for s in ini.read_text().splitlines() if s.startswith("Nonce="))
+with ini.open("a") as f:
+    f.write("MatchedIndices=[0]\\n" + os.environ["SCREEN"] + "\\nAckNonce=" + os.getenv("ACK", nonce) + "\\n")
+""")
+        for screen, ack, mode, acknowledged, missing, reused in (
+            ("MissingScreen=true", "", "--reuse", True, True, 1),
+            ("MissingScreen=false", "", "--reuse", True, False, 1),
+            ("MissingScreen=true", "", "--new", True, True, 0),
+            ("", "", "--reuse", True, None, 1),
+            ("MissingScreen=true", "old", "--reuse", False, None, 0),
+        ):
+            with self.subTest(screen=screen, ack=ack, mode=mode):
+                env = {"SCREEN": screen, "PATH": str(self.bin_dir)}
+                if ack:
+                    env["ACK"] = ack
+                result = self.run_cli("open", "dock", mode, "--json", env_override=env)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(json.loads(result.stdout), {
+                    "acknowledged": acknowledged, "missingScreen": missing, "reused": reused,
+                    "requested": 2 - reused, "failed": [],
+                })
+                self.assertEqual("display" in result.stderr, missing is True)
+        plain = self.run_cli("open", "dock", env_override={"SCREEN": "MissingScreen=true"})
+        self.assertEqual(plain.returncode, 0, plain.stderr)
+        self.assertEqual(plain.stdout, "")
+        self.assertIn("display", plain.stderr)
+        # KWin sends the display report only to helpers that ask for it.
+        helper = load_helper()
+        request = helper.read_ipc_sections(self.apply_ipc_path)["Apply"]
+        self.assertIs(json.loads(helper.decode_qsettings_value(request["Payload"]))["reportMissingScreen"], True)
 
     def test_auto_slug_plain_output_and_symlink_ipc_refusal(self) -> None:
         res = self.run_cli("save", "Morning Routine!", "--app", "org.kde.konsole.desktop@left")

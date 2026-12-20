@@ -579,7 +579,15 @@ Workspace Set` and `Plasma Fusion: Capture Workspace Set` actions and reading/wr
 `plasmafusion-workspacesets-capture.ini` via `QtCore.Settings` to
 capture live windows or position 1–12 apps across virtual desktops and monitors with `wsPlaced` /
 `settleSkip` / `quietUntil`, automatic-tiling exclusion, and one-shot late Wayland configure guards
-([`apppairs.md`](apppairs.md#named-workspace-sets-3-apps)). For XWayland Chromium-family PWAs
+([`apppairs.md`](apppairs.md#named-workspace-sets-3-apps)). KWin returns `MatchedIndices`
+with the plan's `AckNonce`, and adds `MissingScreen` only when the plan sets
+`reportMissingScreen: true`, as the current helper does. Plans from older helpers get the
+older reply, which keeps its size. The flag checks exact output names when
+KWin accepts the plan, including for windows that have yet to open. Slots without a screen
+preference do not trigger it. The actual placement still resolves the output when each
+window arrives, so a later hotplug can change the result.
+
+For XWayland Chromium-family PWAs
 (`resourceName = crx_<id>` with an empty or parent-browser `desktopFileName`), `WorkspaceSets.js`
 omits the parent browser identity in `windowIdentities()` so PWAs match their own `StartupWMClass`
 rule without stealing the main browser's slot, and `captureWindows()` records `crx_<id>.desktop` /

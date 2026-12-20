@@ -160,6 +160,8 @@ var DESKTOP_ID_RE = /^[A-Za-z0-9._-]+\.desktop$/;
 var WORKSPACE_SET_ID_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 var CONTROL_AND_BIDI_RE = /[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
 var MAX_WORKSPACE_SETS = 32;
+// Failed IDs are copied from one set in the helper's 1 MiB store, so its result stays below this.
+var MAX_WORKSPACE_SET_RESULT = 1024 * 1024 + 1024;
 var WORKSPACE_SET_HELPER = "plasma-fusion-workspace-set";
 var HELPER_DIRS_SH = "\"$HOME/.local/libexec/plasma-fusion\" /usr/local/libexec/plasma-fusion "
     + "/usr/libexec/plasma-fusion /usr/lib/plasma-fusion /run/current-system/sw/libexec/plasma-fusion";
@@ -670,7 +672,7 @@ function workspaceSetListCommand() {
         + "\" list --json; fi; done; exit 127'";
 }
 
-// CWE-78-safe single-quoted HELPER_DIRS invocation of `plasma-fusion-workspace-set open <id>`.
+// Keep the validated slug in a positional argument, separate from the shell program.
 function workspaceSetCommand(rawId) {
     if (typeof rawId !== "string") {
         return "";
@@ -679,10 +681,42 @@ function workspaceSetCommand(rawId) {
     if (!WORKSPACE_SET_ID_RE.test(id)) {
         return "";
     }
+    // A staged helper may predate open --json. Probe before launching, never retry an open.
     return "sh -c 'for d in " + HELPER_DIRS_SH + "; do "
-        + "if [ -x \"$d/" + WORKSPACE_SET_HELPER + "\" ]; then exec \"$d/" + WORKSPACE_SET_HELPER
-        + "\" open \"$1\"; fi; done; exit 127' "
+        + "h=\"$d/" + WORKSPACE_SET_HELPER + "\"; [ -x \"$h\" ] || continue; "
+        + "case \"$(\"$h\" open --help 2>/dev/null)\" in *--json*) set -- \"$1\" --json;; esac; "
+        + "exec \"$h\" open \"$@\"; done; exit 127' "
         + WORKSPACE_SET_HELPER + " '" + id + "'";
+}
+
+function parseWorkspaceSetResult(code, raw) {
+    if (typeof raw !== "string" || raw.length > MAX_WORKSPACE_SET_RESULT) {
+        return null;
+    }
+    var result;
+    try {
+        result = JSON.parse(raw);
+    } catch (e) {
+        return null;
+    }
+    if (!result || typeof result.acknowledged !== "boolean"
+            || (result.missingScreen !== null && typeof result.missingScreen !== "boolean")
+            || !Number.isInteger(result.reused) || result.reused < 0
+            || !Number.isInteger(result.requested) || result.requested < 0
+            || !Array.isArray(result.failed) || code !== (result.failed.length ? 1 : 0)) {
+        return null;
+    }
+    var total = result.reused + result.requested + result.failed.length;
+    if (total < 1 || total > 12 || (!result.acknowledged && (result.reused || result.missingScreen !== null))) {
+        return null;
+    }
+    for (var i = 0; i < result.failed.length; ++i) {
+        var id = result.failed[i];
+        if (typeof id !== "string" || !DESKTOP_ID_RE.test(id) || id.charAt(0) === "." || id.indexOf("..") >= 0) {
+            return null;
+        }
+    }
+    return result;
 }
 
 function cleanWorkspaceSetsSequence(seq) {

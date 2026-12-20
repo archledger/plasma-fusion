@@ -226,10 +226,25 @@ function parsePlan(raw) {
         id: typeof data.id === "string" ? data.id : "",
         expiresAtMs: data.expiresAtMs,
         reuse: reuse,
+        // Only a strict true: plans from older helpers get the reply they expect.
+        reportMissingScreen: data.reportMissingScreen === true,
         rules: rules,
         matchedIds: Object.create(null),
         desktopIds: Object.create(null),
     };
+}
+
+function namedScreen(screens, name) {
+    for (let i = 0; i < screens.length; ++i) {
+        if (screens[i] && String(screens[i].name || "") === name) {
+            return screens[i];
+        }
+    }
+    return null;
+}
+
+function hasMissingScreen(plan, screens) {
+    return plan.rules.some(rule => rule.screen !== "" && !namedScreen(screens, rule.screen));
 }
 
 function isExpired(plan, nowMs) {

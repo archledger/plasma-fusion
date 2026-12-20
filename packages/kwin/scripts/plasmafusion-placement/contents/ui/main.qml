@@ -191,10 +191,9 @@ Item {
         }
         const liveScreens = Workspace.screens || [];
         if (typeof screenName === "string" && screenName.length > 0) {
-            for (let i = 0; i < liveScreens.length; ++i) {
-                if (liveScreens[i] && String(liveScreens[i].name || "") === screenName) {
-                    return liveScreens[i];
-                }
+            const saved = WorkspaceSets.namedScreen(liveScreens, screenName);
+            if (saved) {
+                return saved;
             }
             if (Workspace.activeScreen && liveScreens.indexOf(Workspace.activeScreen) >= 0) {
                 return Workspace.activeScreen;
@@ -388,8 +387,13 @@ Item {
             }
         }
         pendingWorkspaceSets = WorkspaceSets.enqueuePlan(pendingWorkspaceSets, plan, now);
-        wsApplySettings.setValue("AckNonce", plan.nonce);
         wsApplySettings.setValue("MatchedIndices", JSON.stringify(matchedIndices));
+        // Older helpers read the reply back with no room for this field, so only plans that ask
+        // for it get it. Newly launched windows may arrive after the display configuration changes.
+        if (plan.reportMissingScreen) {
+            wsApplySettings.setValue("MissingScreen", WorkspaceSets.hasMissingScreen(plan, Workspace.screens || []));
+        }
+        wsApplySettings.setValue("AckNonce", plan.nonce);
         wsApplySettings.sync();
     }
 

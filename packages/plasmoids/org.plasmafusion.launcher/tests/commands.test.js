@@ -5,6 +5,8 @@
 // (not installed). Run: node tests/commands.test.js
 "use strict";
 const fs = require("fs");
+const os = require("os");
+const { spawnSync } = require("child_process");
 const path = require("path");
 const assert = require("assert");
 const vm = require("vm");
@@ -51,6 +53,8 @@ const {
     removeQuickKey,
     matchQuickKey,
     parseWorkspaceSets,
+    parseWorkspaceSetResult,
+    MAX_WORKSPACE_SET_RESULT,
     workspaceSetListCommand,
     workspaceSetCommand,
     matchCommands,
@@ -666,5 +670,67 @@ for (const dir of [
 assert.ok(openCmd.includes("'coding'"), "open command single-quotes validated slug");
 assert.strictEqual(workspaceSetCommand("../evil"), "", "open command rejects invalid slug");
 assert.strictEqual(workspaceSetCommand("a;id"), "", "open command rejects shell metacharacters");
+
+const okResult = { acknowledged: true, missingScreen: null, reused: 1, requested: 2, failed: [] };
+assert.deepStrictEqual(parseWorkspaceSetResult(0, JSON.stringify(okResult)), okResult);
+for (const change of [{ acknowledged: false, reused: 0 }, { missingScreen: true }]) {
+    const issue = { ...okResult, ...change };
+    assert.deepStrictEqual(parseWorkspaceSetResult(0, JSON.stringify(issue)), issue);
+    const partial = { ...issue, failed: ["org.example.Missing.desktop"] };
+    assert.deepStrictEqual(parseWorkspaceSetResult(1, JSON.stringify(partial)), partial);
+    assert.strictEqual(parseWorkspaceSetResult(0, JSON.stringify(partial)), null);
+}
+assert.strictEqual(parseWorkspaceSetResult(1, JSON.stringify(okResult)), null);
+for (const bad of ["", "{", "null", "[]", "x".repeat(8193)]) {
+    assert.strictEqual(parseWorkspaceSetResult(0, bad), null);
+}
+for (const change of [{ acknowledged: "false" }, { missingScreen: 1 }, { reused: 12 },
+    { requested: -1 }, { requested: 1.5 }, { failed: "failed" }]) {
+    assert.strictEqual(parseWorkspaceSetResult(0, JSON.stringify({ ...okResult, ...change })), null);
+}
+for (const app of ["<b>x</b>.desktop", "../bad.desktop", "hidden\u202e.desktop", ".hidden.desktop"]) {
+    assert.strictEqual(parseWorkspaceSetResult(1, JSON.stringify({ ...okResult, failed: [app] })), null);
+}
+// Saved desktop IDs have no length limit. Long IDs must not hide the count or the display warning.
+const longIds = Array.from({ length: 12 }, (_, i) => "a".repeat(700) + i + ".desktop");
+const longResult = { acknowledged: true, missingScreen: true, reused: 0, requested: 0, failed: longIds };
+assert.ok(JSON.stringify(longResult).length > 8192);
+assert.deepStrictEqual(parseWorkspaceSetResult(1, JSON.stringify(longResult)), longResult);
+// Valid or malformed, output above the helper's store limit is rejected before parsing.
+assert.strictEqual(MAX_WORKSPACE_SET_RESULT, 1024 * 1024 + 1024);
+const hugeId = "a".repeat(MAX_WORKSPACE_SET_RESULT) + ".desktop";
+const realParse = JSON.parse;
+let parses = 0;
+JSON.parse = (...args) => { parses += 1; return realParse(...args); };
+try {
+    for (const huge of [JSON.stringify({ ...longResult, failed: [hugeId] }), "[".repeat(MAX_WORKSPACE_SET_RESULT + 1)]) {
+        assert.strictEqual(parseWorkspaceSetResult(1, huge), null);
+    }
+} finally {
+    JSON.parse = realParse;
+}
+assert.strictEqual(parses, 0, "oversized output is not parsed");
+assert.ok(openCmd.includes("--json"), "launcher requests structured open results");
+
+// An older helper in the user's home can shadow a newer package. Never retry a launch.
+const home = fs.mkdtempSync(path.join(os.tmpdir(), "pf-workspace-launcher-"));
+try {
+    const dir = path.join(home, ".local/libexec/plasma-fusion");
+    fs.mkdirSync(dir, { recursive: true });
+    const helper = path.join(dir, "plasma-fusion-workspace-set");
+    for (const modern of [false, true]) {
+        fs.writeFileSync(helper, `#!/bin/sh
+if [ "$*" = "open --help" ]; then echo 'open id ${modern ? "[--json]" : ""}'; exit 0; fi
+echo "$*" >> "$HOME/calls"
+exit 1
+`, { mode: 0o755 });
+        const result = spawnSync("sh", ["-c", openCmd], { env: { ...process.env, HOME: home } });
+        assert.strictEqual(result.status, 1);
+        assert.strictEqual(fs.readFileSync(path.join(home, "calls"), "utf8"), modern ? "open coding --json\n" : "open coding\n");
+        fs.unlinkSync(path.join(home, "calls"));
+    }
+} finally {
+    fs.rmSync(home, { recursive: true, force: true });
+}
 
 console.log("commands: all checks passed");

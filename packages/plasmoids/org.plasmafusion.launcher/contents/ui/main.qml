@@ -1089,16 +1089,32 @@ PlasmoidItem {
         } else if (kind === "workspace-set") {
             const wsCmd = Commands.workspaceSetCommand(value);
             if (wsCmd.length > 0) {
-                runExec(wsCmd, code => {
-                    if (code !== 0) {
-                        root.showOsd(
-                            "dialog-error",
-                            i18nc("@info:osd workspace set open failed", "Could not open workspace set")
-                        );
-                    }
-                });
+                runExec(wsCmd, (code, out) => root.showWorkspaceSetResult(code, out));
             }
         }
+    }
+
+    function showWorkspaceSetResult(code: int, out: string): void {
+        const result = Commands.parseWorkspaceSetResult(code, out);
+        if (!result && code !== 0) {
+            root.showOsd("dialog-error", i18nc("@info:osd workspace set open failed", "Could not open workspace set"));
+            return;
+        }
+        let placement = "";
+        if (!result || !result.acknowledged) {
+            placement = i18nc("@info:osd workspace set", "Layout unconfirmed");
+        } else if (result.missingScreen) {
+            placement = i18nc("@info:osd workspace set", "Saved display missing");
+        }
+        if (!result || !result.failed.length) {
+            if (placement) {
+                root.showOsd("dialog-warning", placement);
+            }
+            return;
+        }
+        // Plasma broadcasts OSD text and shared screens show it. App IDs stay in open --json.
+        const count = i18ncp("@info:osd failed workspace apps", "%1 app failed", "%1 apps failed", result.failed.length);
+        root.showOsd("dialog-warning", placement ? count + " · " + placement : count);
     }
 
     BackdropWindow {

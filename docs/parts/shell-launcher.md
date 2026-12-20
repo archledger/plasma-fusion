@@ -186,8 +186,9 @@ file manager's places, the removable drives and the recent folders. Plasma 6 app
 - `tests/opening_test.py` runs the production opening, readiness and posture handlers on controlled
   window, loader and output-reply objects under offscreen Qt. It covers close and request replacement
   during deferred opening, both output-reply paths, posture changes, expanded-state cancellation,
-  immediate readiness and retained prewarming. This is request-lifetime coverage, not a rendering
-  or real D-Bus transport test.
+  immediate readiness and retained prewarming. It also dispatches a Workspace Set and checks
+  how the launcher combines launch failures and placement warnings using a controlled reply.
+  Rendering and real D-Bus transport require a session.
 - `tests/views_test.py` (CI step "Launcher views on Kicker's models"): Kicker's real models on a
   private bus with a throw-away HOME, three test apps (kbuildsycoca6) and kactivitymanagerd fed with
   the events Kicker sends when it starts an app; the "Recent" chip and its two lists in order, and
@@ -546,8 +547,17 @@ packages or background daemons:
   search results; `query:` aliases populate the search field in place without closing the launcher.
   Saved Named Workspace Sets ([`apppairs.md`](apppairs.md#named-workspace-sets-3-apps)) also match
   in `All` and `Actions` search scopes and open via the canonical `HELPER_DIRS` lookup for
-  `plasma-fusion-workspace-set open <id>` through the launcher's existing `runExec` (no new QML
-  `executable` DataSource files).
+  `plasma-fusion-workspace-set open <id> --json` through the existing `runExec`. The launcher
+  checks the selected helper's `open --help` first. An older helper gets one plain `open`;
+  without a result the launcher cannot confirm the layout. A normal
+  acknowledgement stays quiet. One on-screen message combines the number of failed
+  launch requests with an unconfirmed layout or a missing saved display. It never names
+  the apps: Plasma broadcasts on-screen text on the session bus and shared screens show
+  it, so app IDs stay in `open --json`. The launcher validates the result and keeps raw
+  diagnostics out of the message. It accepts results up to the helper's 1 MiB store
+  limit, so long saved IDs still leave the count and layout warning visible. The
+  optional `.desktop` entry calls the helper directly and does not use the launcher's
+  feedback path.
 - **Configurable local KRunner groups:** Launcher Settings > **Search** lets users toggle
   *Files and folders* (`searchFiles`), *Calculators and local tools* (`searchTools`), *Open windows*
   (`searchWindows`), and opt-in *Open browser tabs* (`searchBrowserTabs`, `browsertabs`, default

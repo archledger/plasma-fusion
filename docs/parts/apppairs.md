@@ -229,10 +229,26 @@ dock-pinned pairs stay completely untouched and continue to run through `plasma-
     eligible KWin windows when `--app` is omitted. With `--desktop-entry`, writes an opt-in
     `${XDG_DATA_HOME:-~/.local/share}/applications/org.plasmafusion.workspaceset-<id>.desktop` entry
     (`NoDisplay=false`, never colliding with `org.plasmafusion.pair-*`) and refreshes KSycoca.
-  - `plasma-fusion workspace-sets open <id> [--reuse | --new]` — arm the KWin placement plan
+  - `plasma-fusion workspace-sets open <id> [--reuse | --new] [--json]`: arm the KWin placement plan
     (`--reuse` default repositions matching running windows 1-to-1 and only launches unmatched apps;
-    `--new` launches all apps without repositioning existing windows via `kstart --application` with
-    a shell-free local `.desktop` `Exec=` fallback, never `shell=True`).
+    `--new` requests fresh instances for all slots). Before each launch the helper looks up the
+    desktop ID in the XDG application directories and Flatpak exports. If the ID is absent,
+    a bounded scan checks for a matching filename in a subdirectory. A match or an
+    exhausted search budget leaves name resolution to `kstart --application`. A confirmed
+    miss skips its timeout. Only a resolved desktop ID allows the local `Exec=` fallback.
+    The fallback looks the ID up again, so an entry that moved while `kstart` ran still opens.
+    An ID longer than the filesystem allows counts as missing on every Python version, and
+    the vendor-folder lookup skips prefixes beyond the 255-byte name limit.
+    `--json` writes one result to stdout after launch attempts. `reused` counts matched
+    windows, `requested` counts successful launch requests, and `failed` lists the desktop
+    IDs of failed requests in order, including repeated IDs. A request can succeed before
+    a window appears. `acknowledged` says whether KWin answered this plan. `missingScreen`
+    says whether a named display was unavailable at that point, or is `null` without a
+    screen report. Neither field confirms the final window geometry. Diagnostics stay on
+    stderr. Launch failures still return 1; placement warnings alone return 0. An error
+    before opening, such as an unknown set ID, has no result object. A set whose encoded
+    plan exceeds 255 KiB is refused the same way, even when KWin is not running: `open`
+    returns 1 with a diagnostic, launches nothing and prints no result.
   - `plasma-fusion workspace-sets remove <id>` — remove the set from the JSON store and delete any
     generated `org.plasmafusion.workspaceset-<id>.desktop` entry.
 
@@ -243,6 +259,11 @@ dock-pinned pairs stay completely untouched and continue to run through `plasma-
   Workspace Set` and `Plasma Fusion: Capture Workspace Set`) and exchange plans and captures through
   separate `${XDG_CONFIG_HOME:-~/.config}/plasmafusion-workspacesets-apply.ini` and
   `plasmafusion-workspacesets-capture.ini` files via `QtCore.Settings`.
+  KWin writes its reply into the same apply file, and the helper reads the whole file back up
+  to 256 KiB. The helper reserves 1 KiB of it for the INI fields and KWin's reply, and rejects
+  encoded plans over 255 KiB before writing the file or requesting placement, so no window
+  moves. Its plans set `reportMissingScreen: true`; KWin adds `MissingScreen` to the reply
+  only for such plans, so a reply to an older helper keeps its size.
 - On apply, `plasmafusion-placement` ensures target virtual desktops (`1..25`), resolves target
   outputs by monitor name (falling back to the active screen when a saved monitor is unavailable),
   repositions matching running windows in `--reuse` mode, and queues unmatched rules within each
@@ -261,7 +282,7 @@ dock-pinned pairs stay completely untouched and continue to run through `plasma-
 
 - **Launcher 2.0 (`org.plasmafusion.launcher`):** `commands.js` adds `workspace-set:<slug>` Quick
   Key targets and matches saved workspace sets in `All` and `Actions` search scopes, launching
-  `plasma-fusion-workspace-set open <id>` through the canonical `HELPER_DIRS` lookup and existing
+  `plasma-fusion-workspace-set open <id> --json` through the canonical `HELPER_DIRS` lookup and existing
   `runExec` (zero new QML `executable` DataSource files; [`shell-launcher.md`](shell-launcher.md)).
 - **Profile export/import (`profile-io.py`, `settingsfile.cpp`):** Schema v2 gains an optional
   `"workspaceSets"` section (`id`, `name`, `desktopEntry`, `apps[]`) with full validation, export,
@@ -272,10 +293,12 @@ dock-pinned pairs stay completely untouched and continue to run through `plasma-
 ### Workspace Sets tests
 
 - `packages/workspacesets/tests/workspace_sets_test.py` (build `83-workspacesets.sh` & CI `build`):
-  12 tests covering slug/name/`desktopId` validation, all 14 slot presets + explicit fractions,
+  Tests cover slug/name/`desktopId` validation, all 14 slot presets + explicit fractions,
   QSettings INI roundtrip, `save`/`list`/`show`/`remove` + optional `.desktop` entry while leaving
   `org.plasmafusion.pair-*` untouched, symlink/size/count limits, KWin capture IPC, `--reuse` vs
-  `--new` launch + shell-free `.desktop` `Exec=` fallback, and `--help` / unknown-flag guards.
+  `--new` launch + shell-free `.desktop` `Exec=` fallback (including an entry moved during
+  `kstart`), mixed launch outcomes, twelve over-long IDs, missing displays, stale and legacy
+  replies, and `--help` / unknown-flag guards.
 - `packages/kwin/tests/workspace-sets.test.js` (build `80-kwin.sh` & CI `build`): pure JS tests for
   plan parsing/expiry, multi-identity 1-to-1 window matching, clamped slot geometry, and eligible
   window capture.

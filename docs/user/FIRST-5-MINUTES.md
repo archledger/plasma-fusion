@@ -33,6 +33,14 @@ and launches missing apps. You can also run
 `plasma-fusion workspace-sets open reviewdesk` or append `--new` to launch
 fresh instances. [Watch the three-window example](../assets/screenshots/workspace-sets-anim.webp).
 
+If the launcher reports **Layout unconfirmed**, check the open
+windows before trying again. The apps may already be starting. If a saved
+display is unavailable, look on the active screen or reconnect the display.
+An app that fails to start does not stop the other requests. The message
+shows how many apps failed, not which ones. Use
+`plasma-fusion workspace-sets show reviewdesk` to check the saved app IDs
+without opening another copy.
+
 ## Keep a terminal within reach
 
 In **System Settings > Keyboard > Shortcuts > KWin**, assign different

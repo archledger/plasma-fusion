@@ -14,15 +14,19 @@ either) and re-checks the call counts.
 PACKAGES_KWIN_DIR defaults to this checkout's packages/kwin; the CI lane passes the staged
 tree's .local/share/kwin.
 """
+import importlib.machinery
+import importlib.util
+import json
 import os
 import re
 import subprocess
 import sys
+import time
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from PySide6.QtCore import QCoreApplication, QEvent, QObject, QTimer, QUrl, Slot, qInstallMessageHandler
+from PySide6.QtCore import QCoreApplication, QEvent, QMetaObject, QObject, QTimer, QUrl, Slot, qInstallMessageHandler
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtQml import QQmlComponent, QQmlContext, QQmlEngine
 
@@ -30,7 +34,8 @@ from render import I18n
 
 _scenario_config_dir = None
 _scenario_runtime_dir = None
-if len(sys.argv) == 3 and sys.argv[2] in ("desktop-layout-workspace-dwindle", "desktop-layout-regressions"):
+if len(sys.argv) == 3 and sys.argv[2] in ("desktop-layout-workspace-dwindle", "desktop-layout-regressions",
+                                          "workspace-set-ack"):
     _scenario_config_dir = TemporaryDirectory(prefix="fusion-workspace-dwindle-")
     os.environ["XDG_CONFIG_HOME"] = _scenario_config_dir.name
     _scenario_runtime_dir = TemporaryDirectory(prefix="fusion-workspace-runtime-")
@@ -316,6 +321,88 @@ if len(sys.argv) == 3 and sys.argv[2] == "desktop-layout-regressions":
     if failures:
         sys.exit("\n".join("FAIL: " + f for f in failures))
     print(f"desktop-layout-regressions: {checks_count} checks ok")
+    sys.exit(0)
+
+if len(sys.argv) == 3 and sys.argv[2] == "workspace-set-ack":
+    # Workspace Set replies end to end: the real helper writes each request and reads each reply,
+    # and the real script answers through QtCore.Settings as it does in KWin.
+    before = len(messages)
+    loader = importlib.machinery.SourceFileLoader(
+        "plasma_fusion_workspace_set", os.path.join(repo, "packages", "workspacesets", "plasma-fusion-workspace-set"))
+    helper = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+    sys.modules[loader.name] = helper
+    loader.exec_module(helper)
+    config_home = os.environ["XDG_CONFIG_HOME"]
+    env = {"HOME": config_home, "XDG_CONFIG_HOME": config_home, "XDG_DATA_HOME": config_home,
+           "XDG_DATA_DIRS": config_home}
+    ini = helper.apply_ipc_path(env)
+    ack_component = QQmlComponent(engine, QUrl.fromLocalFile(os.path.join(here, "workspace-sets-ack-harness.qml")))
+    ack = ack_component.create()
+    if ack is None or ack.property("problem") or ack.property("script") is None:
+        sys.exit("FAIL workspace-set-ack: " + (ack.property("problem") if ack is not None
+                                               else "; ".join(e.toString() for e in ack_component.errors())))
+    requests = []
+
+    def apply_in_kwin(name, _env):
+        # The Apply Workspace Set action, run at once rather than through kglobalaccel.
+        sent = helper.read_ipc_sections(ini)["Apply"]
+        requests.append(json.loads(helper.decode_qsettings_value(sent["Payload"])))
+        QMetaObject.invokeMethod(ack, "apply")
+        return True
+
+    helper.invoke_kwin_shortcut = apply_in_kwin
+    for spec, missing in (("editor.desktop@left:1:DP-1", True), ("editor.desktop@left:1:Virtual-1", False),
+                          ("editor.desktop@left", False)):
+        ws = helper.validate_workspace_set({"name": "Desk", "id": "desk", "apps": [helper.parse_app_spec(spec)]})
+        result = helper.apply_plan_in_kwin(ws, False, env)
+        check(result == (set(), True, missing),
+              f"workspace-set-ack: {spec} expected an acknowledgement with MissingScreen {missing}, got {result}")
+        check(requests[-1].get("reportMissingScreen") is True, "workspace-set-ack: the helper asks for the display report")
+    check("MissingScreen" in helper.read_ipc_sections(ini)["Apply"], "workspace-set-ack: the helper's reply has MissingScreen")
+
+    def legacy_exchange(padding):
+        # A request as helpers wrote it before reportMissingScreen, naming the absent DP-1.
+        nonce = "legacy%018d" % padding
+        expires = int(time.time() * 1000) + 20000
+        plan = {"nonce": nonce, "id": "desk", "expiresAtMs": expires, "reuse": False,
+                "apps": [{"desktopId": "a" * padding + "editor.desktop", "desktop": 1, "screen": "DP-1",
+                          "x": 0.0, "y": 0.0, "width": 0.5, "height": 1.0}]}
+        helper.write_ipc_section(ini, "Apply", {
+            "Nonce": nonce, "ExpiresAtMs": str(expires), "Reuse": "false",
+            "Payload": helper.encode_qsettings_value(json.dumps(plan, separators=(",", ":"), ensure_ascii=True)),
+        })
+        request = ini.stat().st_size
+        QMetaObject.invokeMethod(ack, "apply")
+        try:
+            reply = helper.read_ipc_sections(ini)["Apply"]
+        except ValueError as exc:
+            reply = {"error": str(exc)}
+        return nonce, request, ini.stat().st_size, reply
+
+    # Straight after a reply that carried the flag, so a cached key would show here.
+    nonce, small_request, replied, reply = legacy_exchange(0)
+    check(reply.get("AckNonce") == nonce and reply.get("MatchedIndices") == "[]",
+          f"workspace-set-ack: an older helper's plan is acknowledged as before, got {reply}")
+    check("MissingScreen" not in reply, f"workspace-set-ack: an older helper's reply has no MissingScreen, got {reply}")
+    older_reply = len("MatchedIndices=[]\n") + len(f"AckNonce={nonce}\n")
+    check(replied - small_request == older_reply,
+          f"workspace-set-ack: the reply should add {older_reply} bytes, added {replied - small_request}")
+    # Near the limit: the older reply ends one byte short of it, so the flag would not fit.
+    edge = helper.MAX_IPC_BYTES - 1 - older_reply
+    nonce, request, replied, reply = legacy_exchange(edge - small_request)
+    check(request == edge, f"workspace-set-ack: the near-limit request should be {edge} bytes, got {request}")
+    check(reply.get("AckNonce") == nonce and "MissingScreen" not in reply,
+          f"workspace-set-ack: the near-limit reply should be readable without MissingScreen, got {reply.get('error', sorted(reply))}")
+    check(replied == helper.MAX_IPC_BYTES - 1,
+          f"workspace-set-ack: the near-limit reply should be {helper.MAX_IPC_BYTES - 1} bytes, got {replied}")
+    ack.deleteLater()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    app.processEvents()
+    thrown = [m for m in messages[before:] if "TypeError" in m or "ReferenceError" in m]
+    check(not thrown, f"workspace-set-ack: the script went without a throw, got {thrown}")
+    if failures:
+        sys.exit("\n".join("FAIL: " + f for f in failures))
+    print("workspace-set-ack: ok")
     sys.exit(0)
 
 if len(sys.argv) == 3 and sys.argv[2].startswith("desktop-layout-"):
@@ -860,4 +947,5 @@ if failures:
         print("FAIL tiling_lifecycle_test.py: " + failure)
     sys.exit(1)
 subprocess.run([sys.executable, __file__, packages_kwin, "desktop-layout"], timeout=130, check=True)
+subprocess.run([sys.executable, __file__, packages_kwin, "workspace-set-ack"], timeout=60, check=True)
 print("tiling_lifecycle_test.py: ok")

@@ -10,6 +10,7 @@ Run: python3 packages/plasmoids/org.plasmafusion.launcher/tests/opening_test.py
 import argparse
 import json
 import os
+import shutil
 from pathlib import Path
 import sys
 import tempfile
@@ -29,11 +30,13 @@ expanded = source.split("    // `expanded` mirrors", 1)[1].split("    LauncherWi
 # Preserve handlers and control flow; substitute only their external dependencies.
 logic = ("    // The card is built on idle;" + opening + "    // BEGIN tablet sheet" + sheet
          + "    // `expanded` mirrors" + expanded)
+logic += "    function runCommand(" + source.split("    function runCommand(", 1)[1].split("    BackdropWindow {", 1)[0]
 logic = logic.replace("Qt.application.screens", "root.screens").replace("DBus.SessionBus", "bus")
 logic = logic.replace("Plasmoid.configuration", "root.config").replace("Plasmoid.containment", "root.containment")
 
 fixture = r"""
 import QtQuick
+import "commands.js" as Commands
 Item {
     id: root
     property bool tablet: false
@@ -55,6 +58,18 @@ Item {
     function placeWindows(area) {}
     function screenArea() { return ({x: 0, y: 0, width: 1440, height: 900}); }
     function refreshWorkspaceSets() { wsRefreshes += 1; }
+    property var completion
+    property var messages: []
+    function runExec(command, handler) { completion = handler; }
+    function i18nc(context, text, value) { return text.replace("%1", value); }
+    function i18ncp(context, one, many, n) { return (n === 1 ? one : many).replace("%1", n); }
+    function showOsd(icon, text) { messages.push(text); }
+    function reopen(code: int, output: string): string {
+        messages = [];
+        runCommand({dispatch: {kind: "workspace-set", value: "desk"}});
+        completion(code, output);
+        return JSON.stringify(messages);
+    }
     QtObject { id: motion; property int popupIn: 1; property int popupOut: 1 }
     Item { id: backdrop; visible: false; property rect area; property color dimColor }
     Item {
@@ -147,6 +162,7 @@ cases = {"card-close": False, "output-close": False, "output-error": False,
          "sheet-owned-posture": False}
 with tempfile.TemporaryDirectory(prefix="pf-launcher-opening-") as directory:
     path = Path(directory)
+    shutil.copyfile(Path(__file__).resolve().parents[1] / "contents/code/commands.js", path / "commands.js")
     (path / "SheetWindow.qml").write_text("""import QtQuick
 Item {
     property var launcher
@@ -194,6 +210,34 @@ Item {
             failures.append(name)
         root.deleteLater()
         app.processEvents()
+    root = component.create()
+
+    def reopen(code, output):
+        return json.loads(QMetaObject.invokeMethod(root, "reopen", Qt.DirectConnection,
+                                                   Q_RETURN_ARG(str), Q_ARG(int, code), Q_ARG(str, output)))
+
+    normal = {"acknowledged": True, "missingScreen": False, "reused": 1, "requested": 1, "failed": []}
+    assert reopen(0, json.dumps(normal)) == []
+    no_ack = dict(normal, acknowledged=False, missingScreen=None, reused=0)
+    unconfirmed, = reopen(0, json.dumps(no_ack))
+    unavailable, = reopen(0, json.dumps(dict(normal, missingScreen=True)))
+    assert unconfirmed and unavailable and unconfirmed != unavailable
+    # Plasma broadcasts OSD text and shared screens show it. Show the count and layout
+    # outcome only; open --json keeps the app IDs.
+    for desktop_id in ("Editor.desktop", "org.example.VeryLongApplicationNameForAnEditor.desktop"):
+        for reply, reason in ((no_ack, unconfirmed), (dict(normal, missingScreen=True), unavailable)):
+            combined, = reopen(1, json.dumps(dict(reply, failed=[desktop_id])))
+            assert combined == "1 app failed · " + reason, combined
+        alone, = reopen(1, json.dumps(dict(normal, failed=[desktop_id])))
+        assert alone == "1 app failed", alone
+    crowded = dict(normal, missingScreen=True, reused=0, requested=0, failed=["a" * 700 + ".desktop"] * 12)
+    crowded, = reopen(1, json.dumps(crowded))
+    assert crowded == "12 apps failed · " + unavailable, crowded
+    generic, = reopen(127, "")
+    assert generic and "private" not in reopen(1, "private path")[0]
+    print("Workspace Set feedback: quiet success, combined warnings, missing display and helper failures passed")
+    root.deleteLater()
+    app.processEvents()
     del component
     del engine
 if failures:
