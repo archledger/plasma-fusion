@@ -278,6 +278,7 @@ packages/plasmoids/org.plasmafusion.quicksettings/
   contents/ui/AccessibilityPage.qml Accessibility and Bedside grayscale drill-down
   contents/ui/PreCallPage.qml       Pre-Call Check and Global Mic & Camera Kill Switch drill-down
   contents/ui/PresentationPage.qml  Presentation Privacy Curtain master toggle and subsystem controls
+  contents/ui/PresentationController.qml  Shared status, recovery and shortcut feedback
   contents/ui/AudioPage.qml         output and input device chooser, each device's ports and profiles menu
   contents/ui/DisplayPage.qml       brightness of every display and the keyboard backlight
   contents/ui/NotificationEntry.qml one row of the history: an app's group header or a card,
@@ -1866,6 +1867,15 @@ adds a new `plasma5support` `executable` DataSource: both reuse `Backend.execSer
 
 ### Presentation Privacy Curtain (`PresentationPage.qml`, `plasma-fusion-presentation`)
 
+- The page and tile use the same `PresentationController.qml` even when the page closes during
+  a request. **Partial** means a requested setting failed. **Unverified** covers other warnings,
+  unreadable status and an exclusion that cannot be confirmed. **Restore failed** takes priority
+  over activation warnings. **Active** describes the mode; always check the receiving view.
+- The page lists warnings before virtual-screen tips. **Check again** reads status only.
+  **Retry failed settings** and **Retry restore** appear when the helper supports those actions.
+  With the sheet closed, a shortcut that needs attention shows **Check Presentation settings**
+  once. Only this fixed, translated message goes to Plasma's on-screen display. Passive checks,
+  successful toggles and virtual-screen instructions alone stay quiet.
 - `status` reports `partial`, `failedEnterSteps` and `canRetry` for pending activation steps.
   `retry` takes the session lock and retries only those steps, using the original snapshot and
   any pending app list. It cannot start a new session. After a failed `exit`, `status` reports

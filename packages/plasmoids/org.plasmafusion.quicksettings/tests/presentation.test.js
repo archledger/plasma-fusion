@@ -29,6 +29,7 @@ const {
     toggleCommand,
     updateAppsCommand,
     parseHelperResult,
+    statusKind,
 } = globalThis;
 
 // 1. Exported constants & 5-path HELPER_DIRS lookup.
@@ -224,4 +225,40 @@ assert.ok(toggleCommand({ virtualDesktop: true }).includes("'toggle' '--virtual-
     assert.strictEqual(emptyParsed.state.excludedApps, "", "explicit empty excludedApps preserved");
 }
 
+const active = { active: true, options: { excludeApps: true }, excludedApps: "editor",
+                 kwinScriptLoaded: true, kwinScriptActive: true, warnings: [] };
+const parse = (extra, code = 0) => parseHelperResult(code, JSON.stringify({ ...active, ...extra }));
+const partial = parse({ partial: true, failedEnterSteps: ["hideIcons"], canRetry: true,
+                        warnings: ["Icons visible", "Apps visible", "Icons visible"],
+                        virtualScreen: { requested: true, message: "Select an output" } });
+assert.strictEqual(partial.state.canRetry, true);
+assert.deepStrictEqual(partial.state.warnings, ["Icons visible", "Apps visible"]);
+assert.strictEqual(statusKind(partial), "partial");
+assert.strictEqual(statusKind(parse({})), "active");
+assert.strictEqual(statusKind(parse({ active: false })), "off");
+assert.strictEqual(statusKind(parse({ cursorFxSkippedReducedMotion: true })), "active");
+assert.strictEqual(statusKind(parse({ virtualScreen: { requested: true, supported: true,
+    status: "portal_consent_required", message: "Select an output" } })), "active");
+assert.strictEqual(statusKind(parse({ virtualScreen: { requested: true, status: "unsupported" } })), "partial");
+for (const extra of [{ kwinScriptLoaded: false }, { kwinScriptActive: false }, { kwinScriptLoaded: "true" },
+                     { warnings: ["Unconfirmed"] }, { excludedApps: "" }]) {
+    assert.strictEqual(statusKind(parse(extra)), "unverified");
+}
+assert.strictEqual(statusKind(parse({ options: { excludeApps: false }, kwinScriptLoaded: false })), "active");
+assert.strictEqual(statusKind(parseHelperResult(0, "{}")), "unverified");
+assert.strictEqual(statusKind(parseHelperResult(0, '{"active":"false"}')), "unverified");
+assert.strictEqual(statusKind(parse({ warnings: "not an array" })), "unverified");
+assert.strictEqual(statusKind(parse({ partial: "false" })), "unverified");
+assert.strictEqual(statusKind(parseHelperResult(1, "")), "unverified");
+assert.strictEqual(statusKind(parse({ error: "missing_helper", active: false })), "unverified");
+assert.strictEqual(parse({ partial: true, failedEnterSteps: ["hideIcons"] }).state.canRetry, false);
+const restoring = { failedSteps: ["dnd_restore"], canRetryRestore: true };
+for (const outcome of [parse({ ...restoring, error: "restore_failed" }, 1), parse(restoring)]) {
+    assert.strictEqual(statusKind(outcome), "restore");
+    assert.strictEqual(outcome.state.active, true);
+    assert.strictEqual(outcome.state.canRetryRestore, true);
+    assert.strictEqual(outcome.state.canRetry, false);
+}
+assert.deepStrictEqual(buildHelperArgs("retry"), ["retry"]);
+assert.deepStrictEqual(buildHelperArgs("retry", { restore: true, excludedApps: "uncommitted" }), ["retry", "--restore"]);
 console.log("presentation.test.js: ok");

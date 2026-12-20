@@ -14,7 +14,6 @@ import "../code/dnd.js" as Dnd
 import "../code/keepawake.js" as Timed
 import "../code/notifications.js" as Notif
 import "../code/clipboard.js" as Clip
-import "../code/presentation.js" as Presentation
 
 // Every data source behind one null-safe object. Each service lives in its own
 // file and is loaded with a Loader, so a missing QML module (no Bluetooth stack,
@@ -191,7 +190,6 @@ Item {
         onStatusChanged: {
             if (status === Loader.Error) {
                 backend.accessibility.pendingToggles = 0;
-                backend.presentation.pendingToggles = 0;
                 backend._pendingKillSwitchToggles = 0;
             }
             if (backend.pendingStripFormatting && status !== Loader.Loading) {
@@ -397,8 +395,6 @@ Item {
     Component.onDestruction: {
         stripLife.alive = false;
         ++stripGeneration;
-        ++presentation._opGen;
-        ++presentation._statusGen;
     }
     Binding {
         target: clipboardLoader.item
@@ -472,7 +468,9 @@ Item {
     readonly property var execService: execLoader.item
     onExecServiceChanged: {
         _drainPendingKillSwitch();
-        presentation._drainPendingToggles();
+        if (execService && popupOpen) {
+            presentation.refresh();
+        }
     }
 
     Binding {
@@ -1892,124 +1890,23 @@ Item {
     }
 
     // ------------------------------------------------------------------ presentation privacy curtain
-    readonly property var presentation: QtObject {
-        property bool active: false
-        property bool busy: false
-        property bool available: true
-        property string errorMessage: ""
-        property int pendingToggles: 0
-        property int _opGen: 0
-        property int _statusGen: 0
-        property bool _statusRefreshing: false
-        readonly property string subtitle: {
-            if (busy) {
-                return i18nc("@info:status Presentation", "Updating…");
-            }
-            if (errorMessage.length > 0) {
-                return active ? i18nc("@info:status Presentation", "Active · update failed")
-                              : i18nc("@info:status Presentation", "Off · update failed");
-            }
-            return active ? i18nc("@info:status Presentation", "Active")
-                          : i18nc("@info:status Presentation", "Off");
-        }
-        function syncActive(on: bool): void {
-            _statusGen += 1;
-            _statusRefreshing = false;
-            active = Boolean(on);
-            available = true;
-            errorMessage = "";
-        }
-        function _drainPendingToggles(): void {
-            if (pendingToggles <= 0 || busy || !backend.execService || !backend.stripLife.alive) {
-                return;
-            }
-            pendingToggles -= 1;
-            toggle();
-        }
-        function refresh(): void {
-            if (!backend.stripLife.alive || !backend.execService || busy || _statusRefreshing) {
-                return;
-            }
-            const cmd = Presentation.statusCommand();
-            if (cmd === "") {
-                return;
-            }
-            const sGen = ++_statusGen;
-            const oGen = _opGen;
-            const token = backend.stripLife;
-            _statusRefreshing = true;
-            backend.execService.run(cmd, (exitCode, stdout) => {
-                if (!token.alive || sGen !== backend.presentation._statusGen || oGen !== backend.presentation._opGen) {
-                    return;
-                }
-                backend.presentation._statusRefreshing = false;
-                const parsed = Presentation.parseHelperResult(exitCode, stdout);
-                if (parsed.ok) {
-                    backend.presentation.available = true;
-                    backend.presentation.active = parsed.state.active;
-                    backend.presentation.errorMessage = "";
-                } else {
-                    if (parsed.missingHelper) {
-                        backend.presentation.available = false;
-                    }
-                    backend.presentation.errorMessage = parsed.message.length > 0
-                        ? parsed.message
-                        : i18nc("@info:status", "Could not read Presentation Privacy Curtain status.");
-                }
+    readonly property PresentationController presentation: PresentationController {
+        execService: backend.execService
+        loading: execLoader.active && execLoader.status !== Loader.Error
+        popupOpen: backend.popupOpen
+        onAttentionRequested: text => {
+            DBus.SessionBus.asyncCall({
+                "service": "org.kde.plasmashell",
+                "path": "/org/kde/osdService",
+                "iface": "org.kde.osdService",
+                "member": "showText",
+                "arguments": [new DBus.string("video-display"), new DBus.string(text)],
+                "signature": "(ss)"
             });
-        }
-        function toggle(): bool {
-            if (!backend.stripLife.alive) {
-                return false;
-            }
-            if (!backend.execService) {
-                if (execLoader.active && execLoader.status !== Loader.Error) {
-                    pendingToggles += 1;
-                    return true;
-                }
-                return false;
-            }
-            if (busy) {
-                pendingToggles += 1;
-                return true;
-            }
-            const cmd = Presentation.toggleCommand();
-            if (cmd === "") {
-                return false;
-            }
-            const oGen = ++_opGen;
-            _statusGen += 1;
-            const token = backend.stripLife;
-            _statusRefreshing = false;
-            errorMessage = "";
-            busy = true;
-            backend.execService.run(cmd, (exitCode, stdout) => {
-                if (!token.alive || oGen !== backend.presentation._opGen) {
-                    return;
-                }
-                backend.presentation.busy = false;
-                const parsed = Presentation.parseHelperResult(exitCode, stdout);
-                if (parsed.ok) {
-                    backend.presentation.available = true;
-                    backend.presentation.active = parsed.state.active;
-                    backend.presentation.errorMessage = "";
-                    backend.presentation._drainPendingToggles();
-                } else {
-                    if (parsed.missingHelper) {
-                        backend.presentation.available = false;
-                    }
-                    backend.presentation.errorMessage = parsed.message.length > 0
-                        ? parsed.message
-                        : i18nc("@info:status", "Could not update Presentation Privacy Curtain.");
-                    backend.presentation.pendingToggles = 0;
-                    console.warn("quicksettings: presentation toggle failed: " + backend.presentation.errorMessage);
-                }
-            });
-            return true;
         }
     }
     function togglePresentation(): bool {
-        return presentation.toggle();
+        return presentation.toggle(true);
     }
 
     // ------------------------------------------------------------------ session / header buttons

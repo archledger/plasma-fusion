@@ -565,11 +565,6 @@ Item {
             metrics: content.metrics
             tablet: content.tablet
             pageWidth: content.width - content.innerLeft - content.innerRight
-            onPresentationStateChanged: active => {
-                if (content.backend.presentation) {
-                    content.backend.presentation.syncActive(active);
-                }
-            }
             onBack: content.closePage(false)
         }
     }
