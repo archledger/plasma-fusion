@@ -246,7 +246,9 @@ dock-pinned pairs stay completely untouched and continue to run through `plasma-
     says whether a named display was unavailable at that point, or is `null` without a
     screen report. Neither field confirms the final window geometry. Diagnostics stay on
     stderr. Launch failures still return 1; placement warnings alone return 0. An error
-    before opening, such as an unknown set ID, has no result object.
+    before opening, such as an unknown set ID, has no result object. A set whose encoded
+    plan exceeds 255 KiB is refused the same way, even when KWin is not running: `open`
+    returns 1 with a diagnostic, launches nothing and prints no result.
   - `plasma-fusion workspace-sets remove <id>` — remove the set from the JSON store and delete any
     generated `org.plasmafusion.workspaceset-<id>.desktop` entry.
 
@@ -257,9 +259,9 @@ dock-pinned pairs stay completely untouched and continue to run through `plasma-
   Workspace Set` and `Plasma Fusion: Capture Workspace Set`) and exchange plans and captures through
   separate `${XDG_CONFIG_HOME:-~/.config}/plasmafusion-workspacesets-apply.ini` and
   `plasmafusion-workspacesets-capture.ini` files via `QtCore.Settings`.
-  KWin writes its reply into the same apply file, which the helper reads back up to 256 KiB.
-  The helper refuses a plan that leaves less than 1 KiB for that reply before asking KWin to
-  apply it, so no window moves for a set that is too large to send.
+  KWin writes its reply into the same apply file, and the helper reads the whole file back up
+  to 256 KiB. An encoded plan over 255 KiB leaves less than 1 KiB for that reply, so the helper
+  refuses it before writing the file or asking KWin to apply it, and no window moves.
 - On apply, `plasmafusion-placement` ensures target virtual desktops (`1..25`), resolves target
   outputs by monitor name (falling back to the active screen when a saved monitor is unavailable),
   repositions matching running windows in `--reuse` mode, and queues unmatched rules within each

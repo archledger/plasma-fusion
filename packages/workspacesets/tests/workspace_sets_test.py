@@ -85,6 +85,60 @@ class WorkspaceSetValidationTest(unittest.TestCase):
         self.assertIn("vendor", probed)
         self.assertLessEqual(max(map(len, probed)), 255)
 
+    def test_plan_is_refused_when_kwin_reply_would_not_fit(self) -> None:
+        # The helper reads the apply file back, KWin's reply included, up to 256 KiB. The reply
+        # now carries MissingScreen, so a request whose older reply just fitted became unreadable
+        # after KWin had applied it.
+        limit = 256 * 1024
+        flag = "MissingScreen=false\n"
+        with tempfile.TemporaryDirectory(prefix="pf-workspacesets-reply-") as tmp:
+            env = {"HOME": tmp, "XDG_CONFIG_HOME": tmp, "XDG_DATA_HOME": tmp, "XDG_DATA_DIRS": tmp}
+            ini = self.mod.apply_ipc_path(env)
+
+            def exchange(padding: int) -> tuple[dict[str, int], object]:
+                ini.unlink(missing_ok=True)
+                apps = [self.mod.parse_app_spec("editor.desktop@left:1:DP-1")]
+                for i in range(11):
+                    size = padding // 11 + int(i < padding % 11)
+                    apps.append(self.mod.parse_app_spec("a" * size + f"{i}.desktop@full"))
+                ws = self.mod.validate_workspace_set({"name": "Desk", "id": "desk", "apps": apps})
+                seen: dict[str, int] = {}
+
+                def kwin(name: str, _env: object) -> bool:
+                    # Adds the bytes the placement script's QSettings writer adds.
+                    request = self.mod.read_ipc_sections(ini)["Apply"]
+                    legacy = f"MatchedIndices=[0]\nAckNonce={request['Nonce']}\n"
+                    seen.update(request=ini.stat().st_size, payload=len(request["Payload"]), legacy=len(legacy))
+                    with ini.open("a", encoding="ascii") as f:
+                        f.write(flag + legacy)
+                    return True
+
+                with mock.patch.object(self.mod, "invoke_kwin_shortcut", kwin):
+                    try:
+                        return seen, self.mod.apply_plan_in_kwin(ws, True, env)
+                    except ValueError as exc:
+                        return seen, exc
+
+            sample, result = exchange(1100)
+            self.assertEqual(result, ({0}, True, False))
+            # A request that fits with the older reply one byte short of the limit, but not
+            # with the flag as well.
+            edge_request = limit - 1 - sample["legacy"]
+            self.assertGreater(edge_request + sample["legacy"] + len(flag), limit)
+            refused, error = exchange(1100 + edge_request - sample["request"])
+            self.assertEqual(refused, {}, "KWin was asked to apply a plan whose reply cannot be read")
+            self.assertIsInstance(error, ValueError)
+            self.assertIn("too large to send to KWin", str(error))
+            self.assertFalse(ini.exists())
+            # The largest plan the helper sends, 1 KiB short of the limit, still opens.
+            padding = 1100 + limit - 1024 - sample["payload"]
+            sent, result = exchange(padding)
+            self.assertEqual(result, ({0}, True, False))
+            self.assertEqual(sent["payload"], limit - 1024)
+            self.assertLessEqual(ini.stat().st_size, limit)
+        # Each padding byte adds one request byte, so the refused request was exactly edge_request.
+        self.assertEqual(sent["request"] - sample["request"], padding - 1100)
+
     def test_desktop_id_and_app_validation(self) -> None:
         good = {
             "desktopId": "org.kde.konsole.desktop",
@@ -496,6 +550,12 @@ ini.write_text(
         self.assertEqual(result.returncode, 1, result.stderr[-400:])
         self.assertIn("too large to send to KWin", result.stderr)
         self.assertEqual(result.stdout, "")
+        # Without KWin the set is still refused rather than launched unplaced.
+        no_kwin = self.run_cli("open", "huge", "--json", env_override={"DBUS_SESSION_BUS_ADDRESS": ""})
+        self.assertEqual(no_kwin.returncode, 1, no_kwin.stderr[-400:])
+        self.assertIn("too large to send to KWin", no_kwin.stderr)
+        self.assertEqual(no_kwin.stdout, "")
+        self.assertFalse(self.apply_ipc_path.exists())
 
     def test_open_reuse_and_new_modes_with_kstart_and_exec_fallback(self) -> None:
         for app in ("org.kde.konsole.desktop", "org.kde.kate.desktop", "org.kde.dolphin.desktop"):
