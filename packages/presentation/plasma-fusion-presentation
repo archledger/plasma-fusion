@@ -1416,7 +1416,10 @@ def cmd_update_apps(args, state_path, bridge):
     if state and state.get("active"):
         applied = state.get("applied") if isinstance(state.get("applied"), dict) else {}
         changed = applied.pop("pendingExcludedApps", None) is not None
-        if applied.get("excludeApps") and (not bridge.probe_kwin_script_loaded() or not bridge.kwin_reconfigure()):
+        # The user can enable the script in KWin without Presentation, and it reads the list only
+        # on reconfigure. Only a failure for exclusions Presentation applied needs a retry.
+        reloaded = bridge.probe_kwin_script_loaded() is True and bridge.kwin_reconfigure()
+        if applied.get("excludeApps") and not reloaded:
             pending = applied.setdefault("failedEnterSteps", [])
             if "excludeApps" not in pending:
                 pending.append("excludeApps")

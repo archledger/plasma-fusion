@@ -646,6 +646,17 @@ class PresentationHelperTests(unittest.TestCase):
         self.assertTrue(result["kwinScriptLoaded"])
         self.assertEqual(result["excludedApps"], "editor")
 
+    def test_list_update_reloads_a_script_enabled_outside_presentation(self):
+        self.fake.kconfig[("kwinrc", ("Plugins",), "plasmafusion-presentationEnabled")] = "true"
+        self.fake.script_loaded = True
+        self.assertEqual(self._run_cli(["enter", "--no-exclude-apps"])[0], 0)
+        before_reconfig = self.fake.reconfigure_count
+        code, changed = self._run_cli(["update-apps", "--excluded-apps", "editor"])
+        self.assertEqual(code, 0)
+        self.assertGreater(self.fake.reconfigure_count, before_reconfig)
+        self.assertEqual(changed.get("failedEnterSteps", []), [])
+        self.assertFalse(changed.get("canRetry", False))
+
     def test_unreadable_app_list_is_distinct_from_unset(self):
         _, entered = self._run_cli(["enter"])
         self.assertEqual(entered["excludedApps"], self.mod.DEFAULT_EXCLUDED_APPS)
