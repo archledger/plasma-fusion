@@ -222,14 +222,17 @@ Item {
     unconfirmed, = reopen(0, json.dumps(no_ack))
     unavailable, = reopen(0, json.dumps(dict(normal, missingScreen=True)))
     assert unconfirmed and unavailable and unconfirmed != unavailable
-    partial, = reopen(1, json.dumps(dict(no_ack, failed=["org.example.Editor.desktop"])))
-    assert unconfirmed in partial and "org.example.Editor" in partial
-    # Live Chips joins OSD lines and elides the end. Both outcomes must precede app names.
-    long_id = "org.example.VeryLongApplicationNameForAnEditor"
-    for reply, reason in ((no_ack, unconfirmed), (dict(normal, missingScreen=True), unavailable)):
-        combined, = reopen(1, json.dumps(dict(reply, failed=[long_id + ".desktop"])))
-        summary = combined.splitlines()[0]
-        assert reason in summary and "1" in summary and long_id not in summary, combined
+    # Plasma broadcasts OSD text and shared screens show it. Show the count and layout
+    # outcome only; open --json keeps the app IDs.
+    for desktop_id in ("Editor.desktop", "org.example.VeryLongApplicationNameForAnEditor.desktop"):
+        for reply, reason in ((no_ack, unconfirmed), (dict(normal, missingScreen=True), unavailable)):
+            combined, = reopen(1, json.dumps(dict(reply, failed=[desktop_id])))
+            assert combined == "1 app failed · " + reason, combined
+        alone, = reopen(1, json.dumps(dict(normal, failed=[desktop_id])))
+        assert alone == "1 app failed", alone
+    crowded = dict(normal, missingScreen=True, reused=0, requested=0, failed=["a" * 700 + ".desktop"] * 12)
+    crowded, = reopen(1, json.dumps(crowded))
+    assert crowded == "12 apps failed · " + unavailable, crowded
     generic, = reopen(127, "")
     assert generic and "private" not in reopen(1, "private path")[0]
     print("Workspace Set feedback: quiet success, combined warnings, missing display and helper failures passed")

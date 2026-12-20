@@ -236,6 +236,8 @@ dock-pinned pairs stay completely untouched and continue to run through `plasma-
     a bounded scan checks for a matching filename in a subdirectory. A match or an
     exhausted search budget leaves name resolution to `kstart --application`. A confirmed
     miss skips its timeout. Only a resolved desktop ID allows the local `Exec=` fallback.
+    The fallback looks the ID up again, so an entry that moved while `kstart` ran still opens.
+    An ID longer than the filesystem allows counts as missing on every Python version.
     `--json` writes one result to stdout after launch attempts. `reused` counts matched
     windows, `requested` counts successful launch requests, and `failed` lists the desktop
     IDs of failed requests in order, including repeated IDs. A request can succeed before
@@ -286,8 +288,9 @@ dock-pinned pairs stay completely untouched and continue to run through `plasma-
   Tests cover slug/name/`desktopId` validation, all 14 slot presets + explicit fractions,
   QSettings INI roundtrip, `save`/`list`/`show`/`remove` + optional `.desktop` entry while leaving
   `org.plasmafusion.pair-*` untouched, symlink/size/count limits, KWin capture IPC, `--reuse` vs
-  `--new` launch + shell-free `.desktop` `Exec=` fallback, mixed launch outcomes, missing
-  displays, stale and legacy replies, and `--help` / unknown-flag guards.
+  `--new` launch + shell-free `.desktop` `Exec=` fallback (including an entry moved during
+  `kstart`), mixed launch outcomes, twelve over-long IDs, missing displays, stale and legacy
+  replies, and `--help` / unknown-flag guards.
 - `packages/kwin/tests/workspace-sets.test.js` (build `80-kwin.sh` & CI `build`): pure JS tests for
   plan parsing/expiry, multi-identity 1-to-1 window matching, clamped slot geometry, and eligible
   window capture.

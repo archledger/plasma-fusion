@@ -36,7 +36,8 @@ fresh instances. [Watch the three-window example](../assets/screenshots/workspac
 If the launcher reports **Layout unconfirmed**, check the open
 windows before trying again. The apps may already be starting. If a saved
 display is unavailable, look on the active screen or reconnect the display.
-An app that fails to start does not stop the other requests. Use
+An app that fails to start does not stop the other requests. The message
+shows how many apps failed, not which ones. Use
 `plasma-fusion workspace-sets show reviewdesk` to check the saved app IDs
 without opening another copy.
 

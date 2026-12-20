@@ -160,6 +160,8 @@ var DESKTOP_ID_RE = /^[A-Za-z0-9._-]+\.desktop$/;
 var WORKSPACE_SET_ID_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 var CONTROL_AND_BIDI_RE = /[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
 var MAX_WORKSPACE_SETS = 32;
+// Failed IDs are copied from one set in the helper's 1 MiB store, so its result stays below this.
+var MAX_WORKSPACE_SET_RESULT = 1024 * 1024 + 1024;
 var WORKSPACE_SET_HELPER = "plasma-fusion-workspace-set";
 var HELPER_DIRS_SH = "\"$HOME/.local/libexec/plasma-fusion\" /usr/local/libexec/plasma-fusion "
     + "/usr/libexec/plasma-fusion /usr/lib/plasma-fusion /run/current-system/sw/libexec/plasma-fusion";
@@ -688,7 +690,7 @@ function workspaceSetCommand(rawId) {
 }
 
 function parseWorkspaceSetResult(code, raw) {
-    if (typeof raw !== "string" || raw.length > 8192) {
+    if (typeof raw !== "string" || raw.length > MAX_WORKSPACE_SET_RESULT) {
         return null;
     }
     var result;

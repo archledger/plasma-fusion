@@ -54,6 +54,7 @@ const {
     matchQuickKey,
     parseWorkspaceSets,
     parseWorkspaceSetResult,
+    MAX_WORKSPACE_SET_RESULT,
     workspaceSetListCommand,
     workspaceSetCommand,
     matchCommands,
@@ -690,6 +691,25 @@ for (const change of [{ acknowledged: "false" }, { missingScreen: 1 }, { reused:
 for (const app of ["<b>x</b>.desktop", "../bad.desktop", "hidden\u202e.desktop", ".hidden.desktop"]) {
     assert.strictEqual(parseWorkspaceSetResult(1, JSON.stringify({ ...okResult, failed: [app] })), null);
 }
+// Saved desktop IDs have no length limit. Long IDs must not hide the count or the display warning.
+const longIds = Array.from({ length: 12 }, (_, i) => "a".repeat(700) + i + ".desktop");
+const longResult = { acknowledged: true, missingScreen: true, reused: 0, requested: 0, failed: longIds };
+assert.ok(JSON.stringify(longResult).length > 8192);
+assert.deepStrictEqual(parseWorkspaceSetResult(1, JSON.stringify(longResult)), longResult);
+// Valid or malformed, output above the helper's store limit is rejected before parsing.
+assert.strictEqual(MAX_WORKSPACE_SET_RESULT, 1024 * 1024 + 1024);
+const hugeId = "a".repeat(MAX_WORKSPACE_SET_RESULT) + ".desktop";
+const realParse = JSON.parse;
+let parses = 0;
+JSON.parse = (...args) => { parses += 1; return realParse(...args); };
+try {
+    for (const huge of [JSON.stringify({ ...longResult, failed: [hugeId] }), "[".repeat(MAX_WORKSPACE_SET_RESULT + 1)]) {
+        assert.strictEqual(parseWorkspaceSetResult(1, huge), null);
+    }
+} finally {
+    JSON.parse = realParse;
+}
+assert.strictEqual(parses, 0, "oversized output is not parsed");
 assert.ok(openCmd.includes("--json"), "launcher requests structured open results");
 
 // An older helper in the user's home can shadow a newer package. Never retry a launch.

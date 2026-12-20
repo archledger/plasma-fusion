@@ -550,12 +550,14 @@ packages or background daemons:
   `plasma-fusion-workspace-set open <id> --json` through the existing `runExec`. The launcher
   checks the selected helper's `open --help` first. An older helper gets one plain `open`;
   without a result the launcher cannot confirm the layout. A normal
-  acknowledgement stays quiet. One on-screen message combines failed launch requests
-  with an unconfirmed layout or a missing saved display. The count and layout warning
-  precede app IDs so both fit in the Live Activity pill. Long lists show a count.
-  The launcher validates the result before displaying app IDs and keeps raw diagnostics
-  out of the message. The optional `.desktop` entry calls the helper directly and does
-  not use the launcher's feedback path.
+  acknowledgement stays quiet. One on-screen message combines the number of failed
+  launch requests with an unconfirmed layout or a missing saved display. It never names
+  the apps: Plasma broadcasts on-screen text on the session bus and shared screens show
+  it, so app IDs stay in `open --json`. The launcher validates the result and keeps raw
+  diagnostics out of the message. It accepts results up to the helper's 1 MiB store
+  limit, so long saved IDs still leave the count and layout warning visible. The
+  optional `.desktop` entry calls the helper directly and does not use the launcher's
+  feedback path.
 - **Configurable local KRunner groups:** Launcher Settings > **Search** lets users toggle
   *Files and folders* (`searchFiles`), *Calculators and local tools* (`searchTools`), *Open windows*
   (`searchWindows`), and opt-in *Open browser tabs* (`searchBrowserTabs`, `browsertabs`, default

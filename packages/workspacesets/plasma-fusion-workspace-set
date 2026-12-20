@@ -699,8 +699,10 @@ def _xdg_application_dirs(env: dict[str, str]) -> list[Path]:
 
 
 def _resolve_in_app_dir(app_dir: Path, remaining: str, depth: int = 0) -> Path | None:
+    # Saved IDs have no length limit. Before Python 3.14, Path.is_file() and is_dir() raise
+    # for a name longer than the filesystem allows; os.path treats it as absent.
     direct = app_dir / remaining
-    if direct.is_file():
+    if os.path.isfile(direct):
         return direct
     if depth >= MAX_SUBDIR_DEPTH or "-" not in remaining:
         return None
@@ -714,7 +716,7 @@ def _resolve_in_app_dir(app_dir: Path, remaining: str, depth: int = 0) -> Path |
             rest = remaining[idx + 1 :]
             if prefix not in (".", "..") and rest:
                 sub = app_dir / prefix
-                if sub.is_dir():
+                if os.path.isdir(sub):
                     hit = _resolve_in_app_dir(sub, rest, depth + 1)
                     if hit is not None:
                         return hit
@@ -928,11 +930,11 @@ def launch_desktop_app(desktop_id: str, env: dict[str, str] | None = None) -> tu
     if not is_safe_desktop_id(desktop_id):
         return False, f"invalid desktopId: {desktop_id!r}"
     env_map = dict(os.environ) if env is None else dict(env)
-    # kstart can sit in its event loop for the full timeout when a saved app is gone.
-    desktop_file = find_desktop_file(desktop_id, env_map)
     path_env = env_map.get("PATH")
     kstart_bin = shutil.which("kstart", path=path_env)
-    if kstart_bin and (desktop_file is not None or _may_have_service_name(desktop_id, env_map)):
+    # kstart can sit in its event loop for the full timeout when a saved app is gone.
+    if kstart_bin and (find_desktop_file(desktop_id, env_map) is not None
+                       or _may_have_service_name(desktop_id, env_map)):
         service = desktop_id[: -len(".desktop")]
         try:
             res = subprocess.run(
@@ -950,6 +952,8 @@ def launch_desktop_app(desktop_id: str, env: dict[str, str] | None = None) -> tu
         except (OSError, subprocess.SubprocessError):
             pass
 
+    # Look again: an update can move the entry while kstart runs.
+    desktop_file = find_desktop_file(desktop_id, env_map)
     if desktop_file is None:
         return False, f"desktop entry not found: {desktop_id}"
     try:

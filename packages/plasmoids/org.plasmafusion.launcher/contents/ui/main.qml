@@ -1112,11 +1112,9 @@ PlasmoidItem {
             }
             return;
         }
-        // The Live Activity pill elides long messages. Put both outcomes before any IDs.
-        const names = result.failed.map(id => id.slice(0, -8)).join(", ");
+        // Plasma broadcasts OSD text and shared screens show it. App IDs stay in open --json.
         const count = i18ncp("@info:osd failed workspace apps", "%1 app failed", "%1 apps failed", result.failed.length);
-        const summary = placement ? count + " · " + placement : count;
-        root.showOsd("dialog-warning", names.length <= 48 ? summary + "\n" + names : summary);
+        root.showOsd("dialog-warning", placement ? count + " · " + placement : count);
     }
 
     BackdropWindow {

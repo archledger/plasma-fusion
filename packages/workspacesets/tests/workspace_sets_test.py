@@ -422,6 +422,44 @@ ini.write_text(
         self.assertEqual(calls.read_text().splitlines(), ["--application editor"])
         self.assertEqual(json.loads(result.stdout)["requested"], 1)
 
+    def test_exec_fallback_finds_an_entry_moved_while_kstart_ran(self) -> None:
+        self.install_entry("editor.desktop")
+        self.assertEqual(self.run_cli("save", "Move", "--app", "editor.desktop@full").returncode, 0)
+        marker = self.root / "launched"
+        make_executable(self.bin_dir / "example-app", f"#!{sys.executable}\nopen({str(marker)!r}, 'w').close()\n")
+        # An update replaces the entry in another data directory before kstart gives up.
+        old, new = self.data_home / "applications", self.root / "system/applications"
+        new.mkdir(parents=True)
+        make_executable(self.bin_dir / "kstart", f"#!{sys.executable}\nimport os, sys\n"
+                        f"os.rename({str(old / 'editor.desktop')!r}, {str(new / 'editor.desktop')!r})\n"
+                        "sys.exit(1)\n")
+        env = {"PATH": str(self.bin_dir), "DBUS_SESSION_BUS_ADDRESS": "",
+               "XDG_DATA_DIRS": f"{self.data_home}:{new.parent}"}
+        result = self.run_cli("open", "move", "--json", env_override=env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)["requested"], 1)
+        deadline = time.monotonic() + 3.0
+        while not marker.exists() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        self.assertTrue(marker.exists(), "Exec= fallback did not use the moved entry")
+
+    def test_twelve_overlong_ids_fail_cleanly_with_a_full_result(self) -> None:
+        # No filesystem accepts these names. Python before 3.14 raised from the lookup, so run
+        # the helper with this suite's interpreter to cover the older pathlib too.
+        ids = ["a" * 700 + f"{i}.desktop" for i in range(12)]
+        saved = self.run_cli("save", "Long", *[arg for app in ids for arg in ("--app", app + "@full")])
+        self.assertEqual(saved.returncode, 0, saved.stderr)
+        result = subprocess.run(
+            [sys.executable, str(HELPER_PATH), "open", "long", "--json"],
+            env={**self.env, "PATH": str(self.bin_dir), "DBUS_SESSION_BUS_ADDRESS": ""},
+            stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=15, check=False,
+        )
+        self.assertEqual(result.returncode, 1, result.stderr[-400:])
+        self.assertNotIn("Traceback", result.stderr)
+        self.assertEqual(json.loads(result.stdout)["failed"], ids)
+        # Larger than the launcher's former 8 KiB result limit.
+        self.assertGreater(len(result.stdout), 8192)
+
     def test_open_reuse_and_new_modes_with_kstart_and_exec_fallback(self) -> None:
         for app in ("org.kde.konsole.desktop", "org.kde.kate.desktop", "org.kde.dolphin.desktop"):
             self.install_entry(app)
