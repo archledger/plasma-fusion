@@ -1159,22 +1159,23 @@ Rectangle {
 """
 
 
+class FormattedContext(QObject):
+    @Slot(str, result=str)
+    def i18n(self, text):
+        return text
+
+    @Slot(str, str, result=str)
+    @Slot(str, str, "QVariant", result=str)
+    def i18nc(self, context, text, value=""):
+        return text.replace("%1", str(value))
+
+    @Slot(str, str, str, int, result=str)
+    def i18ncp(self, context, singular, plural, count):
+        return (singular if count == 1 else plural).replace("%1", str(count))
+
+
 def test_favorite_outputs():
-    class SoundContext(QObject):
-        @Slot(str, result=str)
-        def i18n(self, text):
-            return text
-
-        @Slot(str, str, result=str)
-        @Slot(str, str, str, result=str)
-        def i18nc(self, context, text, value=""):
-            return text.replace("%1", value)
-
-        @Slot(str, str, str, int, result=str)
-        def i18ncp(self, context, singular, plural, count):
-            return (singular if count == 1 else plural).replace("%1", str(count))
-
-    translator = SoundContext()
+    translator = FormattedContext()
     view, root = load(FAVORITE_OUTPUTS, translator)
 
     def act(name):
@@ -1753,7 +1754,7 @@ check(
     root.property("popupOpen") is True and root.property("popupOpenCalls") == 1,
     "openRequest sheet continues to open the popup",
 )
-for page_mode in ("vpn", "accessibility", "presentation", "precall"):
+for page_mode in ("vpn", "accessibility", "presentation", "precall", "quiet-session"):
     QMetaObject.invokeMethod(root, "resetState")
     QMetaObject.invokeMethod(root, "sendRequest", Q_ARG(str, f"{page_mode}:{nonce}:eDP-1"))
     nonce += 1
@@ -1763,6 +1764,85 @@ for page_mode in ("vpn", "accessibility", "presentation", "precall"):
         f"openRequest {page_mode} opens the popup on {page_mode}",
     )
 view.close()
+
+# The chip and the Do Not Disturb details open the same page, regardless of tile visibility.
+QUIET = """
+import QtQuick
+import "%(ui)s"
+import "%(ui)s/components"
+Rectangle {
+    id: root
+    width: 324
+    height: 420
+    color: colors.dark ? "#192030" : "#f4f6fc"
+    property bool dark: true
+    property bool touch: true
+    property bool openedDnd: false
+    property QtObject quietSession: controller
+    property QtObject dnd: QtObject {
+        property bool active: true
+        property string description: "Screens are mirrored"
+    }
+    QtObject {
+        id: controller
+        property bool active: false
+        property bool paused: false
+        property bool busy: false
+        property bool untimed: false
+        property double remainingMs: 0
+        property string message: ""
+        function start(minutes) {
+            active = true;
+            untimed = minutes === 0;
+            remainingMs = minutes * 60000;
+        }
+        function pause() { active = false; paused = true; }
+        function resume() { paused = false; active = true; }
+        function end() { active = false; paused = false; }
+    }
+    FusionPalette { id: colors; dark: root.dark; touch: root.touch }
+    FusionMetrics { id: sizes }
+    QuietSessionPage {
+        objectName: "quiet"
+        width: root.width
+        backend: root
+        metrics: sizes
+        pal: colors
+        onShowDnd: root.openedDnd = true
+    }
+}
+"""
+
+quiet_context = FormattedContext()
+view, root = load(QUIET, quiet_context)
+controller = root.property("quietSession")
+for minutes in (30, 60, 240, 0):
+    choice = find(root, f"quiet-{minutes}")
+    check(choice and choice.width() <= 324 and choice.height() >= 44, f"Quiet Session offers {minutes} minutes")
+    choice.forceActiveFocus(Qt.TabFocusReason)
+    QTest.keyClick(view, Qt.Key_Return)
+    QTest.qWait(60)
+    check(controller.property("active") and controller.property("remainingMs") == minutes * 60000
+          and controller.property("untimed") == (minutes == 0), "The selected duration starts")
+    text = find(root, "quiet-status").property("text")
+    check(str(minutes) in text if minutes else "until" in text, "The session shows the remaining time or untimed state")
+    check(find(root, "quiet-pause").hasActiveFocus(), "Keyboard focus follows the session to Pause")
+    QTest.keyClick(view, Qt.Key_Space)
+    QTest.qWait(60)
+    check(controller.property("paused") and "mirrored" in find(root, "quiet-other").property("text"),
+          "Pause shows the rule still keeping alerts quiet")
+    click(view, find(root, "quiet-resume"))
+    check(controller.property("active") and not controller.property("paused"), "Resume continues the session")
+    click(view, find(root, "quiet-end"))
+    check(not controller.property("active") and find(root, "quiet-30"), "End returns to duration choices")
+    root.setProperty("dark", not root.property("dark"))
+controller.setProperty("message", "Could not start a quiet session.")
+QTest.qWait(50)
+check(find(root, "quiet-error") is not None, "A failed session request has a visible explanation")
+click(view, find(root, "quiet-dnd"))
+check(root.property("openedDnd"), "The fallback opens existing Do Not Disturb controls")
+view.close()
+del controller, choice
 
 # Verify the real staged Backend.qml exposes callable toggle() on every toggle target called by
 # performRequest(), immediately with popupOpen === false (before any popup is ever created).

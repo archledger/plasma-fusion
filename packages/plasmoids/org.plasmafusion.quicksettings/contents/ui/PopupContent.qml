@@ -367,6 +367,8 @@ Item {
                             return audioComponent;
                         case "power":
                             return powerComponent;
+                        case "quiet-session":
+                            return quietComponent;
                         case "profiles":
                             return profilesComponent;
                         case "devices":
@@ -524,6 +526,23 @@ Item {
             metrics: content.metrics
             maxHeight: content.maxContentHeight - content.innerTop - content.innerBottom
             onBack: content.closePage(false)
+        }
+    }
+    Component {
+        id: quietComponent
+        QuietSessionPage {
+            backend: content.backend
+            pal: content.pal
+            metrics: content.metrics
+            onBack: content.closePage(false)
+            onShowDnd: {
+                if (content.backend.dnd.available) {
+                    content.closePage(false);
+                    mainPage.dndChoicesOpen = true;
+                } else {
+                    content.backend.dnd.openSettings();
+                }
+            }
         }
     }
     Component {

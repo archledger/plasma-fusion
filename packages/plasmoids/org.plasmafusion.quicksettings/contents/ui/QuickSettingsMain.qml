@@ -37,6 +37,8 @@ ColumnLayout {
     readonly property alias wifiDetails: wifiTile.detailsButton
     readonly property alias bluetoothDetails: bluetoothTile.detailsButton
     readonly property alias audioDetails: audioChevron
+    readonly property var quiet: backend.quietSession ?? null
+    readonly property bool hasQuietSession: !!quiet && (quiet.active || quiet.paused)
 
     readonly property bool tablet: pal.tablet
     // The header's buttons keep their 34 px in laptop posture also after a touch (Kirigami's
@@ -1562,6 +1564,23 @@ ColumnLayout {
                 }
             }
         }
+    }
+
+    ListRow {
+        objectName: "open-quiet-session"
+        Layout.fillWidth: true
+        Layout.minimumWidth: 0
+        visible: !page.editing && (page.hasQuietSession || (page.dndChoicesOpen && page.backend.dnd.available))
+        pal: page.pal
+        metrics: page.metrics
+        iconPath: Icons.bellOff
+        trailingPath: Icons.chevronRight
+        text: page.hasQuietSession ? i18nc("@action:button", "Quiet Session")
+                                   : i18nc("@action:button", "Start Quiet Session…")
+        status: !page.hasQuietSession ? "" : page.quiet.paused ? i18nc("@info:status", "Paused")
+            : page.quiet.untimed ? i18nc("@info:status", "On")
+            : i18nc("@info:status", "%1 min left", Math.ceil(page.quiet.remainingMs / 60000))
+        onClicked: page.openPage("quiet-session", dndTile.visible ? dndTile.detailsButton : page.firstFocusItem)
     }
 
     // Charge limit choices.

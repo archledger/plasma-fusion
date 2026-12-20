@@ -1400,7 +1400,14 @@ kept end alone; the run waits for two minutes of the clock).
 
 ### Who holds Do Not Disturb
 
-**Quiet Sessions.** All the top bars share `global/QuietSession.qml` in the shell's QML
+**Quiet Sessions.** The Do Not Disturb chevron offers **Start Quiet Session…** below
+the existing choices. `QuietSessionPage.qml` offers 30 minutes, 1 hour, 4 hours or
+**Until I end it**. A running or paused session stays accessible below the tiles,
+including when the Do Not Disturb tile is hidden. `openRequest` mode `quiet-session`
+opens the same controls directly. Opening the page never changes notifications.
+After Pause or End, the page shows why Do Not Disturb is still on if another rule applies.
+
+All the top bars share `global/QuietSession.qml` in the shell's QML
 engine. It asks Plasma for its own `org.freedesktop.Notifications.Inhibit` request and
 keeps the issuing server's unique D-Bus name with the returned cookie. Pause, End and
 expiry use `UnInhibit` on that server. They leave the scheduled end, other applications,

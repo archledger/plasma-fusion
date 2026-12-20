@@ -1,0 +1,170 @@
+// SPDX-FileCopyrightText: 2026 Wisbendji Fimerlus <archledger236@gmail.com>
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+pragma ComponentBehavior: Bound
+
+import QtQuick
+import QtQuick.Layouts
+import "components"
+import "components/Icons.js" as Icons
+
+ColumnLayout {
+    id: page
+    required property var backend
+    required property FusionPalette pal
+    required property FusionMetrics metrics
+    signal back()
+    signal showDnd()
+
+    readonly property var session: backend.quietSession
+    readonly property bool running: !!session && (session.active || session.paused)
+    readonly property bool busy: !!session && session.busy
+    readonly property Item firstFocusItem: header.backButton
+    property bool returnFocus: false
+    spacing: metrics.px(12)
+
+    function restoreFocus(): void {
+        if (!returnFocus || busy) {
+            return;
+        }
+        returnFocus = false;
+        const button = running ? pauseButton : choices.itemAt(0);
+        if (button && button.visible) {
+            button.forceActiveFocus(Qt.TabFocusReason);
+        }
+    }
+    onBusyChanged: if (!busy) Qt.callLater(restoreFocus)
+
+    PageHeader {
+        id: header
+        Layout.fillWidth: true
+        pal: page.pal
+        metrics: page.metrics
+        title: i18nc("@title", "Quiet Session")
+        onBack: page.back()
+    }
+
+    component Note: FText {
+        Layout.fillWidth: true
+        Layout.minimumWidth: 0
+        pal: page.pal
+        metrics: page.metrics
+        wrapMode: Text.Wrap
+        elide: Text.ElideNone
+        Accessible.role: Accessible.StaticText
+        Accessible.name: text
+    }
+
+    Note {
+        objectName: "quiet-status"
+        text: {
+            if (!page.session) {
+                return i18nc("@info", "Quiet Sessions are unavailable.");
+            }
+            if (page.busy) {
+                return i18nc("@info", "Updating notification settings…");
+            }
+            if (!page.running) {
+                return i18nc("@info", "Choose how long to silence notifications. You can pause the timer for a break.");
+            }
+            if (page.session.untimed) {
+                return page.session.paused ? i18nc("@info", "Paused") : i18nc("@info", "Quiet until you end the session");
+            }
+            const minutes = Math.ceil(page.session.remainingMs / 60000);
+            return page.session.paused ? i18nc("@info", "Paused · %1 min left", minutes)
+                                       : i18nc("@info", "%1 min left", minutes);
+        }
+        font.weight: page.running ? Font.DemiBold : Font.Normal
+        font.features: { "tnum": 1 }
+    }
+    Note {
+        objectName: "quiet-error"
+        visible: text.length > 0
+        text: page.session ? page.session.message : ""
+        Accessible.role: Accessible.AlertMessage
+    }
+    Note {
+        objectName: "quiet-other"
+        visible: !!page.session && !page.session.active && !page.busy && page.backend.dnd.active
+        text: page.backend.dnd.description
+            ? i18nc("@info", "Do Not Disturb is on: %1", page.backend.dnd.description)
+            : i18nc("@info", "Do Not Disturb is on.")
+        color: page.pal.body
+    }
+    Repeater {
+        id: choices
+        model: [30, 60, 240, 0]
+        delegate: ListRow {
+            required property int modelData
+            objectName: "quiet-" + modelData
+            Layout.fillWidth: true
+            Layout.minimumWidth: 0
+            visible: !!page.session && !page.running
+            enabled: !page.busy
+            pal: page.pal
+            metrics: page.metrics
+            iconPath: Icons.bellOff
+            text: {
+                switch (modelData) {
+                case 30: return i18nc("@action:button quiet session", "30 minutes");
+                case 60: return i18nc("@action:button quiet session", "1 hour");
+                case 240: return i18nc("@action:button quiet session", "4 hours");
+                default: return i18nc("@action:button quiet session", "Until I end it");
+                }
+            }
+            onClicked: {
+                page.returnFocus = visualFocus;
+                page.session.start(modelData);
+                Qt.callLater(page.restoreFocus);
+            }
+        }
+    }
+    RowLayout {
+        Layout.fillWidth: true
+        spacing: page.metrics.px(12)
+        visible: page.running
+        TextButton {
+            id: pauseButton
+            readonly property bool paused: !!page.session && page.session.paused
+            objectName: paused ? "quiet-resume" : "quiet-pause"
+            Layout.fillWidth: true
+            enabled: !page.busy
+            pal: page.pal
+            metrics: page.metrics
+            primary: true
+            text: paused ? i18nc("@action:button quiet session", "Resume") : i18nc("@action:button quiet session", "Pause")
+            iconPath: paused ? Icons.play : Icons.pause
+            onClicked: {
+                page.returnFocus = visualFocus;
+                if (paused) {
+                    page.session.resume();
+                } else {
+                    page.session.pause();
+                }
+                Qt.callLater(page.restoreFocus);
+            }
+        }
+        TextButton {
+            objectName: "quiet-end"
+            Layout.fillWidth: true
+            enabled: !page.busy
+            pal: page.pal
+            metrics: page.metrics
+            text: i18nc("@action:button quiet session", "End")
+            onClicked: {
+                page.returnFocus = visualFocus;
+                page.session.end();
+                Qt.callLater(page.restoreFocus);
+            }
+        }
+    }
+    TextButton {
+        objectName: "quiet-dnd"
+        visible: !page.session || page.session.message !== ""
+        pal: page.pal
+        metrics: page.metrics
+        text: i18nc("@action:button", "Do Not Disturb")
+        onClicked: page.showDnd()
+    }
+    Item { Layout.fillHeight: true }
+}
