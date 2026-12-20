@@ -703,8 +703,11 @@ detaching a window scales the surviving subtree proportionally into the vacated 
 (`Dwindle.planRemoval(..., scaleCut = true)`) while clamping to decorated minimums, preserving
 balanced inner splits instead of skewing them toward one side. When it does not fit, the
 survivor keeps its cell until a later refit succeeds.
-Master/Stack keeps one configurable master and equal stack rows; a lone window fills the work
-area. When the master window's minimum width exceeds the nominal `MasterFraction` column but
+Master/Stack keeps one configurable master and uses equal stack rows when they fit. Each row
+boundary stays as close as possible to the equal split while respecting the window's minimum
+height and reserving the remaining rows' minimum heights and gaps. If the combined minimums
+and gaps exceed the work area, the layout is refused. A lone window fills the work area.
+When the master window's minimum width exceeds the nominal `MasterFraction` column but
 both columns still fit within the work area (`masterMinW + colGap + stackMinW <= area.width`),
 `Tiling.planWorkspaceMasterStack` flexes the master column width inside
 `[masterMinW, area.width - colGap - stackMinW]` so wide-minimum windows such as KDE System
