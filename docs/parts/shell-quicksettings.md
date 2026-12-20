@@ -1400,6 +1400,18 @@ kept end alone; the run waits for two minutes of the clock).
 
 ### Who holds Do Not Disturb
 
+**Quiet Sessions.** All the top bars share `global/QuietSession.qml` in the shell's QML
+engine. It asks Plasma for its own `org.freedesktop.Notifications.Inhibit` request and
+keeps the issuing server's unique D-Bus name with the returned cookie. Pause, End and
+expiry use `UnInhibit` on that server. They leave the scheduled end, other applications,
+display rules, urgent exceptions and screen locking alone.
+
+Pause saves the exact time left. Resume requests that duration again. Running sessions
+use a wall-clock deadline, rechecked on wake. Untimed sessions have no deadline. Neither
+kind is restored across shell restarts. Plasma's global Off revokes applications' requests
+and cancels a running session. A failed release keeps the controls available for another
+attempt. `tests/notifications_service_test.py` uses a private bus and Plasma's own server.
+
 When an application holds Do Not Disturb (`org.freedesktop.Notifications.Inhibit`, for example a
 presentation or a video call), or the notification settings keep it on while screens are mirrored
 or a full-screen window has the focus, the tile's subtitle says so in the stock applet's words

@@ -12,7 +12,21 @@ const { pathToFileURL } = require("url");
 const file = path.join(__dirname, "..", "contents", "code", "dnd.js");
 const code = fs.readFileSync(file, "utf8").replace(/^\.pragma library$/m, (line) => " ".repeat(line.length));
 vm.runInThisContext(code, { filename: pathToFileURL(file).href });
-const { untilMorning, choices, untilLabel, reasons } = globalThis;
+const { untilMorning, choices, untilLabel, reasons, quietDuration, quietRemaining } = globalThis;
+
+assert.strictEqual(typeof quietDuration, "function", "quiet sessions have their own duration choices");
+for (const duration of [0, 30, 60, 240]) {
+    assert.strictEqual(quietDuration(duration), duration * 60000);
+}
+for (const invalid of [undefined, null, NaN, -1, 1, "30", 241, Infinity]) {
+    assert.strictEqual(quietDuration(invalid), -1);
+}
+const left = quietRemaining(quietDuration(30), 10 * 60000, quietDuration(30));
+assert.strictEqual(left, 1200000, "freeze the last 20 minutes");
+const resumed = 20 * 60000;
+assert.strictEqual(quietRemaining(resumed + left, resumed, left), 1200000, "a break consumes no quiet time");
+assert.strictEqual(quietRemaining(resumed + left, resumed - 60000, left), left, "a clock rollback cannot add time");
+assert.strictEqual(quietRemaining(resumed + left, resumed + 3600000, left), 0, "resume after the deadline ends it");
 
 // Local times: year, month (0-based), day, hour, minute.
 const at = (d, h, m) => new Date(2026, 9, d, h, m, 0, 0);

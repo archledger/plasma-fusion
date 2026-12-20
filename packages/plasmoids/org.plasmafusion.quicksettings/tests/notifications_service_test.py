@@ -93,6 +93,9 @@ import plasma.applet.org.kde.plasma.notifications as Stock
 import "file://%s" as Services
 Item {
     Services.Notifications { id: service; objectName: "service" }
+    Services.Notifications { id: otherBar }
+    readonly property bool sharedSession: !!service.quietSession && service.quietSession === otherBar.quietSession
+    function cancelQuiet() { Stock.Globals.revokeInhibitions(); }
     // Reading it makes the stock applet's singleton, as its applet does in the session.
     readonly property bool stockInhibited: Stock.Globals.inhibited
     function inhibit(on: bool) {
@@ -148,6 +151,21 @@ def call_ms():
     return QMetaObject.invokeMethod(root, "untilMs", Q_RETURN_ARG(float))
 
 
+isolated = QQmlComponent(engine)
+isolated.setData(b"""
+import QtQuick
+import "../contents/ui/global"
+QtObject {
+    function tryStart() { QuietSession.start(30); }
+    readonly property bool refused: !QuietSession.active && !QuietSession.busy && QuietSession.message !== ""
+}
+""", QUrl.fromLocalFile(str(here / "missing.qml")))
+missing = isolated.create()
+assert missing is not None, isolated.errors()
+call(missing, "tryStart")
+wait_for(lambda: missing.property("refused"), "missing server produced no guidance")
+check(not bus.name_has_owner("org.freedesktop.Notifications"), "Missing service cannot start a session")
+
 component = QQmlComponent(engine)
 component.setData(HARNESS.encode(), QUrl.fromLocalFile(str(here / "harness.qml")))
 root = component.create()
@@ -156,6 +174,59 @@ if root is None:
 service = root.findChild(QObject, "service")
 wait_for(lambda: service.property("serverValid"), "Plasma's notification server did not register on the bus")
 check(bus.name_has_owner("org.freedesktop.Notifications"), "the service's model runs the notification server")
+
+check(root.property("sharedSession"), "Two bars share one Quiet Session")
+quiet = service.property("quietSession")
+if hasattr(quiet, "toQObject"):
+    quiet = quiet.toQObject()
+
+
+def session(action, *args):
+    call(quiet, action, *args)
+    wait_for(lambda: not quiet.property("busy"), action + " never finished")
+
+
+session("start", 12)
+check(not quiet.property("active") and not service.property("inhibitedByApp"), "Invalid durations have no effect")
+call(quiet, "start", 30)
+session("start", 60)
+wait_for(lambda: service.property("dndActive") and quiet.property("active"), "Quiet Session did not start")
+check(0 < quiet.property("remainingMs") <= 1800000 and len(prop(service, "dndReasons")) == 1,
+      "A double start creates one 30-minute request")
+check(call_ms() == -1, "Starting a session leaves the global schedule alone")
+session("pause")
+frozen = quiet.property("remainingMs")
+QTest.qWait(120)
+check(quiet.property("paused") and not service.property("inhibitedByApp") and quiet.property("remainingMs") == frozen,
+      "Pause releases Fusion's request and freezes time")
+session("resume")
+check(quiet.property("active") and frozen - 1000 <= quiet.property("remainingMs") <= frozen,
+      "Resume uses the remaining time")
+session("end")
+wait_for(lambda: not service.property("inhibitedByApp"), "End left a session hold")
+check(not quiet.property("active") and not quiet.property("paused"), "End clears the session")
+session("start", 0)
+check(quiet.property("active") and quiet.property("untimed"), "Until I end it has no countdown")
+call(root, "cancelQuiet")
+wait_for(lambda: not quiet.property("active"), "Manual cancellation left a running session")
+check(not quiet.property("paused") and not service.property("inhibitedByApp"), "Manual cancellation stays off")
+session("start", 60)
+actual_owner = quiet.property("owner")
+quiet.setProperty("owner", ":99999.99999")
+session("end")
+check(quiet.property("active") and quiet.property("message") and service.property("inhibitedByApp"),
+      "Failed release keeps the request and offers recovery")
+quiet.setProperty("owner", actual_owner)
+session("end")
+check(not quiet.property("active") and not service.property("inhibitedByApp"), "Retry releases the same hold")
+session("start", 30)
+quiet.setProperty("deadline", 1.0)
+session("refresh")
+check(not service.property("inhibitedByApp") and not quiet.property("active"), "An overdue session ends on wake")
+session("start", 0)
+session("pause")
+session("end")
+check(not quiet.property("paused") and not quiet.property("active"), "End discards paused untimed sessions")
 
 # ---- Do Not Disturb: an end that has passed (choices read long ago) is refused; written, nothing
 # would end it.
@@ -210,6 +281,16 @@ check(reasons == ["While Kdenlive is active (Rendering)"] or reasons == ["While 
 call(root, "untilAt", float(int(time.time() * 1000) + 2 * 3600 * 1000))
 wait_for(lambda: service.property("dndUntilText") != "", "an end set while an application holds it shows no time")
 check(not loops, "no binding loop when the minute clock starts (%s)" % loops)
+previous = call_ms()
+session("start", 240)
+check(quiet.property("active") and len(prop(service, "dndReasons")) == 2, "A session coexists with another app")
+session("pause")
+check(prop(service, "dndReasons") == reasons and call_ms() == previous and service.property("dndActive"),
+      "Pause preserves the app's request and scheduled end")
+session("resume")
+session("end")
+check(prop(service, "dndReasons") == reasons and call_ms() == previous and service.property("dndActive"),
+      "End preserves the app's request and scheduled end")
 holder.stdin.close()
 wait_for(lambda: holder.poll() is not None, "the inhibiting client did not finish")
 wait_for(lambda: not service.property("inhibitedByApp"), "the application's inhibition was not released")

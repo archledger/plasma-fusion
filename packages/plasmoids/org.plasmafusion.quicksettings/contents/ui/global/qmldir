@@ -2,3 +2,4 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # The quick settings widgets' shared object (one per plasmashell; see Instances.qml).
 singleton Instances 1.0 Instances.qml
+singleton QuietSession 1.0 QuietSession.qml
