@@ -21,6 +21,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 HELPER_PATH = Path(__file__).resolve().parent.parent / "plasma-fusion-workspace-set"
 
@@ -62,6 +63,27 @@ class WorkspaceSetValidationTest(unittest.TestCase):
         self.assertEqual(self.mod.sanitize_screen(""), "")
         with self.assertRaises(ValueError):
             self.mod.sanitize_screen("s" * 65)
+
+    def test_vendor_lookup_skips_prefixes_too_long_for_a_directory(self) -> None:
+        # Probing every hyphen prefix of a 100 KB saved ID took seconds per lookup.
+        with tempfile.TemporaryDirectory(prefix="pf-workspacesets-names-") as tmp:
+            apps = Path(tmp) / "applications"
+            (apps / "vendor").mkdir(parents=True)
+            (apps / "vendor" / "editor.desktop").write_text("[Desktop Entry]\n", encoding="utf-8")
+            env = {"HOME": tmp, "XDG_DATA_HOME": tmp, "XDG_DATA_DIRS": tmp}
+            probed: list[str] = []
+            real_isdir = os.path.isdir
+
+            def isdir(path: object) -> bool:
+                probed.append(os.path.basename(path))
+                return real_isdir(path)
+
+            with mock.patch.object(os.path, "isdir", isdir):
+                self.assertIsNone(self.mod.find_desktop_file("a-" * 1000 + "x.desktop", env))
+                self.assertEqual(self.mod.find_desktop_file("vendor-editor.desktop", env),
+                                 apps / "vendor" / "editor.desktop")
+        self.assertIn("vendor", probed)
+        self.assertLessEqual(max(map(len, probed)), 255)
 
     def test_desktop_id_and_app_validation(self) -> None:
         good = {

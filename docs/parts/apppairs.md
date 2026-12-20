@@ -237,7 +237,8 @@ dock-pinned pairs stay completely untouched and continue to run through `plasma-
     exhausted search budget leaves name resolution to `kstart --application`. A confirmed
     miss skips its timeout. Only a resolved desktop ID allows the local `Exec=` fallback.
     The fallback looks the ID up again, so an entry that moved while `kstart` ran still opens.
-    An ID longer than the filesystem allows counts as missing on every Python version.
+    An ID longer than the filesystem allows counts as missing on every Python version, and
+    the vendor-folder lookup skips prefixes beyond the 255-byte name limit.
     `--json` writes one result to stdout after launch attempts. `reused` counts matched
     windows, `requested` counts successful launch requests, and `failed` lists the desktop
     IDs of failed requests in order, including repeated IDs. A request can succeed before

@@ -57,6 +57,7 @@ CONTROL_AND_BIDI_RE = re.compile(r"[\x00-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\
 DROP_FIELD_CODES = frozenset("fFuUdDnNvm")
 EXEC_QUOTE_ESCAPES = frozenset('"`$\\')
 MAX_SUBDIR_DEPTH = 8
+MAX_NAME_BYTES = 255  # NAME_MAX on Linux filesystems; desktop IDs are ASCII
 MAX_DESKTOP_SCAN_FILES = 2048
 MAX_DESKTOP_ENTRY_BYTES = 256 * 1024
 
@@ -709,7 +710,8 @@ def _resolve_in_app_dir(app_dir: Path, remaining: str, depth: int = 0) -> Path |
     start = 0
     while True:
         idx = remaining.find("-", start)
-        if idx < 0:
+        # Prefixes only grow. Past the name limit none can be a vendor folder.
+        if idx < 0 or idx > MAX_NAME_BYTES:
             break
         if idx > 0:
             prefix = remaining[:idx]
