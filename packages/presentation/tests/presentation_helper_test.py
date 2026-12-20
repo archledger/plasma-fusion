@@ -894,6 +894,297 @@ class PresentationHelperTests(unittest.TestCase):
                 self.assertEqual(self._privacy_calls(), [])
                 self.assertEqual(self._state(), before)
 
+    _list_key = ("kwinrc", ("Script-plasmafusion-presentation",), "ExcludedApps")
+    _plugin_key = ("kwinrc", ("Plugins",), "plasmafusion-presentationEnabled")
+
+    @staticmethod
+    def _reconfigure_call(argv):
+        return os.path.basename(argv[0]) == "busctl" and "reconfigure" in argv
+
+    @staticmethod
+    def _list_write(argv):
+        return os.path.basename(argv[0]) == "plasma-fusion-config-write" and "ExcludedApps" in argv
+
+    @staticmethod
+    def _list_read(argv):
+        return os.path.basename(argv[0]) == "kreadconfig6" and "ExcludedApps" in argv
+
+    def _list_writes(self):
+        return [call for call in self.fake.calls if self._list_write(call)]
+
+    def _session_next_to_users_script(self, loaded=True):
+        if loaded:
+            self.fake.kconfig[self._plugin_key] = "true"
+            self.fake.script_loaded = True
+        self.assertEqual(self._run_cli(["enter", "--no-exclude-apps"])[0], 0)
+        return self._state()["session"]
+
+    def _assert_reload_failure_stays_pending(self, argv):
+        session = self._session_next_to_users_script()
+        original = self._failing(self._reconfigure_call)
+        code, result = self._run_cli(argv)
+        self.assertEqual(code, 0)
+        self.assertEqual(self.fake.kconfig[self._list_key], "editor")
+        self.assertIn("KWin may not have reloaded the excluded apps list.", result["warnings"])
+        self.fake.run = original
+        _, status = self._run_cli(["status"])
+        self.assertEqual(status.get("failedEnterSteps"), ["excludeApps"])
+        self.fake.calls.clear()
+        _, retried = self._run_cli(["retry", "--session", session])
+        self.assertEqual(retried.get("failedEnterSteps", []), [])
+        self.assertEqual(self._list_writes(), [], "only the reload was pending")
+        self._assert_user_script_left_alone()
+
+    def test_reload_failure_after_a_list_from_enter_stays_pending_for_the_users_script(self):
+        self._assert_reload_failure_stays_pending(["enter", "--excluded-apps", "editor"])
+
+    def test_reload_failure_after_a_list_update_stays_pending_for_the_users_script(self):
+        self._assert_reload_failure_stays_pending(["update-apps", "--excluded-apps", "editor"])
+
+    def test_a_users_script_that_is_not_loaded_needs_no_reload(self):
+        self._session_next_to_users_script(loaded=False)
+        for argv in (["enter", "--excluded-apps", "editor"], ["update-apps", "--excluded-apps", "notes"]):
+            with self.subTest(command=argv[0]):
+                reconfigures = self.fake.reconfigure_count
+                code, result = self._run_cli(argv)
+                self.assertEqual(code, 0)
+                self.assertEqual(result.get("failedEnterSteps", []), [])
+                self.assertEqual(result["warnings"], [])
+                self.assertEqual(self.fake.reconfigure_count, reconfigures)
+        self.assertEqual(self.fake.kconfig[self._list_key], "notes")
+        self.assertIsNone(self.fake.kconfig.get(self._plugin_key))
+
+    def test_unknown_script_state_keeps_a_list_reload_pending_without_taking_over(self):
+        session = self._session_next_to_users_script(loaded=False)
+        original = self._failing(lambda argv: os.path.basename(argv[0]) == "busctl" and "isScriptLoaded" in argv)
+        _, result = self._run_cli(["enter", "--excluded-apps", "editor"])
+        self.assertEqual(result["failedEnterSteps"], ["excludeApps"])
+        self.assertIn("KWin may not have reloaded the excluded apps list.", result["warnings"])
+        self.fake.run = original
+        _, retried = self._run_cli(["retry", "--session", session])
+        self.assertEqual(retried.get("failedEnterSteps", []), [])
+        self.assertIsNone(self.fake.kconfig.get(self._plugin_key))
+        self.assertIsNone(self.fake.kconfig[("kwinrc", ("Script-plasmafusion-presentation",), "Active")])
+        for key in ("excludeApps", "enabledPluginByUs", "loadedScriptByUs"):
+            self.assertFalse(self._state()["applied"].get(key), key)
+
+    def test_list_update_without_a_session_reports_a_failed_reload(self):
+        self.fake.kconfig[self._plugin_key] = "true"
+        self.fake.script_loaded = True
+        self._failing(self._reconfigure_call)
+        code, result = self._run_cli(["update-apps", "--excluded-apps", "editor"])
+        self.assertEqual(code, 0)
+        self.assertFalse(result["active"])
+        self.assertIn("KWin may not have reloaded the excluded apps list.", result["warnings"])
+        self.assertFalse((self.cfg_dir / "plasmafusion-presentation-state.json").exists())
+
+    def test_retry_keeps_a_newer_list_for_presentations_own_exclusions(self):
+        original = self._failing(lambda argv: self._list_write(argv) and "editor" in argv)
+        self.assertEqual(self._run_cli(["enter", "--excluded-apps", "editor"])[1]["failedEnterSteps"], ["excludeApps"])
+        self.fake.run = original
+        self.fake.kconfig[self._list_key] = "slides"
+        _, retried = self._run_cli(["retry", "--session", self._state()["session"]])
+        self.assertEqual(self.fake.kconfig[self._list_key], "slides")
+        self.assertEqual(retried.get("failedEnterSteps", []), [])
+        self.assertTrue(self.fake.script_loaded)
+        self.assertEqual(self.fake.kconfig[("kwinrc", ("Script-plasmafusion-presentation",), "Active")], "true")
+
+    def test_an_absent_and_an_empty_list_are_different_lists(self):
+        for before, after in ((None, ""), ("", None)):
+            with self.subTest(before=before, after=after):
+                self.fake.kconfig[self._list_key] = before
+                original = self._user_script_with_unsaved_list()
+                self.fake.run = original
+                self.assertEqual(self._state()["applied"]["pendingExcludedAppsOver"],
+                                 self.mod._UNSET_SENTINEL if before is None else before)
+                self.fake.kconfig[self._list_key] = after
+                _, retried = self._run_cli(["retry", "--session", self._state()["session"]])
+                self.assertEqual(self.fake.kconfig[self._list_key], after)
+                self.assertNotIn("pendingExcludedApps", self._state()["applied"])
+                self.assertTrue(any("dropped" in warning for warning in retried["warnings"]))
+                self.assertEqual(self._run_cli(["exit"])[0], 0)
+
+    def test_unsaved_list_over_an_unreadable_list_is_never_written_later(self):
+        session = self._session_next_to_users_script()
+        original = self._failing(lambda argv: self._list_write(argv) or self._list_read(argv))
+        self.assertEqual(self._run_cli(["enter", "--excluded-apps", "editor"])[1]["failedEnterSteps"], ["excludeApps"])
+        self.assertIsNone(self._state()["applied"]["pendingExcludedAppsOver"])
+        self.fake.run = original
+        self.fake.calls.clear()
+        _, retried = self._run_cli(["retry", "--session", session])
+        self.assertEqual(self._list_writes(), [])
+        self.assertIsNone(self.fake.kconfig.get(self._list_key))
+        self.assertEqual(retried.get("failedEnterSteps", []), [])
+        self.assertTrue(any("dropped" in warning for warning in retried["warnings"]))
+        self.assertNotIn("editor", json.dumps(retried))
+
+    def test_unreadable_list_keeps_an_unsaved_one_pending_without_writing(self):
+        original = self._user_script_with_unsaved_list()
+        session = self._state()["session"]
+        self.fake.run = original
+        self._failing(self._list_read)
+        self.fake.calls.clear()
+        _, retried = self._run_cli(["retry", "--session", session])
+        self.assertEqual(retried["failedEnterSteps"], ["excludeApps"])
+        self.assertEqual(self._list_writes(), [])
+        self.assertEqual(self._state()["applied"]["pendingExcludedApps"], "editor")
+        self.fake.run = original
+        _, retried = self._run_cli(["retry", "--session", session])
+        self.assertEqual(self.fake.kconfig[self._list_key], "editor")
+        self.assertEqual(retried.get("failedEnterSteps", []), [])
+
+    def test_a_write_reported_as_failed_that_saved_the_list_counts_as_saved(self):
+        session = self._session_next_to_users_script()
+        original = self.fake.run
+
+        def saved_but_failed(argv, timeout=5.0, unreadable=False):
+            if unreadable and self._list_read(argv):
+                return subprocess.CompletedProcess(argv, 1, "", "unavailable")
+            result = original(argv, timeout=timeout)
+            if self._list_write(argv):
+                return subprocess.CompletedProcess(argv, 1, "", "reported failure")
+            return result
+
+        self.fake.run = saved_but_failed
+        _, entered = self._run_cli(["enter", "--excluded-apps", "editor"])
+        self.assertEqual(entered.get("failedEnterSteps", []), [])
+        self.assertNotIn("pendingExcludedApps", self._state()["applied"])
+        # When the check after the write fails too, the retry finds the list saved and writes nothing.
+        self.fake.run = lambda argv, timeout=5.0: saved_but_failed(argv, timeout, unreadable=True)
+        self.assertEqual(self._run_cli(["enter", "--excluded-apps", "notes"])[1]["failedEnterSteps"], ["excludeApps"])
+        self.fake.run = original
+        self.fake.calls.clear()
+        _, retried = self._run_cli(["retry", "--session", session])
+        self.assertEqual(self._list_writes(), [])
+        self.assertEqual(self.fake.kconfig[self._list_key], "notes")
+        self.assertEqual(retried.get("failedEnterSteps", []), [])
+        self.assertFalse(any("dropped" in warning for warning in retried["warnings"]))
+
+    def test_failed_list_update_replaces_an_older_unsaved_list(self):
+        original = self._user_script_with_unsaved_list()
+        self._failing(self._list_write)
+        code, failed = self._run_cli(["update-apps", "--excluded-apps", "notes"])
+        self.assertEqual(code, 1)
+        self.assertEqual(failed["error"], "config_write_failed")
+        self.assertEqual(self._state()["applied"]["pendingExcludedApps"], "notes")
+        self.assertEqual(self._state()["applied"]["failedEnterSteps"], ["excludeApps"])
+        self.fake.run = original
+        self.fake.calls.clear()
+        _, retried = self._run_cli(["retry", "--session", self._state()["session"]])
+        self.assertEqual(self.fake.kconfig[self._list_key], "notes")
+        self.assertFalse(any("editor" in call for call in self._list_writes()), "the older list is never reapplied")
+        self.assertEqual(retried.get("failedEnterSteps", []), [])
+
+    def test_unsaved_list_ends_with_its_session(self):
+        original = self._user_script_with_unsaved_list()
+        self.fake.run = original
+        self.assertEqual(self._run_cli(["exit"])[0], 0)
+        self.assertEqual(self._run_cli(["enter", "--no-exclude-apps"])[0], 0)
+        self.fake.calls.clear()
+        self._run_cli(["retry", "--session", self._state()["session"]])
+        self.assertEqual(self._list_writes(), [])
+        self.assertNotEqual(self.fake.kconfig.get(self._list_key), "editor")
+
+    def test_interrupted_restore_retry_keeps_the_recorded_steps(self):
+        self.assertEqual(self._run_cli(["enter"])[0], 0)
+        original = self._failing(self._dnd_write)
+        self.assertEqual(self._run_cli(["exit"])[1]["failedSteps"], ["dnd_restore"])
+        self.fake.run = original
+        self.fake.fail_on_call = self._dnd_write
+        with self.assertRaises(RuntimeError):
+            self._run_cli(["retry", "--restore", "--session", self._state()["session"]])
+        self.fake.fail_on_call = None
+        self.assertEqual(self._run_cli(["status"])[1]["failedSteps"], ["dnd_restore"])
+
+    def test_exit_does_not_depend_on_its_checkpoint(self):
+        self.assertEqual(self._run_cli(["enter"])[0], 0)
+        real_save = self.mod.save_state_atomic
+        attempts = []
+
+        def full_disk(path, payload):
+            attempts.append(json.loads(json.dumps(payload)))
+            raise OSError(28, "No space left on device")
+
+        self.mod.save_state_atomic = full_disk
+        try:
+            code, exited = self._run_cli(["exit"])
+        finally:
+            self.mod.save_state_atomic = real_save
+        self.assertEqual(code, 0)
+        self.assertFalse(exited["active"])
+        self.assertEqual(attempts[0]["applied"]["failedRestoreSteps"], ["exit_interrupted"])
+        self.assertIsNone(self.fake.kconfig[("plasmanotifyrc", ("DoNotDisturb",), "Until")])
+        self.assertFalse(self.fake.desktop_icons_hidden)
+        self.assertFalse((self.cfg_dir / "plasmafusion-presentation-state.json").exists())
+
+    def test_failed_reload_of_the_users_script_stays_pending(self):
+        original = self._user_script_with_unsaved_list()
+        self.fake.run = original
+        self._failing(self._reconfigure_call)
+        session = self._state()["session"]
+        _, retried = self._run_cli(["retry", "--session", session])
+        key = ("kwinrc", ("Script-plasmafusion-presentation",), "ExcludedApps")
+        self.assertEqual(self.fake.kconfig[key], "editor")
+        self.fake.run = original
+        _, status = self._run_cli(["status"])
+        self.assertEqual(status.get("failedEnterSteps"), ["excludeApps"], "a failed reload must not vanish")
+        self.assertTrue(status["canRetry"])
+        _, reloaded = self._run_cli(["retry", "--session", session])
+        self.assertEqual(reloaded.get("failedEnterSteps", []), [])
+        self._assert_user_script_left_alone()
+
+    def test_retry_keeps_a_list_saved_in_kwin_after_the_failed_one(self):
+        original = self._user_script_with_unsaved_list()
+        self.fake.run = original
+        key = ("kwinrc", ("Script-plasmafusion-presentation",), "ExcludedApps")
+        self.fake.kconfig[key] = "slides"  # saved in the script's own KWin settings
+        _, retried = self._run_cli(["retry", "--session", self._state()["session"]])
+        self.assertEqual(self.fake.kconfig[key], "slides")
+        self.assertEqual(retried.get("failedEnterSteps", []), [])
+        self.assertTrue(any("dropped" in warning for warning in retried["warnings"]))
+        self.assertNotIn("editor", json.dumps(retried))
+        self._assert_user_script_left_alone()
+
+    def test_interrupted_exit_is_not_offered_as_an_activation_retry(self):
+        original = self._failing(self._icons_call)
+        self.assertEqual(self._run_cli(["enter"])[1]["failedEnterSteps"], ["hideIcons"])
+        self.fake.run = original
+        session = self._state()["session"]
+        self.fake.fail_on_call = self._dnd_write
+        with self.assertRaises(RuntimeError):
+            self._run_cli(["exit"])
+        self.fake.fail_on_call = None
+        _, status = self._run_cli(["status"])
+        self.assertTrue(status["active"])
+        self.assertFalse(status.get("canRetry", False), "the user was turning Presentation off")
+        self.assertTrue(status["canRetryRestore"])
+        self.assertEqual(status["failedSteps"], ["exit_interrupted"])
+        self.fake.calls.clear()
+        self._run_cli(["retry", "--session", session])
+        self.assertEqual(self._privacy_calls(), [])
+        code, restored = self._run_cli(["retry", "--restore", "--session", session])
+        self.assertEqual(code, 0)
+        self.assertFalse(restored["active"])
+
+    def test_list_from_enter_during_an_unfinished_restore_is_refused(self):
+        self.assertEqual(self._run_cli(["enter"])[0], 0)
+        original = self._failing(self._dnd_write)
+        self.assertEqual(self._run_cli(["exit"])[1]["failedSteps"], ["dnd_restore"])
+        self.fake.run = original
+        before = self._state()
+        code, result = self._run_cli(["enter", "--excluded-apps", "notes"])
+        self.assertEqual(code, 1)
+        self.assertEqual(result["error"], "restore_pending")
+        self.assertTrue(result["active"])
+        self.assertEqual(result["failedSteps"], ["dnd_restore"])
+        self.assertTrue(any("not saved" in warning for warning in result["warnings"]), result["warnings"])
+        self.assertNotIn("notes", json.dumps(result))
+        self.assertNotEqual(self.fake.kconfig.get(self._list_key), "notes")
+        self.assertEqual(self._state(), before)
+        code, plain = self._run_cli(["enter"])
+        self.assertEqual(code, 0, "without a list, enter still only reports the restore")
+        self.assertNotIn("error", plain)
+
     def test_malformed_snapshot_session_is_treated_as_missing(self):
         original = self._failing(self._dnd_write)
         self.assertEqual(self._run_cli(["enter"])[0], 0)
@@ -1175,8 +1466,9 @@ class PresentationHelperTests(unittest.TestCase):
                          "exit must remove temporary desktop persisted before interrupted switch")
 
         # 1. Failed ExcludedApps write retains pendingExcludedApps so a plain retry enter applies it.
+        # Reads still work, so the retry knows the list it replaces (see the unreadable-list tests).
         def fail_excluded_apps_write(argv, timeout=5.0):
-            if "ExcludedApps" in argv:
+            if "ExcludedApps" in argv and os.path.basename(argv[0]) == "plasma-fusion-config-write":
                 return subprocess.CompletedProcess(argv, 1, "", "write failed")
             return orig_run(argv, timeout=timeout)
 

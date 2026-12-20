@@ -615,6 +615,15 @@ def test_presentation():
           "Restore retry cannot toggle a new session")
     reply(dict(active=False))
     check(root.property("summary") == "Off", "Presentation turns off after restoration")
+    # The helper records an exit before changing anything; one stopped part way resumes as a restore.
+    run("refresh")
+    reply(dict(good, failedSteps=["exit_interrupted"], canRetryRestore=True))
+    retry = find(root, "presentation-retry")
+    check("Some settings could not be restored." in find(root, "presentation-impact").property("text")
+          and retry and retry.property("text") == "Retry restore",
+          "An interrupted exit is offered as a restore, not as an activation retry")
+    run("refresh")
+    reply(dict(active=False))
     root.setProperty("panelOpen", False)
     run("refresh")
     run("shortcut")

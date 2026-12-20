@@ -950,10 +950,70 @@ def cmd_enter(args, state_path, bridge):
 
 
 def _reload_exclusion_list(bridge):
-    """Ask a loaded exclusion script to read ExcludedApps again; False if it may not have."""
+    """Ask a loaded exclusion script to read ExcludedApps again.
+
+    True once KWin took the request, False when the script is not loaded, None when that is
+    unknown or KWin refused, so the list in use may be older.
+    """
     # The user can enable the script in KWin without Presentation, and it reads the list only
     # on reconfigure.
-    return bridge.probe_kwin_script_loaded() is True and bridge.kwin_reconfigure()
+    loaded = bridge.probe_kwin_script_loaded()
+    if loaded is False:
+        return False
+    if loaded is True and bridge.kwin_reconfigure():
+        return True
+    bridge.warnings.append("KWin may not have reloaded the excluded apps list.")
+    return None
+
+
+def _reload_failed(applied, reloaded):
+    """Presentation's exclusions need their script loaded; a user's script only once it is."""
+    return reloaded is not True if applied.get("excludeApps") else reloaded is None
+
+
+def _read_list(bridge):
+    """The saved ExcludedApps, _UNSET_SENTINEL when the key is absent, or None if unreadable."""
+    ok, raw = bridge.kread_checked(
+        "kwinrc", f"Script-{KWIN_SCRIPT_NAME}", "ExcludedApps", default=_UNSET_SENTINEL
+    )
+    return raw if ok else None
+
+
+def _save_list(bridge, applied, value):
+    """Save ExcludedApps, or keep it pending with the value it was to replace. True once saved."""
+    current = value
+    # A failed write can still have saved the value.
+    if not bridge.kwrite("kwinrc", f"Script-{KWIN_SCRIPT_NAME}", "ExcludedApps", value):
+        current = _read_list(bridge)
+    if current == value:
+        applied.pop("pendingExcludedApps", None)
+        applied.pop("pendingExcludedAppsOver", None)
+        return True
+    # The newest list replaces an older pending one. A retry writes it only over this value, so a
+    # list saved since then, also in KWin's own settings, wins. None means it was unreadable.
+    applied["pendingExcludedApps"] = value
+    applied["pendingExcludedAppsOver"] = current
+    return False
+
+
+def _replay_pending_list(bridge, applied):
+    """Save a pending list unless the list it was to replace changed. True once none is pending."""
+    pending = applied.get("pendingExcludedApps")
+    if not isinstance(pending, str):
+        return True
+    current = _read_list(bridge)
+    if current is None:
+        return False
+    if current != pending:
+        over = applied.get("pendingExcludedAppsOver")
+        if over is None or current != over:
+            # A newer list may have been saved since; never overwrite it with an older request.
+            bridge.warnings.append("An unsaved list of excluded apps was dropped because the saved list may have changed.")
+        else:
+            return _save_list(bridge, applied, pending)
+    applied.pop("pendingExcludedApps", None)
+    applied.pop("pendingExcludedAppsOver", None)
+    return True
 
 
 def _retry_settings(action, state, state_path, bridge, custom_excluded=None):
@@ -962,7 +1022,17 @@ def _retry_settings(action, state, state_path, bridge, custom_excluded=None):
         return _build_status_payload(action, state, bridge)
     applied = state.setdefault("applied", {})
     if applied.get("failedRestoreSteps"):
-        return _build_status_payload(action, state, bridge)
+        if custom_excluded is not None:
+            # Restoring comes first, and the list must not reach a script that is being turned off.
+            bridge.warnings.append("The list of excluded apps was not saved.")
+        payload = _build_status_payload(action, state, bridge)
+        if custom_excluded is not None:
+            payload["error"] = "restore_pending"
+            payload["message"] = (
+                "Presentation is still restoring settings, so the list of excluded apps was not saved. "
+                "Finish turning Presentation off, or use update-apps."
+            )
+        return payload
     pending_retry = list(applied.get("failedEnterSteps") or [])
     if pending_retry or custom_excluded is not None:
         prev_ex = state.get("previous", {}).get("excludeApps", {})
@@ -970,16 +1040,12 @@ def _retry_settings(action, state, state_path, bridge, custom_excluded=None):
         still_failed = []
         wrote_custom_excluded = False
         if custom_excluded is not None:
-            if not bridge.kwrite("kwinrc", f"Script-{KWIN_SCRIPT_NAME}", "ExcludedApps", custom_excluded):
-                applied["pendingExcludedApps"] = custom_excluded
+            if not _save_list(bridge, applied, custom_excluded):
                 still_failed.append("excludeApps")
             else:
                 wrote_custom_excluded = True
-                applied.pop("pendingExcludedApps", None)
-                if "excludeApps" not in pending_retry:
-                    reloaded = _reload_exclusion_list(bridge)
-                    if applied.get("excludeApps") and not reloaded:
-                        still_failed.append("excludeApps")
+                if "excludeApps" not in pending_retry and _reload_failed(applied, _reload_exclusion_list(bridge)):
+                    still_failed.append("excludeApps")
         for step in pending_retry:
             if step == "dnd" and applied.get("dnd"):
                 ok1 = bridge.kwrite("plasmanotifyrc", "Notifications", "CriticalInDndMode", "false", value_type="bool")
@@ -990,12 +1056,8 @@ def _retry_settings(action, state, state_path, bridge, custom_excluded=None):
                 if not bridge.set_desktop_icons_hidden(True):
                     still_failed.append("hideIcons")
             elif step == "excludeApps" and applied.get("excludeApps"):
-                ok_list = True
-                pending_list = applied.get("pendingExcludedApps")
-                if isinstance(pending_list, str) and not wrote_custom_excluded:
-                    ok_list = bridge.kwrite("kwinrc", f"Script-{KWIN_SCRIPT_NAME}", "ExcludedApps", pending_list)
-                    if ok_list:
-                        applied.pop("pendingExcludedApps", None)
+                # A list passed in this call had its one write attempt above.
+                ok_list = wrote_custom_excluded if custom_excluded is not None else _replay_pending_list(bridge, applied)
                 ok_act = bridge.kwrite("kwinrc", f"Script-{KWIN_SCRIPT_NAME}", "Active", "true", value_type="bool")
                 ok_plug = True
                 if prev_plugin_enabled.lower() != "true" and not applied.get("enabledPluginByUs"):
@@ -1009,16 +1071,12 @@ def _retry_settings(action, state, state_path, bridge, custom_excluded=None):
                 if not (ok_list and ok_act and ok_plug and ok_rec and loaded) and "excludeApps" not in still_failed:
                     still_failed.append("excludeApps")
             elif step == "excludeApps":
-                # Without Presentation's exclusions only the list is pending. The script belongs to
-                # the user, so never enable it or record it as Presentation's.
-                pending_list = applied.get("pendingExcludedApps")
-                if isinstance(pending_list, str) and custom_excluded is None:
-                    if bridge.kwrite("kwinrc", f"Script-{KWIN_SCRIPT_NAME}", "ExcludedApps", pending_list):
-                        applied.pop("pendingExcludedApps", None)
-                    elif "excludeApps" not in still_failed:
-                        still_failed.append("excludeApps")
+                # Without Presentation's exclusions only the list and its reload are pending. The
+                # script belongs to the user, so never enable it or record it as Presentation's.
                 if "excludeApps" not in still_failed:
-                    _reload_exclusion_list(bridge)
+                    saved = wrote_custom_excluded if custom_excluded is not None else _replay_pending_list(bridge, applied)
+                    if not saved or _reload_exclusion_list(bridge) is None:
+                        still_failed.append("excludeApps")
             elif step == "virtualDesktop" and applied.get("virtualDesktop"):
                 existing_id = str(applied.get("createdDesktopId") or "")
                 vd_ok, cur_desktop_id, cur_count, cur_desktops = bridge.probe_virtual_desktops_checked()
@@ -1158,12 +1216,8 @@ def _start_presentation(state_path, bridge, options, custom_excluded, reduced_mo
     # plugin key when needed, reconfigure KWin, and wait for KWin's async reconfigureTimer to load.
     if options["excludeApps"]:
         ok_ex = True
-        if custom_excluded is not None:
-            if not bridge.kwrite("kwinrc", f"Script-{KWIN_SCRIPT_NAME}", "ExcludedApps", custom_excluded):
-                state["applied"]["pendingExcludedApps"] = custom_excluded
-                ok_ex = False
-            else:
-                state["applied"].pop("pendingExcludedApps", None)
+        if custom_excluded is not None and not _save_list(bridge, state["applied"], custom_excluded):
+            ok_ex = False
         if not bridge.kwrite("kwinrc", f"Script-{KWIN_SCRIPT_NAME}", "Active", "true", value_type="bool"):
             ok_ex = False
         if prev_plugin_enabled.lower() != "true":
@@ -1261,6 +1315,16 @@ def cmd_exit(args, state_path, bridge):
         if applied.get("dnd"):
             planned.append("dnd_restore")
         return _build_status_payload("exit", state, bridge, dry_run=True, planned=planned)
+
+    if not applied.get("failedRestoreSteps"):
+        # Record the exit before changing anything, so one stopped part-way is resumed as a restore
+        # rather than offered as an activation retry. Turning Presentation off must not depend on it.
+        applied["failedRestoreSteps"] = ["exit_interrupted"]
+        state["applied"] = applied
+        try:
+            save_state_atomic(state_path, state)
+        except OSError:
+            pass  # A failed exit saves its own steps below, and a full exit removes the snapshot.
 
     failures = []
 
@@ -1439,29 +1503,30 @@ def cmd_update_apps(args, state_path, bridge):
     state = load_state(state_path)
     if args.dry_run:
         return _build_status_payload("update-apps", state, bridge, dry_run=True, planned=["kwin_exclude_apps_update"])
-    if not bridge.kwrite("kwinrc", f"Script-{KWIN_SCRIPT_NAME}", "ExcludedApps", cleaned):
+    active = bool(state and state.get("active"))
+    applied = state.get("applied") if active and isinstance(state.get("applied"), dict) else {}
+    before = json.dumps(applied, sort_keys=True)
+    saved = _save_list(bridge, applied, cleaned)
+    reload_failed = saved and _reload_failed(applied, _reload_exclusion_list(bridge))
+    steps = list(applied.get("failedEnterSteps") or [])
+    if not saved or reload_failed:
+        if "excludeApps" not in steps:
+            steps.append("excludeApps")
+    elif not applied.get("excludeApps") and "excludeApps" in steps:
+        # Without Presentation's exclusions the step held only an older list and its reload, which
+        # this update replaced.
+        steps.remove("excludeApps")
+    if steps != (applied.get("failedEnterSteps") or []):
+        applied["failedEnterSteps"] = steps
+    if active and json.dumps(applied, sort_keys=True) != before:
+        state["applied"] = applied
+        save_state_atomic(state_path, state)
+    if not saved:
         raise PresentationError(
             "config_write_failed",
             "Could not save excluded apps configuration.",
             exit_code=1,
         )
-    reloaded = _reload_exclusion_list(bridge)
-    if state and state.get("active"):
-        applied = state.get("applied") if isinstance(state.get("applied"), dict) else {}
-        changed = applied.pop("pendingExcludedApps", None) is not None
-        # Only a failure for exclusions Presentation applied needs a retry.
-        if applied.get("excludeApps") and not reloaded:
-            pending = applied.setdefault("failedEnterSteps", [])
-            if "excludeApps" not in pending:
-                pending.append("excludeApps")
-                changed = True
-        elif not applied.get("excludeApps") and "excludeApps" in (applied.get("failedEnterSteps") or []):
-            # Without Presentation's exclusions the step held only the list this update replaced.
-            applied["failedEnterSteps"] = [step for step in applied["failedEnterSteps"] if step != "excludeApps"]
-            changed = True
-        if changed:
-            state["applied"] = applied
-            save_state_atomic(state_path, state)
     return _build_status_payload("update-apps", state, bridge)
 
 

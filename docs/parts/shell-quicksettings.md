@@ -1890,19 +1890,33 @@ adds a new `plasma5support` `executable` DataSource: both reuse `Backend.execSer
   which did not mark a failed exit, so `status` still lists its failed steps but `retry` does not
   reapply them; turning Presentation off resumes the restore. Without an identifier the page
   offers no retry and asks the user to turn Presentation off, not to turn it back on.
+  Before changing anything, `exit` records the restore step `exit_interrupted` unless restore
+  steps are already recorded, so an exit stopped part way resumes as a restore. If that
+  checkpoint cannot be saved, the exit goes on. `status` does not take the lock, so it can show
+  this step while another process is still turning Presentation off. During an unfinished
+  restore, `enter` with a list saves nothing and returns `restore_pending` with exit status 1;
+  `update-apps` still saves it.
   The snapshot records the desktop switch, app exclusion key and both Do Not Disturb keys
   separately. A partial restore leaves completed operations alone on the next attempt. If the
   helper disabled the plugin, it waits for confirmation that the script unloaded. An older
-  helper ignores these checkpoints, so finish a pending restore before downgrading.
+  helper ignores these checkpoints and records no restore marker of its own, so turn
+  Presentation off with the newer helper and confirm the snapshot is gone before downgrading.
 - `excludedAppsKnown` distinguishes an unreadable list from an unset key with valid defaults.
   The page sends a list on entry only after an edit. If KWin cannot reload a live list change,
   `excludeApps` stays in `failedEnterSteps` for retry. A failed restore takes priority over
   activation failures and hides the earlier switch positions, since some settings may be off.
   The active flag alone does not confirm that all settings took effect. `update-apps` and a list
   passed to `enter` during a session also reload a script the user enabled in KWin without
-  Presentation. In that case `excludeApps` stands only for a list that could not be saved: retry
-  saves it and reloads the script without enabling it or recording it as Presentation's, and a
-  newer list replaces it.
+  Presentation. In that case `excludeApps` stands only for a list that could not be saved or a
+  reload KWin may not have done: retry saves the list and reloads the script without enabling it
+  or recording it as Presentation's. A script that is not loaded needs no reload, and an unknown
+  state counts as a failed one.
+- A list that could not be saved stays pending with the value it was to replace, and a retry
+  writes it only over that value. If the list has changed since, also through the script's own
+  settings in KWin, or could not be read at the time, the pending list is dropped with a warning
+  instead. A failed read keeps it pending, and a list that a reported failure saved anyway counts
+  as saved. The newest list from `enter` or `update-apps` replaces an older pending one, even if
+  it could not be saved either, and a pending list ends with its session.
 - **Five reversible privacy controls (`packages/presentation/plasma-fusion-presentation`):**
   persists an atomic `0600` (`O_NOFOLLOW`) restoration snapshot to
   `${XDG_CONFIG_HOME:-~/.config}/plasmafusion-presentation-state.json` before mutating any session
