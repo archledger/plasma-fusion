@@ -580,6 +580,9 @@ def test_presentation():
     reply(failed)
     check("Do Not Disturb" in find(root, "presentation-impact").property("text"),
           "Reopening identifies the setting that still needs restoring")
+    check(not find(root, "presentation-exclude-apps-switch") and not find(root, "presentation-excluded-apps-field")
+          and "already be off" in find(root, "presentation-impact").property("text"),
+          "A partial exit cannot imply the old protection is still active")
     retry = find(root, "presentation-retry")
     check(retry and retry.property("text") == "Retry restore", "Restore action survives a status refresh")
     root.setProperty("touch", True)
@@ -630,6 +633,14 @@ def test_presentation():
     reply(dict(good, partial=True, failedEnterSteps=["hideIcons"], warnings=[]))
     check("turn Presentation off" in find(root, "presentation-impact").property("text")
           and not find(root, "presentation-retry"), "An older helper keeps manual recovery guidance")
+    view.close()
+    view, root = load(PRESENTATION)
+    reply(dict(active=False, excludedAppsKnown=False, excludedApps="", warnings=["Could not read exclusions"]))
+    check(root.property("summary") == "Unverified", "Unreadable exclusions cannot imply a known list")
+    click(view, find(root, "presentation-master-switch"))
+    check(root.property("command").endswith("'enter'") and "--excluded-apps" not in root.property("command"),
+          "Entering without an app list never writes fallback defaults over the user's list")
+    reply(good)
     view.close()
 
 

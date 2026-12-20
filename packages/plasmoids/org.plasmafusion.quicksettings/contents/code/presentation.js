@@ -49,6 +49,7 @@ function defaultState() {
         canRetry: false,
         canRetryRestore: false,
         exclusionUnverified: false,
+        excludedAppsKnown: false,
         reducedMotion: false,
         cursorFxSkippedReducedMotion: false,
         virtualScreenSupported: false,
@@ -234,10 +235,12 @@ function statusKind(result) {
 }
 
 function messages(values) {
-    if (!Array.isArray(values)) {
-        return [];
-    }
-    return [...new Set(values.filter(v => typeof v === "string" && v.trim().length > 0))];
+    return [...new Set(values || [])];
+}
+
+function validMessages(values) {
+    return values === undefined || (Array.isArray(values)
+        && values.every(value => typeof value === "string" && value.trim().length > 0));
 }
 
 function parseHelperResult(exitCode, stdout) {
@@ -267,8 +270,8 @@ function parseHelperResult(exitCode, stdout) {
     if (!payload || typeof payload !== "object" || Array.isArray(payload) || typeof payload.active !== "boolean"
             || (payload.partial !== undefined && typeof payload.partial !== "boolean")
             || (payload.error !== undefined && typeof payload.error !== "string")
-            || ["warnings", "failedSteps", "failedEnterSteps"].some(key =>
-                payload[key] !== undefined && !Array.isArray(payload[key]))) {
+            || !validMessages(payload.warnings) || !validMessages(payload.failedSteps)
+            || !validMessages(payload.failedEnterSteps)) {
         return {
             ok: false,
             missingHelper: false,
@@ -284,6 +287,9 @@ function parseHelperResult(exitCode, stdout) {
     const failedSteps = messages(payload.failedSteps);
     const failedEnterSteps = messages(payload.failedEnterSteps);
     const restoring = error === "restore_failed" || failedSteps.length > 0;
+    const listKnown = typeof payload.excludedApps === "string"
+        && (payload.excludedAppsKnown === undefined || payload.excludedAppsKnown === true);
+    const checkExclusions = !restoring && optsIn.excludeApps !== false;
     const state = {
         active: payload.active === true,
         partial: payload.partial === true,
@@ -291,9 +297,10 @@ function parseHelperResult(exitCode, stdout) {
         failedSteps: failedSteps,
         canRetry: payload.active && !error && !restoring && payload.canRetry === true && failedEnterSteps.length > 0,
         canRetryRestore: payload.active && restoring && payload.canRetryRestore === true,
-        exclusionUnverified: payload.active && !restoring && optsIn.excludeApps !== false
-            && (payload.kwinScriptLoaded !== true || payload.kwinScriptActive !== true
-                || typeof payload.excludedApps !== "string" || !payload.excludedApps.trim()),
+        excludedAppsKnown: listKnown,
+        exclusionUnverified: checkExclusions && (payload.excludedAppsKnown === false
+            || (payload.active && (payload.kwinScriptLoaded !== true || payload.kwinScriptActive !== true
+                || !listKnown || !validateExcludedApps(payload.excludedApps).cleaned))),
         reducedMotion: payload.reducedMotion === true,
         cursorFxSkippedReducedMotion: payload.cursorFxSkippedReducedMotion === true,
         virtualScreenSupported: payload.virtualScreenSupported === true,

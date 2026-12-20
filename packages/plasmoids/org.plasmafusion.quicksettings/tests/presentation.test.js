@@ -249,6 +249,10 @@ assert.strictEqual(statusKind(parseHelperResult(0, "{}")), "unverified");
 assert.strictEqual(statusKind(parseHelperResult(0, '{"active":"false"}')), "unverified");
 assert.strictEqual(statusKind(parse({ warnings: "not an array" })), "unverified");
 assert.strictEqual(statusKind(parse({ partial: "false" })), "unverified");
+for (const bad of [{ warnings: [1] }, { failedSteps: [{}] }, { failedEnterSteps: [null] },
+                   { excludedApps: ", ," }, { excludedApps: "../invalid" }, { excludedAppsKnown: false }]) {
+    assert.strictEqual(statusKind(parse(bad)), "unverified", JSON.stringify(bad));
+}
 assert.strictEqual(statusKind(parseHelperResult(1, "")), "unverified");
 assert.strictEqual(statusKind(parse({ error: "missing_helper", active: false })), "unverified");
 assert.strictEqual(parse({ partial: true, failedEnterSteps: ["hideIcons"] }).state.canRetry, false);

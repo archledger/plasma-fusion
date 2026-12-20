@@ -1870,7 +1870,8 @@ adds a new `plasma5support` `executable` DataSource: both reuse `Backend.execSer
 - The page and tile use the same `PresentationController.qml` even when the page closes during
   a request. **Partial** means a requested setting failed. **Unverified** covers other warnings,
   unreadable status and an exclusion that cannot be confirmed. **Restore failed** takes priority
-  over activation warnings. **Active** describes the mode; always check the receiving view.
+  over activation warnings. The tile uses its full foreground color for the status to maintain
+  contrast on an active tile. **Active** describes the mode; always check the receiving view.
 - The page lists warnings before virtual-screen tips. **Check again** reads status only.
   **Retry failed settings** and **Retry restore** appear when the helper supports those actions.
   With the sheet closed, a shortcut that needs attention shows **Check Presentation settings**
@@ -1881,6 +1882,13 @@ adds a new `plasma5support` `executable` DataSource: both reuse `Backend.execSer
   any pending app list. It cannot start a new session. After a failed `exit`, `status` reports
   the remaining `failedSteps` and `canRetryRestore` until `exit` finishes restoration.
   `retry --restore` resumes an unfinished exit only, so a stale retry cannot end a new session.
+  The snapshot records the desktop switch, app exclusion key and both Do Not Disturb keys
+  separately. A partial restore leaves completed operations alone on the next attempt. If the
+  helper disabled the plugin, it waits for confirmation that the script unloaded.
+- `excludedAppsKnown` distinguishes an unreadable list from an unset key with valid defaults.
+  The page sends a list on entry only after an edit. If KWin cannot reload a live list change,
+  `excludeApps` stays in `failedEnterSteps` for retry. A failed restore takes priority over
+  activation failures and hides the earlier switch positions, since some settings may be off.
   The active flag alone does not confirm that all settings took effect.
 - **Five reversible privacy controls (`packages/presentation/plasma-fusion-presentation`):**
   persists an atomic `0600` (`O_NOFOLLOW`) restoration snapshot to

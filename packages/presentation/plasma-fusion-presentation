@@ -334,7 +334,7 @@ def find_kwin_script(env, override=None):
 
 def _parse_busctl_bool(stdout):
     tokens = str(stdout or "").strip().split()
-    if len(tokens) >= 2 and tokens[0] == "b":
+    if len(tokens) == 2 and tokens[0] == "b" and tokens[1].lower() in ("true", "false"):
         return tokens[1].lower() == "true"
     return None
 
@@ -465,9 +465,8 @@ class SessionBridge:
             "s",
             KWIN_SCRIPT_NAME,
         )
-        if res.returncode != 0:
-            return False
-        return _parse_busctl_bool(res.stdout) is True
+        # A failed probe cannot confirm that the script has unloaded.
+        return _parse_busctl_bool(res.stdout) if res.returncode == 0 else None
 
     def probe_virtual_desktops_checked(self):
         cur_res = self.busctl(
@@ -764,7 +763,9 @@ def _build_status_payload(action, state, bridge, dry_run=False, virtual_screen_i
     excluded_ok, excluded_raw = bridge.kread_checked(
         "kwinrc", f"Script-{KWIN_SCRIPT_NAME}", "ExcludedApps", default=_UNSET_SENTINEL
     )
-    if not excluded_ok or excluded_raw == _UNSET_SENTINEL:
+    if not excluded_ok:
+        excluded_apps = ""
+    elif excluded_raw == _UNSET_SENTINEL:
         excluded_apps = DEFAULT_EXCLUDED_APPS
     else:
         excluded_apps = excluded_raw
@@ -788,6 +789,8 @@ def _build_status_payload(action, state, bridge, dry_run=False, virtual_screen_i
 
     applied = state.get("applied", {}) if isinstance(state, dict) else {}
     warnings = list(bridge.warnings)
+    if not excluded_ok and opts["excludeApps"]:
+        warnings.append("Could not read the excluded apps list.")
     persisted_failed = [
         str(s) for s in (applied.get("failedEnterSteps") or []) if isinstance(s, str) and s
     ]
@@ -827,7 +830,8 @@ def _build_status_payload(action, state, bridge, dry_run=False, virtual_screen_i
         "virtualScreenSupported": virtual_screen_supported,
         "virtualScreenSourceTypes": source_types,
         "excludedApps": excluded_apps,
-        "kwinScriptLoaded": kwin_script_loaded,
+        "excludedAppsKnown": excluded_ok,
+        "kwinScriptLoaded": kwin_script_loaded is True,
         "kwinScriptActive": kwin_script_active,
         "options": opts,
         "virtualDesktopId": str(applied.get("createdDesktopId", "")),
@@ -954,8 +958,9 @@ def _retry_settings(action, state, state_path, bridge, custom_excluded=None):
             else:
                 wrote_custom_excluded = True
                 applied.pop("pendingExcludedApps", None)
-                if "excludeApps" not in pending_retry and bridge.probe_kwin_script_loaded():
-                    bridge.kwin_reconfigure()
+                if "excludeApps" not in pending_retry and applied.get("excludeApps"):
+                    if not bridge.probe_kwin_script_loaded() or not bridge.kwin_reconfigure():
+                        still_failed.append("excludeApps")
         for step in pending_retry:
             if step == "dnd" and applied.get("dnd"):
                 ok1 = bridge.kwrite("plasmanotifyrc", "Notifications", "CriticalInDndMode", "false", value_type="bool")
@@ -1272,8 +1277,10 @@ def cmd_exit(args, state_path, bridge):
             vd_ok = False
             failures.append("virtual_desktop_probe")
         else:
-            if prev_id and prev_id in live_ids:
-                if not bridge.set_current_desktop(prev_id):
+            if prev_id and prev_id in live_ids and not applied.get("desktopRestored"):
+                if bridge.set_current_desktop(prev_id):
+                    applied["desktopRestored"] = True
+                else:
                     vd_ok = False
                     failures.append("virtual_desktop_switch")
             if created_id and created_id in live_ids and len(live_ids) > 1:
@@ -1291,16 +1298,19 @@ def cmd_exit(args, state_path, bridge):
     if applied.get("excludeApps"):
         prev_ex = previous.get("excludeApps", {})
         prev_active_raw = str(prev_ex.get("activeRaw", ""))
-        if prev_active_raw.lower() in ("true", "false"):
+        if applied.get("exclusionActiveRestored"):
+            ex_ok = True
+        elif prev_active_raw.lower() in ("true", "false"):
             ex_ok = bridge.kwrite(
                 "kwinrc", f"Script-{KWIN_SCRIPT_NAME}", "Active", prev_active_raw.lower(), value_type="bool"
             )
         else:
             ex_ok = bridge.kwrite("kwinrc", f"Script-{KWIN_SCRIPT_NAME}", "Active", delete=True)
-        if not ex_ok:
+        if ex_ok:
+            applied["exclusionActiveRestored"] = True
+        else:
             failures.append("kwin_exclude_apps_config")
 
-        disabled_plugin = False
         if applied.get("enabledPluginByUs"):
             prev_plugin_raw = str(prev_ex.get("pluginEnabledRaw", ""))
             if prev_plugin_raw.lower() in ("true", "false"):
@@ -1312,7 +1322,7 @@ def cmd_exit(args, state_path, bridge):
             if plugin_ok:
                 applied["enabledPluginByUs"] = False
                 if prev_plugin_raw.lower() != "true":
-                    disabled_plugin = True
+                    applied["awaitingScriptUnload"] = True
             else:
                 ex_ok = False
                 failures.append("kwin_exclude_apps_plugin_config")
@@ -1320,7 +1330,7 @@ def cmd_exit(args, state_path, bridge):
         if applied.get("loadedScriptByUs"):
             if bridge.unload_kwin_script():
                 applied["loadedScriptByUs"] = False
-                disabled_plugin = True
+                applied["awaitingScriptUnload"] = True
             else:
                 ex_ok = False
                 failures.append("kwin_exclude_apps_unload")
@@ -1328,8 +1338,12 @@ def cmd_exit(args, state_path, bridge):
         if not bridge.kwin_reconfigure():
             ex_ok = False
             failures.append("kwin_exclude_apps_reconfigure")
-        elif disabled_plugin:
-            wait_for_kwin_script_loaded(bridge, False)
+        elif applied.get("awaitingScriptUnload"):
+            if wait_for_kwin_script_loaded(bridge, False):
+                applied.pop("awaitingScriptUnload")
+            else:
+                ex_ok = False
+                failures.append("kwin_exclude_apps_unload")
         if ex_ok:
             applied["excludeApps"] = False
 
@@ -1345,7 +1359,10 @@ def cmd_exit(args, state_path, bridge):
         prev_dnd = previous.get("dnd", {})
         prev_crit = str(prev_dnd.get("criticalInDndModeRaw", ""))
         prev_until = str(prev_dnd.get("untilRaw", ""))
-        if prev_crit:
+        # The user may change either key between a partial exit and its retry.
+        if applied.get("criticalRestored"):
+            crit_ok = True
+        elif prev_crit:
             if prev_crit.lower() in ("true", "false"):
                 crit_ok = bridge.kwrite(
                     "plasmanotifyrc", "Notifications", "CriticalInDndMode", prev_crit.lower(), value_type="bool"
@@ -1355,7 +1372,9 @@ def cmd_exit(args, state_path, bridge):
         else:
             crit_ok = bridge.kwrite("plasmanotifyrc", "Notifications", "CriticalInDndMode", delete=True)
 
-        if prev_until:
+        if applied.get("untilRestored"):
+            until_ok = True
+        elif prev_until:
             until_ok = bridge.kwrite("plasmanotifyrc", "DoNotDisturb", "Until", prev_until)
         else:
             until_ok = bridge.kwrite("plasmanotifyrc", "DoNotDisturb", "Until", delete=True)
@@ -1363,6 +1382,8 @@ def cmd_exit(args, state_path, bridge):
         if crit_ok and until_ok:
             applied["dnd"] = False
         else:
+            applied["criticalRestored"] = crit_ok
+            applied["untilRestored"] = until_ok
             failures.append("dnd_restore")
 
     if failures:
@@ -1394,12 +1415,15 @@ def cmd_update_apps(args, state_path, bridge):
         )
     if state and state.get("active"):
         applied = state.get("applied") if isinstance(state.get("applied"), dict) else {}
-        if "pendingExcludedApps" in applied:
-            applied.pop("pendingExcludedApps", None)
+        changed = applied.pop("pendingExcludedApps", None) is not None
+        if applied.get("excludeApps") and (not bridge.probe_kwin_script_loaded() or not bridge.kwin_reconfigure()):
+            pending = applied.setdefault("failedEnterSteps", [])
+            if "excludeApps" not in pending:
+                pending.append("excludeApps")
+                changed = True
+        if changed:
             state["applied"] = applied
             save_state_atomic(state_path, state)
-        if bridge.probe_kwin_script_loaded():
-            bridge.kwin_reconfigure()
     return _build_status_payload("update-apps", state, bridge)
 
 

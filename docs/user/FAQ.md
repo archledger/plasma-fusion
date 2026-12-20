@@ -87,7 +87,9 @@ the feature. The arrow opens its options.
   failed settings** when offered. **Unverified** means Fusion could not
   confirm the status or has a warning for you. Review the warnings and
   choose **Check again** to refresh the status. If turning Presentation
-  off leaves **Restore failed**, choose **Retry restore** to finish.
+  off leaves **Restore failed**, some protections may already be off.
+  Choose **Retry restore** to finish. With an older helper, turn Presentation
+  off again to retry the restore.
   On stock KWin 6.8.4, matching windows are
   hidden in full-screen and region captures and screenshots.
   **Directly sharing a single window over PipeWire

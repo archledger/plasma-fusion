@@ -560,6 +560,131 @@ class PresentationHelperTests(unittest.TestCase):
         self.assertIsNone(self.fake.kconfig[("plasmanotifyrc", ("Notifications",), "CriticalInDndMode")])
         self.assertFalse(state_file.exists(), "state snapshot must be removed once restoration succeeds")
 
+    def test_restore_retry_leaves_completed_operations_alone(self):
+        self.assertEqual(self._run_cli(["enter", "--virtual-desktop"])[0], 0)
+        original = self.fake.run
+
+        def fail_parts(argv, timeout=5.0):
+            if "removeDesktop" in argv or "reconfigure" in argv or (
+                "CriticalInDndMode" in argv and os.path.basename(argv[0]) == "plasma-fusion-config-write"
+            ):
+                return subprocess.CompletedProcess(argv, 1, "", "failed")
+            return original(argv, timeout=timeout)
+
+        self.fake.run = fail_parts
+        code, failed = self._run_cli(["exit"])
+        self.assertEqual(code, 1)
+        self.assertCountEqual(failed["failedSteps"], ["dnd_restore", "virtual_desktop_remove", "kwin_exclude_apps_reconfigure"])
+        self.assertEqual(self.fake.current_desktop, "uuid-work")
+        self.fake.run = original
+        self.fake.current_desktop = "uuid-design"
+        until = ("plasmanotifyrc", ("DoNotDisturb",), "Until")
+        active = ("kwinrc", ("Script-plasmafusion-presentation",), "Active")
+        self.fake.kconfig[until] = "user override"
+        self.fake.kconfig[active] = "false"
+        self.assertEqual(self._run_cli(["retry", "--restore"])[0], 0)
+        self.assertEqual(self.fake.current_desktop, "uuid-design")
+        self.assertEqual(self.fake.kconfig[until], "user override")
+        self.assertEqual(self.fake.kconfig[active], "false")
+        self.assertEqual(len(self.fake.desktops), 2)
+
+    def test_restore_retry_does_not_repeat_critical_setting(self):
+        self.assertEqual(self._run_cli(["enter"])[0], 0)
+        original = self.fake.run
+
+        def fail_until(argv, timeout=5.0):
+            if "Until" in argv and os.path.basename(argv[0]) == "plasma-fusion-config-write":
+                return subprocess.CompletedProcess(argv, 1, "", "failed")
+            return original(argv, timeout=timeout)
+
+        self.fake.run = fail_until
+        self.assertEqual(self._run_cli(["exit"])[0], 1)
+        self.fake.run = original
+        key = ("plasmanotifyrc", ("Notifications",), "CriticalInDndMode")
+        self.fake.kconfig[key] = "true"
+        self.assertEqual(self._run_cli(["exit"])[0], 0)
+        self.assertEqual(self.fake.kconfig[key], "true")
+
+    def test_restore_keeps_snapshot_until_script_unload_is_confirmed(self):
+        self.assertEqual(self._run_cli(["enter"])[0], 0)
+        self.fake.delayed_script_probes = 1000
+        code, failed = self._run_cli(["exit"])
+        self.assertEqual(code, 1)
+        self.assertIn("kwin_exclude_apps_unload", failed["failedSteps"])
+        self.assertTrue(self._run_cli(["status"])[1]["canRetryRestore"])
+        self.fake.delayed_script_probes = 0
+        code, restored = self._run_cli(["retry", "--restore"])
+        self.assertEqual(code, 0)
+        self.assertFalse(restored["active"])
+        self.assertFalse(restored["kwinScriptLoaded"])
+
+    def test_unknown_script_state_is_not_an_unload_confirmation(self):
+        self.assertEqual(self._run_cli(["enter"])[0], 0)
+        original = self.fake.run
+
+        def unreadable(argv, timeout=5.0):
+            if "isScriptLoaded" in argv:
+                return subprocess.CompletedProcess(argv, 0, "b unknown", "")
+            return original(argv, timeout=timeout)
+
+        self.fake.run = unreadable
+        code, result = self._run_cli(["exit"])
+        self.assertEqual(code, 1)
+        self.assertEqual(result["failedSteps"], ["kwin_exclude_apps_unload"])
+        self.fake.run = original
+        self.assertEqual(self._run_cli(["retry", "--restore"])[0], 0)
+
+    def test_reload_of_an_unloaded_exclusion_script_is_retryable(self):
+        self.assertEqual(self._run_cli(["enter"])[0], 0)
+        self.fake.script_loaded = False
+        self.fake.simulate_script_load_failure = True
+        code, changed = self._run_cli(["update-apps", "--excluded-apps", "editor"])
+        self.assertEqual(code, 0)
+        self.assertTrue(changed.get("canRetry"))
+        self.fake.simulate_script_load_failure = False
+        _, result = self._run_cli(["retry"])
+        self.assertTrue(result["kwinScriptLoaded"])
+        self.assertEqual(result["excludedApps"], "editor")
+
+    def test_unreadable_app_list_is_distinct_from_unset(self):
+        _, entered = self._run_cli(["enter"])
+        self.assertEqual(entered["excludedApps"], self.mod.DEFAULT_EXCLUDED_APPS)
+        original = self.fake.run
+
+        def fail_list(argv, timeout=5.0):
+            if "ExcludedApps" in argv and os.path.basename(argv[0]) == "kreadconfig6":
+                return subprocess.CompletedProcess(argv, 1, "", "read failed")
+            return original(argv, timeout=timeout)
+
+        self.fake.run = fail_list
+        _, status = self._run_cli(["status"])
+        self.assertTrue(status["active"])
+        self.assertFalse(status["excludedAppsKnown"])
+        self.assertTrue(status["warnings"])
+        self.assertNotEqual(status["excludedApps"], self.mod.DEFAULT_EXCLUDED_APPS)
+
+    def test_live_exclusion_reload_failure_survives_refresh(self):
+        self.assertEqual(self._run_cli(["enter"])[0], 0)
+        original = self.fake.run
+
+        def fail_reload(argv, timeout=5.0):
+            if "reconfigure" in argv:
+                return subprocess.CompletedProcess(argv, 1, "", "unavailable")
+            return original(argv, timeout=timeout)
+
+        self.fake.run = fail_reload
+        _, changed = self._run_cli(["update-apps", "--excluded-apps", "editor"])
+        self.assertTrue(changed["warnings"])
+        _, status = self._run_cli(["status"])
+        self.assertIn("excludeApps", status["failedEnterSteps"])
+        self.assertTrue(status["canRetry"])
+        self.fake.run = original
+        code, retried = self._run_cli(["retry"])
+        self.assertEqual(code, 0)
+        self.assertEqual(retried["warnings"], [])
+        self.assertEqual(retried["excludedApps"], "editor")
+        self.assertFalse(retried.get("partial", False))
+
     def test_retry_only_replays_failed_settings_and_cannot_start_presentation(self):
         original = self.fake.run
 

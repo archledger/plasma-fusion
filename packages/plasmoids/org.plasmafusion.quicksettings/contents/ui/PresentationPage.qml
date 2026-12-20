@@ -40,7 +40,7 @@ ColumnLayout {
     property bool optCursorFx: true
     property bool optVirtualDesktop: false
     property bool optVirtualScreen: false
-    property string excludedAppsText: Presentation.DEFAULT_EXCLUDED_APPS
+    property string excludedAppsText: ""
     property string validationError: ""
     property bool _userEditedApps: false
 
@@ -157,10 +157,10 @@ ColumnLayout {
             optVirtualDesktop = st.options.virtualDesktop;
             optVirtualScreen = st.options.virtualScreen;
         }
-        if (st.excludedApps === excludedAppsText) {
+        if (st.excludedAppsKnown && st.excludedApps === excludedAppsText) {
             _userEditedApps = false;
         }
-        if (!_userEditedApps) {
+        if (st.excludedAppsKnown && !_userEditedApps) {
             excludedAppsText = st.excludedApps;
         }
     }
@@ -171,6 +171,7 @@ ColumnLayout {
         }
         const lines = [];
         if (restoring) {
+            lines.push(i18nc("@info:status", "Privacy settings may already be off."));
             const steps = report.failedSteps;
             if (steps.includes("dnd_restore")) {
                 lines.push(i18nc("@info:status", "Do Not Disturb could not be restored."));
@@ -187,7 +188,7 @@ ColumnLayout {
             if (steps.some(step => step.startsWith("cursor_fx_"))) {
                 lines.push(i18nc("@info:status", "Pointer effects could not be restored."));
             }
-            if (!lines.length) {
+            if (lines.length === 1) {
                 lines.push(i18nc("@info:status", "Some settings could not be restored."));
             }
             if (!report.canRetryRestore) {
@@ -205,7 +206,9 @@ ColumnLayout {
             if (steps.includes("hideIcons")) {
                 lines.push(i18nc("@info:status", "Desktop icons may still be visible."));
             }
-            if (report.exclusionUnverified || steps.includes("excludeApps")) {
+            if (report.exclusionUnverified && !report.excludedAppsKnown) {
+                lines.push(i18nc("@info:status", "Check the list of excluded apps before sharing."));
+            } else if (report.exclusionUnverified || steps.includes("excludeApps")) {
                 lines.push(i18nc("@info:status", "Excluded apps may still appear. Check the shared view before presenting."));
             }
             if (steps.includes("virtualDesktop")) {
@@ -229,7 +232,8 @@ ColumnLayout {
             cursorFx: optCursorFx,
             virtualDesktop: optVirtualDesktop,
             virtualScreen: optVirtualScreen && virtualScreenSupported,
-            excludedApps: excludedAppsText,
+            // An unreadable or stale list must never replace the saved one on entry.
+            excludedApps: _userEditedApps ? excludedAppsText : undefined,
         };
     }
 
@@ -275,8 +279,6 @@ ColumnLayout {
             if (cmd !== "") {
                 controller.run(cmd, false, false);
             }
-        } else if (!active) {
-            _userEditedApps = false;
         }
     }
 
@@ -389,6 +391,7 @@ ColumnLayout {
     // Individual subsystem toggles (applied on Enter; disabled while busy or while active so the
     // curtain restores cleanly to its captured snapshot).
     ColumnLayout {
+        visible: !page.restoring
         Layout.fillWidth: true
         Layout.minimumWidth: 0
         spacing: page.metrics.px(8)
@@ -521,7 +524,7 @@ ColumnLayout {
         Layout.fillWidth: true
         Layout.minimumWidth: 0
         spacing: page.metrics.px(6)
-        visible: page.optExcludeApps
+        visible: page.optExcludeApps && !page.restoring
 
         FText {
             Layout.fillWidth: true
@@ -550,7 +553,7 @@ ColumnLayout {
                 maximumLength: Presentation.MAX_EXCLUDED_APPS_LENGTH
                 placeholderText: i18nc("@info:placeholder", "keepassxc,1password,bitwarden,signal")
                 Accessible.name: i18nc("@label:textbox", "Excluded apps")
-                enabled: !page.busy && !page.restoring
+                enabled: !page.busy && page.report.excludedAppsKnown
                 onTextEdited: {
                     page._userEditedApps = true;
                     page.excludedAppsText = text;
@@ -605,7 +608,7 @@ ColumnLayout {
         metrics: page.metrics
         px: 11
         color: page.pal.secondary
-        text: i18nc("@info", "Full-screen, region, and screenshot captures exclude listed apps on stock KWin 6.8.4; direct per-window PipeWire capture redaction requires full-profile KWin v6.8.4-pf2.")
+        text: i18nc("@info", "Check the shared view. On stock KWin 6.8.4, working exclusions cover full screens, regions and screenshots. Excluding a directly shared PipeWire window requires Full KWin v6.8.4-pf2.")
         wrapMode: Text.WordWrap
         elide: Text.ElideNone
     }

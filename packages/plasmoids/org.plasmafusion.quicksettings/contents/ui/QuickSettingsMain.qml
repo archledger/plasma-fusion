@@ -1303,10 +1303,11 @@ ColumnLayout {
             metrics: page.metrics
             title: i18nc("@title tile", "Presentation")
             subtitle: page.backend.presentation ? page.backend.presentation.subtitle
-                                                : i18nc("@info:status Presentation", "Off")
+                                                : i18nc("@info:status Presentation", "Unverified")
+            subForeground: foreground
             iconPath: Icons.presentation
             checked: Boolean(page.backend.presentation && page.backend.presentation.active)
-            available: !page.backend.presentation || (page.backend.presentation.available && !page.backend.presentation.busy)
+            available: !page.backend.presentation || !page.backend.presentation.busy
             hasDetails: true
             detailsText: i18nc("@action:button", "Show presentation privacy options")
             toolTip: (page.backend.presentation && page.backend.presentation.needsAttention)
