@@ -52,4 +52,28 @@ assert.strictEqual(outputLabel(cans), "Headphones");
 assert.strictEqual(outputLabel({ name: cans.name, description: cans.name }), "");
 assert.strictEqual(outputLabel({ description: "Device 12:34:56:78:9A:BC" }), "");
 assert.strictEqual(outputLabel({ description: "<b>Device</b>" }), "");
+for (const description of ["Device 12 34 56 78 9A BC", "Headphones 123456789ABC", "USB Unit_4819"]) {
+    assert.strictEqual(outputLabel({ description, properties: { "device.serial": "Unit_4819" } }), "", description);
+}
+const usb = { name: "alsa_output.usb-Audio.stereo", cardIndex: 4, properties: { "device.bus": "usb" } };
+const card = { index: 4, properties: { "device.serial": "Unit_4819" } };
+const usbKey = outputKey(usb, [card]);
+assert.ok(usbKey);
+assert.strictEqual(outputKey(usb), "", "a reusable USB name alone cannot identify a favorite");
+assert.strictEqual(outputKey({ name: "usb_adapter", properties: { "device.bus": "usb" } }), "");
+assert.strictEqual(outputLabel({ ...usb, description: "DAC unit_4819" }, [card]), "");
+assert.strictEqual(outputLabel({ ...usb, description: "DAC Unit 4819" }, [card]), "");
+assert.strictEqual(outputKey(usb, [{ index: 4, properties: {
+    "device.vendor.name": "Example", "device.product.name": "USB Audio", "device.serial": "Example_USB_Audio",
+} }]), "", "a vendor and model without a unit serial can repeat");
+const replacement = { ...usb, index: 5, cardIndex: 7 };
+assert.strictEqual(nextOutput([a, usbKey], [speakers, replacement], speakers,
+    [{ index: 7, properties: { "device.serial": "Unit_4820" } }]), null, "same name, different card");
+assert.strictEqual(nextOutput([a, usbKey], [speakers, replacement], speakers, [{ ...card, index: 7 }]), replacement);
+assert.strictEqual(nextOutput([a], [speakers, usb], usb), speakers, "can switch away from an unidentifiable USB sink");
+const unplugged = { ...speakers, ports: [{ availability: 1 }, { availability: 2 }], activePortIndex: 1 };
+assert.strictEqual(nextOutput([a, b], [hdmi, unplugged, cans], hdmi, [], 2), cans,
+    "skip an unavailable active route even when another port is available");
+unplugged.ports[1].availability = 0;
+assert.strictEqual(nextOutput([a, b], [hdmi, unplugged, cans], hdmi, [], 2), unplugged);
 console.log("Favorite outputs: selection, identity, commands and labels passed");

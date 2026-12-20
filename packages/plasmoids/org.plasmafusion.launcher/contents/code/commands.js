@@ -88,7 +88,7 @@ var BUILTIN_ACTIONS = [
         title: "Next Favorite Output",
         description: "Switch to the next connected audio output you starred",
         icon: "audio-volume-high",
-        keywords: ["sound", "speakers", "headphones", "headset", "bluetooth", "cycle", "favourite"],
+        keywords: ["sound", "speakers", "headphones", "headset", "cycle", "favourite"],
         dispatch: { kind: "qs", value: "next-favorite-output" },
     },
     {

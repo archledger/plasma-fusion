@@ -150,8 +150,9 @@ Open Quick Settings (`Meta+A`), choose the arrow beside the volume slider and
 star devices in **Sound > Output**. You can also run **Next Favorite Output**
 from launcher search (`Meta+Space`) by typing `headphones` or `speakers`.
 Both methods follow the order you starred the devices. Remove a star and
-add it again to move that device to the end. Ports
-and Bluetooth profiles still use the device menu. A disconnected favorite
+add it again to move that device to the end. A USB device without a serial
+number has no star. You can still select it manually. Use the device menu
+to change ports and Bluetooth profiles. A disconnected favorite
 keeps its place. If Fusion cannot confirm a switch, it opens **Sound**.
 Automatic switching needs `pactl`. Your app-specific audio routes and
 microphone settings remain under your control.

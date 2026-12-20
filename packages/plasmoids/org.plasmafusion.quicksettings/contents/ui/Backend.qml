@@ -740,6 +740,8 @@ Item {
         id: outputSelector
         current: backend.audio.s ? backend.audio.s.sink : null
         outputs: backend.audio.sinkModel
+        cardModel: backend.audio.cardModel
+        unavailablePort: backend.audio.s ? backend.audio.s.unavailablePort : -1
         execService: backend.execService
         onConfirmed: label => {
             // Plasma's audio service owns the output OSD and the user's choice to hide it.

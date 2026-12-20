@@ -13,6 +13,8 @@ Item {
     required property var current
     required property var outputs
     required property var execService
+    property var cardModel: null
+    property int unavailablePort: -1
     readonly property var keys: Favorites.readFavorites(Instances.favoriteOutputs)
     property string message: ""
     signal confirmed(string label)
@@ -24,21 +26,29 @@ Item {
     readonly property QtObject life: QtObject { property bool alive: true }
     Component.onDestruction: life.alive = false
 
+    component AudioObject: QtObject {
+        required property var model
+        readonly property var device: model.PulseObject ?? model.modelData
+    }
     Instantiator {
         id: rows
         model: selector.outputs
-        delegate: QtObject {
-            required property var model
-            readonly property var device: model.PulseObject ?? model.modelData
-        }
+        delegate: AudioObject {}
+        onObjectRemoved: Qt.callLater(selector.check)
+        onObjectAdded: Qt.callLater(selector.check)
+    }
+    Instantiator {
+        id: cardRows
+        model: selector.cardModel
+        delegate: AudioObject {}
         onObjectRemoved: Qt.callLater(selector.check)
         onObjectAdded: Qt.callLater(selector.check)
     }
 
-    function devices(): var {
+    function objects(source): var {
         const live = [];
-        for (let i = 0; i < rows.count; ++i) {
-            const row = rows.objectAt(i);
+        for (let i = 0; i < source.count; ++i) {
+            const row = source.objectAt(i);
             if (row && row.device) {
                 live.push(row.device);
             }
@@ -46,8 +56,14 @@ Item {
         return live;
     }
 
+    function devices(): var { return objects(rows); }
+
+    function keyFor(device: var): string {
+        return Favorites.outputKey(device, objects(cardRows));
+    }
+
     function toggle(device: var): void {
-        const updated = Favorites.toggleFavorite(keys, Favorites.outputKey(device));
+        const updated = Favorites.toggleFavorite(keys, keyFor(device));
         if (updated === keys) {
             message = i18nc("@info:status", "Remove a favorite before adding another output.");
             return;
@@ -56,13 +72,19 @@ Item {
         message = "";
     }
 
-    function finish(success: bool): void {
-        deadline.stop();
-        ++generation;
+    function finish(success: bool, commandPending: bool): void {
+        // A lost route cancels confirmation immediately, but pactl can still change the default.
+        if (!commandPending) {
+            deadline.stop();
+            ++generation;
+            Instances.outputSwitchOwner = null;
+        }
+        if (!target) {
+            return;
+        }
         target = null;
-        Instances.outputSwitchOwner = null;
         if (success) {
-            confirmed(Favorites.outputLabel(current));
+            confirmed(Favorites.outputLabel(current, objects(cardRows)));
         } else {
             message = i18nc("@info:status", "Could not confirm the switch. Choose an output below.");
             showSound();
@@ -70,29 +92,31 @@ Item {
     }
 
     function check(): void {
-        if (Instances.outputSwitchOwner !== selector) {
+        if (!target || Instances.outputSwitchOwner !== selector) {
             return;
         }
-        const live = Favorites.uniqueOutput(devices(), target.key);
-        if (!live || live !== target.device || live.name !== target.name) {
-            finish(false);
+        const live = Favorites.uniqueOutput(devices(), target.key, objects(cardRows));
+        if (!live || live !== target.device || live.name !== target.name || !targetConnected) {
+            finish(false, !accepted);
         } else if (accepted && current === target.device) {
-            finish(true);
+            finish(true, false);
         }
     }
 
     onCurrentChanged: Qt.callLater(check)
+    readonly property bool targetConnected: !!target && Favorites.connected(target.device, unavailablePort)
+    onTargetConnectedChanged: Qt.callLater(check)
     Timer {
         id: deadline
         interval: 3000
-        onTriggered: selector.finish(false)
+        onTriggered: selector.finish(false, false)
     }
 
     function cycle(): void {
         if (Instances.outputSwitchOwner) {
             return;
         }
-        const next = Favorites.nextOutput(keys, devices(), current);
+        const next = Favorites.nextOutput(keys, devices(), current, objects(cardRows), unavailablePort);
         if (!next || !execService) {
             message = !keys.length ? i18nc("@info:status", "Star outputs to cycle between them.")
                 : i18nc("@info:status", "No other favorite could be selected. Check the connected outputs.");
@@ -100,7 +124,7 @@ Item {
             return;
         }
         message = "";
-        target = { device: next, key: Favorites.outputKey(next), name: next.name };
+        target = { device: next, key: keyFor(next), name: next.name };
         accepted = false;
         Instances.outputSwitchOwner = selector;
         const token = life;
@@ -110,8 +134,8 @@ Item {
             if (!token || !token.alive || selector.generation !== request) {
                 return;
             }
-            if (code !== 0) {
-                selector.finish(false);
+            if (code !== 0 || !selector.target) {
+                selector.finish(false, false);
             } else {
                 selector.accepted = true;
                 selector.check();

@@ -21,6 +21,17 @@ QtObject {
     }
     property string favoriteOutputs: audioSettings.value("outputs", "[]")
     property QtObject outputSwitchOwner: null
+    // A second bar can finish resolving its screen after the first switch has completed.
+    // Keep more nonces than the 16 requests a settling bar can queue.
+    property var outputRequests: []
+
+    function claimOutputRequest(request: string): bool {
+        if (outputRequests.includes(request)) {
+            return false;
+        }
+        outputRequests = outputRequests.slice(-31).concat([request]);
+        return true;
+    }
 
     function saveFavoriteOutputs(value: string): void {
         audioSettings.setValue("outputs", value);

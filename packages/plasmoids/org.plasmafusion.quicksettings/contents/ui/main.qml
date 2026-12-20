@@ -500,12 +500,13 @@ PlasmoidItem {
     Connections {
         target: Plasmoid.configuration
         function onOpenRequestChanged() {
-            const request = Requests.parse(Plasmoid.configuration.openRequest);
+            const payload = Plasmoid.configuration.openRequest;
+            const request = Requests.parse(payload);
             if (request.mode === "") {
                 return;
             }
             if (request.output !== "") {
-                root.runRequest(request.mode, request.output);
+                root.runRequest(request.mode, request.output, payload);
                 return;
             }
             DBus.SessionBus.asyncCall({
@@ -514,10 +515,11 @@ PlasmoidItem {
                 "iface": "org.kde.KWin",
                 "member": "activeOutputName",
                 "arguments": []
-            }, reply => root.runRequest(request.mode, String(reply.value || "")), () => root.runRequest(request.mode, ""));
+            }, reply => root.runRequest(request.mode, String(reply.value || ""), payload),
+               () => root.runRequest(request.mode, "", payload));
         }
     }
-    function runRequest(mode: string, output: string) {
+    function runRequest(mode: string, output: string, payload: string) {
         switch (Requests.decide(output, root.screenName, root.screenSettled, root.leader, false)) {
         case "wait": {
             // Kept until the bar's output is known (2 s at most, then the guess decides): queue
@@ -526,7 +528,7 @@ PlasmoidItem {
             if (next.length >= 16) {
                 next.shift();
             }
-            next.push({ "mode": mode, "output": output });
+            next.push({ "mode": mode, "output": output, "payload": payload });
             waitingRequests = next;
             requestWait.restart();
             return;
@@ -534,7 +536,7 @@ PlasmoidItem {
         case "skip":
             return;
         }
-        performRequest(mode, output);
+        performRequest(mode, output, payload);
     }
     property var waitingRequests: []
     function runWaitingRequest(final: bool): void {
@@ -547,7 +549,7 @@ PlasmoidItem {
         for (let i = 0; i < queue.length; ++i) {
             const request = queue[i];
             if (Requests.decide(request.output, screenName, screenSettled, leader, true) === "act") {
-                performRequest(request.mode, request.output);
+                performRequest(request.mode, request.output, request.payload);
             }
         }
     }
@@ -557,7 +559,7 @@ PlasmoidItem {
         interval: 2000
         onTriggered: root.runWaitingRequest(true)
     }
-    function performRequest(mode: string, output: string): void {
+    function performRequest(mode: string, output: string, payload: string): void {
         console.info("quicksettings: openRequest " + mode + (output !== "" ? " on " + output : ""));
         switch (mode) {
         case "sheet":
@@ -621,7 +623,9 @@ PlasmoidItem {
             backend.osk.toggle();
             break;
         case "next-favorite-output":
-            backend.favoriteOutputs.cycle();
+            if (Instances.claimOutputRequest(payload)) {
+                backend.favoriteOutputs.cycle();
+            }
             break;
         case "toggle-presentation":
             backend.togglePresentation();

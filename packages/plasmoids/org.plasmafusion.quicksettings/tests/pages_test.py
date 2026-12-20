@@ -28,7 +28,7 @@ from PySide6.QtCore import (
 )  # noqa: E402
 from PySide6.QtGui import QFont, QGuiApplication  # noqa: E402
 from PySide6.QtQuick import QQuickItem, QQuickView  # noqa: E402
-from PySide6.QtQml import QQmlExpression, qmlContext  # noqa: E402
+from PySide6.QtQml import QQmlComponent, QQmlExpression, qmlContext  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
 import shiboken6  # noqa: E402
 
@@ -1035,7 +1035,12 @@ Rectangle {
         pal: colors
         metrics: sizes
     }
-    component Output: QtObject { property string name; property string description }
+    component Output: QtObject {
+        property string name
+        property string description
+        property var ports: []
+        property int activePortIndex: 0
+    }
     property Output speakers: Output { name: "alsa_output.analog"; description: "Speakers" }
     property Output headset: Output { name: "bluez_output.12_34_56_78_9A_BC.1"; description: "Headset" }
     property Output hdmi: Output { name: "alsa_output.hdmi"; description: "HDMI" }
@@ -1054,6 +1059,7 @@ Rectangle {
     }
     FavoriteOutputs {
         id: favorites
+        unavailablePort: 2
         current: root.current
         outputs: root.outputs
         execService: runner
@@ -1064,6 +1070,8 @@ Rectangle {
     function complete() { callbacks.shift()(0, ""); }
     function refuse() { callbacks.shift()(1, ""); }
     function switched() { current = headset; }
+    function unplug() { speakers.ports = [{ availability: 2 }, { availability: 1 }]; }
+    function plug() { speakers.ports = []; }
     function disconnect() { outputs = [hdmi, headset]; }
     function reconnect() { outputs = [headset, speakers]; }
 }
@@ -1138,14 +1146,22 @@ def test_favorite_outputs():
     act("cycle")
     act("disconnect")
     check(root.property("fallbacks") == 3, "A target that disappears opens Sound")
+    act("reconnect")
+    act("cycle")
+    check(len(array_value(root.property("calls"))) == 3, "A lost target keeps the pending command reserved")
     act("complete")
     check(array_value(root.property("results")) == ["Headset"] and root.property("fallbacks") == 3,
           "A stale completion cannot announce or retry a lost device")
-    act("reconnect")
+    act("cycle")
+    act("complete")
+    act("unplug")
+    check(root.property("fallbacks") == 4 and array_value(root.property("results")) == ["Headset"],
+          "Losing the active port while waiting for the default invalidates confirmation")
+    act("plug")
     act("cycle")
     act("complete")
     QTest.qWait(3200)
-    check(root.property("fallbacks") == 4 and array_value(root.property("results")) == ["Headset"],
+    check(root.property("fallbacks") == 5 and array_value(root.property("results")) == ["Headset"],
           "An unconfirmed switch times out and opens Sound without announcing success")
     view.close()
     view, root = load(FAVORITE_OUTPUTS, translator)
@@ -1154,6 +1170,18 @@ def test_favorite_outputs():
     click(view, find(root, "favorite-output-1"))
     check(not find(root, "favorite-output-1").property("toggleOn") and root.property("selections") == 0,
           "Unstarring a favorite leaves playback alone")
+    find(root, "sound").setProperty("listMaxHeight", 86)
+    QTest.qWait(80)
+    bounds = find(root, "sound-device-list")
+    find(root, "favorite-output-0").forceActiveFocus(Qt.TabFocusReason)
+    for _ in range(6):
+        QTest.keyClick(view, Qt.Key_Tab)
+        QTest.qWait(40)
+        if view.activeFocusItem() == find(root, "favorite-output-2"):
+            break
+    last = find(root, "favorite-output-2")
+    check(last and last.hasActiveFocus() and last.mapToItem(bounds, QPointF(0, last.height() + 4)).y() <= bounds.height() + .5,
+          "Tab scrolls the focused star and ring into view")
     view.close()
 
 
@@ -1180,6 +1208,7 @@ open_req_logic = (
 
 OPEN_REQUESTS = """
 import QtQuick
+import "%(ui)s/global"
 import "%(ui)s/../code/requests.js" as Requests
 
 Item {
@@ -1194,6 +1223,7 @@ Item {
     property bool clipboardShown: false
     property string requestedPage: ""
     property int popupOpenCalls: 0
+    property bool noFavorites: false
     property int notificationCentreCalls: 0
     property QtObject config: QtObject {
         property string openRequest: ""
@@ -1240,7 +1270,10 @@ Item {
         function togglePresentation() { root.log("togglePresentation"); }
         property QtObject favoriteOutputs: QtObject {
             signal showSound()
-            function cycle() { root.log("favoriteOutputs.cycle"); }
+            function cycle() {
+                root.log("favoriteOutputs.cycle");
+                if (root.noFavorites) showSound();
+            }
         }
         function toggleKillSwitch() { root.log("toggleKillSwitch"); }
     }
@@ -1334,6 +1367,25 @@ QMetaObject.invokeMethod(root, "resetState")
 tab = QMetaObject.invokeMethod(root, "failedSwitch", Qt.DirectConnection, Q_RETURN_ARG(str))
 check(root.property("requestedPage") == "audio" and root.property("popupOpenCalls") == 1 and tab == "output",
       "An unavailable favorite opens Sound on Output, even after an input visit")
+
+# The second bar guesses the same output until its geometry arrives, after the first switch.
+second_bar = QQmlComponent(view.engine())
+second_bar.setData((OPEN_REQUESTS % {"ui": UI.as_uri()}).encode(), QUrl.fromLocalFile(str(UI / "Second.qml")))
+late = second_bar.create()
+assert late is not None, second_bar.errors()
+late.setProperty("leader", False)
+late.setProperty("screenSettled", False)
+for missing in (False, True):
+    for bar in (late, root):
+        QMetaObject.invokeMethod(bar, "resetState")
+        bar.setProperty("noFavorites", missing)
+        QMetaObject.invokeMethod(bar, "sendRequest", Q_ARG(str, f"next-favorite-output:{nonce}"))
+    nonce += 1
+    QMetaObject.invokeMethod(late, "runWaitingRequest", Q_ARG(bool, True))
+    check(root.property("calls").count("favoriteOutputs.cycle") == 1 and root.property("popupOpenCalls") == int(missing)
+          and late.property("calls") == "", "A delayed second bar cannot repeat a switch or open a second Sound page")
+late.deleteLater()
+del late, second_bar
 
 # Mismatched output skips toggle and keeps popup closed.
 QMetaObject.invokeMethod(root, "resetState")
@@ -1637,6 +1689,16 @@ confirm("backend.favoriteOutputs.current = null")
 assert not notices, "a delayed reply should not announce a vanished output"
 confirm()
 assert len(notices) == 1 and "Headset" in notices[0], f"missing fallback notice without the audio service: {{notices}}"
+expression = QQmlExpression(bctx, backend, '''
+    backend.favoriteOutputs.current = {{ name: "usb_device", description: "DAC Unit 4819",
+        properties: {{ "device.serial": "Unit_4819" }} }};
+    backend.favoriteOutputs.target = {{ device: backend.favoriteOutputs.current }};
+    backend.favoriteOutputs.finish(true, false);
+''')
+expression.evaluate()
+assert not expression.hasError(), expression.error().toString()
+QTest.qWait(150)
+assert len(notices) == 2 and notices[-1] and "4819" not in notices[-1], "serial in fallback OSD"
 print("OUTPUT_FEEDBACK_OK")
 print("BACKEND_TOGGLES_OK")
 """,

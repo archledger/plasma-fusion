@@ -214,6 +214,8 @@ for (const query of ["next favorite output", "favorite audio", "headphones", "sw
     }
 }
 assert.deepStrictEqual(matchCommands("next favorite output", "apps", []), []);
+assert.strictEqual(matchCommands("bluetooth", "all", [])[0].id, "open-quicksettings",
+    "searching for Bluetooth should open settings without switching audio");
 assert.strictEqual(BUILTIN_ACTIONS.length, 14, "exactly 14 built-in actions");
 const expectedActions = [
     ["toggle-nightlight", "qs", "toggle-nightlight"],

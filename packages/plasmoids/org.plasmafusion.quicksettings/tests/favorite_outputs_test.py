@@ -60,6 +60,8 @@ Item {
     Controls.FavoriteOutputs {
         id: favorites
         outputs: audio.sinkModel
+        cardModel: audio.cardModel
+        unavailablePort: audio.unavailablePort
         current: audio.sink
         execService: runner
         onConfirmed: label => root.announced = label

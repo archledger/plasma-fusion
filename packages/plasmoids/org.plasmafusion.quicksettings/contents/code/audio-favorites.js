@@ -11,7 +11,16 @@ function sinkName(device) {
         ? name : "";
 }
 
-function outputKey(device) {
+function cardProperties(device, cards) {
+    const card = cards && device.cardIndex !== undefined && cards.find(c => c.index === device.cardIndex);
+    return (card && card.properties) || {};
+}
+
+function normalizedId(value) {
+    return typeof value === "string" ? value.toLowerCase().replace(/[\s_.:-]+/g, "") : "";
+}
+
+function outputKey(device, cards) {
     const name = sinkName(device);
     if (!name) {
         return "";
@@ -21,7 +30,22 @@ function outputKey(device) {
     if (bluez) {
         return "bt:" + bluez[1].toUpperCase();
     }
-    const serial = device.properties && device.properties["device.serial"];
+    const properties = device.properties || {};
+    const card = cardProperties(device, cards);
+    const serial = card["device.serial"] || properties["device.serial"];
+    // A replacement USB device can reuse the same port, model and symbolic name.
+    const usb = [card, properties].some(p => p["device.bus"] === "usb"
+        || /usb/i.test(p["device.bus_path"] || p["device.bus-path"] || p["sysfs.path"] || ""))
+        || /^alsa_output\.usb[-_.]/i.test(name);
+    if (usb) {
+        // udev can supply just vendor_model as ID_SERIAL on devices without a unit serial.
+        const vendor = card["device.vendor.name"] || properties["device.vendor.name"] || "";
+        const product = card["device.product.name"] || properties["device.product.name"] || "";
+        const id = normalizedId(serial);
+        if (!id || id === normalizedId(vendor + "_" + product)) {
+            return "";
+        }
+    }
     if (typeof serial === "string" && (serial.length > 240 || /[\x00-\x1f\x7f]/.test(serial))) {
         return "";
     }
@@ -55,17 +79,22 @@ function toggleFavorite(keys, key) {
     return keys.length < MAX_FAVORITES ? keys.concat([key]) : keys;
 }
 
-function uniqueOutput(devices, key) {
-    const matches = devices.filter(device => outputKey(device) === key);
+function connected(device, unavailablePort) {
+    const port = device && device.ports && device.ports[device.activePortIndex];
+    return !port || unavailablePort === undefined || port.availability !== unavailablePort;
+}
+
+function uniqueOutput(devices, key, cards) {
+    const matches = devices.filter(device => outputKey(device, cards) === key);
     if (matches.length !== 1 || devices.some(device => device !== matches[0] && device.name === matches[0].name)) {
         return null;
     }
     return matches[0];
 }
 
-function nextOutput(keys, devices, current) {
-    const here = outputKey(current);
-    if (!here || uniqueOutput(devices, here) !== current) {
+function nextOutput(keys, devices, current, cards, unavailablePort) {
+    const here = outputKey(current, cards);
+    if (!sinkName(current) || !devices.includes(current) || (here && uniqueOutput(devices, here, cards) !== current)) {
         return null;
     }
     const start = keys.indexOf(here);
@@ -74,8 +103,11 @@ function nextOutput(keys, devices, current) {
         if (key === here) {
             continue;
         }
-        if (devices.some(device => outputKey(device) === key)) {
-            return uniqueOutput(devices, key);
+        if (devices.some(device => outputKey(device, cards) === key)) {
+            const candidate = uniqueOutput(devices, key, cards);
+            if (!candidate || connected(candidate, unavailablePort)) {
+                return candidate;
+            }
         }
     }
     return null;
@@ -87,10 +119,16 @@ function switchCommand(device) {
     return name ? "timeout 2s pactl set-default-sink " + name : "";
 }
 
-function outputLabel(device) {
+function outputLabel(device, cards) {
     const text = device && typeof device.description === "string" ? device.description.trim() : "";
-    if (!text || text === device.name || /[<>\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/.test(text)
-            || /[a-f0-9]{2}(?:[:_-][a-f0-9]{2}){5}/i.test(text)) {
+    if (!text || /[<>\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/.test(text)
+            || /[a-f0-9]{2}(?:[ :_-]*[a-f0-9]{2}){5}/i.test(text)) {
+        return "";
+    }
+    const ids = [device.name, device.properties && device.properties["device.serial"],
+                 cardProperties(device, cards)["device.serial"]];
+    const normalized = normalizedId(text);
+    if (ids.map(normalizedId).some(id => id && normalized.includes(id))) {
         return "";
     }
     return Array.from(text).slice(0, 64).join("");

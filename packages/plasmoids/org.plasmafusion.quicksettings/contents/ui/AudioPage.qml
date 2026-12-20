@@ -9,7 +9,6 @@ import QtQuick.Controls as QQC2
 
 import "components"
 import "components/Icons.js" as Icons
-import "../code/audio-favorites.js" as Favorites
 
 // Audio output chooser opened from the chevron next to the volume slider.
 ColumnLayout {
@@ -96,11 +95,12 @@ ColumnLayout {
             required property var model
             required property int index
             readonly property var device: model.PulseObject
-            readonly property string key: tabs.currentIndex === 0 ? Favorites.outputKey(device) : ""
+            readonly property string key: tabs.currentIndex === 0 && page.favorites ? page.favorites.keyFor(device) : ""
             width: ListView.view.width
             spacing: page.metrics.px(4)
-            onActiveFocusChanged: {
-                if (activeFocus) {
+            readonly property bool focused: selection.activeFocus || star.activeFocus
+            onFocusedChanged: {
+                if (focused) {
                     list.positionViewAtIndex(index, ListView.Contain);
                 }
             }
@@ -143,6 +143,7 @@ ColumnLayout {
                 }
             }
             IconButton {
+                id: star
                 objectName: "favorite-output-" + deviceRow.index
                 // The keyboard ring extends four pixels past the touch target.
                 Layout.rightMargin: 4
