@@ -260,8 +260,10 @@ dock-pinned pairs stay completely untouched and continue to run through `plasma-
   separate `${XDG_CONFIG_HOME:-~/.config}/plasmafusion-workspacesets-apply.ini` and
   `plasmafusion-workspacesets-capture.ini` files via `QtCore.Settings`.
   KWin writes its reply into the same apply file, and the helper reads the whole file back up
-  to 256 KiB. An encoded plan over 255 KiB leaves less than 1 KiB for that reply, so the helper
-  refuses it before writing the file or asking KWin to apply it, and no window moves.
+  to 256 KiB. The helper reserves 1 KiB of it for the INI fields and KWin's reply, and rejects
+  encoded plans over 255 KiB before writing the file or requesting placement, so no window
+  moves. Its plans set `reportMissingScreen: true`; KWin adds `MissingScreen` to the reply
+  only for such plans, so a reply to an older helper keeps its size.
 - On apply, `plasmafusion-placement` ensures target virtual desktops (`1..25`), resolves target
   outputs by monitor name (falling back to the active screen when a saved monitor is unavailable),
   repositions matching running windows in `--reuse` mode, and queues unmatched rules within each

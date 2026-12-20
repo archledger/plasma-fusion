@@ -728,6 +728,10 @@ with ini.open("a") as f:
         self.assertEqual(plain.returncode, 0, plain.stderr)
         self.assertEqual(plain.stdout, "")
         self.assertIn("display", plain.stderr)
+        # KWin sends the display report only to helpers that ask for it.
+        helper = load_helper()
+        request = helper.read_ipc_sections(self.apply_ipc_path)["Apply"]
+        self.assertIs(json.loads(helper.decode_qsettings_value(request["Payload"]))["reportMissingScreen"], True)
 
     def test_auto_slug_plain_output_and_symlink_ipc_refusal(self) -> None:
         res = self.run_cli("save", "Morning Routine!", "--app", "org.kde.konsole.desktop@left")

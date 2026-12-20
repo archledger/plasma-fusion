@@ -580,7 +580,9 @@ Workspace Set` and `Plasma Fusion: Capture Workspace Set` actions and reading/wr
 capture live windows or position 1–12 apps across virtual desktops and monitors with `wsPlaced` /
 `settleSkip` / `quietUntil`, automatic-tiling exclusion, and one-shot late Wayland configure guards
 ([`apppairs.md`](apppairs.md#named-workspace-sets-3-apps)). KWin returns `MatchedIndices`
-and `MissingScreen` with the plan's `AckNonce`. The flag checks exact output names when
+with the plan's `AckNonce`, and adds `MissingScreen` only when the plan sets
+`reportMissingScreen: true`, as the current helper does. Plans from older helpers get the
+older reply, which keeps its size. The flag checks exact output names when
 KWin accepts the plan, including for windows that have yet to open. Slots without a screen
 preference do not trigger it. The actual placement still resolves the output when each
 window arrives, so a later hotplug can change the result.

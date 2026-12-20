@@ -388,8 +388,11 @@ Item {
         }
         pendingWorkspaceSets = WorkspaceSets.enqueuePlan(pendingWorkspaceSets, plan, now);
         wsApplySettings.setValue("MatchedIndices", JSON.stringify(matchedIndices));
-        // Newly launched windows may arrive after the display configuration changes.
-        wsApplySettings.setValue("MissingScreen", WorkspaceSets.hasMissingScreen(plan, Workspace.screens || []));
+        // Older helpers read the reply back with no room for this field, so only plans that ask
+        // for it get it. Newly launched windows may arrive after the display configuration changes.
+        if (plan.reportMissingScreen) {
+            wsApplySettings.setValue("MissingScreen", WorkspaceSets.hasMissingScreen(plan, Workspace.screens || []));
+        }
         wsApplySettings.setValue("AckNonce", plan.nonce);
         wsApplySettings.sync();
     }

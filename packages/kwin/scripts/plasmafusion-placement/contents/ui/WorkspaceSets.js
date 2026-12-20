@@ -226,6 +226,8 @@ function parsePlan(raw) {
         id: typeof data.id === "string" ? data.id : "",
         expiresAtMs: data.expiresAtMs,
         reuse: reuse,
+        // Only a strict true: plans from older helpers get the reply they expect.
+        reportMissingScreen: data.reportMissingScreen === true,
         rules: rules,
         matchedIds: Object.create(null),
         desktopIds: Object.create(null),

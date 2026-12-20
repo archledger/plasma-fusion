@@ -60,6 +60,14 @@ assert.strictEqual(hasMissingScreen(parsedFromJson, outputs), false, "unnamed ta
 assert.strictEqual(hasMissingScreen(parsedFromJson, [outputs[0]]), true, "unplugged DP-1");
 assert.strictEqual(hasMissingScreen(parsedFromJson, [{ name: "DP-10" }]), true, "screen names must match exactly");
 assert.strictEqual(hasMissingScreen(parsedFromJson, outputs), false, "a reconnect clears the warning");
+// Only plans that ask get the display report; an older helper's reply has no room for it.
+assert.strictEqual(parsedFromJson.reportMissingScreen, false, "a plan from an older helper does not ask");
+assert.strictEqual(parsePlan({ ...basePlanObj, reportMissingScreen: true }).reportMissingScreen, true);
+for (const notTrue of [false, "true", 1, {}, null]) {
+    const loose = parsePlan(JSON.stringify({ ...basePlanObj, reportMissingScreen: notTrue }));
+    assert.ok(loose, `a plan with reportMissingScreen ${JSON.stringify(notTrue)} still parses`);
+    assert.strictEqual(loose.reportMissingScreen, false, `only true asks, not ${JSON.stringify(notTrue)}`);
+}
 
 // Invalid plans rejected cleanly.
 for (const bad of [

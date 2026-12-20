@@ -1164,6 +1164,9 @@ def apply_plan_in_kwin(ws: dict[str, object], reuse: bool, env: dict[str, str] |
             "id": ws["id"],
             "expiresAtMs": expires_at_ms,
             "reuse": reuse,
+            # KWin adds MissingScreen to the reply only when asked, so an older helper's reply
+            # keeps its size.
+            "reportMissingScreen": True,
             "apps": ipc_apps,
         },
         separators=(",", ":"),
