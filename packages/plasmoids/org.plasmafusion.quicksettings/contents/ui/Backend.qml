@@ -1940,6 +1940,10 @@ Item {
     function togglePresentation(): bool {
         return presentation.toggle(true);
     }
+    // What this bar's clipboard view shows while Presentation is on: the protection every bar
+    // shares and the period it belongs to (global/Instances.qml).
+    readonly property bool clipboardProtected: Instances.clipboardProtected
+    readonly property int clipboardProtection: Instances.clipboardProtection
 
     // ------------------------------------------------------------------ session / header buttons
     // Copy text from the screen: the helper from the places the setup looks in, in its order

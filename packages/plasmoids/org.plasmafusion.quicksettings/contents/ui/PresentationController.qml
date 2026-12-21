@@ -3,8 +3,10 @@
 
 import QtQuick
 import "../code/presentation.js" as Presentation
+import "global"
 
-// The tile and shortcut outlive the page, including while a restore is in flight.
+// The tile and shortcut outlive the page, including while a restore is in flight. Every request
+// and answer also feeds the clipboard protection that all the bars share (global/Instances.qml).
 QtObject {
     id: controller
 
@@ -51,7 +53,7 @@ QtObject {
         }
     }
 
-    function finish(code: int, stdout: string, shortcut: bool): void {
+    function finish(code: int, stdout: string, shortcut: bool, order: int, activating: bool): void {
         busy = false;
         refreshing = false;
         const parsed = Presentation.parseHelperResult(code, stdout);
@@ -62,6 +64,8 @@ QtObject {
             parsed.state = result.state;
         }
         result = parsed;
+        const known = parsed.ok || parsed.error === "restore_failed";
+        Instances.presentationAnswered(order, activating, known, parsed.state.active);
         // Screen shares can include the OSD. Never pass through helper diagnostics.
         if (needsAttention && !popupOpen && (shortcut || (!parsed.ok && pendingToggles.includes(true)))) {
             attentionRequested(i18nc("@info:osd", "Check Presentation settings"));
@@ -73,25 +77,30 @@ QtObject {
         }
     }
 
-    function run(command: string, status: bool, shortcut: bool): void {
+    // `activating`: the request may start Presentation, so the clipboard views cover before it.
+    function run(command: string, status: bool, shortcut: bool, activating: bool): void {
         const token = life;
         const current = ++generation;
         refreshing = status;
         busy = !status;
+        if (activating) {
+            Instances.clipboardProtectionStarted();
+        }
+        const order = ++Instances.presentationOrder;
         if (!execService || !command) {
-            finish(1, "", shortcut);
+            finish(1, "", shortcut, order, activating);
             return;
         }
         execService.run(command, (code, output) => {
             if (token && token.alive && current === controller.generation) {
-                controller.finish(code, output, shortcut);
+                controller.finish(code, output, shortcut, order, activating);
             }
         });
     }
 
     function refresh(): void {
         if (!busy && !refreshing && (execService || !loading)) {
-            run(Presentation.statusCommand(), true, false);
+            run(Presentation.statusCommand(), true, false, false);
         }
     }
 
@@ -100,7 +109,7 @@ QtObject {
             pendingToggles.push(shortcut);
             return true;
         }
-        run(Presentation.toggleCommand(), false, shortcut);
+        run(Presentation.toggleCommand(), false, shortcut, true);
         return !!execService;
     }
 }

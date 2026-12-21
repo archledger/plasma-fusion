@@ -9,6 +9,7 @@ import QtQuick.Layouts
 
 import "components"
 import "../code/presentation.js" as Presentation
+import "global"
 
 ColumnLayout {
     id: page
@@ -259,12 +260,12 @@ ColumnLayout {
             if (cmd === "") {
                 return;
             }
-            controller.run(cmd, false, false);
+            controller.run(cmd, false, false, true);
             return;
         }
 
         validationError = "";
-        controller.run(Presentation.exitCommand(), false, false);
+        controller.run(Presentation.exitCommand(), false, false, false);
     }
 
     function applyExcludedApps(): void {
@@ -282,7 +283,7 @@ ColumnLayout {
             // if a global shortcut exited it right beforehand.
             const cmd = Presentation.updateAppsCommand(check.cleaned);
             if (cmd !== "") {
-                controller.run(cmd, false, false);
+                controller.run(cmd, false, false, false);
             }
         }
     }
@@ -382,7 +383,7 @@ ColumnLayout {
                     restore: page.report.canRetryRestore,
                     session: page.report.session,
                 });
-                page.controller.run(cmd, false, false);
+                page.controller.run(cmd, false, false, false);
             } else {
                 page.controller.refresh();
             }
@@ -524,6 +525,30 @@ ColumnLayout {
                 : ""
             badgeObjectName: "presentation-reduced-motion-badge"
             onToggled: on => { page.optCursorFx = on; }
+        }
+
+        Rectangle {
+            Layout.fillWidth: true
+            Layout.preferredHeight: page.metrics.hairline
+            color: page.pal.overlay(0.08)
+        }
+
+        // A preference of this computer (Instances.hideClipboardPreviews), not of the session: it
+        // changes only while Presentation is off, as the bars last heard from the helper.
+        SwitchRow {
+            objectName: "presentation-hide-clipboard-row"
+            Layout.fillWidth: true
+            Layout.minimumHeight: Math.max(page.metrics.px(44), page.touchMode ? 44 : 0)
+            pal: page.pal
+            metrics: page.metrics
+            title: i18nc("@option:check", "Hide clipboard previews")
+            subtitle: i18nc("@info", "Cover the clipboard sheet until you reveal it once. Remembered on this computer")
+            checked: Instances.hideClipboardPreviews
+            // Without the helper no answer can come, so there is nothing to wait for.
+            switchEnabled: !page.busy
+                && (Instances.presentationOffConfirmed || !controller.available)
+            switchObjectName: "presentation-hide-clipboard-switch"
+            onToggled: on => Instances.setHideClipboardPreviews(on)
         }
     }
 

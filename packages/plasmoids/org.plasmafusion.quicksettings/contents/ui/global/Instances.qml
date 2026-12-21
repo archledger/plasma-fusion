@@ -103,4 +103,66 @@ QtObject {
     function onScreen(name: string): var {
         return name === "" ? null : items.find(i => i.screenName === name) ?? null;
     }
+
+    // Presentation and the clipboard views (docs/parts/shell-quicksettings.md, "Presentation
+    // Privacy Curtain"). A session belongs to the whole desktop, but the helper answers only the
+    // widget that asked, so every bar keeps one answer here.
+    // The opt-out is this computer's own, in a file outside the panel layouts and the exports. A
+    // missing or unreadable value keeps it on.
+    readonly property Core.Settings privacySettings: Core.Settings {
+        location: Core.StandardPaths.writableLocation(Core.StandardPaths.GenericConfigLocation)
+                  + "/plasmafusion-privacy.ini"
+    }
+    property bool hideClipboardPreviews:
+        privacySettings.value("hideClipboardPreviews", true) !== false
+    // The last answer showed Presentation off. It starts false: until the helper has answered, the
+    // session is not known to be off.
+    property bool presentationOffConfirmed: false
+    // The last readable answer showed a session on (also one only partly applied, or not fully
+    // ended).
+    property bool presentationOn: false
+    // Every request of every bar and every change takes the next number. An answer counts only
+    // while nothing newer came after it, or it describes a state that is already past.
+    property int presentationOrder: 0
+    property int presentationApplied: 0
+    // True while a session is on, is being started, or is not known to be off.
+    readonly property bool clipboardProtected: hideClipboardPreviews && !presentationOffConfirmed
+    // The protection periods so far. A view that was revealed belongs to the period of its reveal.
+    property int clipboardProtection: 0
+    onClipboardProtectedChanged: if (clipboardProtected) ++clipboardProtection
+
+    function setHideClipboardPreviews(on: bool): void {
+        privacySettings.setValue("hideClipboardPreviews", on);
+        privacySettings.sync();
+        hideClipboardPreviews = on;
+    }
+    // Before a request that may start Presentation: every bar's view covers at once, and a reveal
+    // given while the state was uncertain ends with the period it belongs to.
+    function clipboardProtectionStarted(): void {
+        const wasProtected = clipboardProtected;
+        presentationOffConfirmed = false;
+        presentationApplied = ++presentationOrder;
+        if (wasProtected) {
+            ++clipboardProtection;
+        }
+    }
+    // The answer to the request that took `order`. `known` is false when the helper could not read
+    // its state: the session then stays uncertain, which is not off.
+    function presentationAnswered(order: int, activating: bool, known: bool, active: bool): void {
+        if (order <= presentationApplied) {
+            return;
+        }
+        const wasProtected = clipboardProtected;
+        presentationApplied = order;
+        presentationOffConfirmed = known && !active;
+        if (!known) {
+            return;
+        }
+        // A session first seen by a request that did not ask for it was started elsewhere. A view
+        // that was already covered because the state was uncertain gets a new period for it.
+        if (active && !presentationOn && !activating && wasProtected) {
+            ++clipboardProtection;
+        }
+        presentationOn = active;
+    }
 }

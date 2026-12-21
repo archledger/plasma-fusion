@@ -1789,6 +1789,11 @@ Show notifications off, the bell's empty list, the clipboard page).
   protocol (only the configured input method may use `zwp_input_method_v1`), and ydotool needs
   `/dev/uinput`. Klipper's model has no paste either. Revisit when Plasma itself offers paste on
   selection.
+- **Covered during Presentation:** the sheet's protection is one state for every bar
+  (`Backend.clipboardProtected`, see "Presentation Privacy Curtain" below), on by default, with an
+  opt-out that belongs to this computer. Ordinary copying, pasting and the history itself are not
+  touched by it. This change adds the state and the preference; `ClipboardPage.qml` draws no cover
+  yet.
 - Tests: `tests/clipboard.test.js` (search, previews, file names, arrow-key steps, type to search,
   `Alt+1`–`Alt+9` quick-pick, bare-digit preservation, and `plasma-fusion-clipboard-plain` command
   and JSON parsing), `tests/snippets.test.js` (bounded JSON parsing/recovery, bounded sequence
@@ -2051,3 +2056,43 @@ adds a new `plasma5support` `executable` DataSource: both reuse `Backend.execSer
   windows from full-screen, region, and screenshot captures; single-window screencasting of an
   explicitly selected window still depends on compositor enforcement in the opt-in full profile's
   `archledger/kwin` `v6.8.4-pf2`.
+- **Hide clipboard previews** (`presentation-hide-clipboard-row`): on by default. It is a
+  preference of this computer, not a setting of the session, and it changes only while
+  Presentation is off. The widgets keep it with QtCore Settings in `plasmafusion-privacy.ini` in
+  the config directory (`$XDG_CONFIG_HOME`, `~/.config` by default; `hideClipboardPreviews=false`
+  in group `General` after an opt-out), outside the panel layouts and every export. An opt-out made
+  on one bar therefore holds on all of them and after a restart, and a missing or unreadable value
+  means on. The switch is enabled while the last answer any bar had from the helper showed
+  Presentation off (`Instances.presentationOffConfirmed`) and no request is on its way. It stays
+  disabled while a session is on, is being started, or a check failed. It is enabled when
+  Presentation cannot be started from this shell (no helper, or no command runner for it), since
+  no answer can come then.
+- **The protection every bar shares** (`global/Instances.qml`; `Backend.clipboardProtected` and
+  `Backend.clipboardProtection` for this bar's view): a session belongs to the whole desktop, but
+  the helper answers only the widget that asked, so `PresentationController` gives each request
+  and each answer to one shared state as well.
+  - `clipboardProtected` is true while a session is on, is being started, or is not known to be
+    off. It is false only with the preference off or after an answer showed Presentation off, and
+    it starts true: until the first answer (the sheet's opening check) a view is covered.
+  - A request that may start Presentation (the tile's and the shortcut's `toggle`, the page's
+    enter) covers first and asks the helper after. A request to end leaves the state covered until
+    the answer confirms off. An unfinished restore (`restore_failed`), a partly applied session and
+    a failed check keep it covered, and a missing helper does not count as off.
+  - `clipboardProtection` counts the protection periods. It changes whenever the cover starts
+    again: a start, a session a check sees for the first time, or an uncertain answer after the
+    state was known off. A reveal belongs to one period, one view and one opening.
+  - Every request of every bar and every change takes a number, and an answer counts only while
+    nothing newer came after it. A status reply asked for before another bar started Presentation
+    cannot uncover that session, and a reply that still sees an ended session cannot cover again.
+  - Nothing here reads, changes or clears the clipboard history, and no timer runs: the state
+    changes on requests and answers only. A session started or ended without Fusion (the helper run
+    by hand) shows at the next request of any bar, and each bar's tile still shows its own last
+    answer. `restore-profile.sh` leaves the preference file in place.
+- Tests: `tests/pages_test.py`, `test_clipboard_protection` (47 checks) runs two controllers on the
+  shared `Instances` with scripted helper answers: covered until the first answer, a start covering
+  before its reply, two bars, partial, failed and missing-helper answers, an unfinished restore,
+  replies that arrive after a newer request or change, a session started elsewhere, the opt-out
+  while off and its file, the switch disabled while a session is on or uncertain, the opt-out read
+  by a new engine, a touch-sized switch, nothing asked while idle, and no call to the clipboard
+  service. The suite's backend probe checks `Backend.qml` for both properties before any popup
+  exists. The suite runs in a throw-away HOME because the preference is a file of the HOME.

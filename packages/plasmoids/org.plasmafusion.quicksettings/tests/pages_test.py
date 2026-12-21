@@ -5,7 +5,7 @@
 
 QT_QPA_PLATFORM=offscreen dbus-run-session -- python3 pages_test.py STAGE_HOME
 (STAGE_HOME: the build's stage, `STAGE=... tools/build.sh quicksettings`; the pages need the shared
-blocks the build copies into contents/ui/components.)
+blocks the build copies into contents/ui/components.) The suite runs in a throw-away HOME.
 """
 
 import gc
@@ -23,6 +23,11 @@ import xml.etree.ElementTree as ET
 # X11 and crashes on the missing connection (clipboard_sheet_test.py does the same).
 os.environ["QT_QPA_OFFSCREEN_NO_GLX"] = "1"
 os.environ.setdefault("QT_QUICK_BACKEND", "software")
+# Presentation's clipboard preference is a file of the HOME the widgets find (global/Instances.qml).
+HOME = tempfile.mkdtemp(prefix="pf-qs-pages-")
+for key in ("HOME", "XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME"):
+    os.environ.pop(key, None)
+os.environ["HOME"] = HOME
 from PySide6.QtCore import (
     Q_ARG, Q_RETURN_ARG, QMetaObject, QObject, QPoint, QPointF, Qt, QUrl, Slot,
 )  # noqa: E402
@@ -690,6 +695,295 @@ def test_presentation():
 
 
 test_presentation()
+
+# Two bars of one plasmashell: each widget's controller asks the helper with its own runner, and
+# both share Instances, which holds the clipboard protection every bar's clipboard view follows.
+PROTECTION = """
+import QtQuick
+import "%(ui)s"
+import "%(ui)s/components"
+import "%(ui)s/global"
+
+Rectangle {
+    id: root
+    width: 324
+    height: Math.ceil(page.implicitHeight)
+    property bool dark: true
+    property bool touch: false
+    property alias presentation: first
+    property bool hidden: Instances.hideClipboardPreviews
+    property bool covered: Instances.clipboardProtected
+    property int generation: Instances.clipboardProtection
+    property string command0: ""
+    property string command1: ""
+    property int pending0: 0
+    property int pending1: 0
+    property int requests: 0
+    property int clipboardCalls: 0
+    color: dark ? "#192030" : "#f4f6fc"
+    FusionPalette { id: colors; dark: root.dark; touch: root.touch }
+    FusionMetrics { id: sizes }
+    readonly property var replies: [[], []]
+
+    function send(bar: int, command, callback): void {
+        root.requests += 1;
+        root.replies[bar].push(callback);
+        if (bar === 0) {
+            root.command0 = command;
+            root.pending0 = root.replies[0].length;
+        } else {
+            root.command1 = command;
+            root.pending1 = root.replies[1].length;
+        }
+    }
+    function ask(bar: int, operation: string): void {
+        const controller = bar === 0 ? first : second;
+        if (operation === "toggle") {
+            controller.toggle(true);
+        } else if (operation === "refresh") {
+            controller.refresh();
+        } else if (operation === "enter") {
+            controller.run("enter", false, false, true);
+        } else {
+            controller.run("exit", false, false, false);
+        }
+    }
+    function reply(bar: int, code: int, output: string): void {
+        root.replies[bar].shift()(code, output);
+        if (bar === 0) {
+            root.pending0 = root.replies[0].length;
+        } else {
+            root.pending1 = root.replies[1].length;
+        }
+    }
+
+    // What the clipboard service could be asked for: the protection must ask for none of it.
+    property QtObject clipboard: QtObject {
+        function choose(uuid: string): void { root.clipboardCalls += 1; }
+        function copyText(text: string, hint: string): void { root.clipboardCalls += 1; }
+        function copyPlainText(text: string, hint: string): void { root.clipboardCalls += 1; }
+        function remove(uuid: string): void { root.clipboardCalls += 1; }
+        function clearHistory(): void { root.clipboardCalls += 1; }
+        function edit(uuid: string, text: string): string { root.clipboardCalls += 1; return ""; }
+    }
+
+    QtObject {
+        id: firstRunner
+        function run(command, callback): void { root.send(0, command, callback); }
+    }
+    PresentationController {
+        id: first
+        execService: firstRunner
+        popupOpen: true
+    }
+    QtObject {
+        id: secondRunner
+        function run(command, callback): void { root.send(1, command, callback); }
+    }
+    PresentationController {
+        id: second
+        execService: secondRunner
+        popupOpen: true
+    }
+    PresentationPage {
+        id: page
+        objectName: "presentation"
+        backend: root
+        pal: colors
+        metrics: sizes
+        pageWidth: root.width
+    }
+}
+"""
+
+
+def test_clipboard_protection():
+    off = dict(active=False)
+    good = dict(active=True, options={"excludeApps": True}, excludedApps="editor",
+                kwinScriptActive=True, kwinScriptLoaded=True, warnings=[], session="0123456789abcdef")
+    partial = dict(good, partial=True, failedEnterSteps=["hideIcons"], canRetry=True)
+    preference_file = Path(HOME, ".config", "plasmafusion-privacy.ini")
+
+    def state(root):
+        return bool(root.property("hidden")), bool(root.property("covered")), int(root.property("generation"))
+
+    def ask(root, bar, operation):
+        QMetaObject.invokeMethod(root, "ask", Q_ARG(int, bar), Q_ARG(str, operation))
+        QTest.qWait(10)
+
+    def reply(root, bar, data, code=0):
+        QMetaObject.invokeMethod(root, "reply", Q_ARG(int, bar), Q_ARG(int, code), Q_ARG(str, json.dumps(data)))
+        QTest.qWait(20)
+
+    view, root = load(PROTECTION)
+    hidden, covered, first_period = state(root)
+    check(hidden and covered, "Clipboard views are covered until the helper says Presentation is off")
+    ask(root, 0, "refresh")
+    reply(root, 0, off)
+    check(state(root) == (True, False, first_period), "A reply that Presentation is off uncovers every bar's view")
+
+    ask(root, 1, "enter")
+    covered_before_helper_reply = bool(root.property("covered"))
+    assert covered_before_helper_reply, "activation must cover every bar before the helper answers"
+    check(root.property("command1") == "enter" and int(root.property("pending1")) == 1,
+          "The activation request is on its way and no reply has come")
+    check(state(root) == (True, True, first_period + 1),
+          "Starting Presentation covers every bar before the helper's reply")
+    reply(root, 1, good)
+    check(state(root)[2] == first_period + 1, "The activation reply keeps every bar covered in the same period")
+    ask(root, 1, "exit")
+    check(state(root)[1], "Asking to end Presentation keeps every bar covered")
+    reply(root, 1, off)
+    check(state(root) == (True, False, first_period + 1),
+          "Ending Presentation uncovers every bar once the helper confirms it")
+
+    ask(root, 1, "toggle")
+    check(state(root)[1:] == (True, first_period + 2) and root.property("command1").endswith("'toggle'"),
+          "A shortcut that may start Presentation covers at once")
+    reply(root, 1, good)
+    ask(root, 1, "toggle")
+    reply(root, 1, off)
+    check(not state(root)[1], "The shortcut's answer that Presentation ended uncovers every bar")
+
+    # Bar 0 asked before bar 1 started Presentation: its answer describes the state before that.
+    ask(root, 0, "refresh")
+    ask(root, 1, "toggle")
+    reply(root, 0, off)
+    check(state(root)[1], "A late status reply cannot uncover a session another bar is starting")
+    reply(root, 1, good)
+    # Bar 0 asked before bar 1 ended it: its answer describes the session that just ended.
+    ask(root, 0, "refresh")
+    ask(root, 1, "toggle")
+    generation = state(root)[2]
+    reply(root, 1, off)
+    check(not state(root)[1], "The exit's answer uncovers every bar")
+    reply(root, 0, good)
+    check(not state(root)[1] and state(root)[2] == generation,
+          "A reply older than the exit's answer cannot bring the old session back")
+
+    # A session started without Fusion (the helper run by hand) shows when a bar next checks.
+    switch = find(root, "presentation-hide-clipboard-switch")
+    generation = state(root)[2]
+    ask(root, 0, "refresh")
+    reply(root, 0, good)
+    check(state(root)[1:] == (True, generation + 1), "A session started elsewhere is covered by the first check that sees it")
+    check(not switch.isEnabled(), "While a session is on, Hide clipboard previews cannot change")
+    ask(root, 0, "refresh")
+    reply(root, 0, good)
+    check(state(root)[2] == generation + 1, "The next check of the same session starts no new period")
+    ask(root, 1, "exit")
+    reply(root, 1, off)
+    ask(root, 0, "refresh")
+    reply(root, 0, dict(active=False, error="state_read_failed", message="Could not read state file"), 1)
+    generation = state(root)[2]
+    check(state(root)[1], "A failed check leaves the session uncertain, which is covered")
+    ask(root, 0, "refresh")
+    reply(root, 0, good)
+    check(state(root)[1:] == (True, generation + 1),
+          "A session first seen while the state was uncertain starts a new period")
+    ask(root, 1, "exit")
+    reply(root, 1, off)
+    check(not state(root)[1] and switch.isEnabled(), "The exit's answer uncovers every bar and unlocks the switch")
+
+    ask(root, 1, "toggle")
+    reply(root, 1, partial)
+    check(state(root)[1], "A session that only partly took effect stays covered")
+    ask(root, 1, "exit")
+    reply(root, 1, dict(good, failedSteps=["dnd_restore"], canRetryRestore=True, error="restore_failed"), 1)
+    check(state(root)[1], "An unfinished restore keeps every bar covered")
+    ask(root, 0, "refresh")
+    reply(root, 0, off)
+    check(not state(root)[1], "A check that shows the restore finished uncovers every bar")
+
+    switch = find(root, "presentation-hide-clipboard-switch")
+    check(switch is not None and switch.isEnabled(), "Hide clipboard previews can be changed while Presentation is off")
+    generation = state(root)[2]
+    ask(root, 0, "refresh")
+    reply(root, 0, dict(active=False, error="state_read_failed", message="Could not read state file"), 1)
+    check(state(root)[1:] == (True, generation + 1),
+          "A failed check covers again until a reply confirms Presentation is off")
+    check(not switch.isEnabled(), "Hide clipboard previews waits as well while the state of Presentation is unknown")
+    ask(root, 0, "refresh")
+    reply(root, 0, off)
+    check(not state(root)[1] and switch.isEnabled(), "The next good check uncovers again and unlocks the switch")
+    ask(root, 1, "refresh")
+    reply(root, 1, dict(active=False, error="missing_helper"), 1)
+    check(state(root)[1], "A missing helper cannot imply that Presentation is off")
+    ask(root, 1, "refresh")
+    reply(root, 1, off)
+    ask(root, 0, "refresh")
+    reply(root, 0, dict(active=False, error="missing_helper", message="private detail"), 1)
+    check(state(root)[1] and switch.isEnabled(),
+          "Without the helper the views stay covered, and the switch can still be turned off")
+    ask(root, 0, "refresh")
+    reply(root, 0, off)
+    check(not state(root)[1], "A helper that answers again uncovers every bar")
+
+    ask(root, 1, "toggle")
+    ask(root, 1, "toggle")
+    check(int(root.property("pending1")) == 1, "A second shortcut waits for the first answer")
+    reply(root, 1, dict(active=False, error="lock_failed", message="private detail"), 1)
+    check(state(root)[1] and int(root.property("pending1")) == 0,
+          "A failed activation stays covered and drops the toggles queued behind it")
+    ask(root, 1, "refresh")
+    reply(root, 1, off)
+
+    switch = find(root, "presentation-hide-clipboard-switch")
+    check(switch is not None and bool(switch.property("checked")) and switch.isEnabled(),
+          "Presentation offers Hide clipboard previews, on by default, while Presentation is off")
+    check("Hide clipboard previews" in find(root, "presentation-hide-clipboard-row").property("title"),
+          "The switch is named for what it hides")
+    root.setProperty("touch", True)
+    QTest.qWait(30)
+    check(switch.height() >= 44 and switch.width() >= 44, "Hide clipboard previews has a touch-sized target")
+    root.setProperty("touch", False)
+    QTest.qWait(30)
+    click(view, switch)
+    check(state(root)[:2] == (False, False), "Turning Hide clipboard previews off holds on every bar")
+    check(preference_file.is_file() and "hideClipboardPreviews=false" in preference_file.read_text(),
+          "The opt-out is kept in this computer's own settings file")
+    ask(root, 1, "toggle")
+    reply(root, 1, good)
+    check(state(root)[:2] == (False, False), "The opt-out holds while Presentation is on")
+    check(not switch.isEnabled(), "Hide clipboard previews cannot change while Presentation is on")
+    click(view, switch)
+    check(not state(root)[0], "A click on the disabled switch changes nothing")
+    ask(root, 1, "toggle")
+    reply(root, 1, off)
+    click(view, switch)
+    check(state(root)[:2] == (True, False), "Turning it back on waits for the next Presentation")
+    ask(root, 1, "toggle")
+    check(state(root)[1], "With the preference on, the next start covers every bar again")
+    reply(root, 1, good)
+    ask(root, 1, "toggle")
+    reply(root, 1, off)
+    view.close()
+
+    # The next plasmashell (a new engine) reads the file, not the widgets that just left.
+    view, root = load(PROTECTION)
+    check(state(root) == (True, True, first_period), "A new start begins covered with the preference from the file")
+    reply(root, 0, off)
+    click(view, find(root, "presentation-hide-clipboard-switch"))
+    check(state(root)[:2] == (False, False), "The opt-out holds for every opening and bar")
+    view.close()
+    view, root = load(PROTECTION)
+    check(state(root)[:2] == (False, False), "The opt-out is remembered by the next start")
+    reply(root, 0, off)
+    click(view, find(root, "presentation-hide-clipboard-switch"))
+    check("hideClipboardPreviews=true" in preference_file.read_text(), "Turning it on is kept as well")
+    check(state(root)[:2] == (True, False), "After a start with Presentation off, nothing is covered")
+    ask(root, 0, "refresh")
+    reply(root, 0, off)
+    requests = int(root.property("requests"))
+    QTest.qWait(800)
+    check(int(root.property("requests")) == requests and int(root.property("pending0")) == 0
+          and int(root.property("pending1")) == 0,
+          "Nothing is asked of the helper while idle")
+    check(int(root.property("clipboardCalls")) == 0, "The protection never touches the clipboard service")
+    view.close()
+
+
+test_clipboard_protection()
 
 # ---- Power mode chooser (P7)
 view, root = load(PROFILES)
@@ -2127,6 +2421,11 @@ for fn in ("togglePresentation", "toggleKillSwitch"):
     val, undef = QQmlExpression(bctx, backend, f"typeof backend.{{fn}} === 'function'").evaluate()
     assert not undef and val is True, f"Backend.qml missing callable {{fn}}() before popup open"
 assert backend.findChild(QObject, "precallLoader") is not None, "Backend.qml missing precallLoader"
+
+# Each bar's clipboard view follows the shared protection (global/Instances.qml): covered until the
+# helper says Presentation is off, with the period a reveal belongs to.
+assert backend.property("clipboardProtected") is True, "Backend.qml must cover its clipboard view until Presentation is known off"
+assert isinstance(backend.property("clipboardProtection"), int), "Backend.qml must expose the protection period"
 
 # Verify direct toggles queued while notifLoader / keepAwakeLoader / a11yLoader / tabletLoader
 # are still loading execute once when the service loads, and execute immediately once ready.
