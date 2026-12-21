@@ -872,6 +872,7 @@ QQC2.ApplicationWindow {
         at = top.mapToScene(top.boundingRect().topLeft()) if top is not None else None
         return {"open": bool(dialog.property("opened")), "title": dialog.property("title"),
                 "intro": next((i.property("text") for i in sharing_items("sharingIntro")), None) if top is not None else None,
+                "warning": next((i.property("text") for i in sharing_items("sharingWarning")), None) if top is not None else None,
                 "geometry": {"x": at.x(), "y": at.y(), "width": top.width(), "height": top.height(),
                              "windowWidth": win.width(), "windowHeight": win.height()} if top is not None else None,
                 "labels": [i.property("text") for i in sharing_items("sharingSectionLabel") if i.isVisible()],

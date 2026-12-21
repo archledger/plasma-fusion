@@ -130,8 +130,14 @@ def sharing_checks():
           and not after["open"] and not after["pickerOpen"] and after["calls"] == dropped * 2,
           "sharing: the picker cancelled and the preview opened again before it closed: the new one's Cancel drops"
           " what it read (%s)" % after)
-    check(before["intro"] is not None and "file on this computer" in before["intro"] and "nothing is sent" in before["intro"],
-          "sharing: the preview says Save Copy… makes a file on this computer (%s)" % before["intro"])
+    # Save Copy… writes a file and sends nothing itself, but a synced or network folder it is
+    # saved in can share it: the dialog says so, and does not promise that nothing is sent.
+    check(before["intro"] is not None and "Save Copy… writes it to a local file" in before["intro"]
+          and "a synced or network folder can share" in before["intro"] and "nothing is sent" not in before["intro"],
+          "sharing: the preview says Save Copy… writes a local file, which a synced or network folder can share (%s)"
+          % before["intro"])
+    check(before["warning"] is not None and "can hold personal details" in before["warning"],
+          "sharing: the preview still warns that other widget settings can hold personal details (%s)" % before["warning"])
 
     problem = "The org.kde.plasma.icon widget's url setting opens a Workspace Set in a way that cannot be removed safely."
     before, _, _ = sharing("show", "--state", "sharingProblemText=" + problem)

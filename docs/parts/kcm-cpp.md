@@ -853,7 +853,8 @@ empty, the release's order of every tile, otherwise "Custom order of 3 tiles"). 
 snippets and the Workspace Sets stay out unless their box is checked (`sharingIncludeSnippets`,
 `sharingIncludeWorkspaceSets`, both unchecked at each preview); the keyboard starts at the first
 box. The dialog says that "Save
-Copy…" saves the copy as a file on this computer and sends nothing. "Save Copy…" asks for a file
+Copy…" writes the copy to a local file, which a synced or network folder can share: the module
+sends nothing itself, but the folder the file is saved in can. "Save Copy…" asks for a file
 (Documents and `plasma-fusion-settings-for-sharing.json` by default) and `exportForSharing` writes
 the copy the preview showed, atomically and owner-only as an export does. A change made after the
 preview (a setting applied, a snippet or set added, the panels changed) is not in it. Cancel,
@@ -1013,7 +1014,8 @@ Tests:
   its section; Escape, Cancel and a cancelled file dialog call `cancelSharingExport`, Save Copy…
   and the file dialog `exportForSharing`; Save Copy…, the file dialog cancelled and Preview…
   pressed again before the preview had closed: the new preview's Cancel calls
-  `cancelSharingExport`; the dialog says the copy is a file on this computer and nothing is sent;
+  `cancelSharingExport`; the dialog says Save Copy… writes a local file, which a synced or network
+  folder can share, and still warns that other widget settings can hold personal details;
   a copy that cannot be made says why and cannot be saved;
   sets that cannot be read cannot be chosen; no snippets box without Quick Settings; the dialog
   fits a 420 px window and 15 pt text (it scrolls, the buttons stay), with no QML warning.

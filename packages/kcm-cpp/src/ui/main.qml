@@ -1400,7 +1400,8 @@ KCM.SimpleKCM {
                 objectName: "sharingIntro"
                 Layout.fillWidth: true
                 wrapMode: Text.WordWrap
-                text: i18nc("@info", "The copy holds these settings, read just now. Save Copy… saves it as a file on this computer; nothing is sent anywhere.")
+                // The module sends nothing itself, but a folder that syncs or is on the network can.
+                text: i18nc("@info", "The copy holds these settings, read just now. Save Copy… writes it to a local file, which a synced or network folder can share.")
             }
             GridLayout {
                 Layout.fillWidth: true
@@ -1471,6 +1472,7 @@ KCM.SimpleKCM {
                 text: kcm.sharingProblem
             }
             QQC2.Label {
+                objectName: "sharingWarning"
                 Layout.fillWidth: true
                 wrapMode: Text.WordWrap
                 text: i18nc("@info", "Other widget settings go in as they are and can hold personal details, such as pinned files and folders or Quick Key labels. Read the file before you share it.")
