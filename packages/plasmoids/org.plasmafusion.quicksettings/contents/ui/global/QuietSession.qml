@@ -183,7 +183,7 @@ Item {
                 if (interrupted || !held || !inhibited) {
                     // Interrupted, or listed without being applied. The request goes back, and a
                     // Resume stays paused, also when it cannot be returned.
-                    returnGrant(address, id, returned =>
+                    returnGrant(request, address, id, returned =>
                         halt(request, i18nc("@info:status", "Could not confirm quiet mode. Check Do Not Disturb."), returned));
                     return;
                 }
@@ -227,15 +227,16 @@ Item {
 
     // Returns a request that is not the session's, on the server that issued it. One that cannot
     // be returned while Plasma still lists it is kept. The attempt that asked for it returned any
-    // earlier one first, so nothing else is kept then.
-    function returnGrant(address: string, id: double, done): void {
+    // earlier one first, so nothing else is kept then. An attempt that ended meanwhile, as its
+    // service stopped, keeps nothing: the request stays with that service.
+    function returnGrant(request: int, address: string, id: double, done): void {
         release(address, id, () => done(true), () => {
             // Only a failed call needs a cross-check. Another client can have the same name.
             if (!held) {
                 done(true);
                 return;
             }
-            if (!kept) {
+            if (request === generation && !kept) {
                 leftoverOwner = address;
                 leftoverCookie = id;
             }

@@ -127,6 +127,13 @@ Item {
             arguments: [new DBus.string("Plasma Fusion"), new DBus.string(reason), new DBus.dict({})]
         }, result => harness.extraCookie = Number(result.value?.value ?? result.value), error => console.warn(error.message));
     }
+    function returnRequest(id: double) {
+        DBus.SessionBus.asyncCall({
+            service: "org.freedesktop.Notifications", path: "/org/freedesktop/Notifications",
+            iface: "org.freedesktop.Notifications", member: "UnInhibit", signature: "(u)",
+            arguments: [new DBus.uint32(id)]
+        }, () => {}, error => console.warn(error.message));
+    }
     // Lowers the aggregate flag once Plasma lists a Quiet Session request, before the reply reaches
     // the session: another rule (or global Off) ending exactly then.
     property bool lowerOnGrant: false
@@ -138,6 +145,9 @@ Item {
     property string pressAfter: ""
     property int pressedAfter: 0
     property string settledMessage: ""
+    // Ends the session's service as soon as a release has been sent, before its reply.
+    property bool stopOnRelease: false
+    property double releasedId: 0
     function press(action: string) {
         if (action === "start") {
             subject.start(30);
@@ -161,6 +171,13 @@ Item {
                 harness.pressOnInterrupt = false;
                 harness.pressAll();
                 Qt.callLater(harness.pressAll);
+            }
+        }
+        function onReleasing(id: double) {
+            if (harness.stopOnRelease) {
+                harness.stopOnRelease = false;
+                harness.releasedId = id;
+                harness.subject.available = false;
             }
         }
         function onBusyChanged() {
@@ -312,7 +329,8 @@ for untimed, left in ((False, 1234567.0), (True, 0.0)):
 
 # A request that cannot be returned. The fault is in a staged copy of the package, which sends
 # UnInhibit to a name nobody owns while failRelease is set, for every request or only failCookie.
-# The shipped files have no such switch.
+# The copy also signals each release once it is sent, and its service can be ended by assigning
+# available. The shipped files have no such switches.
 staged_dir = Path(os.environ["HOME"]) / "staged"
 shutil.copytree(here.parent / "contents", staged_dir / "contents")
 staged_qml = staged_dir / "contents/ui/global/QuietSession.qml"
@@ -321,8 +339,14 @@ target = 'service: address, path: "/org/freedesktop/Notifications", iface: servi
 assert text.count(target) == 1 and text.count("    property int generation: 0\n") == 1, "the staged fault no longer applies"
 text = text.replace(target, target.replace(
     "service: address", 'service: failRelease && (failCookie === 0 || id === failCookie) ? ":99999.99999" : address'))
-staged_qml.write_text(text.replace("    property int generation: 0\n", "    property int generation: 0\n"
-                                   "    property bool failRelease: false\n    property double failCookie: 0\n"))
+for old, new in (("    property int generation: 0\n", "    property int generation: 0\n    property bool failRelease: false\n"
+                   "    property double failCookie: 0\n    signal releasing(id: double)\n"),
+                 ("    readonly property bool available: NotificationManager.Server.valid\n",
+                  "    property bool available: NotificationManager.Server.valid\n"),
+                 ("        }, done, failed);\n    }\n", "        }, done, failed);\n        releasing(id);\n    }\n")):
+    assert text.count(old) == 1, "the staged fault no longer applies"
+    text = text.replace(old, new)
+staged_qml.write_text(text)
 fixture = QQmlComponent(engine)
 fixture.setData(('import QtQuick\nimport "file://%s" as Staged\n'
                  'QtObject { readonly property QtObject session: Staged.QuietSession }\n'
@@ -448,6 +472,22 @@ QTest.qWait(300)
 check(not staged.property("paused") and not staged.property("active") and staged.property("leftoverCookie") == 0
       and holds() == 0 and holds("org.kde.kdenlive") == 1 and staged.property("message") == "",
       "End alone returns a request kept with no session")
+# The service stops after a late request's return was sent, before that call fails. The session
+# ended with the service, so it keeps nothing; the request stays with that service.
+staged.setProperty("failRelease", True)
+root.setProperty("stopOnRelease", True)
+call(staged, "start", 30)
+wait_for(lambda: not root.property("stopOnRelease") and not staged.property("busy"), "start never finished")
+QTest.qWait(500)
+check(not staged.property("available") and not staged.property("active") and not staged.property("busy")
+      and staged.property("leftoverCookie") == 0 and staged.property("leftoverOwner") == ""
+      and "notification service stopped" in staged.property("message") and holds() == 1,
+      "A late request that cannot be returned after its service stopped is not kept")
+staged.setProperty("available", True)
+staged.setProperty("failRelease", False)
+call(root, "returnRequest", root.property("releasedId"))
+wait_for(lambda: holds() == 0, "the late request was not released")
+staged.setProperty("message", "")
 staged.setProperty("paused", True)
 staged.setProperty("remainingMs", 600000.0)
 staged.setProperty("failRelease", True)
