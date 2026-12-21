@@ -32,12 +32,16 @@ lines, the length of a song).
 Keys: Space or Esc closes, Left/Up and Right/Down go through the files (round), Enter opens the
 shown one, Ctrl+C copies the selected text or viewer listing/table, M toggles Rendered/Source in
 Markdown view. Most viewers keep no keyboard focus so Space, Esc, and arrow navigation remain with
-the window; when Tab focus enters `MediaViewer.qml`'s playback controls, `Main.qml` yields only
-the shortcuts that conflict with the focused control (Space on Play/Pause or Audio track, Left/Right
-on the horizontal position slider, Up/Down on Audio track, and Escape/Enter/arrows while the track
-menu is open so Escape dismisses the menu before closing the preview and Enter selects the track
-without opening the file externally). Outside focused transport controls, Space, Esc, Enter, and
-arrows keep their window behavior.
+the window; in `MediaViewer.qml`, whenever a playback control holds active focus (whether reached
+by Tab or by pointer/touch click), `Main.qml` yields only the shortcuts that conflict with that
+control: Space stays with Play/Pause (toggling playback) or Audio track (opening or confirming its
+menu), Left/Right stay with the horizontal position slider (seeking), Up/Down stay with Audio
+track, and while the track menu is open (including a pointer-opened menu) Escape, Enter/Return,
+Space, and arrows operate the menu so Escape dismisses it before closing the preview and Enter
+selects the track without opening the file externally. Non-conflicting keys remain with the window
+(for example Escape and arrows on Play/Pause, Space/Escape/Enter/Up/Down on the horizontal slider,
+and Escape/Left/Right/Enter on the closed selector), and outside focused transport controls Space,
+Esc, Enter, and arrows keep their default window and Dolphin behavior.
 
 The thumbnails KIO made are requested with `KIO::PreviewJob::setDevicePixelRatio(dpr)` (resolved
 from the active window or `QGuiApplication::devicePixelRatio()`, clamped `>= 1.0`) so `2.0×`
@@ -130,8 +134,10 @@ properties without external probing tools or custom container parsers:
   `seekToCurrentPosition()` using `gst_play_get_position()`. If a track switch happens on the same
   turn as a slider seek before GstPlay processes that seek, GStreamer snaps back to the pre-seek
   position. `MediaViewer.qml` routes slider seeks through `seekTo()` and re-applies only a
-  just-requested user seek (within 150 ms) after a successful track change, leaving settled
-  playing and paused switches with no extra seek and no forced playback.
+  just-requested user seek within an observed 150 ms short-seek window (`Date.now()`, cleared on
+  playback state or item changes; a backward wall-clock step or longer gap falls back to normal
+  switching with no extra seek) after a successful track change, leaving settled playing and paused
+  switches with no extra seek and no forced playback.
 
 ## Build
 
@@ -185,11 +191,13 @@ wrapped with its QML modules). The main package recommends it (Arch: optdepends)
   no-multimedia-backend `qt.conf` fallback run with `QT_PLUGIN_PATH` unset (immediate error, no
   false selection), `--test-unavailable text` fallback, 4/3 and 2x scaled picture checks,
   single-instance D-Bus switching across media and document viewers, `quicklookviewertest` (real
-  Qt key events verifying menu selection with Enter, menu dismissal with Escape before closing,
-  file switching outside the selector and Dolphin Space/Enter baseline, Play/Pause Space toggle,
-  focused slider Left/Right seeking, real `bad-track.mka` codec-rejection handling without false
-  selection, open-menu model stability and in-place item reset, supplementary-Unicode title
-  truncation in `recording-unicode.mka`, Tab order, narrow-width reflow, and touch targets under
+  Qt key and pointer events verifying menu selection with Enter, menu dismissal with Escape before
+  closing, pointer focus on Play/Pause and Audio track with post-click Space and keyboard menu
+  handling, file switching outside the selector and Dolphin Space/Enter baseline, focused slider
+  Left/Right seeking plus anti-catch-up passage preservation and deterministic snap-back
+  regression, real `bad-track.mka` codec-rejection handling without false selection, open-menu
+  model stability and in-place item reset, supplementary-Unicode title truncation in
+  `recording-unicode.mka`, Tab order, narrow-width reflow, and touch targets under
   `KDE_KIRIGAMI_TABLET_MODE=1`), and zero `"Binding loop"` or QML runtime error log assertions.
 - Both pass with `-Werror` and under AddressSanitizer and UndefinedBehaviorSanitizer with leak
   detection (`tools/sanitizers/run.sh`); `packaging/build-rpm.sh --compiled` builds the package

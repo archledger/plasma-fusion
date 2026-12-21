@@ -25,6 +25,7 @@ Item {
     property bool trackSwitchRejected: false
     property real pendingSeekTarget: -1
     property real pendingSeekTimeMs: 0
+    property real phase1MinPosition: -1
     property var trackCheckResult: ({})
 
     readonly property bool failed: backendUnavailable || player.error !== MediaPlayer.NoError || player.mediaStatus === MediaPlayer.InvalidMedia
@@ -39,7 +40,7 @@ Item {
     readonly property int controlMinHeight: (Kirigami.Settings.tabletMode || Kirigami.Settings.hasTransientTouchInput)
         ? Math.max(44, Math.round(Kirigami.Units.gridUnit * 2.5))
         : Kirigami.Units.gridUnit * 2
-    // Treat the popup as closed once its exit fade starts so a rapid second Escape closes Quick Look.
+    // Release media shortcut ownership once the popup begins its exit transition.
     readonly property bool trackMenuOpen: !failed && trackSelector.popup.visible
         && !(trackSelector.popup.exit && trackSelector.popup.exit.running)
     readonly property bool mediaOwnsSpace: !failed && (playPauseButton.activeFocus || trackSelector.activeFocus || trackMenuOpen)
@@ -91,6 +92,7 @@ Item {
             comboIndex: trackSelector.currentIndex,
             trackSelectorVisible: trackSelector.visible,
             trackSelectionUnavailable: trackSelectionUnavailable,
+            playingMinPositionAfter: phase1MinPosition,
             trackCheck: trackCheckResult
         };
     }
@@ -286,6 +288,7 @@ Item {
         trackSwitchRejected = false;
         pendingSeekTarget = -1;
         pendingSeekTimeMs = 0;
+        phase1MinPosition = -1;
         trackCheckResult = ({});
         if (trackSelector.currentIndex !== -1) {
             trackSelector.currentIndex = -1;
@@ -315,8 +318,12 @@ Item {
         if (failed || audioTrackLabels.length < 2 || player.playbackState !== MediaPlayer.PlayingState) {
             return true;
         }
+        const pos = player.position;
+        if (phase1MinPosition < 0 || pos < phase1MinPosition) {
+            phase1MinPosition = pos;
+        }
         const before = trackCheckResult.playingPositionBefore;
-        return typeof before !== "number" || player.position >= before + 200;
+        return typeof before !== "number" || pos >= before + 200;
     }
 
     // Tests (--test-report phase 0): switch tracks while playing; phase 1 observes the async result.
@@ -325,13 +332,15 @@ Item {
             return;
         }
         const initialTrack = selectedAudioTrack;
-        const playTarget = Math.min(900, Math.floor(player.duration / 3));
+        // Seek past the 1200 ms bounded wait window so playback from 0 ms can never catch up if lost.
+        const playTarget = Math.min(1800, Math.floor(player.duration * 0.6));
         if (player.seekable && playTarget > 0) {
             seekTo(playTarget);
         }
         const playingPositionBefore = player.position;
         const playingStateBefore = playbackStateText();
         selectAudioTrack(1);
+        phase1MinPosition = player.position;
         trackCheckResult = {
             initialTrack: initialTrack,
             playingPositionBefore: playingPositionBefore,

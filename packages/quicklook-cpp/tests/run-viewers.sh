@@ -367,9 +367,12 @@ check(track_count == 3 and rep.get("trackSelectorVisible") is True
       "recording.mkv: exposes 3 audio tracks and shows selector (%s)" % json.dumps(rep))
 check(rep.get("audioTrackLabels") == ["1 · Game Audio", "2 · Microphone", "Track 3"],
       "recording.mkv: one-based labels with embedded names and empty-title fallback (%s)" % rep.get("audioTrackLabels"))
-# Async observation (500 ms later): playing switch 0->1 kept playing and advanced from ~900 ms instead of resetting to 0.
+# Async observation (500..1200 ms): playing switch 0->1 kept playing without backward snap-back
+# and advanced from >= 1600 ms (cannot be satisfied by playback catching up from 0 ms).
+playing_min_after = resized_rec.get("playingMinPositionAfter", -1)
 check(tc0.get("initialTrack") == 0 and tc0.get("playingStateBefore") == "playing"
-      and playing_pos_before >= 800
+      and playing_pos_before >= 1600
+      and playing_min_after >= playing_pos_before - 50
       and resized_rec.get("playbackState") == "playing"
       and resized_rec.get("selectedAudioTrack") == 1
       and resized_rec.get("actualAudioTrack") == 1
@@ -403,8 +406,11 @@ check(len(edge_labels) == 3 and len(set(edge_labels)) == 3
       and edge_labels[2] == "3 · <b>Voice</b> Line2"
       and all("\x1b" not in lbl and "\u202e" not in lbl and "\n" not in lbl for lbl in edge_labels),
       "recording-edge.mka: duplicate and control-filled metadata sanitized as plain text (%s)" % edge_labels)
-check(edge_resized.get("playbackState") == "playing" and edge_resized.get("selectedAudioTrack") == 1
-      and edge_resized.get("position", 0) >= edge_tc.get("playingPositionBefore", 9999) + 200
+edge_before = edge_tc.get("playingPositionBefore", -1)
+check(edge_before >= 1600
+      and edge_resized.get("playingMinPositionAfter", -1) >= edge_before - 50
+      and edge_resized.get("playbackState") == "playing" and edge_resized.get("selectedAudioTrack") == 1
+      and edge_before + 200 <= edge_resized.get("position", 0) < 2900
       and edge_follow.get("playbackState") == "paused" and edge_follow.get("selectedAudioTrack") == 2
       and edge_follow.get("position") == edge_follow.get("trackCheck", {}).get("pausedPositionBefore"),
       "recording-edge.mka: audio-only async playing and paused switches preserve passage (%s / %s)"

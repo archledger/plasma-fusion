@@ -278,11 +278,13 @@ QQC2.ApplicationWindow {
                 waited = 0;
                 return;
             }
+            const phase1Ready = phase !== 1 || !viewer.item
+                || typeof viewer.item.testPhase1Ready !== "function"
+                || viewer.item.testPhase1Ready();
             if (waited < 500) {
                 return;
             }
-            if (phase === 1 && viewer.item && typeof viewer.item.testPhase1Ready === "function"
-                && !viewer.item.testPhase1Ready() && waited < 1200) {
+            if (phase === 1 && !phase1Ready && waited < 1200) {
                 return;
             }
             const report = readViewerReport();
