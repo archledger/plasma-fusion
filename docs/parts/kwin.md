@@ -48,7 +48,7 @@ sources) plus `org.kde.plasma.core` (Dialog), Kirigami (theme colours, icons) an
 | `packages/kwin/scripts/plasmafusion-placement/metadata.json` | KPackage metadata (KWin/Script, declarativescript, config KCM) |
 | `.../contents/ui/main.qml` | the script: window watch, restore and record, the memory file through plasmashell or the fork's native writer facade |
 | `.../contents/ui/Placement.js` | the pure rules (identity, file format, on-screen and stack guard, record, the native-writer registration/binding/sequence/reconciliation rules); node-tested |
-| `.../contents/ui/WorkspaceSets.js` | Named Workspace Sets pure rules (pending plan parsing/expiry, multi-identity 1-to-1 matching, clamped slot rectangles, eligible window capture, read-only reviews); node-tested by `packages/kwin/tests/workspace-sets.test.js` ([`apppairs.md`](apppairs.md#named-workspace-sets-3-apps)) |
+| `.../contents/ui/WorkspaceSets.js` | Named Workspace Sets pure rules (pending plan parsing/expiry, multi-identity 1-to-1 matching, clamped slot rectangles, eligible window capture, read-only reviews, checked retries and launch holds); node-tested by `packages/kwin/tests/workspace-sets.test.js` ([`apppairs.md`](apppairs.md#named-workspace-sets-3-apps)) |
 | `.../contents/config/main.xml`, `contents/ui/config.ui` | `RememberSize`, `IgnoreApps`, `MasterFraction`, `StackGap`, `SmartGaps`, `DefaultWorkspaceLayout`, `AutoFloatApps`, and `LayoutSwitchOsd` (System Settings > Window Management > KWin Scripts) |
 | `packages/kwin/scripts/plasmafusion-workspaces/metadata.json` | KPackage metadata (KWin/Script, declarativescript, config KCM, `EnabledByDefault: false`) |
 | `.../contents/ui/main.qml` | the script: reads the desktops and windows, carries out a pass, watches the windows' desktop moves |
@@ -600,6 +600,17 @@ and position, and keeps the opaque handles it hands out, with the windows they s
 memory for 2 minutes. It answers each request once, and only while the request is unexpired
 when it starts and when it writes. It creates no desktop and moves, tiles or queues nothing
 ([`apppairs.md`](apppairs.md#kwin-coordination-and-non-qt-wayland-app-behavior)).
+
+A fourth sequence-less action, `Plasma Fusion: Retry Workspace Set`, carries out the moves and
+launches chosen from such a review, through
+`$XDG_RUNTIME_DIR/plasmafusion-workspacesets-retry.ini`. `WorkspaceSets.checkMove` and
+`checkLaunch` check each choice against a fresh reading of the windows just before it: the
+review's token and set, the slot the handle was offered for, the window as the review described
+it, and the slot's current status and tiling. A move puts that one window on the saved display
+and desktop as they are, with Open's placement guards and none of its tiling changes; a launch is
+only approved, for the helper to start, and held (`WorkspaceSets.holdLaunch`) so the slot shows
+`waiting` and gets no second launch. It answers each request once and only while it is
+unexpired ([`apppairs.md`](apppairs.md#kwin-coordination-and-non-qt-wayland-app-behavior)).
 
 For XWayland Chromium-family PWAs
 (`resourceName = crx_<id>` with an empty or parent-browser `desktopFileName`), `WorkspaceSets.js`

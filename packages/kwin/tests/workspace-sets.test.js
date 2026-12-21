@@ -37,6 +37,12 @@ const {
     randomHex,
     layoutTiles,
     reviewAnswered,
+    parseRetry,
+    retrySession,
+    checkMove,
+    checkLaunch,
+    holdLaunch,
+    keepLaunches,
 } = globalThis;
 
 // ---- 1. parsePlan & isExpired
@@ -886,6 +892,201 @@ assert.deepStrictEqual(actFiltered.map((x) => x.desktopId), ["org.kde.konsole.de
         assert.strictEqual(reviewAnswered([session], "nonce-b"), false);
         assert.strictEqual(reviewAnswered([], "nonce-a"), false);
         assert.strictEqual(reviewAnswered(null, "nonce-a"), false);
+    }
+}
+
+// ---- 8. Retry: only the chosen moves and launches of a review, each checked against the live state
+{
+    const NOW = 3000000;
+    const areas = { "DP-1": { x: 0, y: 0, width: 1000, height: 800 }, "eDP-1": { x: 1000, y: 0, width: 1280, height: 720 } };
+    const view = (windows, extra) => Object.assign({
+        displays: ["DP-1", "eDP-1"], desktopCount: 2, tilingFor: () => false, pending: [], launches: [],
+        areaFor: (display, desktop) => (desktop >= 1 && desktop <= 2 ? areas[display] || null : null),
+        windows: windows,
+    }, extra || {});
+    const kateIds = windowIdentities("kate", "org.kde.kate");
+    const konsoleIds = windowIdentities("konsole", "org.kde.konsole");
+    const win = (key, display, frame, extra) => Object.assign({
+        key: key, identities: kateIds, display: display, desktops: [1], allDesktops: false, fullScreen: false,
+        keepAbove: false, held: false, tiled: false, minimized: false, frame: frame, area: areas[display],
+    }, extra || {});
+    let n = 0;
+    const hex = len => (++n).toString(16).padStart(len, "0");
+    const clone = value => JSON.parse(JSON.stringify(value));
+    const left = { desktopId: "org.kde.kate.desktop", desktop: 1, screen: "DP-1", x: 0, y: 0, width: 0.5, height: 1 };
+    const right = { ...left, x: 0.5 };
+    const konsole = { ...left, desktopId: "org.kde.konsole.desktop", desktop: 2 };
+    const apps = [left, right, konsole];
+    const edpLeft = { x: 1000, y: 0, width: 640, height: 720 };
+    const edpRight = { x: 1640, y: 0, width: 640, height: 720 };
+    const a = win("{a}", "eDP-1", edpLeft);
+    const b = win("{b}", "eDP-1", edpRight);
+    const reviewed = reviewSet(parsePlan({ nonce: "rv", id: "desk", expiresAtMs: NOW + 1000, apps: apps }),
+        view([a, b]), NOW, hex);
+    const session = reviewed.session;
+    const [hA, hB] = reviewed.reply.slots[0].candidates.map(c => c.handle);
+    const raw = fields => JSON.stringify(Object.assign({
+        nonce: "rt", id: "desk", expiresAtMs: NOW + 1000, apps: apps, token: reviewed.reply.token, moves: [], launches: [],
+    }, fields));
+    const request = fields => parseRetry(raw(fields));
+    const move = (index, handle) => ({ index: index, handle: handle });
+
+    // The review remembers, per slot, what it showed: the handles it offered and the status.
+    assert.deepStrictEqual(reviewed.reply.slots.map(s => s.status), ["elsewhere", "elsewhere", "missing"]);
+    assert.deepStrictEqual(session.statuses, ["elsewhere", "elsewhere", "missing"]);
+    assert.deepStrictEqual(session.offers.map(o => Object.keys(o).sort()), [[hA, hB].sort(), [hA, hB].sort(), []]);
+    assert.strictEqual(session.offers[0].constructor, undefined, "an offer lookup never reaches Object.prototype");
+    assert.ok(!JSON.stringify(reviewed.reply).includes("offers"), "the reply itself is unchanged");
+
+    // A request names the review, the set as saved, and each slot and handle at most once.
+    {
+        const ok = request({ moves: [move(0, hA), move(1, hB)], launches: [2] });
+        assert.strictEqual(ok.token, reviewed.reply.token);
+        assert.strictEqual(ok.plan.nonce, "rt");
+        assert.deepStrictEqual(clone(ok.moves), [move(0, hA), move(1, hB)]);
+        assert.deepStrictEqual(ok.launches, [2]);
+        for (const [label, fields] of [
+            ["nothing chosen", {}],
+            ["a slot moved and launched", { moves: [move(0, hA)], launches: [0] }],
+            ["a slot moved twice", { moves: [move(0, hA), move(0, hB)] }],
+            ["one window for two slots", { moves: [move(0, hA), move(1, hA)] }],
+            ["a slot launched twice", { launches: [2, 2] }],
+            ["no such slot", { launches: [3] }],
+            ["a negative slot", { launches: [-1] }],
+            ["a fractional slot", { launches: [1.5] }],
+            ["a slot as text", { launches: ["2"] }],
+            ["an app to launch", { launches: ["org.kde.konsole.desktop"] }],
+            ["a command to launch", { launches: ["konsole -e sh"] }],
+            ["a launch as an object", { launches: [{ index: 2, exec: "sh" }] }],
+            ["a native id as handle", { moves: [move(0, "{a}")] }],
+            ["an upper-case handle", { moves: [move(0, hA.toUpperCase().replace(/^0/, "A"))] }],
+            ["a move with more", { moves: [{ index: 0, handle: hA, desktopId: "org.kde.kate.desktop" }] }],
+            ["moves not a list", { moves: { 0: hA } }],
+            ["a short token", { token: "abc", launches: [2] }],
+            ["no token", { token: undefined, launches: [2] }],
+            ["no apps", { apps: [], launches: [2] }],
+        ]) {
+            assert.strictEqual(parseRetry(raw(fields)), null, label);
+        }
+        assert.strictEqual(parseRetry("not json"), null);
+        assert.strictEqual(parseRetry(""), null);
+    }
+
+    // The request belongs to a live review of the very same set.
+    {
+        const req = request({ launches: [2] });
+        const found = retrySession([session], req, NOW);
+        assert.ok(found.session === session && found.reason === "");
+        assert.strictEqual(retrySession([session], request({ token: "f".repeat(24), launches: [2] }), NOW).reason, "expired");
+        assert.strictEqual(retrySession([session], req, session.expiresAtMs).reason, "expired");
+        assert.strictEqual(retrySession([], req, NOW).reason, "expired");
+        assert.strictEqual(retrySession(null, req, NOW).reason, "expired");
+        for (const changed of [
+            { apps: [left, { ...right, desktop: 2 }, konsole] },
+            { apps: [right, left, konsole] },
+            { apps: [left, right] },
+            { id: "other" },
+        ]) {
+            const found2 = retrySession([session], request(Object.assign({ launches: [1] }, changed)), NOW);
+            assert.ok(found2.session === null && found2.reason === "set-changed", JSON.stringify(changed));
+        }
+    }
+
+    // A move happens only for the window the review offered for that slot, as it was then.
+    {
+        const plan = request({ moves: [move(0, hA)] }).plan;
+        const check = (windows, chosen, extra) => checkMove(session, plan, view(windows, extra), chosen, NOW);
+        const windows = [a, b];
+        const before = clone([plan, windows, { ...session, handles: { ...session.handles } }]);
+        const ok = check(windows, move(0, hA));
+        assert.deepStrictEqual(clone(ok), {
+            key: "{a}", display: "DP-1", desktop: 1, rect: { x: 0, y: 0, width: 500, height: 800 }, reason: "",
+        });
+        assert.deepStrictEqual(clone([plan, windows, { ...session, handles: { ...session.handles } }]), before,
+            "checking changes nothing");
+        assert.strictEqual(check(windows, move(1, hB)).key, "{b}", "the other editor for the other slot");
+        assert.strictEqual(check(windows, move(2, hA)).reason, "not-offered", "a handle is good only for its slots");
+        assert.strictEqual(check(windows, move(0, "f".repeat(16))).reason, "not-offered");
+
+        const reason = (windows2, extra) => check(windows2, move(0, hA), extra).reason;
+        assert.strictEqual(reason([b]), "window-gone");
+        // A new window in the old one's place is another window: the handle does not pass to it.
+        assert.strictEqual(reason([win("{new}", "eDP-1", edpLeft), b]), "window-gone");
+        assert.strictEqual(check([a, b, win("{late}", "DP-1", { x: 500, y: 0, width: 500, height: 800 })], move(0, hA)).key, "{a}",
+            "a window that arrived later changes nothing about the chosen one");
+        assert.strictEqual(reason([win("{a}", "eDP-1", { ...edpLeft, x: 1100 }), b]), "window-changed", "moved since");
+        assert.strictEqual(reason([win("{a}", "eDP-1", edpLeft, { desktops: [2] }), b]), "window-changed");
+        assert.strictEqual(reason([win("{a}", "eDP-1", edpLeft, { allDesktops: true, desktops: [] }), b]), "window-changed");
+        assert.strictEqual(reason([win("{a}", "eDP-1", edpLeft, { identities: konsoleIds }), b]), "window-changed",
+            "now another app's window");
+        assert.strictEqual(reason([win("{a}", "eDP-1", edpLeft, { fullScreen: true }), b]), "fullscreen");
+        assert.strictEqual(reason([win("{a}", "eDP-1", edpLeft, { keepAbove: true }), b]), "keep-above");
+        assert.strictEqual(reason([win("{a}", "eDP-1", edpLeft, { held: true }), b]), "held");
+        assert.strictEqual(reason([win("{a}", "eDP-1", edpLeft, { tiled: true }), b]), "tiling");
+        assert.strictEqual(reason([win("{a}", "eDP-1", edpLeft, { minimized: true }), b]), "minimized");
+        assert.strictEqual(reason([a, b, win("{twin}", "eDP-1", edpLeft)]), "indistinguishable");
+        assert.strictEqual(reason([a, b], { tilingFor: () => true }), "tiling", "never a slot that tiles");
+        assert.strictEqual(reason([a, b], { displays: ["eDP-1"] }), "unavailable", "never another display");
+        assert.strictEqual(reason([a, b], { desktopCount: 0 }), "unavailable", "never a new desktop");
+        assert.strictEqual(reason([a, b], { areaFor: () => null }), "unavailable");
+        assert.strictEqual(reason([a, b, win("{c}", "DP-1", { x: 0, y: 0, width: 500, height: 800 })]), "placed",
+            "another window filled the slot meanwhile");
+        const open = parsePlan({ nonce: "open", id: "desk", expiresAtMs: NOW + 2000, apps: apps });
+        assert.strictEqual(reason([a, b], { pending: [open] }), "waiting", "an Open still waits for that slot");
+
+        // A slot without a display takes the window's own.
+        const anyApps = [{ ...left, screen: "" }, right, konsole];
+        const anyReview = reviewSet(parsePlan({ nonce: "rv2", id: "desk", expiresAtMs: NOW + 1000, apps: anyApps }),
+            view([b]), NOW, hex);
+        const anyPlan = parseRetry(raw({ apps: anyApps, token: anyReview.reply.token, launches: [2] })).plan;
+        const handle = anyReview.reply.slots[0].candidates[0].handle;
+        assert.deepStrictEqual(clone(checkMove(anyReview.session, anyPlan, view([b]), move(0, handle), NOW)), {
+            key: "{b}", display: "eDP-1", desktop: 1, rect: { x: 1000, y: 0, width: 640, height: 720 }, reason: "",
+        });
+    }
+
+    // A launch only for a slot the review showed missing and that is missing still.
+    {
+        const plan = request({ launches: [2] }).plan;
+        const reason = (windows, index, extra) => checkLaunch(session, plan, view(windows, extra), index, NOW).reason;
+        assert.strictEqual(reason([a, b], 2), "");
+        assert.strictEqual(reason([a, b], 0), "not-offered", "a slot that was not missing");
+        const late = { key: "{k}", identities: konsoleIds, display: "eDP-1", desktops: [2], allDesktops: false,
+            fullScreen: false, keepAbove: false, held: false, tiled: false, minimized: false, frame: edpLeft, area: areas["eDP-1"] };
+        assert.strictEqual(reason([a, b, late], 2), "not-missing", "the app started meanwhile");
+        assert.strictEqual(reason([a, b, { ...late, frame: { x: 0, y: 0, width: 500, height: 800 }, display: "DP-1" }], 2), "placed");
+        assert.strictEqual(reason([a, b], 2, { desktopCount: 1 }), "unavailable");
+        const open = parsePlan({ nonce: "open", id: "desk", expiresAtMs: NOW + 2000, apps: apps });
+        assert.strictEqual(reason([a, b], 2, { pending: [open] }), "waiting");
+
+        // An approved launch is held: the slot waits and a second launch is refused, until the
+        // app's window appears or the hold expires. Nothing is armed to move that window.
+        const held = holdLaunch([], plan, 2, view([a, b]), NOW);
+        assert.strictEqual(held.length, 1);
+        assert.strictEqual(reason([a, b], 2, { launches: held }), "waiting", "no second launch while one is pending");
+        const statuses = (windows, extra, at) => reviewSet(plan, view(windows, extra), at || NOW, hex).reply.slots.map(s => s.status);
+        assert.deepStrictEqual(statuses([a, b], { launches: held }), ["elsewhere", "elsewhere", "waiting"]);
+        assert.deepStrictEqual(statuses([a, b, late], { launches: held }), ["elsewhere", "elsewhere", "elsewhere"],
+            "the app's window appeared: it is shown, not moved");
+        assert.strictEqual(reason([a, b, late], 2, { launches: held }), "not-missing");
+        assert.deepStrictEqual(statuses([a, b], { launches: held }, NOW + 60000), ["elsewhere", "elsewhere", "missing"],
+            "a hold ends after a minute");
+        assert.deepStrictEqual(keepLaunches(held, NOW + 60000), []);
+        const other = holdLaunch([], parsePlan({ nonce: "o", id: "other", expiresAtMs: NOW + 1000, apps: apps }), 2, view([]), NOW);
+        assert.deepStrictEqual(statuses([a, b], { launches: other }), ["elsewhere", "elsewhere", "missing"], "another set's hold");
+        // A window of the app already open elsewhere when the launch was approved is not the new one.
+        const knownKonsole = { ...late, key: "{old}", frame: { x: 0, y: 0, width: 500, height: 800 }, display: "DP-1" };
+        const heldWithOld = holdLaunch([], plan, 2, view([a, b, { ...knownKonsole, desktops: [1] }]), NOW);
+        assert.deepStrictEqual(statuses([a, b, { ...knownKonsole, desktops: [1] }], { launches: heldWithOld }),
+            ["elsewhere", "elsewhere", "waiting"]);
+        let many = [];
+        for (let i = 0; i < 40; ++i) {
+            many = holdLaunch(many, parsePlan({ nonce: `m${i}`, id: `set-${i}`, expiresAtMs: NOW + 1000, apps: apps }), 2, view([]), NOW);
+        }
+        assert.ok(many.length > 0 && many.length <= 24 && many[many.length - 1].id === "set-39", "holds are bounded");
+        const windowsBefore = clone([a, b]);
+        reviewSet(plan, view([a, b], { launches: held }), NOW, hex);
+        assert.deepStrictEqual(clone([a, b]), windowsBefore);
     }
 }
 
