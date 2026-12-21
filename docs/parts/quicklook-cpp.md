@@ -126,6 +126,12 @@ properties without external probing tools or custom container parsers:
   when no backend plugin is loaded (`QFallbackIntegration`). `MediaViewer.qml` checks availability
   before assigning `source` so missing-backend previews fail immediately with **Open with** guidance
   rather than stalling or reporting track `0`.
+- **GStreamer immediate seek and switch**: On Qt 6.11's GStreamer backend, `setActiveTrack()` calls
+  `seekToCurrentPosition()` using `gst_play_get_position()`. If a track switch happens on the same
+  turn as a slider seek before GstPlay processes that seek, GStreamer snaps back to the pre-seek
+  position. `MediaViewer.qml` routes slider seeks through `seekTo()` and re-applies only a
+  just-requested user seek (within 150 ms) after a successful track change, leaving settled
+  playing and paused switches with no extra seek and no forced playback.
 
 ## Build
 

@@ -23,6 +23,8 @@ Item {
     readonly property int selectedAudioTrack: selectedAudioTrackIndex
     property var audioTrackLabels: []
     property bool trackSwitchRejected: false
+    property real pendingSeekTarget: -1
+    property real pendingSeekTimeMs: 0
     property var trackCheckResult: ({})
 
     readonly property bool failed: backendUnavailable || player.error !== MediaPlayer.NoError || player.mediaStatus === MediaPlayer.InvalidMedia
@@ -207,6 +209,16 @@ Item {
         }
     }
 
+    function seekTo(target: real): void {
+        if (backendUnavailable || failed || !player.seekable) {
+            return;
+        }
+        const clamped = Math.max(0, Math.min(player.duration, Math.round(target)));
+        pendingSeekTarget = clamped;
+        pendingSeekTimeMs = Date.now();
+        player.position = clamped;
+    }
+
     function selectAudioTrack(index: int): void {
         if (backendUnavailable || failed) {
             return;
@@ -226,6 +238,11 @@ Item {
             }
             return;
         }
+        const elapsedSinceSeek = pendingSeekTarget >= 0 ? (Date.now() - pendingSeekTimeMs) : -1;
+        const preserveSeekTarget = (elapsedSinceSeek >= 0 && elapsedSinceSeek <= 150)
+            ? pendingSeekTarget
+            : -1;
+        pendingSeekTarget = -1;
         // Qt's Linux FFmpeg and GStreamer backends update activeAudioTrack synchronously without
         // emitting activeTracksChanged, so read back the real index immediately.
         player.activeAudioTrack = index;
@@ -241,6 +258,14 @@ Item {
                 trackSelector.currentIndex = selectedAudioTrackIndex;
             }
             return;
+        }
+        if (preserveSeekTarget >= 0 && player.seekable) {
+            // Qt's GStreamer backend seeks back to GstPlay's pre-seek position when a track switches
+            // before an async seek settles; re-apply only a just-requested user seek.
+            const target = player.playbackState === MediaPlayer.PlayingState
+                ? Math.min(player.duration, Math.round(preserveSeekTarget + elapsedSinceSeek))
+                : preserveSeekTarget;
+            player.position = target;
         }
         trackSwitchRejected = false;
         selectedAudioTrackIndex = actual;
@@ -259,6 +284,8 @@ Item {
         }
         selectedAudioTrackIndex = -1;
         trackSwitchRejected = false;
+        pendingSeekTarget = -1;
+        pendingSeekTimeMs = 0;
         trackCheckResult = ({});
         if (trackSelector.currentIndex !== -1) {
             trackSelector.currentIndex = -1;
@@ -300,7 +327,7 @@ Item {
         const initialTrack = selectedAudioTrack;
         const playTarget = Math.min(900, Math.floor(player.duration / 3));
         if (player.seekable && playTarget > 0) {
-            player.position = playTarget;
+            seekTo(playTarget);
         }
         const playingPositionBefore = player.position;
         const playingStateBefore = playbackStateText();
@@ -321,7 +348,7 @@ Item {
         player.pause();
         const pauseTarget = Math.min(1200, Math.floor(player.duration * 0.4));
         if (player.seekable && pauseTarget > 0) {
-            player.position = pauseTarget;
+            seekTo(pauseTarget);
         }
         const pausedPositionBefore = player.position;
         const pausedStateBefore = playbackStateText();
@@ -364,6 +391,7 @@ Item {
         onTracksChanged: viewer.syncAudioTracks()
         onActiveTracksChanged: viewer.syncAudioTracks()
         onMediaStatusChanged: viewer.syncAudioTracks()
+        onPlaybackStateChanged: viewer.pendingSeekTarget = -1
         onErrorChanged: viewer.syncAudioTracks()
     }
 
@@ -457,20 +485,20 @@ Item {
                     value: player.position
                     enabled: player.seekable
                     Accessible.name: i18nc("@label the playing position", "Position")
-                    onMoved: player.position = Math.round(value)
+                    onMoved: viewer.seekTo(value)
                     // Slider stepSize 0 steps by 0.1 ms (truncates to 0), while non-zero draws ticks in org.kde.desktop.
-                    // Update player.position directly so the declarative value binding stays intact.
+                    // Update player.position via seekTo() so the declarative value binding stays intact.
                     Keys.onLeftPressed: (event) => {
                         if (player.seekable) {
                             const step = Math.max(250, Math.min(5000, Math.round(player.duration / 10)));
-                            player.position = mirrored ? Math.min(to, player.position + step) : Math.max(from, player.position - step);
+                            viewer.seekTo(mirrored ? player.position + step : player.position - step);
                         }
                         event.accepted = true;
                     }
                     Keys.onRightPressed: (event) => {
                         if (player.seekable) {
                             const step = Math.max(250, Math.min(5000, Math.round(player.duration / 10)));
-                            player.position = mirrored ? Math.max(from, player.position - step) : Math.min(to, player.position + step);
+                            viewer.seekTo(mirrored ? player.position - step : player.position + step);
                         }
                         event.accepted = true;
                     }

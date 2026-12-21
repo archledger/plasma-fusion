@@ -556,6 +556,18 @@ private Q_SLOTS:
         QVERIFY(slider);
         slider->forceActiveFocus(Qt::TabFocusReason);
         QTRY_VERIFY(slider->hasActiveFocus());
+
+        // Slider seek while playing followed immediately by a track switch preserves the sought
+        // passage instead of snapping back to the pre-seek position.
+        QTest::keyClick(m_window.get(), Qt::Key_Right);
+        QTest::keyClick(m_window.get(), Qt::Key_Right);
+        const qreal soughtPlaying = captureReport(viewer).value(QStringLiteral("position")).toReal();
+        QVERIFY(soughtPlaying >= 500.0);
+        QVERIFY(QMetaObject::invokeMethod(viewer, "selectAudioTrack", Q_ARG(int, 1)));
+        QCOMPARE(viewer->property("selectedAudioTrack").toInt(), 1);
+        QTRY_VERIFY_WITH_TIMEOUT(captureReport(viewer).value(QStringLiteral("position")).toReal() >= soughtPlaying + 200.0, 2000);
+        QCOMPARE(captureReport(viewer).value(QStringLiteral("playbackState")).toString(), QStringLiteral("playing"));
+
         QTest::keyClick(m_window.get(), Qt::Key_Escape);
         QTRY_VERIFY_WITH_TIMEOUT(!m_window->isVisible(), 2000);
     }
