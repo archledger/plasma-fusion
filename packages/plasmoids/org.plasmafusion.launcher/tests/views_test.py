@@ -101,8 +101,9 @@ class I18n(QObject):
         return subst(text, args)
 
     @Slot(str, str, str, int, result=str)
-    def i18ncp(self, context, singular, plural, n):
-        return subst(singular if n == 1 else plural, [n])
+    @Slot(str, str, str, int, "QVariant", result=str)
+    def i18ncp(self, context, singular, plural, n, *args):
+        return subst(singular if n == 1 else plural, [n, *args])
 
 
 def _lin(ch):
@@ -830,7 +831,7 @@ Item {
         const item = find(review.contentItem, name);
         if (!item) return null;
         return { shown: shown(item), enabled: item.enabled, checked: item.checked === true,
-                 width: item.width, height: item.height, focus: item.activeFocus,
+                 width: item.width, height: item.height, focus: item.activeFocus, visualFocus: item.visualFocus === true,
                  role: item.Accessible.role, accName: item.Accessible.name, accDescription: item.Accessible.description,
                  text: String(item.text || "") };
     }
@@ -867,8 +868,8 @@ REVIEW_TOKEN = "a" * 24
 H1, H2, H3, H4 = ("1" * 16, "2" * 16, "3" * 16, "4" * 16)
 
 
-def review_reply(expires_ms, status=None, keep=None):
-    """The helper's `review --json` for the set "coding"; `status` turns slots to another status,
+def review_reply(expires_ms, status=None, keep=None, set_id="coding"):
+    """The helper's `review --json` for the set `set_id`; `status` turns slots to another status,
     `keep` keeps only those slots (numbered again from 0)."""
     def target(**o):
         return dict({"display": "DP-1", "desktop": 1, "displayAvailable": True, "desktopAvailable": True,
@@ -899,7 +900,7 @@ def review_reply(expires_ms, status=None, keep=None):
             slots[index]["candidates"] = []
     if keep is not None:
         slots = [dict(slots[i], index=n) for n, i in enumerate(keep)]
-    return json.dumps({"available": True, "set": "coding", "token": REVIEW_TOKEN, "expiresAtMs": expires_ms,
+    return json.dumps({"available": True, "set": set_id, "token": REVIEW_TOKEN, "expiresAtMs": expires_ms,
                        "slots": slots})
 
 
@@ -1315,8 +1316,17 @@ def run_review_checks(launcher_window):
         s = st(m_host)
         status = s["controls"]["reviewStatus"]["text"]
         check(s["phase"] == "error" and words.lower() in status.lower() and "Nothing changed" not in status
+              and "Choose it again" not in status
               and s["controls"]["reviewAgain"]["enabled"] and not s["canRetry"],
               f"review: exit {code} ({out[:28]!r}) says why: {status!r}")
+    call(m_host, "start", "coding", "Coding Studio")
+    QTest.qWait(80)
+    s = st(m_host)
+    check(s["phase"] == "loading" and s["calls"] == 9,
+          "review: chosen again in the launcher after a failed review, the set is reviewed again (%s, %s)"
+          % (s["phase"], s["calls"]))
+    finish(m_host, 8, 0, review_reply(now_ms() + 120000))
+    check(st(m_host)["phase"] == "ready", "review: and that review is shown")
     m_review.hide()
 
     # I3: "held" is KWin keeping the window in place (it will not move or resize it, or let it
@@ -1397,9 +1407,92 @@ def run_review_checks(launcher_window):
     QTest.qWait(80)
     s, shown, notice = answers(o_host)
     cmds = commands(o_host)
-    check(s["phase"] == "loading" and "another set" in notice and len(cmds) == 3 and cmds[2].endswith("'writing' '--json'"),
-          "review: another set chosen during a retry: its own review and a warning about the other (%r)" % notice)
+    check(s["phase"] == "loading" and "Coding Studio" in notice and len(cmds) == 3 and cmds[2].endswith("'writing' '--json'"),
+          "review: another set chosen during a retry: its own review and a warning that names the other (%r)" % notice)
     o_review.hide()
+
+    # The warning about another set's retry names that set and stays only until the shown set's
+    # own review arrives: that list is current, and KWin checks again at Retry.
+    w_host, w_review = make()
+    call(w_host, "start", "coding", "Coding Studio")
+    finish(w_host, 0, 0, review_reply(now_ms() + 120000))
+    click(w_host, w_review, "reviewLaunch-2")
+    click(w_host, w_review, "reviewRetry")
+    call(w_host, "start", "writing", "Writing")
+    QTest.qWait(80)
+    s, shown, notice = answers(w_host)
+    check(s["phase"] == "loading" and "Coding Studio" in notice and "may have been made" in notice,
+          "review: the warning about another set's retry names that set (%r)" % notice)
+    finish(w_host, 2, 1, json.dumps({"available": False, "reason": "kwin"}))
+    s, shown, notice = answers(w_host)
+    check(s["phase"] == "error" and "Coding Studio" in notice,
+          "review: it stays while this set's own review has not arrived (%r)" % notice)
+    click(w_host, w_review, "reviewAgain")
+    finish(w_host, 3, 0, review_reply(now_ms() + 120000, set_id="writing"))
+    s, shown, notice = answers(w_host)
+    check(s["phase"] == "ready" and notice == "",
+          "review: once this set's review arrived, its list is current: the warning goes (%r)" % notice)
+    click(w_host, w_review, "reviewClose")
+    call(w_host, "start", "writing", "Writing")
+    s, shown, notice = answers(w_host)
+    check(s["phase"] == "loading" and notice == "", "review: and does not come back for this set (%r)" % notice)
+    finish(w_host, 4, 0, review_reply(now_ms() + 120000, set_id="writing"))
+    click(w_host, w_review, "reviewClose")
+    call(w_host, "start", "reading", "Reading")
+    s, shown, notice = answers(w_host)
+    check(s["phase"] == "loading" and "Coding Studio" in notice,
+          "review: a set without a review since still gets the warning (%r)" % notice)
+    finish(w_host, 5, 0, review_reply(now_ms() + 120000, set_id="reading"))
+    s, shown, notice = answers(w_host)
+    check(s["phase"] == "ready" and notice == "", "review: until its own review arrives (%r)" % notice)
+    click(w_host, w_review, "reviewClose")
+    call(w_host, "start", "coding", "Coding Studio")
+    s, shown, notice = answers(w_host)
+    check("may have been made" in notice and "earlier retry" not in notice.lower(),
+          "review: the set itself still says that its moves may have been made (%r)" % notice)
+    w_review.hide()
+
+    # A retry with moves goes on when the set is chosen again: its confirmation stays ticked while
+    # the choices are sent (only a ready review's confirmation is taken back).
+    c_host, c_review = make()
+    call(c_host, "start", "coding", "Coding Studio")
+    finish(c_host, 0, 0, review_reply(now_ms() + 120000))
+    click(c_host, c_review, "reviewChoice-0-0")
+    click(c_host, c_review, "reviewConsent")
+    click(c_host, c_review, "reviewRetry")
+    call(c_host, "start", "coding", "Coding Studio")
+    QTest.qWait(80)
+    s = st(c_host)
+    check(s["phase"] == "retrying" and s["consent"] and s["controls"]["reviewConsent"]["checked"] and s["calls"] == 2,
+          "review: chosen again while moves are sent, their confirmation stays ticked")
+    c_review.hide()
+
+    # Review Again pressed from the keyboard keeps its focus ring once the review is back, failed
+    # or not (the button is disabled while it runs).
+    k_host, k_review = make()
+    call(k_host, "start", "coding", "Coding Studio")
+    k_review.requestActivate()
+    QTest.qWaitForWindowActive(k_review)
+    finish(k_host, 0, 0, review_reply(now_ms() + 120000))
+    QTest.qWait(80)
+    tab_until(k_host, k_review, "reviewAgain")
+    check(st(k_host)["controls"]["reviewAgain"]["visualFocus"], "review: Tab shows the ring on Review Again")
+    QTest.keyClick(k_review, Qt.Key_Space)
+    QTest.qWait(50)
+    check(st(k_host)["phase"] == "loading", "review: Space presses Review Again")
+    finish(k_host, 1, 1, json.dumps({"available": False, "reason": "kwin"}))
+    QTest.qWait(50)
+    s = st(k_host)
+    check(s["phase"] == "error" and s["focus"] == "reviewAgain" and s["controls"]["reviewAgain"]["visualFocus"],
+          "review: a failed Review Again from the keyboard keeps the focus and its ring (%r, %r)"
+          % (s["focus"], s["controls"]["reviewAgain"]["visualFocus"]))
+    QTest.keyClick(k_review, Qt.Key_Space)
+    finish(k_host, 2, 0, review_reply(now_ms() + 120000))
+    QTest.qWait(50)
+    s = st(k_host)
+    check(s["phase"] == "ready" and s["focus"] == "reviewAgain" and s["controls"]["reviewAgain"]["visualFocus"],
+          "review: so does one that succeeds (%r, %r)" % (s["focus"], s["controls"]["reviewAgain"]["visualFocus"]))
+    k_review.hide()
 
     # Closed while the retry runs (Escape), then opened again: its answer is not known, so moves
     # may have been made; the old answer arriving late changes nothing, and nothing is sent again.
@@ -1427,12 +1520,16 @@ def run_review_checks(launcher_window):
     check(s["phase"] == "ready" and not shown and "may have been made" in notice and len(cmds) == 3
           and " review " in cmds[2] and "--token" not in cmds[2],
           "review: the late answer is dropped and nothing is sent again (%r, %r, %d commands)" % (shown, notice, len(cmds)))
-    # Closed during a retry, then another set opened: the warning is not about this set's apps.
+    # Closed during a retry, then another set opened: the warning names the other set, and goes
+    # once this set's own review arrived.
     call(e_host, "toggle", 2, -1)
     QTest.qWait(80)
     click(e_host, e_review, "reviewRetry")
     click(e_host, e_review, "reviewClose")
     call(e_host, "start", "writing", "Writing")
+    s, shown, notice = answers(e_host)
+    check(s["phase"] == "loading" and "Coding Studio" in notice,
+          "review: another set opened after it: a warning that names the other set (%r)" % notice)
     finish(e_host, 3, 0, json.dumps({"available": True, "set": "coding", "results": [
         {"index": 2, "app": "org.kde.dolphin.desktop", "action": "launch", "outcome": "requested", "reason": None}]}))
     other = json.loads(review_reply(now_ms() + 120000))
@@ -1440,9 +1537,8 @@ def run_review_checks(launcher_window):
     finish(e_host, 4, 0, json.dumps(other))
     s, shown, notice = answers(e_host)
     cmds = commands(e_host)
-    check(s["phase"] == "ready" and not shown and "another set" in notice and "'writing' '--json'" in cmds[4]
-          and len(cmds) == 5,
-          "review: another set opened after it: a warning about the other set, no answer shown (%r, %r)" % (shown, notice))
+    check(s["phase"] == "ready" and not shown and notice == "" and "'writing' '--json'" in cmds[4] and len(cmds) == 5,
+          "review: its review arrived: no answer and no warning shown (%r, %r)" % (shown, notice))
     e_review.hide()
 
     host, review = make()
@@ -1709,6 +1805,14 @@ def run_review_checks(launcher_window):
     finish(host, 21, 0, review_reply(now_ms() + 120000))
     s = st(host)
     check(s["phase"] == "activity" and "Kate" not in s["texts"], "review: an answer from another activity is dropped")
+    call(host, "start", "coding", "Coding Studio")
+    QTest.qWait(80)
+    s = st(host)
+    check(s["phase"] == "loading" and s["calls"] == 23,
+          "review: chosen again in the launcher after the activity changed, the set is reviewed again (%s, %s)"
+          % (s["phase"], s["calls"]))
+    finish(host, 22, 0, review_reply(now_ms() + 120000))
+    check(st(host)["phase"] == "ready", "review: in this activity")
     click(host, review, "reviewClose")
 
     # Touch: every target at least 44 px. Narrow screens and large text keep the window on screen.

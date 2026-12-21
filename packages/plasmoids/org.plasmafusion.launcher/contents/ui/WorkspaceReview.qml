@@ -45,11 +45,13 @@ PlasmaCore.Dialog {
     // answer about other apps) or changed (answers dropped because the set changed since).
     property var results: ({})
     property string notice: ""
-    // Retries whose effect is not known, by set ID: sent (no answer read yet: it still runs, or the
-    // window was closed or the activity changed during it), lost (no answer, or an unreadable one)
-    // or mismatch (an answer about other apps). Kept while the window is hidden. Only a review of
-    // that set that arrives settles one: it shows where things are now. A review that fails, or
-    // none, says nothing about what changed (pendingNotice()).
+    // Retries whose effect is not known, by set ID: { how, name, seen }. how is sent (no answer
+    // read yet: it still runs, or the window was closed or the activity changed during it), lost
+    // (no answer, or an unreadable one) or mismatch (an answer about other apps). Kept while the
+    // window is hidden. Only a review of that set that arrives settles one: it shows where things
+    // are now. A review that fails, or none, says nothing about what changed (pendingNotice()).
+    // seen lists the other sets whose own review arrived since: their lists are current, and KWin
+    // checks again at Retry, so they no longer warn about it.
     property var unsettled: ({})
     // Why the last review could not be made (phase error): the helper's reason, no-set,
     // no-helper, refused (Commands.parseWorkspaceReview()) or unreadable.
@@ -109,10 +111,17 @@ PlasmaCore.Dialog {
     function start(id: string, name: string): void {
         if (visible && id === setId) {
             // Chosen again while its window is open: to the front as it is, with the review or retry
-            // in flight, the choices and the answers. Only the confirmation of moves is taken back.
-            consentKey = "";
+            // in flight, the choices and the answers. Only a ready review's confirmation of moves is
+            // taken back. With no review shown (it failed, or the activity changed), nothing is
+            // there to keep: the set is reviewed again.
             raise();
             requestActivate();
+            if (phase === "error" || phase === "activity") {
+                focusOnReady = true;
+                reviewAgain();
+            } else if (phase === "ready") {
+                consentKey = "";
+            }
             return;
         }
         // Another set chosen while a retry runs: that answer is dropped, and its moves may have been
@@ -157,18 +166,40 @@ PlasmaCore.Dialog {
     function pendingNotice(id: string): string {
         const own = unsettled[id];
         if (own !== undefined) {
-            return own === "mismatch" ? "mismatch" : "lost";
+            return own.how === "mismatch" ? "mismatch" : "lost";
         }
-        return Object.keys(unsettled).length > 0 ? "lost-other" : "";
+        return otherSets(id).length > 0 ? "lost-other" : "";
     }
 
-    // Marks how a retry of set `id` stands ("" settles it).
+    // The names of the other sets whose retry the window showing set `id` still warns about.
+    function otherSets(id: string): var {
+        const names = [];
+        for (const key of Object.keys(unsettled)) {
+            if (key !== id && unsettled[key].seen.indexOf(id) < 0) {
+                names.push(unsettled[key].name);
+            }
+        }
+        return names;
+    }
+
+    // Marks how a retry of the shown set `id` stands ("" settles it).
     function settle(id: string, how: string): void {
         const next = Object.assign({}, unsettled);
         if (how === "") {
             delete next[id];
         } else {
-            next[id] = how;
+            const was = next[id];
+            next[id] = { how: how, name: setName, seen: was && was.how === how ? was.seen : [] };
+        }
+        unsettled = next;
+    }
+
+    // The review of set `id` arrived: other sets' retries no longer warn there.
+    function reviewedSince(id: string): void {
+        const next = {};
+        for (const key of Object.keys(unsettled)) {
+            const x = unsettled[key];
+            next[key] = key === id || x.seen.indexOf(id) >= 0 ? x : { how: x.how, name: x.name, seen: x.seen.concat([id]) };
         }
         unsettled = next;
     }
@@ -216,9 +247,13 @@ PlasmaCore.Dialog {
             return;
         }
         // Where things are now: a retry of this set whose effect was not known is settled. Its
-        // warning stays beside this review.
+        // warning stays beside this review; another set's goes.
         if (unsettled[setId] !== undefined) {
             settle(setId, "");
+        }
+        reviewedSince(setId);
+        if (notice === "lost-other") {
+            notice = "";
         }
         const ids = [];
         for (const slot of r.slots) {
@@ -425,7 +460,7 @@ PlasmaCore.Dialog {
         case "transport":
             return i18nc("@info review status", "Could not check where the apps are: this session's private runtime folder is missing or could not be used. Log out and back in, then try Review Again.");
         case "no-set":
-            return i18nc("@info review status", "Could not read this set. It may have been removed or changed. Choose it again in the launcher.");
+            return i18nc("@info review status", "Could not read this set. It may have been removed or changed. Try Review Again.");
         case "no-helper":
             return i18nc("@info review status", "Could not check where the apps are: the Workspace Sets helper is not installed. Reinstall Plasma Fusion.");
         case "refused":
@@ -449,8 +484,14 @@ PlasmaCore.Dialog {
             return current
                 ? i18nc("@info after a retry", "No answer came back, so some moves may have been made. The list shows where things are now.")
                 : i18nc("@info after a retry", "No answer came back, so some moves may have been made. Review again to see where things are.");
-        case "lost-other":
-            return i18nc("@info after a retry", "An earlier retry of another set was not confirmed, so some of its moves may have been made.");
+        case "lost-other": {
+            const names = otherSets(setId).map(n => i18nc("@item:intext %1 a workspace set's name", "“%1”", n));
+            return names.length === 0 ? ""
+                : i18ncp("@info after a retry, %2 the names of other workspace sets",
+                         "An earlier retry of %2 was not confirmed, so some of its moves may have been made.",
+                         "Earlier retries of %2 were not confirmed, so some of their moves may have been made.",
+                         names.length, names.join(i18nc("@item:intext between workspace set names", ", ")));
+        }
         case "not-sent":
             return i18nc("@info after a retry", "Nothing was sent, so nothing changed.");
         case "mismatch":
@@ -1176,6 +1217,12 @@ PlasmaCore.Dialog {
         implicitHeight: Math.max(metrics.touch ? 44 : 0, metrics.hit(metrics.px(34)))
         hoverEnabled: true
         focusPolicy: Qt.TabFocus
+        // Disabled while it works, the button loses the focus, and Qt gives it back with no reason,
+        // so without its ring: a press from the keyboard keeps the ring.
+        property bool keyFocus: false
+        onVisualFocusChanged: if (visualFocus) keyFocus = true
+        onActiveFocusChanged: if (!activeFocus && enabled) keyFocus = false
+        onEnabledChanged: if (enabled && keyFocus && activeFocus && !visualFocus) focusReason = Qt.TabFocusReason
 
         Accessible.role: Accessible.Button
         Accessible.name: text
