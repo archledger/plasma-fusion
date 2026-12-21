@@ -3990,7 +3990,8 @@ class SharingExportOfflineTests(unittest.TestCase):
         self.assertEqual(doc["quickSettings"]["tileOrder"], ["wifi", "bluetooth", "vpn"])
         self.assertIn("settings", doc)
         _assert_no_share_markers(self, data, SHARE_SNIPPET_MARKERS + SHARE_SET_MARKERS, "sharing export")
-        _assert_no_share_markers(self, res.stdout + res.stderr, SHARE_SNIPPET_MARKERS + SHARE_SET_MARKERS, "export output")
+        _assert_no_share_markers(self, res.stdout + res.stderr, SHARE_SNIPPET_MARKERS + SHARE_SET_MARKERS + (self.tmp,),
+                                 "export output")
 
     def test_for_sharing_to_stdout_leaves_out_both_sections(self):
         res = self._export("--for-sharing")
@@ -4033,10 +4034,10 @@ class SharingExportOfflineTests(unittest.TestCase):
                 self.assertEqual(res.returncode, 0, res.stderr)
                 out = res.stdout.decode("utf-8")
                 self.assertIn("[dry-run] settings: ", out)
-                self.assertIn("[dry-run] quickSettings: 3 tile(s) would export", out)
+                self.assertIn("[dry-run] quick-settings: 3 tile(s) would export", out)
                 self.assertIn("[dry-run] snippets: left out for sharing (1 saved; add with --include-snippets)", out)
                 self.assertIn(
-                    "[dry-run] workspaceSets: left out for sharing (1 saved; add with --include-workspace-sets)", out)
+                    "[dry-run] workspace-sets: left out for sharing (1 saved; add with --include-workspace-sets)", out)
                 self.assertIn("[dry-run] nothing was written", out)
                 self.assertNotIn("plasma-fusion-settings", out, "the preview never prints the profile")
                 _assert_no_share_markers(self, res.stdout + res.stderr, SHARE_SNIPPET_MARKERS + SHARE_SET_MARKERS,
@@ -4048,7 +4049,7 @@ class SharingExportOfflineTests(unittest.TestCase):
         self.assertEqual(res.returncode, 0, res.stderr)
         out = res.stdout.decode("utf-8")
         self.assertIn("[dry-run] snippets: 1 snippet(s) would export", out)
-        self.assertIn("[dry-run] workspaceSets: 1 set(s) would export", out)
+        self.assertIn("[dry-run] workspace-sets: 1 set(s) would export", out)
         _assert_no_share_markers(self, res.stdout + res.stderr, SHARE_SNIPPET_MARKERS + SHARE_SET_MARKERS,
                                  "full preview")
 
@@ -4066,6 +4067,9 @@ class SharingExportOfflineTests(unittest.TestCase):
             ("--for-sharing", "--section", "snippets"),
             ("--for-sharing", "--section", "settings,workspace-sets"),
             ("--for-sharing", "--include-snippets", "--section", "workspace-sets"),
+            ("--for-sharing", "--section", "settings", "--include-snippets"),
+            ("--for-sharing", "--section", "settings", "--include-workspace-sets"),
+            ("--for-sharing", "--section", "snippets", "--include-snippets", "--include-workspace-sets"),
         )
         for args in cases:
             with self.subTest(args=args):
@@ -4074,6 +4078,64 @@ class SharingExportOfflineTests(unittest.TestCase):
                 self.assertEqual(res.stdout, b"")
                 self.assertIn(b"plasma-fusion export: ", res.stderr)
                 self.assertNotIn(b"unknown option", res.stderr, "refused as a conflict, not as an unknown option")
+                self.assertFalse(os.path.exists(dest))
+
+    def test_dry_run_counts_only_selected_sections_it_could_read(self):
+        res = self._export("--for-sharing", "--section", "settings", "--dry-run")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        out = res.stdout.decode("utf-8")
+        self.assertIn("[dry-run] settings: ", out)
+        self.assertNotIn("snippets", out, "an unselected section is not reported")
+        self.assertNotIn("workspace-sets", out, "an unselected section is not reported")
+        self.assertNotIn("saved", out)
+
+        # Without a Quick Settings widget there are no snippets to count, not zero of them.
+        with open(os.path.join(self.env["XDG_CONFIG_HOME"], "plasma-org.kde.plasma.desktop-appletsrc"), "w", encoding="utf-8") as f:
+            f.write("[Containments][2]\nlocation=3\nplugin=org.kde.panel\n")
+        res = self._export("--for-sharing", "--dry-run")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        out = res.stdout.decode("utf-8")
+        self.assertNotIn("[dry-run] snippets", out)
+        self.assertNotIn("0 saved", out)
+        self.assertIn("[dry-run] workspace-sets: left out for sharing (1 saved; add with --include-workspace-sets)", out)
+
+    def test_unreadable_excluded_store_stays_private(self):
+        store = os.path.join(self.env["XDG_CONFIG_HOME"], "plasmafusion-workspacesets.json")
+        broken = _share_set_store()
+        broken["sets"].append(dict(broken["sets"][0]))
+        corrupt_stores = (
+            json.dumps(broken),  # the duplicate ID is named in the full export's message
+            json.dumps(_share_set_store())[:-30],  # cut short
+        )
+        private = SHARE_SNIPPET_MARKERS + SHARE_SET_MARKERS + (self.tmp,)
+        dest = os.path.join(self.out, "share.json")
+        for content in corrupt_stores:
+            with self.subTest(content=content[-20:]):
+                with open(store, "w", encoding="utf-8") as f:
+                    f.write(content)
+                res = self._export(dest, "--for-sharing", "--dry-run")
+                self.assertEqual(res.returncode, 0, res.stderr)
+                self.assertIn(b"[dry-run] workspace-sets: left out for sharing (add with --include-workspace-sets)",
+                              res.stdout)
+                _assert_no_share_markers(self, res.stdout + res.stderr, private, "preview with an unreadable store")
+                self.assertFalse(os.path.exists(dest))
+
+                res = self._export(dest, "--for-sharing")
+                self.assertEqual(res.returncode, 0, res.stderr)
+                _assert_no_share_markers(self, res.stdout + res.stderr, private, "sharing export with an unreadable store")
+                _assert_no_share_markers(self, self._read(dest), SHARE_SNIPPET_MARKERS + SHARE_SET_MARKERS, "sharing export")
+                os.unlink(dest)
+
+                # Sets the export would hold: a full preview fails, without the details.
+                res = self._export(dest, "--dry-run")
+                self.assertEqual(res.returncode, 1, res.stderr)
+                self.assertIn(b"cannot export workspace-sets", res.stderr)
+                _assert_no_share_markers(self, res.stdout + res.stderr, private, "full preview with an unreadable store")
+
+                # A full backup still fails as it did, with its detailed reason.
+                res = self._export(dest)
+                self.assertEqual(res.returncode, 1, res.stderr)
+                self.assertIn(b"workspace", res.stderr)
                 self.assertFalse(os.path.exists(dest))
 
     def test_set_named_by_another_section_is_refused_without_writing(self):
@@ -4089,11 +4151,22 @@ class SharingExportOfflineTests(unittest.TestCase):
         dest = os.path.join(self.out, "share.json")
         res = self._export(dest, "--for-sharing")
         self.assertEqual(res.returncode, 1, res.stderr)
-        self.assertIn(b"appPairs", res.stderr)
+        self.assertIn(b"app-pairs", res.stderr)
         _assert_no_share_markers(self, res.stdout + res.stderr, SHARE_SET_MARKERS, "error output")
         self.assertFalse(os.path.exists(dest))
         res = self._export(dest, "--for-sharing", "--include-workspace-sets")
         self.assertEqual(res.returncode, 0, res.stderr)
+
+    def test_write_failure_names_the_file_only_for_a_full_backup(self):
+        dest = os.path.join(self.out, "no-such-dir-q7x", "share.json")
+        res = self._export(dest, "--for-sharing")
+        self.assertEqual(res.returncode, 1, res.stderr)
+        self.assertIn(b"cannot write the file", res.stderr)
+        _assert_no_share_markers(self, res.stdout + res.stderr, (self.tmp, "no-such-dir-q7x"), "sharing write failure")
+        res = self._export(dest)
+        self.assertEqual(res.returncode, 1, res.stderr)
+        self.assertIn(dest.encode("utf-8"), res.stderr, "a full backup's message is unchanged")
+        self.assertFalse(os.path.exists(os.path.dirname(dest)))
 
     def test_help_names_sharing_and_preview(self):
         res = self._export("--help")
@@ -4176,10 +4249,11 @@ class SharingExportOnlineTests(unittest.TestCase):
         full = os.path.join(self.tmp, "full.json")
         share = os.path.join(self.tmp, "share.json")
         preview = os.path.join(self.tmp, "preview.txt")
+        unwritten = os.path.join(self.tmp, "unwritten.json")
         body = f"""
 bash "{cli}" export "{full}"
 bash "{cli}" export "{share}" --for-sharing 2>"{share}.err"
-bash "{cli}" export --for-sharing --dry-run >"{preview}"
+bash "{cli}" export "{unwritten}" --for-sharing --dry-run >"{preview}" 2>"{preview}.err"
 """
         proc, _lay, _kga, _calls = self._run_on_private_bus(self.mock_layout, {"components": {}}, body)
         self.assertEqual(proc.returncode, 0, f"STDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}")
@@ -4208,8 +4282,120 @@ bash "{cli}" export --for-sharing --dry-run >"{preview}"
 
         with open(preview, encoding="utf-8") as f:
             text = f.read()
+        with open(preview + ".err", encoding="utf-8") as f:
+            err = f.read()
         self.assertIn("[dry-run] layout: 2 panel(s), 3 widget(s) would export (6 Workspace Set reference(s) removed)", text)
-        _assert_no_share_markers(self, text, SHARE_SNIPPET_MARKERS + SHARE_SET_MARKERS, "preview")
+        _assert_no_share_markers(self, text + err, SHARE_SNIPPET_MARKERS + SHARE_SET_MARKERS + (self.tmp,), "preview")
+        self.assertFalse(os.path.exists(unwritten))
+
+    def test_sharing_round_trip_keeps_the_recipients_snippets_and_sets(self):
+        """Export for sharing, then import on a desktop with its own snippets and Workspace Sets.
+
+        The stand-in shell cannot make panels, so the import-layout.js stand-in empties the
+        recipient's panels in its remove step and builds the file's widgets, with their settings,
+        in them in its add step: the recipient's Quick Settings widget and its snippets are gone
+        until the import gives them back.
+        """
+        self._stub_export_layout(_share_layout())
+        lnf_layouts = os.path.join(self.pkg, "share", "plasma", "look-and-feel", "org.plasmafusion.dark.desktop",
+                                   "contents", "layouts")
+        with open(os.path.join(lnf_layouts, "import-layout.js"), "w", encoding="utf-8") as f:
+            f.write(
+                'var ps = panels();\n'
+                'if (PHASE === "remove") {\n'
+                '  for (var i = 0; i < ps.length; ++i) {\n'
+                '    var ws = ps[i].widgets();\n'
+                '    for (var j = ws.length - 1; j >= 0; --j) ws[j].remove();\n'
+                '  }\n'
+                '  print(JSON.stringify({ removed: ps.length }));\n'
+                '} else {\n'
+                '  var made = 0;\n'
+                '  for (var i = 0; i < LAYOUT.panels.length && i < ps.length; ++i) {\n'
+                '    var want = LAYOUT.panels[i].widgets;\n'
+                '    for (var j = 0; j < want.length; ++j) {\n'
+                '      var w = ps[i].addWidget(want[j].type);\n'
+                '      ++made;\n'
+                '      for (var g = 0; g < want[j].config.length; ++g) {\n'
+                '        w.currentConfigGroup = want[j].config[g].group;\n'
+                '        for (var k in want[j].config[g].keys) w.writeConfig(k, want[j].config[g].keys[k]);\n'
+                '      }\n'
+                '    }\n'
+                '  }\n'
+                '  print(JSON.stringify({ panels: LAYOUT.panels.length, widgets: made, screens: screenCount, '
+                'notInstalled: [], leftOut: 0, keys: [] }));\n'
+                '}\n'
+            )
+        self.mock_layout["panels"].append({"id": 5, "location": "bottom", "widgets": [
+            {"id": 6, "type": "org.plasmafusion.dock", "config": {"General": {"launchers": "applications:org.kde.kcalc.desktop"}}},
+        ]})
+
+        # The sender's Workspace Sets live in their own configuration; the receiver's are here.
+        sender = os.path.join(self.tmp, "sender")
+        sender_env = _base_env(sender, self.pkg)
+        _seed_share_state(sender_env)
+        recipient_cfg = os.path.join(self.tmp, "config")
+        os.unlink(os.path.join(recipient_cfg, "plasmafusion-workspacesets.json"))
+        own_store = {"version": 1, "sets": [{
+            "id": "recipient-set", "name": "Recipient", "desktopEntry": True,
+            "apps": [{"desktopId": "org.kde.dolphin.desktop", "desktop": 1, "screen": "", "x": 0.0, "y": 0.0, "width": 1.0, "height": 1.0}],
+        }]}
+        store = os.path.join(recipient_cfg, "plasmafusion-workspacesets.json")
+        with open(store, "w", encoding="utf-8") as f:
+            json.dump(own_store, f)
+        apps = os.path.join(self.tmp, "data", "applications")
+        os.makedirs(apps, exist_ok=True)
+        own_entry = os.path.join(apps, "org.plasmafusion.workspaceset-recipient-set.desktop")
+        with open(own_entry, "w", encoding="utf-8") as f:
+            f.write("[Desktop Entry]\nType=Application\nName=Recipient\nX-PlasmaFusion-WorkspaceSet=recipient-set\n")
+        with open(store, "rb") as f:
+            store_before = f.read()
+        with open(own_entry, "rb") as f:
+            entry_before = f.read()
+
+        own_snippets = json.dumps([{"id": "own", "title": "Own", "tags": [], "body": "recipient text"}])
+        become_recipient = os.path.join(self.tmp, "recipient.js")
+        with open(become_recipient, "w", encoding="utf-8") as f:
+            f.write(
+                'var w = panels()[0].widgets("org.plasmafusion.quicksettings")[0];\n'
+                'w.currentConfigGroup = ["General"];\n'
+                'w.writeConfig("tileOrder", "wifi");\n'
+                f'w.writeConfig("clipboardSnippets", {json.dumps(own_snippets)});\n'
+                'print("ok");\n'
+            )
+        cli = os.path.join(self.pkg, "bin", "plasma-fusion")
+        share = os.path.join(self.tmp, "share.json")
+        body = f"""
+XDG_CONFIG_HOME="{sender_env['XDG_CONFIG_HOME']}" XDG_DATA_HOME="{sender_env['XDG_DATA_HOME']}" \\
+XDG_STATE_HOME="{sender_env['XDG_STATE_HOME']}" bash "{cli}" export "{share}" --for-sharing
+busctl --user call org.kde.plasmashell /PlasmaShell org.kde.PlasmaShell evaluateScript s "$(cat "{become_recipient}")" >/dev/null
+bash "{cli}" import "{share}"
+"""
+        proc, layout_path, _kga, _calls = self._run_on_private_bus(self.mock_layout, {"components": {}}, body)
+        self.assertEqual(proc.returncode, 0, f"STDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}")
+
+        with open(share, "rb") as f:
+            shared = json.loads(f.read())
+        self.assertIn("layout", shared)
+        self.assertIn("quickSettings", shared)
+        with open(layout_path, encoding="utf-8") as f:
+            desktop = json.load(f)
+        top = desktop["panels"][0]["widgets"]
+        self.assertEqual([w["type"] for w in top], ["org.plasmafusion.launcher", "org.plasmafusion.quicksettings"])
+        qs = top[1]["config"]["General"]
+        self.assertEqual(json.loads(qs["clipboardSnippets"]), json.loads(own_snippets), "the recipient's snippets stay")
+        self.assertEqual(qs["tileOrder"], "wifi,bluetooth,vpn", "the shared tile layout is applied")
+        self.assertEqual([k["key"] for k in json.loads(top[0]["config"]["General"]["quickKeys"])], ["ed", "wx"])
+        dock = desktop["panels"][1]["widgets"][0]
+        self.assertEqual(dock["type"], "org.plasmafusion.dock")
+        self.assertIn("applications:org.plasmafusion.pair-112233445566.desktop", dock["config"]["General"]["launchers"])
+        self.assertNotIn("org.kde.kcalc.desktop", dock["config"]["General"]["launchers"], "the shared panels replace the old")
+        _assert_no_share_markers(self, json.dumps(desktop, ensure_ascii=False), SHARE_SNIPPET_MARKERS + SHARE_SET_MARKERS,
+                                 "recipient desktop")
+        with open(store, "rb") as f:
+            self.assertEqual(f.read(), store_before, "the recipient's Workspace Sets stay")
+        with open(own_entry, "rb") as f:
+            self.assertEqual(f.read(), entry_before, "the recipient's set entry stays")
+        self.assertEqual(sorted(os.listdir(apps)), ["org.plasmafusion.workspaceset-recipient-set.desktop"])
 
     def test_reference_that_cannot_be_filtered_fails_without_writing(self):
         layout = _share_layout()

@@ -74,14 +74,20 @@ entries keep their exact text. A set named anywhere else in the panels or in ano
 App Pair that opens one, for example), or Quick Keys that are not a JSON array, stops the export
 with exit 1 and a message naming the widget type and key or the section, never the value.
 `--include-snippets` and `--include-workspace-sets` keep either section. They need
-`--for-sharing`, and `--for-sharing --section snippets` or `--section workspace-sets` without them
-exits 2 before anything is read or written. Other widget settings stay in the panel layout, and
-the export warns that they can contain personal details such as pinned files or Quick Key labels.
-Importing such a file keeps the recipient's own snippets and Workspace Sets, since sections a file
-does not have are skipped as before. `--dry-run`, with or without `FILE`, prints one line per
-section with a count, such as `[dry-run] snippets: left out for sharing (3 saved; add with
---include-snippets)` and the number of set references removed from the layout, and writes nothing.
-It never prints snippet text, set names or paths. Without `--for-sharing` the export is unchanged.
+`--for-sharing`, and with `--section` they need that section named too; `--for-sharing --section
+snippets` or `--section workspace-sets` without them also exits 2 before anything is read or
+written. A Workspace Set store that cannot be read does not stop a copy that leaves the sets out:
+the copy is written without them and a warning says they were not counted. Other widget settings
+stay in the panel layout, and the export warns that they can contain personal details such as
+pinned files or Quick Key labels. Importing such a file keeps the recipient's own snippets and
+Workspace Sets, since sections a file does not have are skipped as before. `--dry-run`, with or
+without `FILE`, prints one line per section it read, named as `--section` names it, with a count,
+such as `[dry-run] snippets: left out for sharing (3 saved; add with --include-snippets)` and the
+number of set references removed from the layout, and writes nothing. A section that was not
+chosen or could not be found gets no line. The preview and every message of `--dry-run` or
+`--for-sharing` leave out snippet text, set names, file paths and plasmashell output; a failure
+names only the section. Without `--for-sharing` or `--dry-run` the export and its messages are
+unchanged.
 Tests: `SharingFilterUnitTests`, `SharingExportOfflineTests` and `SharingExportOnlineTests` in
 `profile_io_test.py` seed distinct markers in every place a snippet or set appears and search the
 whole output, the preview and the messages for them in any letter case.

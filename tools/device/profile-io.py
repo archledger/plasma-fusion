@@ -6082,22 +6082,34 @@ def export_usage():
         "                  shortcuts, app-pairs, workspace-sets, desktop-layouts,\n"
         "                  quick-settings, snippets)\n"
         "    --no-layout   omit the panel layout (works offline without plasmashell)\n"
-        "    --for-sharing leave out clipboard snippets and Workspace Sets, with the Quick\n"
-        "                  Keys, pins and fallbacks that open a set; other widget settings\n"
-        "                  stay in the panel layout and can contain personal details\n"
+        "    --for-sharing leave out clipboard snippets and Workspace Sets, with the\n"
+        "                  Quick Keys, pins and fallbacks that open a set; other widget\n"
+        "                  settings stay in the panel layout and can contain personal\n"
+        "                  details\n"
         "    --include-snippets\n"
-        "                  with --for-sharing, keep the clipboard snippets\n"
+        "                  with --for-sharing, keep the clipboard snippets; with\n"
+        "                  --section, name snippets too\n"
         "    --include-workspace-sets\n"
-        "                  with --for-sharing, keep the Workspace Sets and what opens them\n"
-        "    --dry-run     list each section and how much it holds, and write nothing; no\n"
-        "                  snippet text, set names or paths are shown\n"
+        "                  with --for-sharing, keep the Workspace Sets and what opens\n"
+        "                  them; with --section, name workspace-sets too\n"
+        "    --dry-run     list each section and how much it holds, and write nothing\n"
         "    -h, --help    show this help and exit\n"
+        "\n"
+        "  The list and the messages of --dry-run and --for-sharing show no snippet text,\n"
+        "  set names or file paths.\n"
     )
 
 
 # What --for-sharing leaves out, and the option that keeps each.
 SHARING_INCLUDE_OPTIONS = {"snippets": "--include-snippets", "workspaceSets": "--include-workspace-sets"}
-SHARING_SECTION_NAMES = {"snippets": "snippets", "workspaceSets": "workspace-sets"}
+# The --section spelling the help documents, for the messages and the preview of export.
+SECTION_CLI_NAMES = {
+    "settings": "settings", "layout": "layout", "shortcuts": "shortcuts", "appPairs": "app-pairs",
+    "workspaceSets": "workspace-sets", "desktopLayouts": "desktop-layouts",
+    "quickSettings": "quick-settings", "snippets": "snippets",
+}
+# export_layout's reasons that hold no path or plasmashell output, for a private failure message.
+EXPORT_LAYOUT_PLAIN_REASONS = ("Plasma desktop is not running", "Global Theme export-layout.js is not installed")
 
 
 def _export_section_size(section, value):
@@ -6115,13 +6127,19 @@ def _export_section_size(section, value):
 
 
 def _print_export_preview(doc, left_out, references_removed):
-    """The --dry-run summary: counts only, never the text, names or paths a section holds."""
+    """The --dry-run summary: counts only, never the text, names or paths a section holds.
+
+    left_out maps a section --for-sharing left out to how many entries it had, or None when
+    they could not be read.
+    """
     for section in ALL_SECTIONS:
+        name = SECTION_CLI_NAMES[section]
         if section in left_out:
-            print(f"[dry-run] {section}: left out for sharing "
-                  f"({left_out[section]} saved; add with {SHARING_INCLUDE_OPTIONS[section]})")
+            count = left_out[section]
+            saved = "" if count is None else f"{count} saved; "
+            print(f"[dry-run] {name}: left out for sharing ({saved}add with {SHARING_INCLUDE_OPTIONS[section]})")
         elif section in doc:
-            line = f"[dry-run] {section}: {_export_section_size(section, doc[section])} would export"
+            line = f"[dry-run] {name}: {_export_section_size(section, doc[section])} would export"
             if section == "layout" and references_removed:
                 line += f" ({references_removed} Workspace Set reference(s) removed)"
             print(line)
@@ -6221,9 +6239,24 @@ def cmd_export(argv):
             return 2
     withheld = {"snippets", "workspaceSets"} - included if for_sharing else set()
     for section in sorted(withheld & set(sections or [])):
-        print(f"plasma-fusion export: --for-sharing leaves {SHARING_SECTION_NAMES[section]} out; "
+        print(f"plasma-fusion export: --for-sharing leaves {SECTION_CLI_NAMES[section]} out; "
               f"add {SHARING_INCLUDE_OPTIONS[section]} to export it", file=sys.stderr)
         return 2
+    if sections is not None:
+        for section in sorted(included - set(sections)):
+            print(f"plasma-fusion export: {SHARING_INCLUDE_OPTIONS[section]} needs --section "
+                  f"{SECTION_CLI_NAMES[section]} when --section chooses what to export", file=sys.stderr)
+            return 2
+    # A preview or a copy to share may be shown to others: its messages leave out the details a
+    # failure can carry (file paths, set IDs and names, plasmashell output).
+    private = for_sharing or dry_run
+
+    def fail(detail, private_text):
+        print(f"plasma-fusion export: {private_text if private else detail}", file=sys.stderr)
+        return 1
+
+    def layout_reason(reason):
+        return reason if not private or reason in EXPORT_LAYOUT_PLAIN_REASONS else "the panels could not be read"
 
     explicit_sections = sections is not None
     selected = list(sections) if explicit_sections else list(ALL_SECTIONS)
@@ -6241,41 +6274,41 @@ def cmd_export(argv):
         try:
             layout, reason = export_layout(online=shell_up)
         except ValueError as exc:
-            print(f"plasma-fusion export: {exc}", file=sys.stderr)
-            return 1
+            return fail(str(exc), "cannot export layout: the panels could not be read")
         if layout is not None:
             doc["layout"] = layout
         elif shell_up or explicit_sections:
-            print(f"plasma-fusion export: cannot export layout: {reason}", file=sys.stderr)
-            return 1
+            return fail(f"cannot export layout: {reason}", f"cannot export layout: {layout_reason(reason)}")
         else:
-            export_warnings.append(f"panel layout omitted: {reason}")
+            export_warnings.append(f"panel layout omitted: {layout_reason(reason)}")
     if "shortcuts" in selected:
         doc["shortcuts"] = export_shortcuts(online=kga_up, warnings=export_warnings)
     if "appPairs" in selected:
         try:
             doc["appPairs"] = export_app_pairs()
         except ValueError as exc:
-            print(f"plasma-fusion export: {exc}", file=sys.stderr)
-            return 1
+            return fail(str(exc), "cannot export app-pairs: the saved App Pairs could not be read")
+    unreadable = set()
     if "workspaceSets" in selected:
         try:
             doc["workspaceSets"] = export_workspace_sets()
         except ValueError as exc:
-            print(f"plasma-fusion export: {exc}", file=sys.stderr)
-            return 1
+            if "workspaceSets" not in withheld:
+                return fail(str(exc), "cannot export workspace-sets: the saved Workspace Sets could not be read")
+            # Left out of this copy anyway, so what is written does not depend on them.
+            unreadable.add("workspaceSets")
+            export_warnings.append("the saved Workspace Sets could not be read, so they are not counted")
     if "desktopLayouts" in selected:
         try:
             doc["desktopLayouts"] = export_desktop_layouts()
         except ValueError as exc:
-            print(f"plasma-fusion export: {exc}", file=sys.stderr)
-            return 1
+            return fail(str(exc), "cannot export desktop-layouts: the saved desktop layouts could not be read")
     if "quickSettings" in selected or "snippets" in selected:
         try:
             qs, snippets = export_quick_settings_and_snippets(online=shell_up)
         except RuntimeError as exc:
-            print(f"plasma-fusion export: {exc}", file=sys.stderr)
-            return 1
+            name = SECTION_CLI_NAMES["quickSettings" if "quickSettings" in selected else "snippets"]
+            return fail(str(exc), f"cannot export {name}: Quick Settings could not be read")
         if "quickSettings" in selected:
             if qs is not None:
                 doc["quickSettings"] = qs
@@ -6293,7 +6326,8 @@ def cmd_export(argv):
 
     # Sharing filters the export built above, so the counts and the size check below describe
     # exactly what is written.
-    left_out = {section: len(doc.pop(section, [])) for section in withheld}
+    left_out = {section: len(doc.pop(section)) for section in withheld if section in doc}
+    left_out.update({section: None for section in unreadable})
     references_removed = 0
     if "workspaceSets" in withheld and "layout" in doc:
         try:
@@ -6306,8 +6340,8 @@ def cmd_export(argv):
         # A set named elsewhere, such as an App Pair opening one, has no safe entry to drop.
         for section in ALL_SECTIONS:
             if section in doc and _names_workspace_set(json.dumps(doc[section], ensure_ascii=False)):
-                print(f"plasma-fusion export: cannot export for sharing: the {section} section names a "
-                      "Workspace Set; remove that reference or add --include-workspace-sets", file=sys.stderr)
+                print(f"plasma-fusion export: cannot export for sharing: the {SECTION_CLI_NAMES[section]} section "
+                      "names a Workspace Set; remove that reference or add --include-workspace-sets", file=sys.stderr)
                 return 1
     if for_sharing and "layout" in doc:
         export_warnings.append("widget settings in the panel layout are copied as they are and can contain "
@@ -6333,9 +6367,12 @@ def cmd_export(argv):
         try:
             atomic_write_bytes(dest, payload, mode=0o600)
         except (ValueError, OSError) as exc:
-            print(f"plasma-fusion export: cannot write '{dest}': {exc}", file=sys.stderr)
-            return 1
-        print(f"Exported Plasma Fusion profile (v{PROFILE_VERSION}) to {dest}")
+            reason = f": {exc.strerror}" if isinstance(exc, OSError) and exc.strerror else ""
+            return fail(f"cannot write '{dest}': {exc}", f"cannot write the file{reason}")
+        if for_sharing:
+            print(f"Exported Plasma Fusion profile (v{PROFILE_VERSION}) for sharing")
+        else:
+            print(f"Exported Plasma Fusion profile (v{PROFILE_VERSION}) to {dest}")
     return 0
 
 
