@@ -453,12 +453,19 @@ PlasmaCore.Dialog {
 
         readonly property real maxHeight: Math.max(fusionMetrics.px(240), window.area.height - fusionMetrics.px(32))
         readonly property color themeBackground: Kirigami.Theme.backgroundColor
-        width: fusionMetrics.windowSize(Math.min(fusionMetrics.px(520), window.area.width - 32)) - window.margins.left - window.margins.right
-        height: Math.min(layout.implicitHeight, maxHeight - window.margins.top - window.margins.bottom)
-        Layout.minimumWidth: width
-        Layout.maximumWidth: width
-        Layout.minimumHeight: height
-        Layout.maximumHeight: height
+        // The size the content asks for, never read back from the size the Dialog gives this item.
+        // libplasma's Dialog writes that size itself (QQuickItem::setSize() in resizeEvent() and
+        // updateLayoutParameters(), which bypasses the bindings here), on Wayland while the window
+        // still has its previous size; limits bound to it kept that stale height.
+        readonly property real wantedWidth: fusionMetrics.windowSize(Math.min(fusionMetrics.px(520), window.area.width - 32))
+                                            - window.margins.left - window.margins.right
+        readonly property real wantedHeight: Math.min(layout.implicitHeight, maxHeight - window.margins.top - window.margins.bottom)
+        width: wantedWidth
+        height: wantedHeight
+        Layout.minimumWidth: wantedWidth
+        Layout.maximumWidth: wantedWidth
+        Layout.minimumHeight: wantedHeight
+        Layout.maximumHeight: wantedHeight
         focus: true
 
         Kirigami.Theme.colorSet: Kirigami.Theme.Window

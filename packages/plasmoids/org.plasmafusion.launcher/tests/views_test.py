@@ -654,6 +654,7 @@ def run_luxury_factor(factor, stage_dir):
 # for is kept, and the test answers it (code, stdout) as the helper would.
 REVIEW_HARNESS = b"""
 import QtQuick
+import QtQuick.Layouts
 Item {
     id: host
     property var calls: []
@@ -684,6 +685,35 @@ Item {
     }
     function start(id, name) { review.start(id, name); }
     function finish(i, code, out) { handlers[i](code, out); }
+    function toggle(slot, candidate) { review.toggle(slot, candidate); }
+    function mainItem() { return review.mainItem; }
+    // What the Dialog gave the window and its main item, what the content needs, the limits the
+    // Dialog reads (Layout.*), and where the footer, the confirmation and the first choice are.
+    function geometry() {
+        const holder = review.mainItem;
+        const footer = find(review.contentItem, "reviewRetry").parent;
+        const column = footer.parent;
+        const choice = find(review.contentItem, "reviewChoice-0-0");
+        let flick = choice ? choice.parent : null;
+        while (flick && flick.contentY === undefined) flick = flick.parent;
+        const consent = find(review.contentItem, "reviewConsent");
+        const top = item => item.mapToItem(review.contentItem, 0, 0).y;
+        const inFlick = item => item.mapToItem(flick, 0, 0).y >= -0.5
+            && item.mapToItem(flick, 0, 0).y + item.height <= flick.height + 0.5;
+        return JSON.stringify({
+            phase: review.phase, window: review.height, windowWidth: review.width,
+            holder: holder.height, holderWidth: holder.width, need: column.implicitHeight,
+            cap: holder.maxHeight - review.margins.top - review.margins.bottom,
+            margins: review.margins.top + review.margins.bottom,
+            minHeight: holder.Layout.minimumHeight, maxHeight: holder.Layout.maximumHeight,
+            footerBottom: footer.mapToItem(holder, 0, footer.height).y, footerInWindow: top(footer) + footer.height,
+            choiceVisible: choice !== null && flick !== null && choice.visible && inFlick(choice)
+                && top(choice) + choice.height <= review.height + 0.5,
+            consentShown: consent !== null && consent.visible && top(consent) >= 0
+                && top(consent) + consent.height <= top(footer) + 0.5,
+            scrolls: flick !== null && flick.contentHeight > flick.height + 0.5,
+        });
+    }
     function commands() { return JSON.stringify(calls); }
     // The colours the review draws with, and the theme's window background under them.
     function palette() {
@@ -771,8 +801,9 @@ REVIEW_TOKEN = "a" * 24
 H1, H2, H3, H4 = ("1" * 16, "2" * 16, "3" * 16, "4" * 16)
 
 
-def review_reply(expires_ms, status=None):
-    """The helper's `review --json` for the set "coding"; `status` turns slots to another status."""
+def review_reply(expires_ms, status=None, keep=None):
+    """The helper's `review --json` for the set "coding"; `status` turns slots to another status,
+    `keep` keeps only those slots (numbered again from 0)."""
     def target(**o):
         return dict({"display": "DP-1", "desktop": 1, "displayAvailable": True, "desktopAvailable": True,
                      "tiling": False}, **o)
@@ -800,8 +831,46 @@ def review_reply(expires_ms, status=None):
         slots[index]["status"] = new
         if new != "elsewhere":
             slots[index]["candidates"] = []
+    if keep is not None:
+        slots = [dict(slots[i], index=n) for n, i in enumerate(keep)]
     return json.dumps({"available": True, "set": "coding", "token": REVIEW_TOKEN, "expiresAtMs": expires_ms,
                        "slots": slots})
+
+
+def review_size(geometry, what, window):
+    """The review window's real height is what its content needs (at most the area's cap, and the
+    Dialog's own cap, the screen's available height), the main item fills it, the limits
+    libplasma's Dialog reads (Layout.*) are what the content asks for, and the footer ends inside
+    the main item and the window; once the review is there, its first choice shows."""
+    g = json.loads(geometry)
+    g["screen"] = window.screen().availableGeometry().height()
+    wanted = min(g["need"], g["cap"])
+    need = min(wanted, g["screen"] - g["margins"])
+    ok = (abs(g["holder"] - need) <= 1 and abs(g["window"] - g["holder"] - g["margins"]) <= 1
+          and abs(g["minHeight"] - wanted) <= 1 and abs(g["maxHeight"] - wanted) <= 1
+          and g["footerBottom"] <= g["holder"] + 0.5 and g["footerInWindow"] <= g["window"] + 0.5
+          and (g["phase"] != "ready" or g["choiceVisible"]))
+    return ok, f"review size: {what} ({g})", g
+
+
+def stale_main_item_size(host, window, height):
+    """What libplasma 6.8.4's Dialog does on Wayland when the content's height changes while the
+    window still has its previous height: updateLayoutParameters() (dialog.cpp) disconnects the main
+    item (`mainItem->disconnect(q)`) and writes the window's size into it (`mainItem->setSize(...)`,
+    QQuickItem::setSize(), which bypasses the item's bindings), then the Dialog applies the limit
+    updates still pending (updateMaximumHeight() and updateMinimumHeight() end in
+    updateLayoutParameters(), which connects the main item again). The order of these calls depends
+    on the platform (Qt Wayland delivers resizes synchronously, QWaylandWindow::setGeometry), so the
+    write is replayed here with the Dialog's own slots; `height` is the window's previous height."""
+    from PySide6.QtCore import SIGNAL, SLOT, QSizeF
+    holder = call(host, "mainItem")
+    margins = json.loads(call(host, "geometry"))["margins"]
+    for signal in ("widthChanged()", "heightChanged()"):
+        QObject.disconnect(holder, SIGNAL(signal), window, SLOT("slotMainItemSizeChanged()"))
+    holder.setSize(QSizeF(holder.width(), height - margins))
+    for slot in ("updateMaximumHeight", "updateMinimumHeight"):
+        QMetaObject.invokeMethod(window, slot)
+    QTest.qWait(60)
 
 
 def run_review_checks(launcher_window):
@@ -861,6 +930,52 @@ def run_review_checks(launcher_window):
 
     def now_ms():
         return int(time.time() * 1000)
+
+    def sized(host, what, extra=lambda g: True):
+        window = next(w for h, w in hosts if h is host)
+        ok, message, g = review_size(call(host, "geometry"), what, window)
+        check(ok and extra(g), message)
+        return g
+
+    # The window's size follows its content from a fresh window's first open: loading, the review,
+    # the confirmation row coming and going. Each time also after the Dialog wrote the window's
+    # previous height into the main item, as it does on Wayland; the window must not keep it.
+    z_host, z_review = make()
+    call(z_host, "start", "coding", "Coding Studio")
+    QTest.qWait(150)
+    loading = sized(z_host, "first open, loading", lambda g: g["phase"] == "loading")
+    # Two slots (Kate elsewhere, Dolphin not open): the window fits the screen, so it can grow.
+    finish(z_host, 0, 0, review_reply(now_ms() + 120000, keep=(1, 2)))
+    ready = sized(z_host, "first open, the review arrived",
+                  lambda g: g["window"] > loading["window"] and g["need"] < g["screen"] - g["margins"])
+    stale_main_item_size(z_host, z_review, loading["window"])
+    sized(z_host, "first open, after the loading height was written back")
+    call(z_host, "toggle", 0, 0)
+    QTest.qWait(80)
+    grown = sized(z_host, "a move chosen: the confirmation row shows",
+                  lambda g: g["consentShown"] and g["window"] > ready["window"])
+    stale_main_item_size(z_host, z_review, ready["window"])
+    sized(z_host, "after the height before the confirmation was written back", lambda g: g["consentShown"])
+    call(z_host, "toggle", 0, 0)
+    QTest.qWait(80)
+    sized(z_host, "the move unchosen: the confirmation row goes", lambda g: abs(g["window"] - ready["window"]) <= 1)
+    stale_main_item_size(z_host, z_review, grown["window"])
+    sized(z_host, "after the taller height was written back", lambda g: abs(g["window"] - ready["window"]) <= 1)
+    shot(z_review, "review-first-open.png")
+    z_review.hide()
+
+    # A short screen: the window stops at the screen's height and the list scrolls, also after a
+    # stale height.
+    h_host, h_review = make(area=(0, 0, 1440, 420))
+    call(h_host, "start", "coding", "Coding Studio")
+    QTest.qWait(150)
+    h_loading = json.loads(call(h_host, "geometry"))
+    finish(h_host, 0, 0, review_reply(now_ms() + 120000))
+    sized(h_host, "a short screen: capped, the list scrolls", lambda g: g["need"] > g["cap"] and g["scrolls"])
+    stale_main_item_size(h_host, h_review, h_loading["window"])
+    sized(h_host, "a short screen, after the loading height was written back", lambda g: g["scrolls"])
+    shot(h_review, "review-short-screen.png")
+    h_review.hide()
 
     host, review = make()
     call(host, "start", "coding", "Coding Studio")
@@ -1107,6 +1222,7 @@ def run_review_checks(launcher_window):
              if ctl["shown"] and n.startswith(("reviewChoice", "reviewLaunch", "reviewRetry", "reviewAgain", "reviewClose"))
              and (ctl["width"] < 44 or ctl["height"] < 44)}
     check(not small, "review: tablet targets reach 44 x 44 (%r)" % small)
+    sized(t_host, "tablet")
     shot(t_review, "review-tablet-light.png")
     t_review.hide()
 
@@ -1116,6 +1232,7 @@ def run_review_checks(launcher_window):
     s = st(n_host)
     check(s["width"] <= 360 - 16 and s["height"] <= 640 and s["x"] >= 0 and s["y"] >= 0,
           "review: a narrow screen keeps the window on it (%sx%s at %s,%s)" % (s["width"], s["height"], s["x"], s["y"]))
+    sized(n_host, "a narrow screen")
     shot(n_review, "review-narrow-light.png")
     n_review.hide()
 
@@ -1194,6 +1311,9 @@ def run_review_visual(variant, stage_dir, shots):
             good = s["ts"] >= 1.5 and s["width"] <= 1440 - 16 and s["height"] <= 900 and s["phase"] == "ready"
             print(("PASS" if good else "FAIL"), "review: large text (ts %.2f) fits the screen (%sx%s, %s)"
                   % (s["ts"], s["width"], s["height"], s["phase"]))
+            sized_ok, message, _ = review_size(jcall("geometry"), "large text", window)
+            print(("PASS" if sized_ok else "FAIL"), message)
+            good = good and sized_ok
         else:
             good = review_contrast(json.loads(jcall("palette")), dark=True) and jcall("choose") is True
             QTest.qWait(100)

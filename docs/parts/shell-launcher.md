@@ -634,6 +634,13 @@ packages or background daemons:
 - **Look:** the launcher's palette, type, focus ring and pills; slots are separated by hairlines,
   not cards. With touch input every target is at least 44 x 44 px; on a narrow screen the
   status moves under the app.
+- **Size:** the window is as tall as its content asks (at most the screen's height less 32 px;
+  beyond that the list scrolls and the footer stays). The main item's size and the limits the
+  Dialog reads (`Layout.minimum*`/`maximum*`) come from `wantedWidth`/`wantedHeight`, which are
+  computed from the content and never read back from the size the Dialog writes into the item
+  (`QQuickItem::setSize()`, which bypasses bindings). On Wayland, libplasma 6.8.4 writes the
+  window's previous size there while the content grows, and limits bound to the item's own height
+  kept the window at the loading height on the first open.
 - **Verification:** `tests/commands.test.js` (crowded searches keep the primary rows and their
   order as before, with built-ins and pinned set, action and unsaved-set Quick Keys; review
   rows after the cap, one per saved set, the sixth included; the commands and their
@@ -645,9 +652,12 @@ packages or background daemons:
   confirmation, retry argv, partial and lost answers, the recheck, a delayed launch, expiry,
   Escape and late answers, an activity switch through the private activity manager, 44 px touch
   targets, a narrow screen, large text and a dark colour scheme in their own processes with WCAG
-  AA text, no token or handle in any text, accessible name or log line; six matching sets in
-  the card and in a live tablet sheet: twelve rows, the keyboard to the last Open and review
-  row and the hand-off row, each scrolled into view, Home, End, a click or tap, each row's
+  AA text; the window's height from a fresh window's first open through loading, the review and
+  the confirmation row coming and going, on a short screen and in the cases above, each also after
+  the Dialog's write of the previous height, emulated with its own slots; no token or handle in
+  any text, accessible name or log line; six matching sets in the card and in a live tablet
+  sheet: twelve rows, the keyboard to the last Open and review row and the hand-off row, each
+  scrolled into view, Home, End, a click or tap, each row's
   accessible press action, nothing run by choosing a row). `PF_REVIEW_SHOTS=DIR`
   saves screenshots. On a host whose menu file is only `plasma-applications.menu`, Kicker's
   all-apps model in `views_test.py` needs `XDG_MENU_PREFIX=plasma-`, and a long
