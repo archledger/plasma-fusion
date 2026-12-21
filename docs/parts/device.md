@@ -116,9 +116,10 @@ named after a set, or a widget type holding personal text, are refused by `--dry
 export without the name in any message and without a write; a widget of an unknown type is
 pointed at by its place (by none when its panel's edge or screen is not one the export gives);
 Quick Keys nested deeper than Qt reads are refused with one line and no traceback. A store nested
-past what Python reads through, or kept in a directory the export may not search, ends as an
-invalid one, without a traceback or a path in a private message, and a stored shortcut the parser
-cannot read is named without its text in a preview or a copy to share.
+past what Python reads through, kept in a directory the export may not search, or holding a number
+too large for a double, ends as an invalid one, without a traceback or a path in a private message,
+and a stored shortcut the parser cannot read is named without its text in a preview or a copy to
+share.
 
 The order of a run: backup, "My previous desktop", install, Global Theme, **layout migration**
 (inside the plasmashell restart the run needs anyway), fonts and cursor (first run only), workspaces,

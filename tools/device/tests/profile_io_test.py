@@ -4270,9 +4270,12 @@ class SharingExportOfflineTests(unittest.TestCase):
         store = os.path.join(self.env["XDG_CONFIG_HOME"], "plasmafusion-workspacesets.json")
         broken = _share_set_store()
         broken["sets"].append(dict(broken["sets"][0]))
+        too_wide = _share_set_store()
+        too_wide["sets"][0]["apps"][0]["width"] = int("1" + "0" * 400)
         corrupt_stores = (
             json.dumps(broken),  # the duplicate ID is named in the full export's message
             json.dumps(_share_set_store())[:-30],  # cut short
+            json.dumps(too_wide),  # a number too large for a double
         )
         private = SHARE_SNIPPET_MARKERS + SHARE_SET_MARKERS + (self.tmp,)
         dest = os.path.join(self.out, "share.json")

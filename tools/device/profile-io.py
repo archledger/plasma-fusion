@@ -2130,7 +2130,11 @@ def _sanitize_ws_text(raw, max_len, field_label, allow_empty=False):
 def _validate_ws_fraction(val, label, lo, hi, inclusive_hi=True):
     if isinstance(val, bool) or not isinstance(val, (int, float)):
         raise ValueError(f"{label} must be a finite number")
-    num = float(val)
+    try:
+        num = float(val)
+    except OverflowError as exc:
+        # A JSON integer too large for a double is out of range, as a number beyond the limit is.
+        raise ValueError(f"{label} is out of range") from exc
     if not math.isfinite(num) or num < lo or (num > hi if inclusive_hi else num >= hi):
         raise ValueError(f"{label} is out of range")
     return num
