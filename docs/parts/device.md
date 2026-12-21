@@ -87,9 +87,11 @@ stay in the panel layout, and the export warns that they can contain personal de
 pinned files or Quick Key labels. Importing such a file keeps the recipient's own snippets and
 Workspace Sets, since sections a file does not have are skipped as before. `--dry-run`, with or
 without `FILE`, prints one line per section it read, named as `--section` names it, with a count,
-such as `[dry-run] snippets: left out for sharing (3 saved; add with --include-snippets)` and the
-number of set references removed from the layout, and writes nothing. A section that was not
-chosen or could not be found gets no line. The preview and every message of `--dry-run` or
+such as `[dry-run] snippets: 3 snippet(s) left out for sharing (add with --include-snippets)` and
+the number of set references removed from the layout, and writes nothing. Quick Settings is shown
+by its tile order: `default tile order` when `tileOrder` is empty (the release's order of every
+tile, not no tiles), otherwise `custom order of N tile(s)`. A section that was not chosen or could
+not be found gets no line. The preview and every message of `--dry-run` or
 `--for-sharing` leave out snippet text, set names, file paths and plasmashell output; a failure
 names only the section. Without `--for-sharing` or `--dry-run` the export and its messages are
 unchanged.

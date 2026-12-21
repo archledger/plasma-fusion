@@ -3371,9 +3371,24 @@ QString sharingSectionCount(const QString &key, int count)
         return i18ncp("@info count", "%1 desktop", "%1 desktops", count);
     }
     if (key == u"quickSettings") {
-        return i18ncp("@info count", "%1 tile", "%1 tiles", count);
+        // An empty tile order is the release's default order of every tile (the Quick Settings
+        // widget's tiles.js), not a widget without tiles.
+        if (count == 0) {
+            return i18nc("@info", "Default tile order");
+        }
+        return i18ncp("@info count", "Custom order of %1 tile", "Custom order of %1 tiles", count);
     }
     return i18ncp("@info count", "%1 snippet", "%1 snippets", count);
+}
+
+// How many entries a section the copy leaves out holds (only the snippets and the Workspace Sets
+// can be left out).
+QString sharingSectionLeftOut(const QString &key, int count)
+{
+    if (key == u"workspaceSets") {
+        return i18ncp("@info count", "Left out (%1 set)", "Left out (%1 sets)", count);
+    }
+    return i18ncp("@info count", "Left out (%1 snippet)", "Left out (%1 snippets)", count);
 }
 } // namespace
 
@@ -3463,7 +3478,7 @@ void PlasmaFusionKcm::updateSharingCopy()
                 : value.isObject()                            ? int(value.toObject().size())
                                                               : int(value.toArray().size());
             row.insert(u"count"_s, count);
-            summary = included ? sharingSectionCount(section.key, count) : i18ncp("@info %1 count", "Left out (%1 saved)", "Left out (%1 saved)", count);
+            summary = included ? sharingSectionCount(section.key, count) : sharingSectionLeftOut(section.key, count);
         } else {
             summary = i18nc("@info", "Left out (could not be read)");
         }

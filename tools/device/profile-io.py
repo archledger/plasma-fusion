@@ -6169,18 +6169,25 @@ SECTION_CLI_NAMES = {
 EXPORT_LAYOUT_PLAIN_REASONS = ("Plasma desktop is not running", "Global Theme export-layout.js is not installed")
 
 
+def _section_entries(section, count):
+    unit = {
+        "settings": "value", "shortcuts": "shortcut", "appPairs": "pair", "workspaceSets": "set",
+        "desktopLayouts": "desktop", "snippets": "snippet",
+    }[section]
+    return f"{count} {unit}(s)"
+
+
 def _export_section_size(section, value):
     if section == "layout":
         panels = value.get("panels") or []
         widgets = sum(len(panel.get("widgets") or []) for panel in panels)
         return f"{len(panels)} panel(s), {widgets} widget(s)"
     if section == "quickSettings":
-        return f"{len(value.get('tileOrder') or [])} tile(s)"
-    unit = {
-        "settings": "value", "shortcuts": "shortcut", "appPairs": "pair", "workspaceSets": "set",
-        "desktopLayouts": "desktop", "snippets": "snippet",
-    }[section]
-    return f"{len(value)} {unit}(s)"
+        # An empty tileOrder is the release's default order of every tile (the widget's tiles.js),
+        # not a widget without tiles.
+        tiles = len(value.get("tileOrder") or [])
+        return f"custom order of {tiles} tile(s)" if tiles else "default tile order"
+    return _section_entries(section, len(value))
 
 
 def _print_export_preview(doc, left_out, references_removed):
@@ -6193,8 +6200,8 @@ def _print_export_preview(doc, left_out, references_removed):
         name = SECTION_CLI_NAMES[section]
         if section in left_out:
             count = left_out[section]
-            saved = "" if count is None else f"{count} saved; "
-            print(f"[dry-run] {name}: left out for sharing ({saved}add with {SHARING_INCLUDE_OPTIONS[section]})")
+            entries = "" if count is None else _section_entries(section, count) + " "
+            print(f"[dry-run] {name}: {entries}left out for sharing (add with {SHARING_INCLUDE_OPTIONS[section]})")
         elif section in doc:
             line = f"[dry-run] {name}: {_export_section_size(section, doc[section])} would export"
             if section == "layout" and references_removed:

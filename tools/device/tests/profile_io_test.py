@@ -4138,10 +4138,10 @@ class SharingExportOfflineTests(unittest.TestCase):
                 self.assertEqual(res.returncode, 0, res.stderr)
                 out = res.stdout.decode("utf-8")
                 self.assertIn("[dry-run] settings: ", out)
-                self.assertIn("[dry-run] quick-settings: 3 tile(s) would export", out)
-                self.assertIn("[dry-run] snippets: left out for sharing (1 saved; add with --include-snippets)", out)
+                self.assertIn("[dry-run] quick-settings: custom order of 3 tile(s) would export", out)
+                self.assertIn("[dry-run] snippets: 1 snippet(s) left out for sharing (add with --include-snippets)", out)
                 self.assertIn(
-                    "[dry-run] workspace-sets: left out for sharing (1 saved; add with --include-workspace-sets)", out)
+                    "[dry-run] workspace-sets: 1 set(s) left out for sharing (add with --include-workspace-sets)", out)
                 self.assertIn("[dry-run] nothing was written", out)
                 self.assertNotIn("plasma-fusion-settings", out, "the preview never prints the profile")
                 _assert_no_share_markers(self, res.stdout + res.stderr, SHARE_SNIPPET_MARKERS + SHARE_SET_MARKERS,
@@ -4191,7 +4191,7 @@ class SharingExportOfflineTests(unittest.TestCase):
         self.assertIn("[dry-run] settings: ", out)
         self.assertNotIn("snippets", out, "an unselected section is not reported")
         self.assertNotIn("workspace-sets", out, "an unselected section is not reported")
-        self.assertNotIn("saved", out)
+        self.assertNotIn("left out", out)
 
         # Without a Quick Settings widget there are no snippets to count, not zero of them.
         with open(os.path.join(self.env["XDG_CONFIG_HOME"], "plasma-org.kde.plasma.desktop-appletsrc"), "w", encoding="utf-8") as f:
@@ -4200,8 +4200,23 @@ class SharingExportOfflineTests(unittest.TestCase):
         self.assertEqual(res.returncode, 0, res.stderr)
         out = res.stdout.decode("utf-8")
         self.assertNotIn("[dry-run] snippets", out)
-        self.assertNotIn("0 saved", out)
-        self.assertIn("[dry-run] workspace-sets: left out for sharing (1 saved; add with --include-workspace-sets)", out)
+        self.assertNotIn("0 snippet", out)
+        self.assertIn("[dry-run] workspace-sets: 1 set(s) left out for sharing (add with --include-workspace-sets)", out)
+
+    def test_dry_run_calls_an_empty_tile_order_the_default_one(self):
+        # An empty tileOrder is the release's default order of every tile (the Quick Settings
+        # widget's tiles.js), not a widget without tiles.
+        with open(os.path.join(self.env["XDG_CONFIG_HOME"], "plasma-org.kde.plasma.desktop-appletsrc"), "w", encoding="utf-8") as f:
+            f.write("[Containments][2]\nlocation=3\nplugin=org.kde.panel\n\n"
+                    "[Containments][2][Applets][4]\nplugin=org.plasmafusion.quicksettings\n\n"
+                    "[Containments][2][Applets][4][Configuration][General]\nsharedRevision=5\ntileOrder=\n")
+        for args in (("--for-sharing", "--dry-run"), ("--dry-run",)):
+            with self.subTest(args=args):
+                res = self._export(*args)
+                self.assertEqual(res.returncode, 0, res.stderr)
+                out = res.stdout.decode("utf-8")
+                self.assertIn("[dry-run] quick-settings: default tile order would export", out)
+                self.assertNotIn("0 tile", out)
 
     def test_unreadable_excluded_store_stays_private(self):
         store = os.path.join(self.env["XDG_CONFIG_HOME"], "plasmafusion-workspacesets.json")

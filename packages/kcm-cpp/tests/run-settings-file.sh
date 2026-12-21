@@ -900,13 +900,15 @@ for index, layout in enumerate(names):
 json.dump({"layouts": names, "readable": len(fx.SHARE_READABLE_QUICK_KEYS), "malformed": len(fx.SHARE_MALFORMED_QUICK_KEYS),
            "markers": list(fx.SHARE_PRIVATE_NAME_MARKERS)}, open(f"{share}/names-cases.json", "w"))
 general = dict(LOCAL, sharedRevision="5", tileOrder="wifi,bluetooth,vpn", clipboardSnippets=fx._share_snippets_json())
-json.dump({"knownWidgetTypes": ["org.plasmafusion.launcher", "org.plasmafusion.quicksettings", "org.plasmafusion.dock"],
-           "desktops": [{"id": 1, "widgets": []}],
-           "panels": [{"id": 2, "location": "top", "widgets": [
-                          {"id": 3, "type": "org.plasmafusion.launcher", "config": {}},
-                          {"id": 4, "type": "org.plasmafusion.quicksettings", "config": {"General": general}}]},
-                      {"id": 5, "location": "bottom", "widgets": [{"id": 6, "type": "org.plasmafusion.dock", "config": {}}]}]},
-          open(f"{share}/layout-shell.json", "w"))
+# The same shell with an empty tile order (the default one) for layout-shell-default-tiles.json.
+for name, tiles in (("layout-shell.json", general["tileOrder"]), ("layout-shell-default-tiles.json", "")):
+    json.dump({"knownWidgetTypes": ["org.plasmafusion.launcher", "org.plasmafusion.quicksettings", "org.plasmafusion.dock"],
+               "desktops": [{"id": 1, "widgets": []}],
+               "panels": [{"id": 2, "location": "top", "widgets": [
+                              {"id": 3, "type": "org.plasmafusion.launcher", "config": {}},
+                              {"id": 4, "type": "org.plasmafusion.quicksettings", "config": {"General": dict(general, tileOrder=tiles)}}]},
+                          {"id": 5, "location": "bottom", "widgets": [{"id": 6, "type": "org.plasmafusion.dock", "config": {}}]}]},
+              open(f"{share}/{name}", "w"))
 store = fx._share_set_store()
 json.dump(store, open(f"{config}/plasmafusion-workspacesets.json", "w"))
 json.dump({"version": 1, "sets": store["sets"] * 2}, open(f"{share}/store-duplicate.json", "w"))
@@ -1003,7 +1005,7 @@ def cli_line(row, removed):
     # The --dry-run line of the CLI for a row of the module's preview.
     name = row["section"]
     if not row["included"]:
-        return f"[dry-run] {name}: left out for sharing ({row['count']} saved; add with --include-{name})"
+        return f"[dry-run] {name}: {cli._export_section_size(KEYS[name], [0] * row['count'])} left out for sharing (add with --include-{name})"
     text = cli._export_section_size(KEYS[name], {"layout": lambda: {"panels": [{"widgets": [0] * row["widgets"]}] + [{}] * (row["panels"] - 1)},
                                                  "quick-settings": lambda: {"tileOrder": [0] * row["count"]}}.get(name, lambda: [0] * row["count"])())
     line = f"[dry-run] {name}: {text} would export"
@@ -1024,6 +1026,10 @@ if case == "preview":
     require(all(r["included"] and not r["optional"] and r["readable"] for n, r in s.items() if n not in ("snippets", "workspace-sets")),
             "the other sections go in")
     require(s["quick-settings"]["count"] == 3 and s["desktop-layouts"]["count"] == 1, "3 tiles and 1 desktop")
+    # What a row says: the tiles of an order of their own, and what is left out of the copy.
+    require([s[n]["summary"] for n in ("quick-settings", "snippets", "workspace-sets")]
+            == ["Custom order of 3 tiles", "Left out (1 snippet)", "Left out (1 set)"],
+            f"the rows say the tile order and what is left out: {[s[n]['summary'] for n in ('quick-settings', 'snippets', 'workspace-sets')]}")
     require(gets("share-preview", "sharingIncludeSnippets") == ["false"] * 3, "every preview starts unchecked (snippets)")
     require(gets("share-preview", "sharingIncludeWorkspaceSets") == ["false"] * 3, "every preview starts unchecked (sets)")
     snippets_on, sets_on, both_off = (by_section(v) for v in previews[1:4])
@@ -1181,6 +1187,13 @@ elif case == "write":
     require(len(errors) == 2 and all(e and work not in e for e in errors), f"write failures name no path: {errors}")
     require(not os.path.exists(f"{share}/missing/copy.json") and open(f"{share}/link-target.json").read() == "keep-me\n",
             "nothing written, the link's target unchanged")
+elif case == "default-tiles":
+    # An empty tile order is Quick Settings' default order of every tile, not no tiles.
+    row = by_section(gets("share-default-tiles", "sharingSections")[0])["quick-settings"]
+    require(row["summary"] == "Default tile order" and row["count"] == 0, f"the default tile order: {row}")
+    cli_lines = open(f"{share}/cli-default-tiles.txt", encoding="utf-8").read().splitlines()
+    require(cli_line(row, 0) == "[dry-run] quick-settings: default tile order would export" and cli_line(row, 0) in cli_lines,
+            f"the CLI says so too: {cli_line(row, 0)!r} in {cli_lines}")
 elif case == "cancel":
     require(rows(gets("share-cancel", "sharingSections")[0]) == [], "nothing held after cancelling")
     require(open(f"{share}/cancel.json").read() == "earlier export\n", "the destination stays as it was")
@@ -1209,6 +1222,10 @@ LAYOUT=$share/layout-shell.json session share-full "call exportSettings $share/f
   "sh python3 $top/tools/device/profile-io.py export $share/cli-share.json --for-sharing 2>$share/cli-share.err"
 check "sharing: the copies leave out what was not chosen, the full export keeps it" python3 "$share/share-check.py" "$top" files
 check "sharing: the module and plasma-fusion export --for-sharing make the same copy" python3 "$share/share-check.py" "$top" cli
+LAYOUT=$share/layout-shell-default-tiles.json session share-default-tiles "call previewSharingExport" "get sharingSections" \
+  "call cancelSharingExport" \
+  "sh python3 $top/tools/device/profile-io.py export --for-sharing --dry-run >$share/cli-default-tiles.txt 2>/dev/null"
+check "sharing: both tools call an empty tile order the default one" python3 "$share/share-check.py" "$top" default-tiles
 cp "$share/export-layout-icon.js" "$layouts/export-layout.js"
 printf 'earlier export\n' >"$share/refused.json"
 LAYOUT=$share/layout-shell.json session share-refused "call previewSharingExport" "get sharingProblem" \

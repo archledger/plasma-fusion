@@ -100,7 +100,7 @@ def sharing_checks():
     tab = ["sharingIncludeSnippets", "sharingIncludeWorkspaceSets", "Save Copy…", "Cancel", "Close", "sharingIncludeSnippets"]
     before, after, warnings = sharing("show")
     check(before["open"] and before["title"] == "Export for Sharing" and before["labels"] == sections
-          and before["summaries"][4] == "Left out (1 saved)" and before["summaries"][7] == "Left out (1 saved)"
+          and before["summaries"][4] == "Left out (1 set)" and before["summaries"][7] == "Left out (1 snippet)"
           and "6 Workspace Set references removed" in before["summaries"][1],
           "sharing: the preview opens from the keyboard with every section's count, snippets and sets left out (%s)" % before)
     check([c["checked"] for c in before["checks"]] == [False, False] and all(c["enabled"] and c["visible"] for c in before["checks"])

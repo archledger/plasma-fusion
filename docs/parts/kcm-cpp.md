@@ -847,9 +847,12 @@ Export writes atomically (`QSaveFile`, mode `0600`) and refuses symlinks and non
 shortcuts, App Pairs, Workspace Sets, desktop layouts, Quick Settings and snippets. The module holds
 that read in memory and writes no file; the dialog shows each section as a count, in the order and
 with the names of `plasma-fusion export --dry-run` (`sharingSections`), never a snippet's text, a
-set's name or ID, a path or the shell's output. The clipboard snippets and the Workspace Sets stay
-out unless their box is checked (`sharingIncludeSnippets`, `sharingIncludeWorkspaceSets`, both
-unchecked at each preview); the keyboard starts at the first box. The dialog says that "Save
+set's name or ID, a path or the shell's output. A section left out says how much it holds ("Left
+out (3 snippets)"), and Quick Settings says its tile order ("Default tile order" while `tileOrder` is
+empty, the release's order of every tile, otherwise "Custom order of 3 tiles"). The clipboard
+snippets and the Workspace Sets stay out unless their box is checked (`sharingIncludeSnippets`,
+`sharingIncludeWorkspaceSets`, both unchecked at each preview); the keyboard starts at the first
+box. The dialog says that "Save
 Copy…" saves the copy as a file on this computer and sends nothing. "Save Copy…" asks for a file
 (Documents and `plasma-fusion-settings-for-sharing.json` by default) and `exportForSharing` writes
 the copy the preview showed, atomically and owner-only as an export does. A change made after the
@@ -974,10 +977,12 @@ Tests:
   left as they were; without `export-layout.js` the action is not offered and an export says why.
   Each of the module's steps fails a check when taken out (the escape too: the stand-in shell
   refuses an unescaped U+2028 as QJSEngine does).
-- `tests/run-settings-file.sh`, Export for sharing (twelve checks, with the CLI's fixtures from
+- `tests/run-settings-file.sh`, Export for sharing (thirteen checks, with the CLI's fixtures from
   `tools/device/tests/profile_io_test.py` on the same stand-in shell): the preview's sections,
-  counts and defaults, each box alone and both, a new preview unchecked again; the preview writes
-  no file; each saved copy holds what its preview showed (`saved_sections == previewed_sections`),
+  counts and defaults, each box alone and both, a new preview unchecked again; what the rows say
+  of a section left out and of the tile order, an empty one the default order in both tools; the
+  preview writes no file; each saved copy holds what its preview showed
+  (`saved_sections == previewed_sections`),
   mode 0600, none of the snippets', sets' or device-local markers in any letter case, the dock's
   other pins and the Quick Keys without a set as they were; the module's copy and `plasma-fusion
   export --for-sharing`'s the same (layout, App Pairs, desktop layouts, Quick Settings; the counts

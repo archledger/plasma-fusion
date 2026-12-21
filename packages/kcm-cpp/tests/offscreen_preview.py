@@ -301,13 +301,13 @@ def main():
             if not self.s["sharingSetsReadable"]:
                 rows.append(row("workspace-sets", "Workspace Sets", "Left out (could not be read)", False, True, False))
             else:
-                rows.append(row("workspace-sets", "Workspace Sets", "1 set" if sets_in else "Left out (1 saved)", sets_in, True,
+                rows.append(row("workspace-sets", "Workspace Sets", "1 set" if sets_in else "Left out (1 set)", sets_in, True,
                                 count=1))
             rows.append(row("desktop-layouts", "Desktop layouts", "1 desktop", count=1))
             if self.s["sharingQuickSettings"]:
                 snippets_in = self.include["snippets"]
-                rows += [row("quick-settings", "Quick Settings", "3 tiles", count=3),
-                         row("snippets", "Clipboard snippets", "1 snippet" if snippets_in else "Left out (1 saved)", snippets_in,
+                rows += [row("quick-settings", "Quick Settings", "Custom order of 3 tiles", count=3),
+                         row("snippets", "Clipboard snippets", "1 snippet" if snippets_in else "Left out (1 snippet)", snippets_in,
                              True, count=1)]
             return rows
 
