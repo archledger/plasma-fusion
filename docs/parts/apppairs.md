@@ -273,6 +273,37 @@ dock-pinned pairs stay completely untouched and continue to run through `plasma-
     prints `available: false` with a `reason` (`timeout`, `kwin`, `transport` or `reply`) and
     returns 1. A placement script from before reviews has no review action, so the request
     times out and nothing moves. An unknown set ID returns 1 with no result.
+  - `plasma-fusion workspace-sets retry <id> --token <token> [--move <slot>=<handle> ...]
+    [--confirm-moves] [--launch <slot> ...] [--json]`: carry out only the choices made from a
+    review of the set: move a window the review offered (by its handle) into a slot, or start
+    the saved app of a slot the review showed `missing`. Slots are numbered from 1, as the review
+    lists them; `--json` counts them from 0 in `index`. Each slot and handle may be chosen once,
+    at least one choice is needed, and moves need `--confirm-moves`, because KWin cannot tell
+    which window a meeting is sharing. Usage errors return 2 without asking KWin, and an
+    unknown set ID returns 1. KWin checks each choice against the windows as they are just
+    before acting on it and declines it with a reason: the review is gone or older than 2
+    minutes (`expired`), the set was saved again since (`set-changed`), the review did not
+    offer that handle for that slot or did not show the slot missing (`not-offered`), the
+    window has closed (`window-gone`) or is no longer where and how the review described it
+    (`window-changed`), the slot is now `placed`, `waiting` or `unavailable`, the window or the
+    slot tiles (`tiling`; Retry never detaches a window or changes a layout), or the window is
+    `minimized`, `fullscreen`, `multi-desktop`, `keep-above`, `held`, `indistinguishable` or
+    `ambiguous`. A move goes only to the saved display and desktop as they are (a slot without
+    a display stays on the window's display): no other display stands in, and no desktop is
+    created. It reports `moved` once the window is seen in its slot (within 4 px), otherwise
+    `move requested, not yet seen in its slot`. A launch is approved only while the slot is
+    still missing (`not-missing` once a window of its app appears) and no Open or earlier retry
+    waits for it; KWin then keeps the slot `waiting` for 60 s or until a new window of the app
+    appears, so a repeated retry does not start it twice. Nothing is armed to move that window
+    when it arrives; review the set again and move it. The helper starts the saved desktop ID
+    of an approved slot itself and never a command it is given. `--json` prints
+    `available: true` with `set` and `results`, one `{index, app, action, outcome, reason}` per
+    choice, moves first, where `outcome` is `moved`, `requested`, `declined` or `failed` (an
+    approved launch that did not start) and `reason` is set only for `declined`. It returns 0
+    only when every choice was moved or requested, else 1. When KWin cannot answer, it prints
+    `available: false` with a `reason` as `review` does, returns 1 and asks to review the set
+    again, since moves made before the request expired may stand. A placement script from
+    before retries has no retry action, so the request times out and nothing moves.
   - `plasma-fusion workspace-sets remove <id>` — remove the set from the JSON store and delete any
     generated `org.plasmafusion.workspaceset-<id>.desktop` entry.
 
@@ -301,6 +332,19 @@ dock-pinned pairs stay completely untouched and continue to run through `plasma-
   desktop layouts, the tiler's state and pending Opens, and changes none of them. The
   handles and the windows they stand for stay in KWin's memory: the newest 4 reviews, for
   2 minutes each. The helper checks every field of the reply before printing it.
+- **Retries** go through a fourth sequence-less action, `Plasma Fusion: Retry Workspace Set`,
+  and their own file and lock, `$XDG_RUNTIME_DIR/plasmafusion-workspacesets-retry.ini`, with the
+  same runtime-directory checks, nonce, 1 s expiry and 0.25 s wait as reviews. A script with
+  reviews but without retries never sees a retry. The request is the review request plus the
+  review's token, the chosen moves (slot index and handle) and launches (slot index). KWin
+  remembers the request before acting on it, so invoking the action again for it changes
+  nothing more; it reads the live state afresh before each choice and checks the request is
+  still unexpired, and once it has expired KWin neither answers nor holds a launch. A moved
+  window gets Open's guards against placement memory, automatic tiling and one late resize,
+  but none of Open's tiling changes (detaching, switching the desktop to Floating, marking it
+  floating) or desktop creation. KWin keeps the newest 4 answered requests and at most 24
+  launch holds, which never queue a plan. The helper checks that the reply answers each choice
+  in order with a known outcome and reason, and launches only what that reply approved.
 - On apply, `plasmafusion-placement` ensures target virtual desktops (`1..25`), resolves target
   outputs by monitor name (falling back to the active screen when a saved monitor is unavailable),
   repositions matching running windows in `--reuse` mode, and queues unmatched rules within each
@@ -325,7 +369,8 @@ dock-pinned pairs stay completely untouched and continue to run through `plasma-
   `"workspaceSets"` section (`id`, `name`, `desktopEntry`, `apps[]`) with full validation, export,
   and import parity between CLI `plasma-fusion export`/`import` and System Settings
   ([`kcm-cpp.md`](kcm-cpp.md)). Internal `Apply Workspace Set` / `Capture Workspace Set` IPC actions
-  are excluded from exported/managed shortcut lists, as is `Review Workspace Set`.
+  are excluded from exported/managed shortcut lists, as are `Review Workspace Set` and
+  `Retry Workspace Set`.
 
 ### Workspace Sets tests
 
@@ -338,13 +383,18 @@ dock-pinned pairs stay completely untouched and continue to run through `plasma-
   replies, reviews (the review action alone, no apply file, launch or leftover request, a
   private runtime directory, a KWin without reviews, replies outside the format, a request
   that expires with the wait from when it is written, late replies and replies to another
-  request), and `--help` / unknown-flag guards.
+  request), retries (slot numbers, handles, duplicates and `--confirm-moves` checked before
+  KWin is asked, only approved launches started, a failed launch, a KWin without retries,
+  replies outside the format, late and foreign replies, a private runtime directory and an
+  unknown set), and `--help` / unknown-flag guards.
 - `packages/kwin/tests/workspace-sets.test.js` (build `80-kwin.sh` & CI `build`): pure JS tests for
   plan parsing/expiry, multi-identity 1-to-1 window matching, clamped slot geometry, eligible
   window capture, and reviews (slot statuses, window states, bounded lists, unique handles,
   the set signature, the bounded review store, windows kept on top, which saved layouts tile
   on which engine, one window per slot with display constraints, exact IDs over shared
-  StartupWMClass aliases, and answering a request once).
+  StartupWMClass aliases, and answering a request once), and retries (request parsing, the
+  live review of the same set, each reason a move or launch is declined, a slot without a
+  display, and bounded launch holds that end when a new window of the app appears).
 - `packages/kwin/tests/offscreen/tiling_lifecycle_test.py` scenarios `workspace-set-review`,
   `workspace-set-review-transient` and `workspace-set-review-full`
   (`workspace-sets-review-harness.qml`): the real helper and the real script on a stock KWin,
@@ -358,6 +408,17 @@ dock-pinned pairs stay completely untouched and continue to run through `plasma-
   the size and modification time of KWin's last answer (Qt 6.12's `QtCore.Settings` keeps its
   earlier reading of such a file). None of these adds a second review for a request or writes
   an answer the helper is no longer waiting for.
+- The same driver's scenarios `workspace-set-retry`, `workspace-set-retry-transient` and
+  `workspace-set-retry-full` run real retries on the same three lanes. A window moved,
+  made full screen, minimized, kept above, held, put on every desktop or tiled since the
+  review, a tiled window, a handle for another slot, a display that left, a slot that tiles,
+  a set saved again, an unknown review, a pending Open and a request KWin reaches too late
+  each move nothing. A launch is approved once, then held, and its late window stays where it
+  opened and is offered for a move instead. Two editors move into their own slots with
+  nothing else changed, the same request again moves nothing more, a closed window's handle
+  passes to no other window, and a script without the retry action leaves the retry
+  unavailable. Every retry leaves the other windows, tiling, files and runtime directory
+  as they were, and no title or window ID leaves KWin.
 - `packages/plasmoids/org.plasmafusion.launcher/tests/commands.test.js` (build `72-launcher.sh`):
   `workspace-set:<slug>` Quick Keys, search-scope matching, and CWE-78-safe `HELPER_DIRS` dispatch.
 - `tools/device/tests/profile_io_test.py` and `packages/kcm-cpp/tests/run-settings-file.sh`: v2

@@ -2,12 +2,12 @@
     SPDX-FileCopyrightText: 2026 Wisbendji Fimerlus <archledger236@gmail.com>
     SPDX-License-Identifier: GPL-2.0-or-later
 
-    Loads the real placement main.qml for tiling_lifecycle_test.py's workspace-set-review
-    scenarios: the real helper asks for a review and the real script answers it. Two displays at
-    different scales (DP-1 at 1, eDP-1 at 1.5) and three desktops. The lane decides what KWin
-    offers: "stock" no native facade, "transient" a facade with the width control but without
-    per-workspace layouts, "full" both. The mock facades record every call made to them, so the
-    driver can show a review makes none.
+    Loads the real placement main.qml for tiling_lifecycle_test.py's workspace-set-review and
+    workspace-set-retry scenarios: the real helper asks for a review or a retry and the real
+    script answers it. Two displays at different scales (DP-1 at 1, eDP-1 at 1.5) and three
+    desktops. The lane decides what KWin offers: "stock" no native facade, "transient" a facade
+    with the width control but without per-workspace layouts, "full" both. The mock facades
+    record every call made to them, so the driver can show a review makes none.
 */
 
 import QtQuick
@@ -24,7 +24,11 @@ Item {
     property string activity: "act-1"
     property string lastSnapshot: ""
     property string lastReviews: ""
+    property string lastRetries: ""
     property string lastTiler: ""
+    // Set by the driver: one change to the windows or displays as JSON (applyEdit()), with a
+    // sequence number so the same change can be made twice.
+    property string edit: ""
     property var facadeCalls: []
     // When set, the next read of a display's work area takes this long, as a busy KWin would.
     property int stallMs: 0
@@ -265,7 +269,8 @@ Item {
             return;
         }
         const places = layoutFor(arrangement);
-        for (let i = 0; i < wins.length; ++i) {
+        // Windows the driver added later keep their own place.
+        for (let i = 0; i < Math.min(wins.length, places.length); ++i) {
             const [display, onDesktops, x, y, width, height, extra] = places[i];
             const w = wins[i];
             w.output = outputs[display];
@@ -274,8 +279,63 @@ Item {
             w.fullScreen = !!extra.fullScreen;
             w.moveable = extra.moveable !== false;
             w.keepAbove = !!extra.keepAbove;
+            w.minimized = !!extra.minimized;
             w.tile = extra.tile === undefined ? null : extra.tile;
             w.frameGeometry = Qt.rect(x, y, width, height);
+        }
+    }
+
+    function appWindow(cls, n) {
+        return fakeWindow.createObject(harness, {
+            internalId: "{0b9d8c1e-5a2f-4c3b-9e7d-00000000000" + n + "}",
+            resourceClass: cls,
+            resourceName: cls,
+            desktopFileName: cls,
+            caption: "secret-notes-" + n + ".txt - " + cls,
+        });
+    }
+
+    // {window: index, set: {property: value}} changes a window (frame as [x, y, w, h], output by
+    // name); {add: [class, n, display, desktop, x, y, w, h]} maps a new window as KWin
+    // announces one; {close: index} closes a window; {screens: [names]} leaves those displays.
+    function applyEdit(e) {
+        const ws = KWinStubs.Workspace;
+        if (e.window !== undefined) {
+            const w = wins[e.window];
+            for (const key in e.set) {
+                if (key === "frame") {
+                    w.frameGeometry = Qt.rect(e.set.frame[0], e.set.frame[1], e.set.frame[2], e.set.frame[3]);
+                } else if (key === "output") {
+                    w.output = outputs[e.set.output];
+                } else {
+                    w[key] = e.set[key];
+                }
+            }
+        }
+        if (e.add) {
+            const [cls, n, display, desktop, x, y, width, height] = e.add;
+            const w = appWindow(cls, n);
+            w.output = outputs[display];
+            w.desktops = [desks[desktop - 1]];
+            w.frameGeometry = Qt.rect(x, y, width, height);
+            wins = wins.concat([w]);
+            ws.windows = ws.windows.concat([w]);
+            ws.windowAdded(w);
+        }
+        if (e.close !== undefined) {
+            const w = wins[e.close];
+            ws.windows = ws.windows.filter(o => o !== w);
+            w.deleted = true;
+            ws.windowRemoved(w);
+        }
+        if (e.screens) {
+            ws.screens = e.screens.map(name => outputs[name]);
+        }
+    }
+
+    onEditChanged: {
+        if (edit !== "") {
+            applyEdit(JSON.parse(edit));
         }
     }
 
@@ -379,6 +439,28 @@ Item {
         action.activated();
     }
 
+    function retry() {
+        const action = shortcut("Plasma Fusion: Retry Workspace Set");
+        if (!action) {
+            problem = "the script registers no retry action";
+            return;
+        }
+        if (action.sequence !== "") {
+            problem = "the retry action has a default key: " + action.sequence;
+        }
+        action.activated();
+    }
+
+    // The retries the script answered and the launches it holds, which stay in KWin.
+    function takeRetries() {
+        lastRetries = JSON.stringify({ answered: script.workspaceSetRetries, launches: script.workspaceSetLaunches });
+    }
+
+    // Ends a pending Open before its plan expires.
+    function clearPending() {
+        script.pendingWorkspaceSets = [];
+    }
+
     function apply() {
         script.applyWorkspaceSetFromIpc();
     }
@@ -415,18 +497,11 @@ Item {
         ws.activities = ["act-1", "act-2"];
         ws.transientTilingImpl = lane === "full" ? (() => fullFacade)
                                : lane === "transient" ? (() => transientFacade) : null;
-        const app = (cls, n) => ({
-            internalId: "{0b9d8c1e-5a2f-4c3b-9e7d-00000000000" + n + "}",
-            resourceClass: cls,
-            resourceName: cls,
-            desktopFileName: cls,
-            caption: "secret-notes-" + n + ".txt - " + cls,
-        });
         const made = [];
         const classes = ["org.kde.kate", "org.kde.kate", "org.kde.konsole", "org.kde.kate", "org.kde.kate",
                          "org.kde.kate", "org.kde.kate", "org.kde.kate"];
         for (let i = 0; i < classes.length; ++i) {
-            made.push(fakeWindow.createObject(harness, app(classes[i], i + 1)));
+            made.push(appWindow(classes[i], i + 1));
         }
         wins = made;
         arrange();

@@ -285,7 +285,7 @@ class WorkspaceSetCliIntegrationTest(unittest.TestCase):
 
     def test_help_and_unknown_flags(self) -> None:
         for cmd in (("--help",), ("-h",), ("list", "--help"), ("show", "--help"), ("save", "--help"), ("open", "--help"),
-                    ("review", "--help"), ("remove", "--help")):
+                    ("review", "--help"), ("retry", "--help"), ("remove", "--help")):
             res = self.run_cli(*cmd)
             self.assertEqual(res.returncode, 0, f"{cmd} failed: {res.stderr}")
             self.assertTrue(res.stdout.strip(), f"{cmd} must print help to stdout")
@@ -302,6 +302,8 @@ class WorkspaceSetCliIntegrationTest(unittest.TestCase):
             ("open", "coding", "--bogus"),
             ("review", "coding", "--bogus"),
             ("review", "coding", "--new"),
+            ("retry", "coding", "--bogus"),
+            ("retry", "coding", "--reuse"),
             ("remove", "coding", "--bogus"),
         ):
             res = self.run_cli(*bad)
@@ -1151,6 +1153,297 @@ else:
     def test_review_of_an_unknown_set_asks_nothing(self) -> None:
         calls = self.fake_review_kwin(self.two_editor_reply())
         result = self.run_cli("review", "nope", "--json")
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stdout, "")
+        self.assertIn("not found", result.stderr)
+        self.assertFalse(calls.exists())
+
+    RETRY_ACTION = "Plasma Fusion: Retry Workspace Set"
+    TOKEN = "b" * 24
+    H1 = "0123456789abcdef"
+    H2 = "fedcba9876543210"
+
+    def fake_retry_kwin(self, reply: dict | None, delay: float = 0.0, reply_nonce: str = "") -> Path:
+        """busctl standing in for a KWin whose script answers retries with `reply`, or predates
+        them (None). With delay the answer comes that many seconds later; with reply_nonce it
+        answers some other request."""
+        calls = self.root / "busctl.log"
+        canned = self.root / "retry-reply.json"
+        if reply is not None:
+            canned.write_text(json.dumps(reply), encoding="utf-8")
+        elif canned.exists():
+            canned.unlink()
+        make_executable(self.bin_dir / "busctl", f"""#!{sys.executable}
+import json, subprocess, sys, time
+from pathlib import Path
+invoked = int(time.time() * 1000)
+with open({str(calls)!r}, "a", encoding="utf-8") as log:
+    log.write(json.dumps(sys.argv[1:]) + "\\n")
+canned = Path({str(canned)!r})
+if sys.argv[-1] != {self.RETRY_ACTION!r} or not canned.exists():
+    sys.exit(0)
+ini = Path({str(self.runtime_dir / "plasmafusion-workspacesets-retry.ini")!r})
+text = ini.read_text(encoding="utf-8")
+Path({str(self.root / "retry-request.ini")!r}).write_text(text, encoding="utf-8")
+Path({str(self.root / "busctl-invoked-ms")!r}).write_text(str(invoked), encoding="utf-8")
+nonce = {reply_nonce!r} or next(line[6:] for line in text.splitlines() if line.startswith("Nonce="))
+reply = canned.read_text(encoding="utf-8")
+line = "Reply=" + json.dumps(json.dumps(json.loads(reply), separators=(",", ":"))) + "\\nReplyNonce=" + nonce + "\\n"
+if {delay!r} <= 0:
+    with ini.open("a", encoding="utf-8") as f:
+        f.write(line)
+else:
+    subprocess.Popen([sys.executable, "-c", {self.REPLY_WRITER!r}, str(ini), line, {str(delay)!r},
+                      {str(self.root / "reply-writer.done")!r}],
+                     start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                     stderr=subprocess.DEVNULL)
+""")
+        return calls
+
+    def save_retry_set(self) -> None:
+        self.install_entry("org.kde.kate.desktop")
+        self.install_entry("org.kde.konsole.desktop")
+        saved = self.run_cli("save", "Desk", "--id", "desk", "--app", "org.kde.kate.desktop@left:1:DP-1",
+                             "--app", "org.kde.kate.desktop@right:1:DP-1", "--app", "org.kde.konsole.desktop@left:2:DP-1")
+        self.assertEqual(saved.returncode, 0, saved.stderr)
+
+    def retry_side_effects(self, calls: Path) -> tuple[list, bool, list[str], bool, bool]:
+        busctl = [json.loads(line)[-1] for line in calls.read_text(encoding="utf-8").splitlines()] if calls.exists() else []
+        kstart = self.root / "kstart.log"
+        launches = kstart.read_text(encoding="utf-8").splitlines() if kstart.exists() else []
+        return (busctl, self.apply_ipc_path.exists(), launches,
+                (self.runtime_dir / "plasmafusion-workspacesets-retry.ini").exists(),
+                (self.runtime_dir / "plasmafusion-workspacesets-review.ini").exists())
+
+    @staticmethod
+    def retry_result(index: int, action: str, outcome: str, reason: str | None = None) -> dict:
+        return {"index": index, "action": action, "outcome": outcome, "reason": reason}
+
+    def test_retry_checks_the_choice_before_asking_kwin(self) -> None:
+        self.save_retry_set()
+        self.install_logging_kstart()
+        calls = self.fake_retry_kwin({"results": [self.retry_result(2, "launch", "approved")]})
+        token, h1, h2 = self.TOKEN, self.H1, self.H2
+        for args in (
+            ("desk", "--launch", "3"),
+            ("desk", "--token", "abc", "--launch", "3"),
+            ("desk", "--token", token.upper(), "--launch", "3"),
+            ("desk", "--token", token),
+            ("desk", "--token", token, "--confirm-moves"),
+            ("desk", "--token", token, "--move", f"1={h1}"),
+            ("desk", "--token", token, "--move", f"1={h1}", "--launch", "3"),
+            ("desk", "--token", token, "--confirm-moves", "--move", f"0={h1}"),
+            ("desk", "--token", token, "--confirm-moves", "--move", f"4={h1}"),
+            ("desk", "--token", token, "--confirm-moves", "--move", "1=ABCDEF0123456789"),
+            ("desk", "--token", token, "--confirm-moves", "--move", "1={6f1c2b9e-0000-4000-8000-000000000001}"),
+            ("desk", "--token", token, "--confirm-moves", "--move", h1),
+            ("desk", "--token", token, "--confirm-moves", "--move", f"1={h1}", "--move", f"1={h2}"),
+            ("desk", "--token", token, "--confirm-moves", "--move", f"1={h1}", "--move", f"2={h1}"),
+            ("desk", "--token", token, "--confirm-moves", "--move", f"3={h1}", "--launch", "3"),
+            ("desk", "--token", token, "--launch", "3", "--launch", "3"),
+            ("desk", "--token", token, "--launch", "4"),
+            ("desk", "--token", token, "--launch", "org.kde.konsole.desktop"),
+            ("desk", "--token", token, "--launch", "konsole -e sh"),
+            ("desk", "--token", token, "--launch", "1.5"),
+            ("desk", "--token", token, "--launch", "-1"),
+            ("desk", "--token", token, "--launch", "+3"),
+            ("desk", "--token", token, "--launch", "03"),
+            ("desk", "--token", token, "--launch", "\uff13"),
+            ("Desk Set", "--token", token, "--launch", "3"),
+        ):
+            with self.subTest(args=args):
+                result = self.run_cli("retry", *args, "--json")
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                self.assertEqual(result.stdout, "")
+                self.assertTrue(result.stderr.strip())
+        self.assertEqual(self.retry_side_effects(calls), ([], False, [], False, False),
+                         "nothing is asked, applied or launched for a choice that is not clear")
+
+    def test_retry_carries_out_only_what_kwin_approves(self) -> None:
+        self.save_retry_set()
+        self.install_logging_kstart()
+        store_before = self.store_path.read_bytes()
+        calls = self.fake_retry_kwin({"results": [
+            self.retry_result(0, "move", "moved"),
+            self.retry_result(1, "move", "requested"),
+            self.retry_result(2, "launch", "approved"),
+        ]})
+        result = self.run_cli("retry", "desk", "--token", self.TOKEN, "--move", f"1={self.H1}", "--move", f"2={self.H2}",
+                              "--confirm-moves", "--launch", "3", "--json")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stderr, "")
+        kate, konsole = "org.kde.kate.desktop", "org.kde.konsole.desktop"
+        self.assertEqual(json.loads(result.stdout), {"available": True, "set": "desk", "results": [
+            dict(self.retry_result(0, "move", "moved"), app=kate),
+            dict(self.retry_result(1, "move", "requested"), app=kate),
+            dict(self.retry_result(2, "launch", "requested"), app=konsole),
+        ]})
+        busctl, applied, launches, retry_file, review_file = self.retry_side_effects(calls)
+        self.assertEqual(busctl, [self.RETRY_ACTION], "the retry action alone")
+        self.assertEqual(launches, ["--application org.kde.konsole"], "the approved missing app, once")
+        self.assertEqual((applied, retry_file, review_file), (False, False, False))
+        self.assertEqual(self.store_path.read_bytes(), store_before)
+        helper = load_helper()
+        sent = helper.read_ipc_sections(self.root / "retry-request.ini")["Retry"]
+        payload = json.loads(helper.decode_qsettings_value(sent["Payload"]))
+        self.assertEqual(payload["nonce"], sent["Nonce"])
+        self.assertEqual({k: payload[k] for k in ("id", "token", "moves", "launches")}, {
+            "id": "desk", "token": self.TOKEN, "launches": [2],
+            "moves": [{"index": 0, "handle": self.H1}, {"index": 1, "handle": self.H2}],
+        })
+        self.assertEqual([a["desktopId"] for a in payload["apps"]], [kate, kate, konsole])
+        self.assertNotIn("reuse", payload)
+        invoked = int((self.root / "busctl-invoked-ms").read_text(encoding="utf-8"))
+        self.assertGreater(payload["expiresAtMs"], invoked)
+        self.assertLessEqual(payload["expiresAtMs"] - invoked, 1000, "KWin may not act after the helper stops waiting")
+
+        (self.root / "kstart.log").unlink()
+        plain = self.run_cli("retry", "desk", "--token", self.TOKEN, "--move", f"1={self.H1}", "--move", f"2={self.H2}",
+                             "--confirm-moves", "--launch", "3")
+        self.assertEqual(plain.returncode, 0, plain.stderr)
+        self.assertEqual(plain.stdout, "Workspace set 'desk':\n"
+                                       "  1. org.kde.kate.desktop: moved\n"
+                                       "  2. org.kde.kate.desktop: move requested, not yet seen in its slot\n"
+                                       "  3. org.kde.konsole.desktop: launch requested\n")
+
+    def test_retry_launches_nothing_kwin_declines(self) -> None:
+        self.save_retry_set()
+        self.install_logging_kstart()
+        for reason in ("waiting", "not-missing", "not-offered", "expired", "set-changed", "unavailable", "placed"):
+            with self.subTest(reason=reason):
+                calls = self.fake_retry_kwin({"results": [
+                    self.retry_result(0, "move", "declined", "window-changed"),
+                    self.retry_result(2, "launch", "declined", reason),
+                ]})
+                result = self.run_cli("retry", "desk", "--token", self.TOKEN, "--confirm-moves", "--move", f"1={self.H1}",
+                                      "--launch", "3", "--json")
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertEqual(json.loads(result.stdout)["results"], [
+                    dict(self.retry_result(0, "move", "declined", "window-changed"), app="org.kde.kate.desktop"),
+                    dict(self.retry_result(2, "launch", "declined", reason), app="org.kde.konsole.desktop"),
+                ])
+                self.assertEqual(self.retry_side_effects(calls)[2], [], "launch_count_for_pending == 0")
+        self.fake_retry_kwin({"results": [self.retry_result(2, "launch", "declined", "waiting")]})
+        plain = self.run_cli("retry", "desk", "--token", self.TOKEN, "--launch", "3")
+        self.assertEqual(plain.returncode, 1)
+        self.assertEqual(plain.stdout, "Workspace set 'desk':\n  3. org.kde.konsole.desktop: launch declined (waiting)\n")
+
+    def test_retry_reports_an_approved_launch_that_fails(self) -> None:
+        self.install_entry("org.kde.kate.desktop")
+        saved = self.run_cli("save", "Gone", "--id", "gone", "--app", "org.kde.kate.desktop@left:1:DP-1",
+                             "--app", "org.example.Gone.desktop@right:1:DP-1")
+        self.assertEqual(saved.returncode, 0, saved.stderr)
+        # A kstart that cannot start it either, so no real launcher is ever reached.
+        make_executable(self.bin_dir / "kstart", f'#!/bin/sh\necho "$@" >> "{self.root / "kstart.log"}"\nexit 1\n')
+        self.fake_retry_kwin({"results": [self.retry_result(1, "launch", "approved")]})
+        result = self.run_cli("retry", "gone", "--token", self.TOKEN, "--launch", "2", "--json")
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(json.loads(result.stdout)["results"],
+                         [dict(self.retry_result(1, "launch", "failed"), app="org.example.Gone.desktop")])
+        self.assertIn("failed to launch org.example.Gone.desktop", result.stderr)
+
+    def test_retry_is_unavailable_when_kwin_has_no_retry_action(self) -> None:
+        # A placement script from before retries, with or without reviews, registers no such
+        # action; kglobalaccel ignores the call and nothing moves or starts.
+        self.save_retry_set()
+        self.install_logging_kstart()
+        calls = self.fake_retry_kwin(None)
+        result = self.run_cli("retry", "desk", "--token", self.TOKEN, "--confirm-moves", "--move", f"1={self.H1}",
+                              "--launch", "3", "--json")
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(json.loads(result.stdout), {"available": False, "reason": "timeout"})
+        self.assertIn("retry unavailable", result.stderr)
+        self.assertIn("review the set again", result.stderr)
+        self.assertEqual(self.retry_side_effects(calls), ([self.RETRY_ACTION], False, [], False, False))
+
+    def test_retry_refuses_replies_outside_the_contract(self) -> None:
+        self.save_retry_set()
+        self.install_logging_kstart()
+        good = {"results": [self.retry_result(0, "move", "moved"), self.retry_result(2, "launch", "approved")]}
+
+        def changed(edit):
+            reply = json.loads(json.dumps(good))
+            edit(reply)
+            return reply
+
+        for name, reply in (
+            ("a result too few", changed(lambda r: r["results"].pop())),
+            ("a result too many", changed(lambda r: r["results"].append(self.retry_result(1, "launch", "approved")))),
+            ("results swapped", changed(lambda r: r["results"].reverse())),
+            ("another slot approved", changed(lambda r: r["results"][1].update(index=1))),
+            ("a move approved", changed(lambda r: r["results"][0].update(outcome="approved"))),
+            ("a launch moved", changed(lambda r: r["results"][1].update(outcome="moved"))),
+            ("a launch placed", changed(lambda r: r["results"][1].update(outcome="placed"))),
+            ("success with a reason", changed(lambda r: r["results"][1].update(reason="waiting"))),
+            ("declined without a reason", changed(lambda r: r["results"][0].update(outcome="declined"))),
+            ("an unknown reason", changed(lambda r: r["results"][0].update(outcome="declined", reason="because"))),
+            ("a launch reason for a move", changed(lambda r: r["results"][0].update(outcome="declined", reason="not-missing"))),
+            ("a window title", changed(lambda r: r["results"][0].update(title="secret.txt - Kate"))),
+            ("a list as outcome", changed(lambda r: r["results"][0].update(outcome=[]))),
+            ("results not a list", {"results": {"0": "moved"}}),
+            ("more than results", changed(lambda r: r.update(token=self.TOKEN))),
+        ):
+            with self.subTest(name=name):
+                calls = self.fake_retry_kwin(reply)
+                result = self.run_cli("retry", "desk", "--token", self.TOKEN, "--confirm-moves", "--move", f"1={self.H1}",
+                                      "--launch", "3", "--json")
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertEqual(json.loads(result.stdout), {"available": False, "reason": "reply"})
+                self.assertNotIn("secret", result.stdout + result.stderr)
+                self.assertEqual(self.retry_side_effects(calls)[2], [], "nothing launched on a reply it cannot trust")
+
+    def test_retry_takes_a_late_reply_before_its_request_expires(self) -> None:
+        self.save_retry_set()
+        self.install_logging_kstart()
+        calls = self.fake_retry_kwin({"results": [self.retry_result(2, "launch", "approved")]}, delay=0.8)
+        result = self.run_cli("retry", "desk", "--token", self.TOKEN, "--launch", "3", "--json")
+        self.wait_for_reply_writer()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.retry_side_effects(calls)[2:], (["--application org.kde.konsole"], False, False))
+
+    def test_retry_launches_nothing_on_a_reply_that_comes_too_late(self) -> None:
+        self.save_retry_set()
+        self.install_logging_kstart()
+        calls = self.fake_retry_kwin({"results": [self.retry_result(2, "launch", "approved")]}, delay=2.0)
+        started = time.monotonic()
+        result = self.run_cli("retry", "desk", "--token", self.TOKEN, "--launch", "3", "--json")
+        elapsed = time.monotonic() - started
+        self.wait_for_reply_writer()
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(json.loads(result.stdout), {"available": False, "reason": "timeout"})
+        self.assertLess(elapsed, 2.0)
+        self.assertEqual(self.retry_side_effects(calls)[2:], ([], False, False),
+                         "a lost reply launches nothing and leaves nothing behind")
+
+    def test_retry_ignores_a_reply_to_another_request(self) -> None:
+        self.save_retry_set()
+        self.install_logging_kstart()
+        calls = self.fake_retry_kwin({"results": [self.retry_result(2, "launch", "approved")]}, reply_nonce="f" * 24)
+        result = self.run_cli("retry", "desk", "--token", self.TOKEN, "--launch", "3", "--json")
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(json.loads(result.stdout), {"available": False, "reason": "timeout"})
+        self.assertEqual(self.retry_side_effects(calls)[2:], ([], False, False))
+
+    def test_retry_needs_a_private_runtime_directory(self) -> None:
+        self.save_retry_set()
+        self.install_logging_kstart()
+        calls = self.fake_retry_kwin({"results": [self.retry_result(2, "launch", "approved")]})
+        shared = self.root / "shared-runtime"
+        shared.mkdir(mode=0o755)
+        shared.chmod(0o755)
+        for runtime in ("", "relative/run", str(shared), str(self.root / "absent")):
+            with self.subTest(runtime=runtime):
+                result = self.run_cli("retry", "desk", "--token", self.TOKEN, "--launch", "3", "--json",
+                                      env_override={"XDG_RUNTIME_DIR": runtime})
+                self.assertEqual(result.returncode, 1)
+                self.assertEqual(json.loads(result.stdout), {"available": False, "reason": "transport"})
+        self.assertFalse(calls.exists(), "KWin is never asked without a private place for the reply")
+        self.assertEqual(list(shared.iterdir()), [])
+        self.assertEqual(self.retry_side_effects(calls)[2], [])
+
+    def test_retry_of_an_unknown_set_asks_nothing(self) -> None:
+        calls = self.fake_retry_kwin({"results": [self.retry_result(0, "launch", "approved")]})
+        result = self.run_cli("retry", "nope", "--token", self.TOKEN, "--launch", "1", "--json")
         self.assertEqual(result.returncode, 1)
         self.assertEqual(result.stdout, "")
         self.assertIn("not found", result.stderr)

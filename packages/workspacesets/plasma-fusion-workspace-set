@@ -8,13 +8,16 @@
     plasma-fusion-workspace-set save <name> [--id <slug>] [--app <spec>]... [--desktop-entry]
     plasma-fusion-workspace-set open <id> [--reuse | --new] [--json]
     plasma-fusion-workspace-set review <id> [--json]
+    plasma-fusion-workspace-set retry <id> --token <token> [--move <slot>=<handle> ...] [--confirm-moves]
+                                [--launch <slot> ...] [--json]
     plasma-fusion-workspace-set remove <id>
 
 Stores named multi-app layouts in `${XDG_CONFIG_HOME:-~/.config}/plasmafusion-workspacesets.json`
 with atomic mode-0600 writes and coordinates window capture and placement with KWin's
 `plasmafusion-placement` script via separate `${XDG_CONFIG_HOME:-~/.config}/plasmafusion-workspacesets-apply.ini`
 and `plasmafusion-workspacesets-capture.ini` files. Reviews go through a transient file in
-`$XDG_RUNTIME_DIR` and change nothing.
+`$XDG_RUNTIME_DIR` and change nothing; retries go through another one and carry out only the
+moves and launches chosen from a review that KWin still finds safe.
 """
 
 from __future__ import annotations
@@ -116,6 +119,32 @@ REVIEW_UNAVAILABLE = {
     "timeout": "KWin did not answer; after an update, log out and back in",
     "reply": "KWin's answer did not match the review format",
 }
+
+# Another action and file again: a script with reviews but without retries ignores the request.
+SHORTCUT_RETRY = "Plasma Fusion: Retry Workspace Set"
+RETRY_FILE = "plasmafusion-workspacesets-retry.ini"
+RETRY_LOCK = "plasmafusion-workspacesets-retry.lock"
+# KWin's reply: one short result per chosen move or launch, at most 12.
+RETRY_REPLY_RESERVE = 8 * 1024
+SLOT_NUMBER_RE = re.compile(r"[1-9][0-9]?", re.ASCII)
+MOVE_RE = re.compile(r"([1-9][0-9]?)=([0-9a-f]{16})", re.ASCII)
+# What KWin may answer for each kind of choice; anything else is not its answer.
+RETRY_OUTCOMES = {
+    "move": frozenset({"moved", "requested", "declined"}),
+    "launch": frozenset({"approved", "declined"}),
+}
+COMMON_RETRY_REASONS = frozenset({"expired", "set-changed", "not-offered", "placed", "waiting", "unavailable"})
+RETRY_REASONS = {
+    "move": COMMON_RETRY_REASONS | frozenset({"window-gone", "window-changed", "tiling", "minimized", "fullscreen",
+                                              "multi-desktop", "keep-above", "held", "indistinguishable",
+                                              "ambiguous"}),
+    "launch": COMMON_RETRY_REASONS | frozenset({"not-missing"}),
+}
+RETRY_UNAVAILABLE = dict(
+    REVIEW_UNAVAILABLE,
+    timeout="KWin did not answer; review the set again before retrying, as some moves may have been made",
+    reply="KWin's answer did not match the retry format; review the set again, as some moves may have been made",
+)
 
 
 # ---------- Environment & Paths ----------
@@ -1378,35 +1407,109 @@ def review_in_kwin(ws: dict[str, object], env: dict[str, str] | None = None) -> 
 
 def _review_exchange(ipc: Path, ws: dict[str, object], apps: list[dict[str, object]],
                      env_map: dict[str, str]) -> tuple[dict[str, object] | None, str]:
+    return _runtime_exchange(ipc, "Review", SHORTCUT_REVIEW,
+                             lambda nonce, expires_ms: review_payload(ws, apps, nonce, expires_ms),
+                             lambda reply: validate_review_reply(reply, ws, int(time.time() * 1000)), env_map)
+
+
+def _runtime_exchange(ipc: Path, section_name: str, action: str, payload_for, validate,
+                      env_map: dict[str, str]) -> tuple[object | None, str]:
+    """Write a request into `ipc`, invoke KWin's `action` and wait for its answer to that request
+    until the request expires; the caller holds the lock. Returns (validated answer, "") or
+    (None, reason), and always removes the file."""
     try:
-        # Made only now, under the lock: a request that waited for another review is not stale.
+        # Made only now, under the lock: a request that waited for another one is not stale.
         nonce = secrets.token_hex(12)
         written = time.monotonic()
-        payload = review_payload(ws, apps, nonce, int(time.time() * 1000) + REVIEW_WAIT_MS)
+        payload = payload_for(nonce, int(time.time() * 1000) + REVIEW_WAIT_MS)
         try:
-            write_ipc_section(ipc, "Review", {"Nonce": nonce, "Payload": payload})
+            write_ipc_section(ipc, section_name, {"Nonce": nonce, "Payload": payload})
         except (OSError, ValueError):
             return None, "transport"
-        if not invoke_kwin_shortcut(SHORTCUT_REVIEW, env_map):
+        if not invoke_kwin_shortcut(action, env_map):
             return None, "kwin"
         deadline = written + REVIEW_WAIT_MS / 1000 + REVIEW_GRACE_S
         while True:
             try:
-                section = read_ipc_sections(ipc).get("Review", {})
+                section = read_ipc_sections(ipc).get(section_name, {})
                 if section.get("ReplyNonce", "").strip() == nonce and "Reply" in section:
                     reply = json.loads(decode_qsettings_value(section["Reply"]))
-                    return validate_review_reply(reply, ws, int(time.time() * 1000)), ""
+                    return validate(reply), ""
             except (ValueError, RecursionError):
                 return None, "reply"
             if time.monotonic() >= deadline:
                 return None, "timeout"
             time.sleep(POLL_INTERVAL_S)
     finally:
-        # The handles in the reply are only for this caller; KWin's copy expires on its own.
+        # The answer is only for this caller; KWin's handles expire on their own.
         try:
             ipc.unlink()
         except OSError:
             pass
+
+
+def retry_payload(ws: dict[str, object], apps: list[dict[str, object]], nonce: str, expires_ms: int, token: str,
+                  moves: list[tuple[int, str]], launches: list[int]) -> str:
+    """A retry as KWin reads it: the review request plus the review's token, the chosen moves
+    (slot index and window handle) and the chosen launches (slot index), indices from 0."""
+    request = json.dumps(
+        {"nonce": nonce, "id": ws["id"], "expiresAtMs": expires_ms, "apps": apps, "token": token,
+         "moves": [{"index": index, "handle": handle} for index, handle in moves], "launches": list(launches)},
+        separators=(",", ":"),
+        ensure_ascii=True,
+    )
+    return encode_qsettings_value(request)
+
+
+RESULT_KEYS = frozenset({"index", "action", "outcome", "reason"})
+
+
+def validate_retry_reply(raw: object, moves: list[tuple[int, str]], launches: list[int]) -> list[dict[str, object]]:
+    """KWin's answer to a retry: one result per chosen move, then per chosen launch, in the
+    order asked, each a known outcome with a known reason only when it was declined."""
+    reply = _exact_keys(raw, frozenset({"results"}), "retry")
+    asked = [(index, "move") for index, _handle in moves] + [(index, "launch") for index in launches]
+    results = reply["results"]
+    if not isinstance(results, list) or len(results) != len(asked):
+        raise ValueError("results differ from the request")
+    out: list[dict[str, object]] = []
+    for raw_result, (index, action) in zip(results, asked):
+        result = _exact_keys(raw_result, RESULT_KEYS, "result")
+        if isinstance(result["index"], bool) or result["index"] != index or result["action"] != action:
+            raise ValueError("results differ from the request")
+        outcome, reason = result["outcome"], result["reason"]
+        if not isinstance(outcome, str) or outcome not in RETRY_OUTCOMES[action]:
+            raise ValueError("unknown outcome")
+        if outcome == "declined":
+            if not isinstance(reason, str) or reason not in RETRY_REASONS[action]:
+                raise ValueError("unknown reason")
+        elif reason is not None:
+            raise ValueError("a reason without a decline")
+        out.append({"index": index, "action": action, "outcome": outcome, "reason": reason})
+    return out
+
+
+def retry_in_kwin(ws: dict[str, object], token: str, moves: list[tuple[int, str]], launches: list[int],
+                  env: dict[str, str] | None = None) -> tuple[list[dict[str, object]] | None, str]:
+    """Send the moves and launches chosen from review `token`. KWin checks each against the
+    windows as they are now, makes the moves that still hold and approves launches it finds
+    still missing; launching is left to the caller. Returns (results, "") or (None, reason)."""
+    env_map = dict(os.environ) if env is None else dict(env)
+    runtime = private_runtime_dir(env_map)
+    if runtime is None:
+        return None, "transport"
+    apps = review_apps(ws, env_map)
+    sized = retry_payload(ws, apps, "0" * 24, int(time.time() * 1000), token, moves, launches)
+    if len(sized) + RETRY_REPLY_RESERVE > MAX_IPC_BYTES:
+        raise ValueError("workspace set is too large to retry; shorten its desktop IDs")
+    try:
+        with _ipc_lock(runtime / RETRY_LOCK):
+            return _runtime_exchange(
+                runtime / RETRY_FILE, "Retry", SHORTCUT_RETRY,
+                lambda nonce, expires_ms: retry_payload(ws, apps, nonce, expires_ms, token, moves, launches),
+                lambda reply: validate_retry_reply(reply, moves, launches), env_map)
+    except (OSError, ValueError):
+        return None, "transport"
 
 
 # ---------- CLI Subcommands ----------
@@ -1620,6 +1723,110 @@ def cmd_review(args: argparse.Namespace) -> int:
     return 0
 
 
+def _retry_choices(args: argparse.Namespace, ws: dict[str, object]) -> tuple[list[tuple[int, str]], list[int]]:
+    """The chosen moves and launches with slots counted from 0. Slots are numbered from 1 as
+    the review lists them; each slot and window may be chosen once, and a launch names a slot
+    only, never an app or a command."""
+    count = len(ws["apps"])  # type: ignore[arg-type]
+    chosen: set[int] = set()
+    windows: set[str] = set()
+
+    def slot(number: str) -> int:
+        index = int(number) - 1
+        if index >= count:
+            raise ValueError(f"the set has no slot {number}")
+        if index in chosen:
+            raise ValueError(f"slot {number} is chosen twice")
+        chosen.add(index)
+        return index
+
+    moves: list[tuple[int, str]] = []
+    for raw in args.move:
+        match = MOVE_RE.fullmatch(raw)
+        if match is None:
+            raise ValueError(f"--move takes <slot>=<handle> from a review, got {raw!r}")
+        if match.group(2) in windows:
+            raise ValueError(f"window {match.group(2)} is chosen for two slots")
+        windows.add(match.group(2))
+        moves.append((slot(match.group(1)), match.group(2)))
+    launches: list[int] = []
+    for raw in args.launch:
+        if SLOT_NUMBER_RE.fullmatch(raw) is None:
+            raise ValueError(f"--launch takes a slot number, got {raw!r}")
+        launches.append(slot(raw))
+    return moves, launches
+
+
+RETRY_TEXT = {"moved": "moved", "requested": "{action} requested", "declined": "{action} declined ({reason})",
+              "failed": "{action} failed"}
+
+
+def cmd_retry(args: argparse.Namespace) -> int:
+    if not is_valid_set_id(args.id):
+        sys.stderr.write(f"plasma-fusion-workspace-set: invalid workspace set id: {args.id!r}\n")
+        return 2
+    if REVIEW_TOKEN_RE.fullmatch(args.token) is None:
+        sys.stderr.write("plasma-fusion-workspace-set: --token takes the token of a review\n")
+        return 2
+    if not args.move and not args.launch:
+        sys.stderr.write("plasma-fusion-workspace-set: choose at least one --move or --launch\n")
+        return 2
+    if args.move and not args.confirm_moves:
+        sys.stderr.write("plasma-fusion-workspace-set: moving windows needs --confirm-moves: KWin cannot tell "
+                         "which window a meeting is sharing\n")
+        return 2
+    try:
+        store = load_store()
+    except ValueError as exc:
+        sys.stderr.write(f"plasma-fusion-workspace-set: {exc}\n")
+        return 1
+    sets = store["sets"]
+    assert isinstance(sets, list)
+    found = next((s for s in sets if s["id"] == args.id), None)
+    if found is None:
+        sys.stderr.write(f"plasma-fusion-workspace-set: workspace set not found: {args.id}\n")
+        return 1
+    try:
+        moves, launches = _retry_choices(args, found)
+    except ValueError as exc:
+        sys.stderr.write(f"plasma-fusion-workspace-set: {exc}\n")
+        return 2
+    try:
+        results, reason = retry_in_kwin(found, args.token, moves, launches)
+    except ValueError as exc:
+        sys.stderr.write(f"plasma-fusion-workspace-set: {exc}\n")
+        return 1
+    if results is None:
+        if args.json:
+            print(json.dumps({"available": False, "reason": reason}))
+        sys.stderr.write(f"plasma-fusion-workspace-set: retry unavailable: {RETRY_UNAVAILABLE[reason]}\n")
+        return 1
+    apps = found["apps"]
+    reported: list[dict[str, object]] = []
+    for result in results:
+        app = str(apps[result["index"]]["desktopId"])
+        if result["outcome"] == "approved":
+            # Only now, and only the saved app of a slot KWin found still missing and has marked
+            # as waiting, so a repeated or delayed request cannot start it twice.
+            ok, err = launch_desktop_app(app)
+            result = dict(result, outcome="requested" if ok else "failed")
+            if not ok:
+                sys.stderr.write(f"plasma-fusion-workspace-set: failed to launch {app}: {err}\n")
+        reported.append({"index": result["index"], "app": app, "action": result["action"],
+                         "outcome": result["outcome"], "reason": result["reason"]})
+    if args.json:
+        print(json.dumps({"available": True, "set": found["id"], "results": reported}))
+    else:
+        lines = [f"Workspace set '{found['id']}':"]
+        for item in reported:
+            text = RETRY_TEXT[str(item["outcome"])].format(action=item["action"], reason=item["reason"])
+            if item["action"] == "move" and item["outcome"] == "requested":
+                text += ", not yet seen in its slot"
+            lines.append(f"  {int(item['index']) + 1}. {item['app']}: {text}")
+        sys.stdout.write("\n".join(lines) + "\n")
+    return 0 if all(item["outcome"] in ("moved", "requested") for item in reported) else 1
+
+
 def cmd_remove(args: argparse.Namespace) -> int:
     if not is_valid_set_id(args.id):
         sys.stderr.write(f"plasma-fusion-workspace-set: invalid workspace set id: {args.id!r}\n")
@@ -1700,6 +1907,23 @@ def build_parser() -> argparse.ArgumentParser:
     p_review.add_argument("--json", action="store_true", help="Report slot statuses and short-lived window handles as JSON")
     p_review.set_defaults(func=cmd_review)
 
+    p_retry = sub.add_parser(
+        "retry",
+        help="Move windows chosen in a review into their slots and start chosen missing apps",
+        allow_abbrev=False,
+    )
+    p_retry.add_argument("id", help="Workspace set ID slug")
+    p_retry.add_argument("--token", required=True, help="The token of the review the choices come from")
+    p_retry.add_argument("--move", action="append", default=[], metavar="SLOT=HANDLE",
+                         help="Move the window with this handle from the review into slot SLOT (1 is the first); "
+                              "repeatable, needs --confirm-moves")
+    p_retry.add_argument("--confirm-moves", action="store_true",
+                         help="Confirm the moves; KWin cannot tell which window a meeting is sharing")
+    p_retry.add_argument("--launch", action="append", default=[], metavar="SLOT",
+                         help="Start the saved app of slot SLOT, which the review showed missing; repeatable")
+    p_retry.add_argument("--json", action="store_true", help="Report each move and launch as JSON")
+    p_retry.set_defaults(func=cmd_retry)
+
     p_rm = sub.add_parser(
         "remove",
         help="Remove a saved workspace set and its optional desktop entry",
@@ -1718,7 +1942,7 @@ def main(argv: list[str] | None = None) -> int:
         parser.error(f"unexpected argument: {raw[1]}")
     if raw and raw[0].startswith("-") and raw[0] not in ("-h", "--help"):
         parser.error(f"unrecognized arguments: {' '.join(raw)}")
-    if len(raw) >= 2 and raw[0] in ("list", "show", "save", "open", "review", "remove"):
+    if len(raw) >= 2 and raw[0] in ("list", "show", "save", "open", "review", "retry", "remove"):
         rest = raw[1:]
         before_dd = rest[: rest.index("--")] if "--" in rest else rest
         if ("-h" in before_dd or "--help" in before_dd) and len(rest) > 1:
