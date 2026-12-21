@@ -22,6 +22,12 @@ Item {
     property double deadline: 0
     property double cookie: 0
     property string owner: ""
+    // A request that is no longer the session's and could not be returned. Start, Resume and End
+    // return it first. It is dropped when Plasma no longer lists it or its server stops.
+    property double leftoverCookie: 0
+    property string leftoverOwner: ""
+    // "start" or "resume" while the session asks for its request.
+    property string acquiring: ""
     property int generation: 0
     readonly property string service: "org.freedesktop.Notifications"
     readonly property string reason: i18nc("@info notification inhibition reason", "Quiet Session")
@@ -30,6 +36,7 @@ Item {
     readonly property bool hasSchedule: Dnd.valid(settings.notificationsInhibitedUntil)
     readonly property bool held: settings.notificationInhibitionApplications.some((name, i) =>
         name === "Plasma Fusion" && settings.notificationInhibitionReasons[i] === reason)
+    readonly property string leftoverError: i18nc("@info:status", "Could not release the earlier quiet mode request. Try again.")
 
     NotificationManager.Settings { id: settings }
 
@@ -44,53 +51,99 @@ Item {
         paused = false;
         untimed = false;
         message = "";
+        acquiring = "";
     }
 
-    // Plasma's global Off revokes application requests too. Never reacquire after cancellation.
+    function forgetLeftover(): void {
+        leftoverCookie = 0;
+        leftoverOwner = "";
+    }
+
+    // Plasma's global Off revokes application requests and clears the schedule. A schedule that
+    // ends or another application's request that is released lowers the same flags, and the two
+    // cannot be told apart here. So a pending Start or Resume stops on either: a late grant goes
+    // back to the server that issued it, nothing is requested again, and a Resume keeps its break.
     onInhibitedChanged: {
-        if (!inhibited && busy && !active) {
-            clear();
+        if (!inhibited) {
+            interrupt();
         }
     }
     // The schedule change can arrive after Inhibit but before its reply. In that case
     // the aggregate inhibited flag never fell, even though the user just turned it off.
     onHasScheduleChanged: {
-        if (!hasSchedule && busy && !active) {
-            clear();
+        if (!hasSchedule) {
+            interrupt();
         }
     }
     onHeldChanged: {
-        if (active && !busy && !held) {
+        if (held) {
+            return;
+        }
+        // Revoked, by global Off for example: nothing is left to release.
+        if (leftoverCookie !== 0) {
+            forgetLeftover();
+            if (!busy && message === leftoverError) {
+                message = "";
+            }
+        }
+        if (active && !busy) {
             clear();
         }
     }
     onAvailableChanged: {
-        if (!available && (busy || active || paused)) {
-            clear();
-            message = i18nc("@info:status", "Quiet Session ended because the notification service stopped.");
+        if (!available) {
+            // A request ends with the server that issued it.
+            forgetLeftover();
+            if (message === leftoverError) {
+                message = "";
+            }
+            if (busy || active || paused) {
+                clear();
+                message = i18nc("@info:status", "Quiet Session ended because the notification service stopped.");
+            }
         }
+    }
+
+    function interrupt(): void {
+        if (!busy || acquiring === "") {
+            return;
+        }
+        const resuming = acquiring === "resume";
+        ++generation;
+        busy = false;
+        acquiring = "";
+        message = resuming
+            ? i18nc("@info:status", "Do Not Disturb changed while the session was resuming, so it is still paused.")
+            : i18nc("@info:status", "Do Not Disturb changed while the session was starting, so it did not start.");
     }
 
     function start(minutes: int): void {
         const duration = Dnd.quietDuration(minutes);
         if (!busy && !active && !paused && duration >= 0) {
-            acquire(duration);
+            begin("start", duration);
         }
     }
 
     function resume(): void {
         if (paused && !busy) {
-            acquire(remainingMs);
+            begin("resume", remainingMs);
         }
     }
 
-    function acquire(duration: double): void {
+    function begin(kind: string, duration: double): void {
         const request = ++generation;
         busy = true;
+        acquiring = kind;
         message = "";
+        returnLeftover(request, () => acquire(request, duration));
+    }
+
+    // A paused session keeps its break until Plasma confirms the new request.
+    function acquire(request: int, duration: double): void {
         const failed = () => {
             if (request === generation) {
                 busy = false;
+                acquiring = "";
                 message = i18nc("@info:status", "Could not start a quiet session. Use Do Not Disturb instead.");
             }
         };
@@ -123,17 +176,30 @@ Item {
                     return;
                 }
                 if (request !== generation) {
-                    release(address, id, () => {}, () => {});
+                    returnGrant(address, id, returned => {
+                        if (!returned && !busy && !active) {
+                            message = leftoverError;
+                        }
+                    });
+                    return;
+                }
+                if (!held || !inhibited) {
+                    // Plasma listed the request without applying it. Nothing changes, and a
+                    // Resume stays paused, also when the request cannot be returned.
+                    acquiring = "";
+                    returnGrant(address, id, returned => {
+                        if (request === generation) {
+                            busy = false;
+                            message = returned ? i18nc("@info:status", "Could not confirm quiet mode. Check Do Not Disturb.")
+                                               : leftoverError;
+                        }
+                    });
                     return;
                 }
                 owner = address;
                 cookie = id;
-                const resuming = paused;
                 paused = false;
-                if (!held || !inhibited) {
-                    stop(resuming, i18nc("@info:status", "Could not confirm quiet mode. Check Do Not Disturb."));
-                    return;
-                }
+                acquiring = "";
                 untimed = duration === 0;
                 remainingMs = duration;
                 deadline = untimed ? 0 : Date.now() + duration;
@@ -150,6 +216,48 @@ Item {
         }, done, failed);
     }
 
+    // Returns a request that is not the session's, on the server that issued it. One that cannot
+    // be returned is kept for the next Start, Resume or End.
+    function returnGrant(address: string, id: double, done): void {
+        release(address, id, () => done(true), () => {
+            // Only a failed call needs a cross-check. Another client can have the same name.
+            if (!held) {
+                done(true);
+                return;
+            }
+            if (leftoverCookie === 0) {
+                leftoverOwner = address;
+                leftoverCookie = id;
+            }
+            done(false);
+        });
+    }
+
+    function returnLeftover(request: int, next): void {
+        if (leftoverCookie === 0) {
+            next();
+            return;
+        }
+        const address = leftoverOwner;
+        const id = leftoverCookie;
+        const settled = returned => {
+            if (returned && leftoverCookie === id && leftoverOwner === address) {
+                forgetLeftover();
+            }
+            if (request !== generation) {
+                return;
+            }
+            if (!returned) {
+                busy = false;
+                acquiring = "";
+                message = leftoverError;
+                return;
+            }
+            next();
+        };
+        release(address, id, () => settled(true), () => settled(!held));
+    }
+
     function pause(): void {
         if (active && !busy) {
             refresh();
@@ -160,10 +268,17 @@ Item {
     }
 
     function end(): void {
-        if (!busy && paused) {
-            clear();
-        } else if (!busy && active) {
+        if (busy) {
+            return;
+        }
+        if (active) {
             stop(false, "");
+        } else if (paused || leftoverCookie !== 0) {
+            // End discards the break, after returning any request kept from a failure.
+            const request = ++generation;
+            busy = true;
+            message = "";
+            returnLeftover(request, () => clear());
         }
     }
 
@@ -189,6 +304,13 @@ Item {
                 paused = true;
                 remainingMs = left;
                 untimed = indefinite;
+            } else if (leftoverCookie !== 0) {
+                // A request kept from an earlier failure ends with the session.
+                const next = ++generation;
+                busy = true;
+                returnLeftover(next, () => {
+                    busy = false;
+                });
             }
         };
         release(owner, cookie, () => finished(true), () => finished(false));

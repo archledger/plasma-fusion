@@ -19,6 +19,7 @@ whole minutes of the clock, so the run takes one to two minutes.
 import ctypes
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -89,9 +90,11 @@ checks = 0
 HARNESS = """
 import QtQuick
 import org.kde.notificationmanager as NotificationManager
+import org.kde.plasma.workspace.dbus as DBus
 import plasma.applet.org.kde.plasma.notifications as Stock
 import "file://%s" as Services
 Item {
+    id: harness
     Services.Notifications { id: service; objectName: "service" }
     Services.Notifications { id: otherBar }
     readonly property bool sharedSession: !!service.quietSession && service.quietSession === otherBar.quietSession
@@ -108,6 +111,34 @@ Item {
     function untilMs(): double {
         const until = service.inhibitedUntil;
         return until && !isNaN(until.getTime()) ? until.getTime() : -1;
+    }
+    // The requests Plasma lists for an application, and the most Quiet Session requests listed at once.
+    NotificationManager.Settings { id: policy }
+    function holds(app: string): int {
+        return policy.notificationInhibitionApplications.filter(name => name === app).length;
+    }
+    property int mostHolds: 0
+    // Another Quiet Session request on the same connection, as a late one the session kept.
+    property double extraCookie: 0
+    function requestExtra(reason: string) {
+        DBus.SessionBus.asyncCall({
+            service: "org.freedesktop.Notifications", path: "/org/freedesktop/Notifications",
+            iface: "org.freedesktop.Notifications", member: "Inhibit", signature: "(ssa{sv})",
+            arguments: [new DBus.string("Plasma Fusion"), new DBus.string(reason), new DBus.dict({})]
+        }, result => harness.extraCookie = Number(result.value?.value ?? result.value), error => console.warn(error.message));
+    }
+    // Lowers the aggregate flag once Plasma lists a Quiet Session request, before the reply reaches
+    // the session: another rule (or global Off) ending exactly then.
+    property bool lowerOnGrant: false
+    Connections {
+        target: policy
+        function onNotificationInhibitionApplicationsChanged() {
+            harness.mostHolds = Math.max(harness.mostHolds, harness.holds("Plasma Fusion"));
+            if (harness.lowerOnGrant && harness.holds("Plasma Fusion") > 0) {
+                harness.lowerOnGrant = false;
+                NotificationManager.Server.inhibited = false;
+            }
+        }
     }
 }
 """ % (here.parent / "contents/ui/services")
@@ -182,9 +213,15 @@ if hasattr(quiet, "toQObject"):
     quiet = quiet.toQObject()
 
 
-def session(action, *args):
-    call(quiet, action, *args)
-    wait_for(lambda: not quiet.property("busy"), action + " never finished")
+def session(action, *args, of=None):
+    of = of or quiet
+    call(of, action, *args)
+    wait_for(lambda: not of.property("busy"), action + " never finished")
+
+
+def holds(app="Plasma Fusion"):
+    from PySide6.QtCore import QMetaObject, Q_RETURN_ARG, Q_ARG
+    return QMetaObject.invokeMethod(root, "holds", Q_RETURN_ARG(int), Q_ARG(str, app))
 
 
 # A registered notification server can accept a request without an applet enforcing it.
@@ -197,7 +234,144 @@ session("resume")
 check(quiet.property("paused") and quiet.property("remainingMs") == 1200000 and quiet.property("message")
       and not service.property("inhibitedByApp"), "An unconfirmed Resume preserves the break and the explanation")
 session("end")
+
+
+# A Start or Resume interrupted by a Do Not Disturb change: the fixture lowers the aggregate flag
+# once Plasma lists the request, before its reply. Global Off cannot be told apart from another rule
+# ending there, so the session stops either way, returns the late request and keeps a paused break.
+def interrupted(action):
+    call(root, "inhibit", True)
+    root.setProperty("lowerOnGrant", True)
+    call(quiet, action, *([30] if action == "start" else []))
+    wait_for(lambda: not quiet.property("busy"), action + " never finished")
+    wait_for(lambda: holds() == 0, "the late request was not returned")
+    QTest.qWait(300)
+    return not root.property("lowerOnGrant")
+
+
+lowered = interrupted("start")
+check(lowered and not quiet.property("active") and not quiet.property("paused")
+      and "did not start" in quiet.property("message") and not service.property("inhibitedByApp"),
+      "A Start interrupted by a Do Not Disturb change explains it and returns the late request")
+for untimed, left in ((False, 1234567.0), (True, 0.0)):
+    quiet.setProperty("paused", True)
+    quiet.setProperty("untimed", untimed)
+    quiet.setProperty("remainingMs", left)
+    lowered = interrupted("resume")
+    check(lowered and quiet.property("paused") and not quiet.property("active") and quiet.property("untimed") == untimed
+          and quiet.property("remainingMs") == left and "still paused" in quiet.property("message")
+          and not service.property("inhibitedByApp"),
+          "An interrupted %s Resume keeps the exact break, explains it and never asks again"
+          % ("untimed" if untimed else "timed"))
+    session("end")
+
+# A request that cannot be returned. The fault is in a staged copy of the package, which sends
+# UnInhibit to a name nobody owns while failRelease is set; the shipped files have no such switch.
+staged_dir = Path(os.environ["HOME"]) / "staged"
+shutil.copytree(here.parent / "contents", staged_dir / "contents")
+staged_qml = staged_dir / "contents/ui/global/QuietSession.qml"
+text = staged_qml.read_text()
+target = 'service: address, path: "/org/freedesktop/Notifications", iface: service,\n            member: "UnInhibit"'
+assert text.count(target) == 1 and text.count("    property int generation: 0\n") == 1, "the staged fault no longer applies"
+text = text.replace(target, target.replace("service: address", 'service: failRelease ? ":99999.99999" : address'))
+staged_qml.write_text(text.replace("    property int generation: 0\n",
+                                   "    property int generation: 0\n    property bool failRelease: false\n"))
+fixture = QQmlComponent(engine)
+fixture.setData(('import QtQuick\nimport "file://%s" as Staged\n'
+                 'QtObject { readonly property QtObject session: Staged.QuietSession }\n'
+                 % (staged_dir / "contents/ui/global")).encode(), QUrl.fromLocalFile(str(here / "staged.qml")))
+staged_holder = fixture.create()
+assert staged_holder is not None, fixture.errors()
+staged = staged_holder.property("session")
+if hasattr(staged, "toQObject"):
+    staged = staged.toQObject()
+server_name = bus.get_name_owner("org.freedesktop.Notifications")
+other_app = client("inhibit", "org.kde.kdenlive", "Rendering")
+wait_for(lambda: holds("org.kde.kdenlive") == 1, "the other app did not inhibit")
+root.setProperty("mostHolds", 0)
+
+
+def kept(left, what):
+    QTest.qWait(300)
+    check(staged.property("paused") and not staged.property("active") and not staged.property("busy")
+          and staged.property("remainingMs") == left and staged.property("deadline") == 0
+          and staged.property("leftoverCookie") > 0 and staged.property("leftoverOwner") == server_name
+          and "earlier quiet mode request" in staged.property("message")
+          and holds() == 1 and holds("org.kde.kdenlive") == 1 and root.property("mostHolds") == 1, what)
+
+
+# No applet enforces requests yet, so every Resume here is unconfirmed.
+staged.setProperty("paused", True)
+staged.setProperty("remainingMs", 1200000.0)
+staged.setProperty("failRelease", True)
+session("resume", of=staged)
+kept(1200000, "An unconfirmed Resume whose request cannot be returned stays paused with the exact break")
+leftover = staged.property("leftoverCookie")
+for action in ("resume", "end", "resume"):
+    session(action, of=staged)
+    kept(1200000, "Failed %s retries keep the break and the one kept request" % action)
+check(staged.property("leftoverCookie") == leftover, "Retries return the same kept request")
+staged.setProperty("failRelease", False)
+session("end", of=staged)
+QTest.qWait(300)
+check(not staged.property("paused") and not staged.property("active") and staged.property("remainingMs") == 0
+      and staged.property("leftoverCookie") == 0 and staged.property("message") == "" and holds() == 0
+      and holds("org.kde.kdenlive") == 1, "End returns the kept request and discards the break, not another app's request")
+staged.setProperty("paused", True)
+staged.setProperty("remainingMs", 900000.0)
+staged.setProperty("failRelease", True)
+session("resume", of=staged)
+kept(900000, "A second failure keeps the new break")
+staged.setProperty("failRelease", False)
+session("resume", of=staged)
+QTest.qWait(300)
+check(staged.property("paused") and not staged.property("active") and staged.property("remainingMs") == 900000
+      and staged.property("leftoverCookie") == 0 and "Could not confirm" in staged.property("message")
+      and holds() == 0 and root.property("mostHolds") == 1 and holds("org.kde.kdenlive") == 1,
+      "Resume returns the kept request before it asks once more")
+session("end", of=staged)
+staged.setProperty("failRelease", True)
+session("start", 30, of=staged)
+session("end", of=staged)
+session("start", 30, of=staged)
+QTest.qWait(300)
+check(not staged.property("paused") and not staged.property("active") and staged.property("leftoverCookie") > 0
+      and "earlier quiet mode request" in staged.property("message") and holds() == 1 and root.property("mostHolds") == 1,
+      "An unconfirmed Start whose request cannot be returned stays off and keeps the request for the next try")
+staged.setProperty("failRelease", False)
+session("start", 30, of=staged)
+QTest.qWait(300)
+check(not staged.property("active") and staged.property("leftoverCookie") == 0 and holds() == 0
+      and root.property("mostHolds") == 1, "Start returns the kept request before it asks once more")
+staged.setProperty("paused", True)
+staged.setProperty("remainingMs", 600000.0)
+staged.setProperty("failRelease", True)
+session("resume", of=staged)
+kept(600000, "The break is kept before global Off")
+# Global Off revokes the kept request. This loads the stock applet's policy, as below.
+call(root, "cancelQuiet")
+wait_for(lambda: holds() == 0 and holds("org.kde.kdenlive") == 0, "global Off left a request")
+QTest.qWait(500)
+check(staged.property("paused") and not staged.property("active") and not staged.property("busy")
+      and staged.property("remainingMs") == 600000 and staged.property("leftoverCookie") == 0
+      and staged.property("message") == "", "Global Off revoking the kept request keeps the break without resuming")
+other_app.stdin.close()
+wait_for(lambda: other_app.poll() is not None, "Other app did not exit")
+staged.setProperty("failRelease", False)
 root.setProperty("loadPolicy", True)
+QTest.qWait(200)
+session("resume", of=staged)
+check(staged.property("active") and not staged.property("paused") and 599000 <= staged.property("remainingMs") <= 600000
+      and holds() == 1, "Once Plasma enforces it, Resume continues the kept break")
+# A late request that could not be returned while this session started stays kept beside it.
+call(root, "requestExtra", staged.property("reason"))
+wait_for(lambda: root.property("extraCookie") > 0 and holds() == 2, "the extra request was not listed")
+staged.setProperty("leftoverOwner", server_name)
+staged.setProperty("leftoverCookie", root.property("extraCookie"))
+session("end", of=staged)
+QTest.qWait(300)
+check(not staged.property("active") and not staged.property("paused") and staged.property("leftoverCookie") == 0
+      and holds() == 0, "End of a running session also returns a kept request")
 call(root, "untilAt", time.time() * 1000 + 3600000)
 wait_for(lambda: service.property("dndActive"), "The global schedule did not start")
 call(quiet, "start", 30)

@@ -1418,14 +1418,25 @@ keeps the issuing server's unique D-Bus name with the returned cookie. Pause, En
 expiry use `UnInhibit` on that server. They leave the scheduled end, other applications,
 display rules, urgent exceptions and screen locking alone.
 
-Pause saves the exact time left. Resume requests that duration again. An unconfirmed
-Resume leaves the session paused. A running session checks its deadline on wake and
+Pause saves the exact time left. Resume requests that duration again, and the session stays
+paused until Plasma confirms the request. A running session checks its deadline on wake and
 adjusts it if the clock moves back. Untimed sessions have no deadline. Neither
 kind is restored across shell restarts. Plasma's global Off revokes applications' requests
-and cancels a running or starting session. A paused session holds no request, so Off keeps
+and cancels a running session. A paused session holds no request, so Off keeps
 its exact remaining time and never resumes it, also when Off arrives before the reply to Pause
-is handled. Only Resume asks again. A failed release keeps the controls available for another
-attempt. `tests/notifications_service_test.py` uses a private bus and Plasma's own server.
+is handled. Only Resume asks again. A failed release of a running session keeps the controls
+available for another attempt.
+
+While Start or Resume waits for Plasma, the session cannot tell global Off from a schedule that
+ends or another application that releases its request: each lowers the same flags. So any of
+them stops the pending request. The page explains it, a Resume keeps its exact time and untimed
+state, and a request granted afterwards goes back to the server that issued it. Nothing is
+requested again automatically. A request that Plasma lists without applying is returned at once.
+If that fails, the session keeps the request's server and cookie without counting down, and
+Start, Resume and End return it before anything else. End then discards the break. Off revoking
+the request, or its server stopping, drops it. `tests/notifications_service_test.py` uses a
+private bus and Plasma's own server. It lowers Plasma's flag as soon as a request is listed, and
+makes `UnInhibit` fail in a staged copy of the package.
 
 When an application holds Do Not Disturb (`org.freedesktop.Notifications.Inhibit`, for example a
 presentation or a video call), or the notification settings keep it on while screens are mirrored
