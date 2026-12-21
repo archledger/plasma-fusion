@@ -4250,6 +4250,22 @@ class SharingExportOfflineTests(unittest.TestCase):
                 self.assertIn("[dry-run] quick-settings: default tile order would export", out)
                 self.assertNotIn("0 tile", out)
 
+    def test_an_export_after_a_dry_run_reads_everything_again(self):
+        # A dry run and the export after it are two runs, each reading anew: a change made in
+        # between is in the file though the dry run did not show it. (The settings module's
+        # preview instead holds its read until the copy is saved.)
+        res = self._export("--for-sharing", "--dry-run")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertIn("[dry-run] quick-settings: custom order of 3 tile(s) would export", res.stdout.decode("utf-8"))
+        with open(os.path.join(self.env["XDG_CONFIG_HOME"], "plasma-org.kde.plasma.desktop-appletsrc"), "w", encoding="utf-8") as f:
+            f.write("[Containments][2]\nlocation=3\nplugin=org.kde.panel\n\n"
+                    "[Containments][2][Applets][4]\nplugin=org.plasmafusion.quicksettings\n\n"
+                    "[Containments][2][Applets][4][Configuration][General]\nsharedRevision=5\ntileOrder=\n")
+        dest = os.path.join(self.out, "share.json")
+        res = self._export(dest, "--for-sharing")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual(json.loads(self._read(dest))["quickSettings"]["tileOrder"], [])
+
     def test_unreadable_excluded_store_stays_private(self):
         store = os.path.join(self.env["XDG_CONFIG_HOME"], "plasmafusion-workspacesets.json")
         broken = _share_set_store()

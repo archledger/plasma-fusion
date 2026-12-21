@@ -860,7 +860,9 @@ file, which a synced or network folder can share: the module sends nothing itsel
 the file is saved in can. "Save Copy…" asks for a file
 (Documents and `plasma-fusion-settings-for-sharing.json` by default) and `exportForSharing` writes
 the copy the preview showed, atomically and owner-only as an export does. A change made after the
-preview (a setting applied, a snippet or set added, the panels changed) is not in it. Cancel,
+preview (a setting applied, a snippet or set added, the panels changed) is not in it. The CLI
+differs here: `plasma-fusion export --dry-run` and a later `export` are two runs, each reading
+anew, so the file holds what was there when it was written, not what the dry run showed. Cancel,
 Escape, a click outside the dialog and a cancelled file dialog drop the read
 (`cancelSharingExport`); saving drops it too, so each copy has its own preview. Each "Preview…"
 starts as not choosing a file, so a preview opened again before the last one had closed (its Save
@@ -988,9 +990,9 @@ Tests:
   counts and defaults, each box alone and both, a new preview unchecked again; what the rows say
   of a section left out and of the tile order, an empty one the default order in both tools; the
   panel counts joined by a translation's own separators (a catalog of a made-up language read
-  through a copy of the C.UTF-8 locale); the preview writes no file; each saved copy holds what its preview showed
-  (`saved_sections == previewed_sections`),
-  mode 0600, none of the snippets', sets' or device-local markers in any letter case, the dock's
+  through a copy of the C.UTF-8 locale); the preview writes no file; each saved copy holds what
+  its preview showed (`saved_sections == previewed_sections`), mode 0600, none of the snippets',
+  sets' or device-local markers in any letter case, the dock's
   other pins and the Quick Keys without a set as they were; the module's copy and `plasma-fusion
   export --for-sharing`'s the same (layout, App Pairs, desktop layouts, Quick Settings; the counts
   of `--dry-run`); a set named by an icon widget's `url` or by an App Pair refused, naming only the

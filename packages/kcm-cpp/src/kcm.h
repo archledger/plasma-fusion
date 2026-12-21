@@ -240,8 +240,9 @@ class PlasmaFusionKcm : public KQuickManagedConfigModule
     // unchecked at each preview).
     Q_PROPERTY(bool sharingIncludeSnippets READ sharingIncludeSnippets WRITE setSharingIncludeSnippets NOTIFY sharingChanged)
     Q_PROPERTY(bool sharingIncludeWorkspaceSets READ sharingIncludeWorkspaceSets WRITE setSharingIncludeWorkspaceSets NOTIFY sharingChanged)
-    // Why the copy cannot be made with these choices ("" when it can): it names a widget type
-    // and key or a section, never a value.
+    // Why the copy cannot be made with these choices ("" when it can): it names a section, a
+    // widget type and key these rules know, or another widget's place on the panels; never a
+    // value.
     Q_PROPERTY(QString sharingProblem READ sharingProblem NOTIFY sharingChanged)
 
 public:

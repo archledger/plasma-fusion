@@ -96,7 +96,10 @@ such as `[dry-run] snippets: 3 snippet(s) left out for sharing (add with --inclu
 the number of set references removed from the layout, and writes nothing. Quick Settings is shown
 by its tile order: `default tile order` when `tileOrder` is empty (the release's order of every
 tile, not no tiles), otherwise `custom order of N tile(s)`. A section that was not chosen or could
-not be found gets no line. The preview and every message of `--dry-run` or
+not be found gets no line. A dry run and a later export are separate runs that each read
+everything anew: a setting, snippet, set or panel changed in between is in the file but was not in
+the preview (the settings module's "Export for sharing" instead holds the read its preview showed
+until the copy is saved or cancelled). The preview and every message of `--dry-run` or
 `--for-sharing` leave out snippet text, set names, file paths and plasmashell output; a failure
 names only the section. Without `--for-sharing` or `--dry-run` the export and its messages are
 unchanged.
