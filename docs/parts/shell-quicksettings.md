@@ -2061,13 +2061,18 @@ adds a new `plasma5support` `executable` DataSource: both reuse `Backend.execSer
   Presentation is known to be off. The widgets keep it with QtCore Settings in
   `plasmafusion-privacy.ini` in the config directory (`$XDG_CONFIG_HOME`, `~/.config` by default;
   `hideClipboardPreviews=false` in group `General` after an opt-out), outside the panel layouts and
-  every export. An opt-out made on one bar therefore holds on all of them and after a restart, and
-  a missing or unreadable value means on. The switch is enabled only while the last answer any bar
-  had from the helper showed Presentation off (`Instances.presentationOffConfirmed`) and no request
-  is on its way, and `Instances.setHideClipboardPreviews()` changes nothing unless it did. The
-  switch therefore stays disabled after a start, while a session is on, is being started or a
-  check failed, and without the helper, which cannot establish Off. In these cases only the view's
-  own Reveal once leads to the sheet's content.
+  every export, so an opt-out made on one bar holds on all of them. It also holds after a restart,
+  which needs care: QtCore Settings gives the process that wrote the value its boolean, but a new
+  plasmashell loads the file and gets the text `false`. So `code/clipboard.js`
+  (`hidePreviewsFromSetting`, `tests/clipboard.test.js`) takes the boolean false and exactly that
+  text as the opt-out, and anything else keeps the protection on: a value that is missing, empty,
+  unknown or malformed. The switch is enabled only while the last answer any bar had from the
+  helper showed Presentation off (`Instances.presentationOffConfirmed`) and no request of this
+  bar is on its way, and `Instances.setHideClipboardPreviews()` changes nothing unless it did. A
+  check waiting on another bar does not lock it; a start asked for on any bar does, and so does
+  any answer that shows a session or fails. The switch therefore stays disabled after a start,
+  while a session is on, is being started or a check failed, and without the helper, which cannot
+  establish Off. In these cases only the view's own Reveal once leads to the sheet's content.
 - **The protection every bar shares** (`global/Instances.qml`; `Backend.clipboardProtected` and
   `Backend.clipboardProtection` for this bar's view): a session belongs to the whole desktop, but
   the helper answers only the widget that asked, so `PresentationController` gives each request
@@ -2080,14 +2085,22 @@ adds a new `plasma5support` `executable` DataSource: both reuse `Backend.execSer
     the answer confirms off. An unfinished restore (`restore_failed`), a partly applied session and
     a failed check keep it covered, and a missing helper does not count as off.
   - The helper may carry requests out in another order than the bars made them, so the order of
-    the requests proves nothing. Every start asked for is counted while it is on its way, on every
-    bar, and each request remembers whether a start was already on its way when it was made. An
-    answer made or arriving in that state cannot show Off, whichever order the answers come in: a
-    check cannot uncover a session another bar is starting or has just started, and the start's
-    own answer still counts. A bar whose widget leaves, and a request that a newer one replaces,
-    never answer: they leave the count at once, and what such a start did is not known. In each of
-    these cases the state stays covered until a request made since, with nothing on its way,
-    answers: the next opening check, or Check again. Nothing is asked to find out.
+    the requests proves nothing. Every start asked for, on any bar, is counted while it has not
+    answered, and each request remembers whether a start was already on its way when it was made.
+    An answer made or arriving in that state cannot show Off, whichever order the answers come
+    in: a check cannot uncover a session another bar is starting or has just started, and the
+    start's own answer still counts.
+  - A bar's own request is the other case. When its widget leaves, or a newer request of the same
+    bar replaces it, that request leaves the count at once, because its answer could no longer
+    reach the protection. That cancels nothing. The helper's process belongs to Plasma's
+    executable engine, which drops a source nobody uses at its next usage check and deletes the
+    process object with it (Plasma5Support 6.8.4: `DataContainer::checkUsage` and the executable
+    container's destructor). That neither undoes what the helper had already changed nor is a
+    guarantee of an immediate end: in one offscreen run an inert delayed command finished under a
+    kept service, and had not 1.1 s after the service was destroyed. A start that was on its way
+    therefore leaves the state uncertain and covered, like a failed one, until a request made
+    since, with nothing on its way, answers: the next opening check, or Check again. Nothing is
+    asked to find out.
   - `clipboardProtection` counts the protection periods. It changes whenever the cover starts
     again: a start, an uncertain answer after the state was known off, or a check that sees another
     session. The helper names each session (`session`). A check that sees a name other than the
@@ -2101,7 +2114,10 @@ adds a new `plasma5support` `executable` DataSource: both reuse `Backend.execSer
     changes on requests and answers only. A session started or ended without Fusion (the helper run
     by hand) shows at the next request of any bar, and each bar's tile still shows its own last
     answer. `restore-profile.sh` leaves the preference file in place.
-- Tests: `tests/pages_test.py`, `test_clipboard_protection` (94 checks) runs two controllers on the
+- Tests: `tests/clipboard.test.js` (`hidePreviewsFromSetting`: the boolean false and the text
+  `false` opt out; true, `False`, padded or empty text, a number, a missing and a malformed value
+  keep the protection on). `tests/pages_test.py`, `test_clipboard_protection` (101 checks) runs two
+  controllers on the
   shared `Instances` with scripted helper answers: covered until the first answer and the switch
   locked until then, a start covering before its reply, two bars, a check answering Off during
   another bar's pending start in both answer orders, a failed start, a bar leaving with its start
@@ -2114,4 +2130,7 @@ adds a new `plasma5support` `executable` DataSource: both reuse `Backend.execSer
   Space and Return on the switch, nothing asked while idle, and no call to the clipboard service.
   The suite's backend probe checks `Backend.qml` for both properties before any popup exists. The
   suite runs in a throw-away HOME, because the preference is a file of the HOME, and removes it
-  when the process ends, also after a failed assertion.
+  when the process ends, also after a failed assertion. After the opt-out is written, and for a
+  file written by hand with `true`, `false`, `False`, `maybe`, an empty value and no file at all,
+  a process of its own loads `Instances` from that directory and reports what it read: the writer's
+  cache cannot stand in for the file there.

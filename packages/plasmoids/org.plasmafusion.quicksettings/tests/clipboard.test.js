@@ -13,7 +13,7 @@ const file = path.join(__dirname, "..", "contents", "code", "clipboard.js");
 const code = fs.readFileSync(file, "utf8").replace(/^\.pragma library$/m, (line) => " ".repeat(line.length));
 vm.runInThisContext(code, { filename: pathToFileURL(file).href });
 const { matches, preview, fileNames, firstUrl, step, typesText, opening, quickPickIndex,
-        plainClipboardCommand, parsePlainClipboardResult,
+        plainClipboardCommand, parsePlainClipboardResult, hidePreviewsFromSetting,
         TEXT, IMAGE, URL, KEY_1, KEY_9, MOD_CONTROL, MOD_ALT, MOD_META } = globalThis;
 
 // The entry types Klipper's model reports.
@@ -114,5 +114,23 @@ assert.deepStrictEqual(parsePlainClipboardResult(1, '{"status":"text","text":"ig
     { action: "error", code: "failed", text: "" }, "non-zero exit treated as error");
 assert.deepStrictEqual(parsePlainClipboardResult(0, 'not json'),
     { action: "error", code: "failed", text: "" }, "malformed JSON treated as error");
+
+// The stored opt-out of the clipboard protection. QtCore Settings returns the boolean in the
+// process that wrote it and the text in one that loads the file; only those two opt out.
+assert.strictEqual(hidePreviewsFromSetting(true), true, "a stored true keeps the protection on");
+assert.strictEqual(hidePreviewsFromSetting(false), false, "the boolean false opts out");
+assert.strictEqual(hidePreviewsFromSetting("true"), true, "the text true keeps the protection on");
+assert.strictEqual(hidePreviewsFromSetting("false"), false, "the stored text false opts out");
+assert.strictEqual(hidePreviewsFromSetting("False"), true, "the text is matched exactly");
+assert.strictEqual(hidePreviewsFromSetting("FALSE"), true, "upper case is not the stored text");
+assert.strictEqual(hidePreviewsFromSetting(" false"), true, "padded text is not the stored text");
+assert.strictEqual(hidePreviewsFromSetting("false "), true, "trailing space is not the stored text");
+assert.strictEqual(hidePreviewsFromSetting(""), true, "an empty value keeps the protection on");
+assert.strictEqual(hidePreviewsFromSetting("maybe"), true, "unknown text keeps the protection on");
+assert.strictEqual(hidePreviewsFromSetting("0"), true, "a zero as text keeps the protection on");
+assert.strictEqual(hidePreviewsFromSetting(0), true, "a zero keeps the protection on");
+assert.strictEqual(hidePreviewsFromSetting(null), true, "a missing value keeps the protection on");
+assert.strictEqual(hidePreviewsFromSetting(undefined), true, "an unread value keeps the protection on");
+assert.strictEqual(hidePreviewsFromSetting({}), true, "a malformed value keeps the protection on");
 
 console.log("clipboard: all checks passed");

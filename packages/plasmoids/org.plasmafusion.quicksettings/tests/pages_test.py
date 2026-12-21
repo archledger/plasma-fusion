@@ -825,6 +825,32 @@ def same_item(a, b):
     return a is not None and b is not None and shiboken6.getCppPointer(a)[0] == shiboken6.getCppPointer(b)[0]
 
 
+def read_by_new_process(config_home):
+    """What a new plasmashell reads from `config_home`: a process of its own, so the writer's
+    settings cache cannot stand in for the file."""
+    probe = f"""
+import sys
+from pathlib import Path
+from PySide6.QtCore import QUrl
+from PySide6.QtGui import QGuiApplication
+from PySide6.QtQml import QQmlComponent, QQmlEngine
+app = QGuiApplication(sys.argv[:1])
+engine = QQmlEngine()
+ui = Path({str(UI)!r}).resolve()
+component = QQmlComponent(engine)
+qml = "import QtQuick\\nimport \\u0022" + ui.as_uri() + "/global\\u0022\\n"
+qml += "QtObject {{ property bool hidden: Instances.hideClipboardPreviews }}"
+component.setData(qml.encode(), QUrl.fromLocalFile(str(ui / "PreferenceProbe.qml")))
+root = component.create()
+assert root is not None, [e.toString() for e in component.errors()]
+print("HIDDEN" if root.property("hidden") else "SHOWN")
+"""
+    done = subprocess.run([sys.executable, "-B", "-c", probe], capture_output=True, text=True, timeout=60,
+                          env=dict(os.environ, XDG_CONFIG_HOME=str(config_home)))
+    assert done.returncode == 0, done.stderr[-400:]
+    return done.stdout.strip()
+
+
 def labels_in(row):
     """The title and the subtitle of a SwitchRow, in reading order."""
     texts = {i.property("text"): i for i in items(row)
@@ -1089,6 +1115,19 @@ def test_clipboard_protection():
     check(state(root)[:2] == (False, False), "Turning Hide clipboard previews off holds on every bar")
     check(preference_file.is_file() and "hideClipboardPreviews=false" in preference_file.read_text(),
           "The opt-out is kept in this computer's own settings file")
+    # The writer keeps the boolean in its cache. A new plasmashell loads the file, where the opt-out
+    # is text, and must read it the same way.
+    check(read_by_new_process(preference_file.parent) == "SHOWN",
+          "A new process reads the stored opt-out and starts with the views uncovered")
+    for stored, expected in (("true", "HIDDEN"), ("false", "SHOWN"), ("False", "HIDDEN"),
+                             ("maybe", "HIDDEN"), ("", "HIDDEN"), (None, "HIDDEN")):
+        case = Path(HOME, "stored-" + ("absent" if stored is None else "empty" if stored == "" else stored))
+        case.mkdir()
+        if stored is not None:
+            (case / "plasmafusion-privacy.ini").write_text("[General]\nhideClipboardPreviews=" + stored + "\n")
+        check(read_by_new_process(case) == expected,
+              "A new process reads a stored %s as %s" % ("absent value" if stored is None else repr(stored),
+                                                          "protected" if expected == "HIDDEN" else "unprotected"))
     ask(root, 1, "toggle")
     reply(root, 1, good)
     check(state(root)[:2] == (False, False), "The opt-out holds while Presentation is on")

@@ -6,6 +6,8 @@ pragma Singleton
 import QtQuick
 import QtCore as Core
 
+import "../../code/clipboard.js" as Clip
+
 // Every quick settings widget of this plasmashell (one per top bar: each screen's bar has one,
 // owner decision 2026-10-09). The widgets share this object (plasmashell loads all applets into one
 // QML engine, as the stock notifications applet's Globals relies on), so they can tell which of
@@ -107,14 +109,15 @@ QtObject {
     // Presentation and the clipboard views (docs/parts/shell-quicksettings.md, "Presentation
     // Privacy Curtain"). A session belongs to the whole desktop, but the helper answers only the
     // widget that asked, so every bar keeps one answer here.
-    // The opt-out is this computer's own, in a file outside the panel layouts and the exports. A
-    // missing or unreadable value keeps it on.
+    // The opt-out is this computer's own, in a file outside the panel layouts and the exports. It
+    // is the boolean in the process that wrote it and the text "false" in one that loads the file,
+    // so clipboard.js reads it; anything else keeps it on.
     readonly property Core.Settings privacySettings: Core.Settings {
         location: Core.StandardPaths.writableLocation(Core.StandardPaths.GenericConfigLocation)
                   + "/plasmafusion-privacy.ini"
     }
     property bool hideClipboardPreviews:
-        privacySettings.value("hideClipboardPreviews", true) !== false
+        Clip.hidePreviewsFromSetting(privacySettings.value("hideClipboardPreviews", true))
     // The last answer showed Presentation off. It starts false: until the helper has answered, the
     // session is not known to be off.
     property bool presentationOffConfirmed: false
