@@ -2611,8 +2611,8 @@ test_quiet_focus()
 
 # ---- The clipboard sheet's cover on a page of its own, over a stub service that holds a marker
 # entry (docs/parts/shell-quicksettings.md, "Presentation Privacy Curtain"): what is drawn, named
-# and reachable while the properties Backend.qml gives the page say covered. It runs after the
-# last other view of the process: reading accessible names switches Qt's accessibility tree on.
+# and reachable while the properties Backend.qml gives the page say covered. Each variant runs in
+# a process of its own, which also reads the accessible tree with Qt's accessibility switched on.
 COVER_VIEW = """
 import QtQuick
 import "%(ui)s"
@@ -2682,133 +2682,244 @@ Rectangle {
 """
 
 
+CLIPBOARD_COVER_VIEW_PROBE = r"""
+import sys
+from pathlib import Path
+from PySide6.QtCore import QObject, QPointF, Qt, QUrl, Slot
+from PySide6.QtGui import QAccessible, QCursor, QFont, QGuiApplication, QImage
+from PySide6.QtQml import QQmlExpression, qmlContext
+from PySide6.QtQuick import QQuickView
+from PySide6.QtTest import QTest
+import shiboken6
+
+
+def passed(message):
+    print("PASS " + message, flush=True)
+
+
+class Context(QObject):
+    @Slot(str, result=str)
+    def i18n(self, text):
+        return text
+
+    @Slot(str, str, result=str)
+    def i18nc(self, context, text):
+        return text
+
+
+qml, width, points, palette, mode, what = sys.argv[1:7]
+width, points = int(width), int(points)
+dark, touch = palette == "dark", mode == "touch"
+marker = "SYNTHETIC marker 0c4be2 in the history"
+
+app = QGuiApplication(sys.argv[:1])
+# The text size before the first view: Kirigami's default font, which FusionMetrics reads, is
+# taken once per process. The pointer away from the page, as the suite keeps it.
+app.setFont(QFont(app.font().family(), points))
+QCursor.setPos(5000, 5000)
+translations = Context()
+view = QQuickView()
+view.rootContext().setContextObject(translations)
+view.setSource(QUrl.fromLocalFile(qml))
+if view.status() == QQuickView.Error:
+    raise SystemExit("the view failed to load: " + "; ".join(e.toString() for e in view.errors()))
+root = view.rootObject()
+root.setProperty("width", width)
+root.setProperty("dark", dark)
+root.setProperty("touch", touch)
+view.resize(width, round(root.height()))
+view.show()
+QTest.qWait(120)
+QAccessible.setActive(True)
+
+
+def items(item):
+    yield item
+    for child in item.childItems():
+        yield from items(child)
+
+
+def find(name):
+    return next((i for i in items(root) if i.objectName() == name and i.isVisible()), None)
+
+
+def same_item(a, b):
+    return a is not None and b is not None and shiboken6.getCppPointer(a)[0] == shiboken6.getCppPointer(b)[0]
+
+
+def evaluated(item, expression):
+    value = QQmlExpression(qmlContext(item), item, expression).evaluate()[0]
+    return value
+
+
+def classes(item):
+    names, meta = [], item.metaObject()
+    while meta is not None:
+        names.append(meta.className())
+        meta = meta.superClass()
+    return names
+
+
+def accessible_text():
+    '''All the text the view shows or names for assistive technology: the accessible tree Qt
+    builds for it (names, descriptions, values and text), and the text and tooltips of its items.'''
+    out = []
+
+    def read(interface):
+        if interface is None:
+            return
+        for kind in (QAccessible.Text.Name, QAccessible.Text.Description, QAccessible.Text.Value):
+            if interface.text(kind):
+                out.append(interface.text(kind))
+        texts = interface.textInterface()
+        if texts is not None and texts.characterCount() > 0:
+            out.append(texts.text(0, texts.characterCount()))
+        value = interface.valueInterface()
+        if value is not None and value.currentValue() not in (None, ""):
+            out.append(str(value.currentValue()))
+        for i in range(interface.childCount()):
+            read(interface.child(i))
+
+    read(QAccessible.queryAccessibleInterface(view))
+    for item in items(root):
+        for name in ("text", "toolTip", "placeholderText", "displayText"):
+            value = item.property(name)
+            if isinstance(value, str) and value:
+                out.append(value)
+    return "\n".join(out)
+
+
+def a11y_nodes():
+    '''(role, name, invisible, focused) of every node of the window's accessible tree.'''
+    nodes = []
+
+    def read(interface):
+        if interface is None:
+            return
+        for i in range(interface.childCount()):
+            child = interface.child(i)
+            if child is not None:
+                state = child.state()
+                nodes.append((child.role().name, child.text(QAccessible.Text.Name), state.invisible, state.focused))
+                read(child)
+
+    read(QAccessible.queryAccessibleInterface(view))
+    return nodes
+
+
+def pixels(img, x0, y0, x1, y1, card):
+    '''Pixels of the frame inside the rectangle that differ from the card's colour.'''
+    x0, y0, x1, y1 = max(0, int(x0)), max(0, int(y0)), min(img.width(), int(x1)), min(img.height(), int(y1))
+    data = img.constBits().tobytes()
+    stride = img.width() * 4
+
+    def near(r, g, b):
+        return abs(r - card[0]) + abs(g - card[1]) + abs(b - card[2]) <= 60
+
+    return sum(1 for y in range(y0, y1) for x in range(x0, x1)
+               if not near(data[y * stride + 4 * x + 2], data[y * stride + 4 * x + 1], data[y * stride + 4 * x]))
+
+
+def drawn(img, item, card):
+    origin = item.mapToScene(QPointF(0, 0))
+    return pixels(img, origin.x(), origin.y(), origin.x() + item.width(), origin.y() + item.height(), card)
+
+
+card = (25, 32, 48) if dark else (244, 246, 252)
+page = find("clipboardPage")
+reveal, cover = find("clipboardReveal"), find("clipboardCover")
+title, note = find("clipboardCoverTitle"), find("clipboardCoverNote")
+scale = evaluated(root, "sizes.ts")
+assert abs(scale - max(0.85, min(1.6, points / 9.75))) < 0.01, "the view must run at the text size asked for (%r)" % scale
+what = "%s, text scale %.2f" % (what, scale)
+text = accessible_text()
+assert marker not in text, "(%s) the marker is in the text assistive technology reads" % what
+assert page is not None and page.property("covered") is True and cover is not None and reveal is not None
+assert title is not None and note is not None and "Presentation" in title.property("text")
+passed("(%s) covered from its first frame, with the marker in none of the text assistive technology reads" % what)
+assert title.property("truncated") is False and note.property("truncated") is False
+assert title.property("paintedWidth") <= title.width() + 1 and note.property("paintedWidth") <= note.width() + 1
+assert cover.width() <= page.width() + 0.5 and page.width() <= width + 0.5
+passed("(%s) the explanation wraps inside the sheet" % what)
+start, end = reveal.mapToItem(page, QPointF(0, 0)), reveal.mapToItem(page, QPointF(reveal.width(), reveal.height()))
+assert start.x() >= 0 and end.x() <= page.width() + 0.5 and end.y() <= page.height() + 0.5
+assert reveal.height() >= (44 if touch else 26) and (not touch or reveal.width() >= 44)
+passed("(%s) Reveal once stays inside the sheet%s" % (what, ", with a touch-sized target" if touch else ""))
+img = view.grabWindow().convertToFormat(QImage.Format_RGB32)
+assert drawn(img, title, card) > 20 and drawn(img, note, card) > 20 and drawn(img, reveal, card) > 100
+assert pixels(img, 0, cover.mapToScene(QPointF(0, cover.height())).y() + 2, img.width(), img.height(), card) == 0
+passed("(%s) the explanation and Reveal once are drawn, and nothing below the cover" % what)
+buttons = [i for i in items(page) if i.isVisible() and "QQuickAbstractButton" in classes(i)]
+assert len(buttons) == 2 and any(same_item(i, reveal) for i in buttons) and page.property("mode") == "list"
+passed("(%s) Back and Reveal once are the sheet's only controls (%d)" % (what, len(buttons)))
+names = {name for role, name, invisible, focused in a11y_nodes() if name and not invisible}
+expected = {title.property("text"), note.property("text"), "Reveal once", "Back to quick settings"}
+assert expected <= names and names <= expected | {"Clipboard"}, repr(sorted(names))
+passed("(%s) assistive technology sees the explanation, Reveal once and Back, and nothing else (%d names)"
+       % (what, len(names)))
+back = next(i for i in buttons if not same_item(i, reveal))
+assert same_item(page.property("firstFocusItem"), reveal)
+passed("(%s) Reveal once is the sheet's first focus item" % what)
+back.forceActiveFocus(Qt.TabFocusReason)
+QTest.keyClick(view, Qt.Key_Tab)
+assert same_item(view.activeFocusItem(), reveal) and bool(reveal.property("visualFocus"))
+assert any(name == "Reveal once" and focused and not invisible for role, name, invisible, focused in a11y_nodes())
+passed("(%s) Tab from Back reaches Reveal once, with its ring and the focused state for assistive technology" % what)
+QTest.keyClick(view, Qt.Key_Space)
+assert page.property("covered") is False and page.property("revealPeriod") == 1 and root.property("calls") == ""
+assert any(i.objectName() == "clipboardTab-starred" for i in items(page)) and marker in accessible_text()
+passed("(%s) Space on Reveal once shows the content, the Starred tab with it" % what)
+root.setProperty("protection", 2)
+assert page.property("covered") is True and reveal.property("activeFocus") is True
+assert not any(i.objectName() == "clipboardTab-starred" for i in items(page))
+passed("(%s) a new protection period covers the sheet again, the focus on Reveal once and nothing saying "
+       "that entries are starred" % what)
+QTest.keyClick(view, Qt.Key_Tab)
+assert same_item(view.activeFocusItem(), back)
+passed("(%s) covered, Tab from Reveal once reaches Back and no covered control" % what)
+view.close()
+print("CLIPBOARD_COVER_VIEW_OK")
+"""
+
+
 def test_clipboard_cover_view():
     """The cover's layout, keyboard and accessible states at the sheet's narrowest and with the
-    largest text, in both palettes and in touch mode."""
-    from PySide6.QtGui import QAccessible, QImage
-
-    def accessible_text(view, root):
-        """All the text the view shows or names for assistive technology: the accessible tree Qt
-        builds for it (names, descriptions, values and text), and the text and tooltips of its items."""
-        out = []
-
-        def read(interface):
-            if interface is None:
-                return
-            for kind in (QAccessible.Text.Name, QAccessible.Text.Description, QAccessible.Text.Value):
-                if interface.text(kind):
-                    out.append(interface.text(kind))
-            texts = interface.textInterface()
-            if texts is not None and texts.characterCount() > 0:
-                out.append(texts.text(0, texts.characterCount()))
-            value = interface.valueInterface()
-            if value is not None and value.currentValue() not in (None, ""):
-                out.append(str(value.currentValue()))
-            for i in range(interface.childCount()):
-                read(interface.child(i))
-
-        read(QAccessible.queryAccessibleInterface(view))
-        for item in items(root):
-            for name in ("text", "toolTip", "placeholderText", "displayText"):
-                value = item.property(name)
-                if isinstance(value, str) and value:
-                    out.append(value)
-        return "\n".join(out)
-
-    def a11y_nodes(view):
-        """(role, name, invisible, focused) of every node of the window's accessible tree."""
-        nodes = []
-
-        def read(interface):
-            if interface is None:
-                return
-            for i in range(interface.childCount()):
-                child = interface.child(i)
-                if child is not None:
-                    state = child.state()
-                    nodes.append((child.role().name, child.text(QAccessible.Text.Name), state.invisible, state.focused))
-                    read(child)
-
-        read(QAccessible.queryAccessibleInterface(view))
-        return nodes
-
-    def pixels(img, x0, y0, x1, y1, card):
-        """Pixels of the frame inside the rectangle that differ from the card's colour."""
-        x0, y0, x1, y1 = max(0, int(x0)), max(0, int(y0)), min(img.width(), int(x1)), min(img.height(), int(y1))
-        data = img.constBits().tobytes()
-        stride = img.width() * 4
-        near = lambda r, g, b: abs(r - card[0]) + abs(g - card[1]) + abs(b - card[2]) <= 60
-        return sum(1 for y in range(y0, y1) for x in range(x0, x1)
-                   if not near(data[y * stride + 4 * x + 2], data[y * stride + 4 * x + 1], data[y * stride + 4 * x]))
-
-    def drawn(img, item, card):
-        origin = item.mapToScene(QPointF(0, 0))
-        return pixels(img, origin.x(), origin.y(), origin.x() + item.width(), origin.y() + item.height(), card)
-
-    marker = "SYNTHETIC marker 0c4be2 in the history"
-    QAccessible.setActive(True)
-    small_font = app.font()
+    largest text, in both palettes and in touch mode. Each variant is a process of its own, with
+    its text size set before the first view: Kirigami's default font, which FusionMetrics reads,
+    is taken once per process, so a change after the suite's first view scales nothing."""
     for what, width, points, dark, touch in (("narrow", 240, 8, True, False),
                                               ("large text", 324, 15, False, False),
                                               ("narrow, large text and touch", 260, 15, False, True)):
-        app.setFont(QFont(small_font.family(), points))
-        view, root = load(COVER_VIEW.replace("width: 240", "width: %d" % width))
-        root.setProperty("dark", dark)
-        root.setProperty("touch", touch)
-        QTest.qWait(40)
-        card = (25, 32, 48) if dark else (244, 246, 252)
-        page = find(root, "clipboardPage")
-        reveal, cover = find(root, "clipboardReveal"), find(root, "clipboardCover")
-        title, note = find(root, "clipboardCoverTitle"), find(root, "clipboardCoverNote")
-        text = accessible_text(view, root)
-        assert marker not in text, "(%s) the marker is in the text assistive technology reads" % what
-        check(page is not None and page.property("covered") is True and cover is not None and reveal is not None
-              and title is not None and note is not None and "Presentation" in (title.property("text") or ""),
-              "(%s) covered from its first frame, with the marker in none of the text assistive technology reads" % what)
-        check(title.property("truncated") is False and note.property("truncated") is False
-              and title.property("paintedWidth") <= title.width() + 1 and note.property("paintedWidth") <= note.width() + 1
-              and cover.width() <= page.width() + 0.5 and page.width() <= width + 0.5,
-              "(%s) the explanation wraps inside the sheet" % what)
-        start, end = reveal.mapToItem(page, QPointF(0, 0)), reveal.mapToItem(page, QPointF(reveal.width(), reveal.height()))
-        check(start.x() >= 0 and end.x() <= page.width() + 0.5 and end.y() <= page.height() + 0.5
-              and reveal.height() >= (44 if touch else 26) and (not touch or reveal.width() >= 44),
-              "(%s) Reveal once stays inside the sheet%s" % (what, ", with a touch-sized target" if touch else ""))
-        img = view.grabWindow().convertToFormat(QImage.Format_RGB32)
-        check(drawn(img, title, card) > 20 and drawn(img, note, card) > 20 and drawn(img, reveal, card) > 100
-              and pixels(img, 0, cover.mapToScene(QPointF(0, cover.height())).y() + 2, img.width(), img.height(), card) == 0,
-              "(%s) the explanation and Reveal once are drawn, and nothing below the cover" % what)
-        buttons = [i for i in items(page) if i.isVisible() and "QQuickAbstractButton" in classes(i)]
-        check(len(buttons) == 2 and any(same_item(i, reveal) for i in buttons) and page.property("mode") == "list",
-              "(%s) Back and Reveal once are the sheet's only controls (%d)" % (what, len(buttons)))
-        names = {name for role, name, invisible, focused in a11y_nodes(view) if name and not invisible}
-        expected = {title.property("text"), note.property("text"), "Reveal once", "Back to quick settings"}
-        check(expected <= names and names <= expected | {"Clipboard"},
-              "(%s) assistive technology sees the explanation, Reveal once and Back, and nothing else (%d names)"
-              % (what, len(names)))
-        back = next(i for i in buttons if not same_item(i, reveal))
-        check(same_item(page.property("firstFocusItem"), reveal), "(%s) Reveal once is the sheet's first focus item" % what)
-        back.forceActiveFocus(Qt.TabFocusReason)
-        QTest.keyClick(view, Qt.Key_Tab)
-        check(same_item(view.activeFocusItem(), reveal) and bool(reveal.property("visualFocus"))
-              and any(name == "Reveal once" and focused and not invisible for role, name, invisible, focused in a11y_nodes(view)),
-              "(%s) Tab from Back reaches Reveal once, with its ring and the focused state for assistive technology" % what)
-        QTest.keyClick(view, Qt.Key_Space)
-        check(page.property("covered") is False and page.property("revealPeriod") == 1 and root.property("calls") == ""
-              and any(i.objectName() == "clipboardTab-starred" for i in items(page)) and marker in accessible_text(view, root),
-              "(%s) Space on Reveal once shows the content, the Starred tab with it" % what)
-        root.setProperty("protection", 2)
-        check(page.property("covered") is True and reveal.property("activeFocus") is True
-              and not any(i.objectName() == "clipboardTab-starred" for i in items(page)),
-              "(%s) a new protection period covers the sheet again, the focus on Reveal once and nothing saying that entries are starred" % what)
-        QTest.keyClick(view, Qt.Key_Tab)
-        check(same_item(view.activeFocusItem(), back), "(%s) covered, Tab from Reveal once reaches Back and no covered control" % what)
-        view.close()
-        del view, root, page, reveal, cover, title, note, back, buttons
-        gc.collect()
-    app.setFont(small_font)
+        with tempfile.TemporaryDirectory(prefix="pf-qs-cover-view-") as probe_home:
+            qml = Path(probe_home) / "view.qml"
+            qml.write_text(COVER_VIEW % {"ui": UI.as_uri()}, encoding="utf-8")
+            view_probe = subprocess.run(
+                [sys.executable, "-B", "-c", CLIPBOARD_COVER_VIEW_PROBE, str(qml), str(width), str(points),
+                 "dark" if dark else "light", "touch" if touch else "pointer", what],
+                capture_output=True,
+                text=True,
+                timeout=120,
+                env=dict(
+                    os.environ,
+                    HOME=probe_home,
+                    XDG_CONFIG_HOME=str(Path(probe_home) / ".config"),
+                    XDG_DATA_HOME=str(Path(probe_home) / ".local/share"),
+                    QT_QPA_PLATFORM="offscreen",
+                    QT_QUICK_BACKEND="software",
+                ),
+            )
+        for line in [line[5:] for line in view_probe.stdout.splitlines() if line.startswith("PASS ")]:
+            check(True, line)
+        check(
+            view_probe.returncode == 0 and "CLIPBOARD_COVER_VIEW_OK" in view_probe.stdout,
+            "the clipboard cover's view passes at %s (%d px, %d pt%s)"
+            % (what, width, points, ", touch" if touch else "")
+            + f" (rc={view_probe.returncode}, stderr={view_probe.stderr.strip()[-400:]!r})",
+        )
 
 
 test_clipboard_cover_view()
+
 
 # The cover on the real Backend.qml and PopupContent.qml: the sheet follows the properties the
 # backend gives it, a reveal ends with the opening (close, navigation) and with a protection

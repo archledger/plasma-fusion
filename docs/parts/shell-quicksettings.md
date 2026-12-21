@@ -2178,17 +2178,23 @@ adds a new `plasma5support` `executable` DataSource: both reuse `Backend.execSer
   file written by hand with `true`, `false`, `False`, `maybe`, an empty value and no file at all,
   a process of its own loads `Instances` from that directory and reports what it read: the writer's
   cache cannot stand in for the file there.
-  - `test_clipboard_cover_view` (33 checks) loads `ClipboardPage.qml` over a stub service with a
-    marker entry and the two properties under their `Backend.qml` names, at 240 px and 8 pt in the
-    dark palette, at 324 px and 15 pt in the light one, and at 260 px and 15 pt in touch mode: the
-    marker in none of the text assistive technology reads, the explanation wrapped inside the
-    sheet, Reveal once inside it with a 44 px target in touch mode, the explanation and the button
-    drawn with nothing below the cover, only Back and Reveal once as controls, the accessible tree
-    naming the explanation, Reveal once and Back and nothing else, Reveal once as the first focus
-    item, Tab from Back to it with its ring and the focused state, Space revealing with the
-    Starred tab back, a new period covering again with the focus on Reveal once and the Starred
-    tab gone, and Tab from Reveal once reaching no covered control. It runs after the last other
-    view of the process, because reading accessible names switches Qt's accessibility tree on.
+  - `test_clipboard_cover_view` (a process of its own per variant, 11 checks each and the suite's
+    check of its result) loads `ClipboardPage.qml` over a stub service with a marker entry and the
+    two properties under their `Backend.qml` names: at 240 px and 8 pt (text scale 0.85) in the
+    dark palette, at 324 px and 15 pt (text scale 1.54) in the light one, and at 260 px and 15 pt
+    in touch mode. The marker is in none of the text assistive technology reads, the explanation
+    wraps inside the sheet, Reveal once stays inside it with a 44 px target in touch mode, the
+    explanation and the button are drawn with nothing below the cover, only Back and Reveal once
+    are controls, the accessible tree names the explanation, Reveal once and Back and nothing
+    else, Reveal once is the first focus item, Tab from Back reaches it with its ring and the
+    focused state, Space reveals with the Starred tab back, a new period covers again with the
+    focus on Reveal once and the Starred tab gone, and Tab from Reveal once reaches no covered
+    control. Each process sets its text size before its first view, because Kirigami's default
+    font, which `FusionMetrics` reads, is taken once per process (Qt 6.12.1 and Kirigami 6.33
+    offscreen): a text size set after a process's first view scales nothing. The row loop of
+    `test_clipboard_protection` sets its 15 pt after the suite's first view, so its large-text
+    variants run at the suite's minimum scale there; the 15 pt measurements above come from a
+    process of their own.
   - A process of its own (10 checks, and the suite's own check of its result) loads the real
     `Backend.qml` and `PopupContent.qml` with the helper's answers in place of the command runner:
     the sheet opens covered before the helper answered, explains the cover and takes Reveal once
