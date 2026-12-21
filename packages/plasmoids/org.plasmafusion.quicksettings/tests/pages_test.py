@@ -1793,6 +1793,8 @@ Rectangle {
         property bool untimed: false
         property double remainingMs: 0
         property string message: ""
+        // A request kept from a failure, which End returns.
+        property bool kept: false
         // A held reply stands for a slow notification server: the action stays busy until
         // finish() applies it.
         property bool hold: false
@@ -1829,7 +1831,7 @@ Rectangle {
             settle(() => { active = true; paused = false; busy = false; }, true);
         }
         function end() {
-            settle(() => { active = false; busy = false; paused = false; }, false);
+            settle(() => { active = false; busy = false; paused = false; kept = false; }, false);
         }
     }
     FusionPalette { id: colors; dark: root.dark; touch: root.touch }
@@ -1887,6 +1889,26 @@ QTest.qWait(50)
 check(find(root, "quiet-error") is not None, "A failed session request has a visible explanation")
 click(view, find(root, "quiet-dnd"))
 check(root.property("openedDnd"), "The fallback opens existing Do Not Disturb controls")
+# A request kept from a failure with no session left: Release returns it, beside the usual choices.
+controller.setProperty("message", "Could not release the earlier quiet mode request. Try again.")
+controller.setProperty("kept", True)
+QTest.qWait(50)
+release = find(root, "quiet-release")
+check(release is not None and release.isEnabled() and release.width() <= 324 and release.height() >= 44
+      and release.property("text") == "Release Earlier Request" and find(root, "quiet-pause") is None
+      and find(root, "quiet-end") is None and all(find(root, f"quiet-{m}") is not None for m in (30, 60, 240, 0))
+      and find(root, "quiet-error") is not None, "A request kept with no session offers Release beside the choices")
+click(view, release)
+check(not controller.property("kept") and find(root, "quiet-release") is None and find(root, "quiet-30") is not None,
+      "Release returns the kept request and leaves the choices")
+controller.setProperty("kept", True)
+controller.setProperty("paused", True)
+QTest.qWait(50)
+check(find(root, "quiet-release") is None and find(root, "quiet-resume") is not None and find(root, "quiet-end") is not None,
+      "A paused session returns a kept request with Resume or End, so it shows no Release")
+controller.setProperty("paused", False)
+controller.setProperty("kept", False)
+controller.setProperty("message", "")
 view.close()
 del controller, choice
 
@@ -1909,7 +1931,8 @@ def test_quiet_focus():
     controller = root.property("quietSession")
     page = find(root, "quiet")
     back = root.property("quietBack")
-    states = {"idle": (False, False), "running": (True, False), "paused": (False, True)}
+    states = {"idle": (False, False, False), "running": (True, False, False), "paused": (False, True, False),
+              "kept": (False, False, True)}
     # The action, the state it starts from, the control pressed, and where focus returns after it.
     actions = (("Start", "idle", "quiet-30", "quiet-pause"),
                ("Start for 1 hour", "idle", "quiet-60", "quiet-pause"),
@@ -1917,14 +1940,16 @@ def test_quiet_focus():
                ("Start until ended", "idle", "quiet-0", "quiet-pause"),
                ("Pause", "running", "quiet-pause", "quiet-resume"),
                ("Resume", "paused", "quiet-resume", "quiet-pause"),
-               ("End", "running", "quiet-end", "quiet-30"))
+               ("End", "running", "quiet-end", "quiet-30"),
+               ("Release", "kept", "quiet-release", "quiet-30"))
 
     def prepare(state, hold):
-        active, paused = states[state]
+        active, paused, kept = states[state]
         root.setProperty("leaveOnBack", False)
         controller.setProperty("hold", hold)
         controller.setProperty("active", active)
         controller.setProperty("paused", paused)
+        controller.setProperty("kept", kept)
         controller.setProperty("remainingMs", 1800000.0)
         controller.setProperty("message", "")
         QTest.qWait(40)

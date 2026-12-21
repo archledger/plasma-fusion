@@ -130,6 +130,51 @@ Item {
     // Lowers the aggregate flag once Plasma lists a Quiet Session request, before the reply reaches
     // the session: another rule (or global Off) ending exactly then.
     property bool lowerOnGrant: false
+    // Presses every action as soon as a pending request is interrupted, and again on the next turn
+    // of the event loop. Then the same action once the interrupted one has finished.
+    property QtObject subject: null
+    property bool pressOnInterrupt: false
+    property int pressed: 0
+    property string pressAfter: ""
+    property int pressedAfter: 0
+    property string settledMessage: ""
+    function press(action: string) {
+        if (action === "start") {
+            subject.start(30);
+        } else if (action === "resume") {
+            subject.resume();
+        } else {
+            subject.end();
+        }
+    }
+    function pressAll() {
+        for (const action of ["start", "resume", "end"]) {
+            press(action);
+        }
+        pressed++;
+    }
+    Connections {
+        target: harness.subject
+        ignoreUnknownSignals: true
+        function onInterruptedChanged() {
+            if (harness.pressOnInterrupt && harness.subject.interrupted) {
+                harness.pressOnInterrupt = false;
+                harness.pressAll();
+                Qt.callLater(harness.pressAll);
+            }
+        }
+        function onBusyChanged() {
+            if (harness.pressAfter !== "" && !harness.subject.busy) {
+                const action = harness.pressAfter;
+                harness.pressAfter = "";
+                Qt.callLater(() => {
+                    harness.settledMessage = harness.subject.message;
+                    harness.press(action);
+                    harness.pressedAfter++;
+                });
+            }
+        }
+    }
     Connections {
         target: policy
         function onNotificationInhibitionApplicationsChanged() {
@@ -266,16 +311,18 @@ for untimed, left in ((False, 1234567.0), (True, 0.0)):
     session("end")
 
 # A request that cannot be returned. The fault is in a staged copy of the package, which sends
-# UnInhibit to a name nobody owns while failRelease is set; the shipped files have no such switch.
+# UnInhibit to a name nobody owns while failRelease is set, for every request or only failCookie.
+# The shipped files have no such switch.
 staged_dir = Path(os.environ["HOME"]) / "staged"
 shutil.copytree(here.parent / "contents", staged_dir / "contents")
 staged_qml = staged_dir / "contents/ui/global/QuietSession.qml"
 text = staged_qml.read_text()
 target = 'service: address, path: "/org/freedesktop/Notifications", iface: service,\n            member: "UnInhibit"'
 assert text.count(target) == 1 and text.count("    property int generation: 0\n") == 1, "the staged fault no longer applies"
-text = text.replace(target, target.replace("service: address", 'service: failRelease ? ":99999.99999" : address'))
-staged_qml.write_text(text.replace("    property int generation: 0\n",
-                                   "    property int generation: 0\n    property bool failRelease: false\n"))
+text = text.replace(target, target.replace(
+    "service: address", 'service: failRelease && (failCookie === 0 || id === failCookie) ? ":99999.99999" : address'))
+staged_qml.write_text(text.replace("    property int generation: 0\n", "    property int generation: 0\n"
+                                   "    property bool failRelease: false\n    property double failCookie: 0\n"))
 fixture = QQmlComponent(engine)
 fixture.setData(('import QtQuick\nimport "file://%s" as Staged\n'
                  'QtObject { readonly property QtObject session: Staged.QuietSession }\n'
@@ -289,6 +336,7 @@ server_name = bus.get_name_owner("org.freedesktop.Notifications")
 other_app = client("inhibit", "org.kde.kdenlive", "Rendering")
 wait_for(lambda: holds("org.kde.kdenlive") == 1, "the other app did not inhibit")
 root.setProperty("mostHolds", 0)
+root.setProperty("subject", staged)
 
 
 def kept(left, what):
@@ -343,6 +391,63 @@ session("start", 30, of=staged)
 QTest.qWait(300)
 check(not staged.property("active") and staged.property("leftoverCookie") == 0 and holds() == 0
       and root.property("mostHolds") == 1, "Start returns the kept request before it asks once more")
+
+
+# An interrupted Start or Resume keeps every action waiting until its late request is handled.
+# Nothing asks again by itself. The same action pressed once it has finished finds any request
+# that could not be returned, so one request at most is ever listed and none is lost.
+def interrupted_attempt(action, fail):
+    staged.setProperty("failRelease", fail)
+    root.setProperty("mostHolds", 0)
+    root.setProperty("pressed", 0)
+    root.setProperty("pressedAfter", 0)
+    root.setProperty("settledMessage", "")
+    root.setProperty("pressOnInterrupt", True)
+    root.setProperty("pressAfter", action)
+    call(root, "inhibit", True)
+    root.setProperty("lowerOnGrant", True)
+    call(staged, action, *([30] if action == "start" else []))
+    wait_for(lambda: root.property("pressedAfter") == 1 and not staged.property("busy"), action + " never finished")
+    QTest.qWait(300)
+    return root.property("pressed") == 2 and not root.property("lowerOnGrant")
+
+
+staged.setProperty("paused", True)
+staged.setProperty("remainingMs", 1123456.0)
+pressed = interrupted_attempt("resume", True)
+check(pressed and staged.property("paused") and not staged.property("active") and staged.property("remainingMs") == 1123456
+      and staged.property("deadline") == 0 and staged.property("leftoverCookie") > 0
+      and staged.property("leftoverOwner") == server_name and holds() == 1 and root.property("mostHolds") == 1
+      and "still paused" in root.property("settledMessage")
+      and "earlier quiet mode request" in root.property("settledMessage")
+      and "earlier quiet mode request" in staged.property("message"),
+      "An interrupted Resume holds every action until its late request is handled, and keeps one it cannot return")
+staged.setProperty("failRelease", False)
+session("end", of=staged)
+QTest.qWait(300)
+check(not staged.property("paused") and staged.property("leftoverCookie") == 0 and holds() == 0
+      and holds("org.kde.kdenlive") == 1 and staged.property("message") == "",
+      "End returns that late request and discards the break")
+staged.setProperty("paused", True)
+staged.setProperty("untimed", True)
+staged.setProperty("remainingMs", 0.0)
+pressed = interrupted_attempt("resume", False)
+check(pressed and staged.property("paused") and staged.property("untimed") and staged.property("leftoverCookie") == 0
+      and holds() == 0 and root.property("mostHolds") == 1 and "still paused" in root.property("settledMessage")
+      and "earlier" not in root.property("settledMessage"),
+      "An interrupted Resume returns its late request before the next Resume asks")
+session("end", of=staged)
+pressed = interrupted_attempt("start", True)
+check(pressed and not staged.property("paused") and not staged.property("active") and staged.property("leftoverCookie") > 0
+      and holds() == 1 and root.property("mostHolds") == 1 and "did not start" in root.property("settledMessage")
+      and "earlier quiet mode request" in staged.property("message"),
+      "An interrupted Start keeps a late request it cannot return, and the next Start returns it first")
+staged.setProperty("failRelease", False)
+session("end", of=staged)
+QTest.qWait(300)
+check(not staged.property("paused") and not staged.property("active") and staged.property("leftoverCookie") == 0
+      and holds() == 0 and holds("org.kde.kdenlive") == 1 and staged.property("message") == "",
+      "End alone returns a request kept with no session")
 staged.setProperty("paused", True)
 staged.setProperty("remainingMs", 600000.0)
 staged.setProperty("failRelease", True)
@@ -363,15 +468,88 @@ QTest.qWait(200)
 session("resume", of=staged)
 check(staged.property("active") and not staged.property("paused") and 599000 <= staged.property("remainingMs") <= 600000
       and holds() == 1, "Once Plasma enforces it, Resume continues the kept break")
-# A late request that could not be returned while this session started stays kept beside it.
-call(root, "requestExtra", staged.property("reason"))
-wait_for(lambda: root.property("extraCookie") > 0 and holds() == 2, "the extra request was not listed")
-staged.setProperty("leftoverOwner", server_name)
-staged.setProperty("leftoverCookie", root.property("extraCookie"))
+
+
+# Another Quiet Session request on the server, recorded as the one the session kept.
+def keep_extra(listed):
+    before = root.property("extraCookie")
+    call(root, "requestExtra", staged.property("reason"))
+    wait_for(lambda: root.property("extraCookie") != before and holds() == listed, "the extra request was not listed")
+    staged.setProperty("leftoverOwner", server_name)
+    staged.setProperty("leftoverCookie", root.property("extraCookie"))
+    return root.property("extraCookie")
+
+
+keep_extra(2)
 session("end", of=staged)
 QTest.qWait(300)
 check(not staged.property("active") and not staged.property("paused") and staged.property("leftoverCookie") == 0
       and holds() == 0, "End of a running session also returns a kept request")
+session("start", 30, of=staged)
+keep_extra(2)
+session("pause", of=staged)
+QTest.qWait(300)
+frozen = staged.property("remainingMs")
+check(staged.property("paused") and not staged.property("active") and 0 < frozen <= 1800000
+      and staged.property("leftoverCookie") == 0 and holds() == 0 and not service.property("dndActive")
+      and staged.property("message") == "", "Pause returns the session's request and a kept one with it")
+session("resume", of=staged)
+check(staged.property("active") and holds() == 1 and frozen - 1000 <= staged.property("remainingMs") <= frozen,
+      "Resume after that asks once and runs the break")
+session("end", of=staged)
+session("start", 0, of=staged)
+staged.setProperty("failCookie", keep_extra(2))
+staged.setProperty("failRelease", True)
+session("pause", of=staged)
+QTest.qWait(300)
+check(staged.property("paused") and staged.property("untimed") and not staged.property("active")
+      and staged.property("leftoverCookie") == staged.property("failCookie") and staged.property("leftoverOwner") == server_name
+      and holds() == 1 and service.property("dndActive") and "earlier quiet mode request" in staged.property("message"),
+      "Pause keeps the untimed break and the request it cannot return")
+staged.setProperty("failRelease", False)
+staged.setProperty("failCookie", 0.0)
+session("resume", of=staged)
+QTest.qWait(300)
+check(staged.property("paused") and staged.property("untimed") and not staged.property("active")
+      and staged.property("leftoverCookie") == 0 and holds() == 0 and not service.property("dndActive")
+      and "still paused" in staged.property("message"),
+      "Resume returns it first and stays paused, as Do Not Disturb turns off meanwhile")
+session("resume", of=staged)
+check(staged.property("active") and staged.property("untimed") and holds() == 1 and staged.property("message") == "",
+      "Resume once more runs the break")
+session("end", of=staged)
+# Off while Resume returns a kept request: another application's request keeps Do Not Disturb on
+# through that release, so only Off turns it off.
+other = client("inhibit", "org.kde.kdenlive", "Rendering")
+try:
+    wait_for(lambda: holds("org.kde.kdenlive") == 1, "the other app did not inhibit")
+    staged.setProperty("paused", True)
+    staged.setProperty("untimed", False)
+    staged.setProperty("remainingMs", 700000.0)
+    keep_extra(1)
+    call(staged, "resume")
+    call(root, "cancelQuiet")
+    wait_for(lambda: not staged.property("busy"), "resume never finished")
+    QTest.qWait(300)
+    check(staged.property("paused") and not staged.property("active") and staged.property("remainingMs") == 700000
+          and staged.property("leftoverCookie") == 0 and holds() == 0 and holds("org.kde.kdenlive") == 0
+          and not service.property("dndActive") and "still paused" in staged.property("message"),
+          "Global Off while Resume returns a kept request stops the Resume")
+finally:
+    other.stdin.close()
+    wait_for(lambda: other.poll() is not None, "Other app did not exit")
+# Off while Resume asks for its request.
+call(root, "untilAt", time.time() * 1000 + 3600000)
+wait_for(lambda: service.property("dndActive"), "The global schedule did not start")
+staged.setProperty("remainingMs", 650000.0)
+call(staged, "resume")
+call(root, "cancelQuiet")
+wait_for(lambda: not staged.property("busy"), "resume never finished")
+QTest.qWait(300)
+check(staged.property("paused") and not staged.property("active") and staged.property("remainingMs") == 650000
+      and holds() == 0 and call_ms() == -1 and not service.property("dndActive")
+      and "still paused" in staged.property("message"), "Global Off while Resume asks keeps the exact break")
+session("end", of=staged)
 call(root, "untilAt", time.time() * 1000 + 3600000)
 wait_for(lambda: service.property("dndActive"), "The global schedule did not start")
 call(quiet, "start", 30)

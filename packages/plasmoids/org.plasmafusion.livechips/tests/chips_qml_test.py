@@ -147,6 +147,7 @@ Window {
     property bool running: true
     property bool paused: false
     property bool untimed: false
+    property string quietMessage: ""
     readonly property string quietLabel: chips.quietItem.Accessible.name
     readonly property bool quietShown: chips.quietItem.visible
     readonly property string request: controls.plasmoid.configuration.openRequest
@@ -160,6 +161,7 @@ Window {
                     property bool active: window.running
                     property bool paused: window.paused
                     property bool untimed: window.untimed
+                    property string message: window.quietMessage
                     property double remainingMs: 1199500
                 }
                 property QtObject plasmoid: QtObject {
@@ -639,6 +641,13 @@ def main():
         window.setProperty("paused", True)
         check(window.property("quietShown") and "Paused" in window.property("quietLabel")
               and "20" in window.property("quietLabel"), "The paused chip shows the frozen time")
+        window.setProperty("quietMessage", "Could not release the earlier quiet mode request. Try again.")
+        check(window.property("quietShown") and "Check session" in window.property("quietLabel"),
+              "A paused session that needs attention says so on its chip")
+        window.setProperty("paused", False)
+        check(not window.property("quietShown"), "A request kept with no session shows no session chip")
+        window.setProperty("paused", True)
+        window.setProperty("quietMessage", "")
         window.setProperty("untimed", True)
         window.setProperty("running", True)
         window.setProperty("paused", False)

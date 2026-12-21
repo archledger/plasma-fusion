@@ -572,6 +572,15 @@ session.setProperty("paused", False)
 root.setProperty("hiddenTiles", [])
 QTest.qWait(80)
 check(find("open-quiet-session") is None, "The session row leaves the grid when the session ends")
+# A request kept from a failure, with no session: the row stays until it is returned.
+session.setProperty("leftoverCookie", 4242.0)
+QTest.qWait(80)
+entry = find("open-quiet-session")
+check(entry is not None and entry.property("text") == "Quiet Session" and entry.property("status") == "Release needed",
+      "A request kept with no session keeps the session row, which says it needs a release")
+session.setProperty("leftoverCookie", 0.0)
+QTest.qWait(80)
+check(find("open-quiet-session") is None, "The row leaves once nothing is kept")
 backend.setProperty("popupOpen", False)
 QTest.qWait(50)
 

@@ -109,6 +109,22 @@ ColumnLayout {
         text: page.session ? page.session.message : ""
         Accessible.role: Accessible.AlertMessage
     }
+    // A request kept from a failure, with no session to end: this only returns it.
+    TextButton {
+        id: releaseButton
+        objectName: "quiet-release"
+        Layout.fillWidth: true
+        visible: !!page.session && !page.running && !!page.session.kept
+        enabled: !page.busy
+        pal: page.pal
+        metrics: page.metrics
+        text: i18nc("@action:button quiet session", "Release Earlier Request")
+        onClicked: {
+            page.activated(releaseButton);
+            page.session.end();
+            Qt.callLater(page.restoreFocus);
+        }
+    }
     Note {
         objectName: "quiet-other"
         visible: !!page.session && !page.session.active && !page.busy && page.backend.dnd.active

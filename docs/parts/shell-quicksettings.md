@@ -1427,16 +1427,23 @@ its exact remaining time and never resumes it, also when Off arrives before the 
 is handled. Only Resume asks again. A failed release of a running session keeps the controls
 available for another attempt.
 
-While Start or Resume waits for Plasma, the session cannot tell global Off from a schedule that
-ends or another application that releases its request: each lowers the same flags. So any of
-them stops the pending request. The page explains it, a Resume keeps its exact time and untimed
-state, and a request granted afterwards goes back to the server that issued it. Nothing is
-requested again automatically. A request that Plasma lists without applying is returned at once.
-If that fails, the session keeps the request's server and cookie without counting down, and
-Start, Resume and End return it before anything else. End then discards the break. Off revoking
-the request, or its server stopping, drops it. `tests/notifications_service_test.py` uses a
-private bus and Plasma's own server. It lowers Plasma's flag as soon as a request is listed, and
-makes `UnInhibit` fail in a staged copy of the package.
+Start and Resume ask for one request at a time. The controls wait until every reply of the
+attempt is handled, and D-Bus answers every call, at the latest with a timeout error. While Start
+or Resume waits for Plasma, the session cannot tell global Off from a schedule that ends, another
+application that releases its request or its own earlier request being returned: each lowers the
+same flags. So any of them stops the attempt. The page explains it, a Resume keeps its exact time
+and untimed state, and a request granted afterwards goes back to the server that issued it.
+Nothing is requested again automatically; Resume or Start can be pressed again. A request that
+Plasma lists without applying is returned at once.
+
+A request that cannot be returned is kept with its server and cookie, without a countdown. Start,
+Resume, Pause and End return it with the session's own request, and an action stops there if
+that fails, so a paused session keeps its exact time. With no session left, **Release Earlier
+Request** on the page returns it, and the Quick Settings row shows **Release needed** until then.
+End discards a paused break. Off revoking the request, or its server stopping, drops it.
+`tests/notifications_service_test.py` uses a private bus and Plasma's own server. It lowers
+Plasma's flag as soon as a request is listed, presses every control while a request is pending,
+and makes `UnInhibit` fail in a staged copy of the package.
 
 When an application holds Do Not Disturb (`org.freedesktop.Notifications.Inhibit`, for example a
 presentation or a video call), or the notification settings keep it on while screens are mirrored

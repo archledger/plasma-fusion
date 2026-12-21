@@ -18,16 +18,24 @@ Item {
     property bool untimed: false
     property double remainingMs: 0
     property string message: ""
+    // A request that is no longer the session's and could not be returned.
+    readonly property bool kept: leftoverCookie !== 0
 
     property double deadline: 0
     property double cookie: 0
     property string owner: ""
-    // A request that is no longer the session's and could not be returned. Start, Resume and End
-    // return it first. It is dropped when Plasma no longer lists it or its server stops.
+    // The kept request and the server that issued it. Start, Resume, Pause and End return it, and
+    // End alone when no session is left. It is dropped when Plasma no longer lists it or its
+    // server stops. Each attempt returns it before it asks and waits for every reply, so one at
+    // most is kept.
     property double leftoverCookie: 0
     property string leftoverOwner: ""
     // "start" or "resume" while the session asks for its request.
     property string acquiring: ""
+    // Do Not Disturb changed meanwhile. The attempt stops once its pending reply is handled.
+    property bool interrupted: false
+    // The message that reports the kept request. It goes with the request.
+    property string keptText: ""
     property int generation: 0
     readonly property string service: "org.freedesktop.Notifications"
     readonly property string reason: i18nc("@info notification inhibition reason", "Quiet Session")
@@ -52,17 +60,28 @@ Item {
         untimed = false;
         message = "";
         acquiring = "";
+        interrupted = false;
     }
 
     function forgetLeftover(): void {
         leftoverCookie = 0;
         leftoverOwner = "";
+        if (!busy && message === keptText) {
+            message = "";
+        }
+    }
+
+    function reportKept(why: string): void {
+        keptText = why === "" ? leftoverError
+            : i18nc("@info:status an explanation, then that an earlier request could not be released", "%1 %2", why, leftoverError);
+        message = keptText;
     }
 
     // Plasma's global Off revokes application requests and clears the schedule. A schedule that
-    // ends or another application's request that is released lowers the same flags, and the two
-    // cannot be told apart here. So a pending Start or Resume stops on either: a late grant goes
-    // back to the server that issued it, nothing is requested again, and a Resume keeps its break.
+    // ends, another application's request that is released, or the session's own kept request
+    // being returned lowers the same flags, and none of them can be told apart here. So a pending
+    // Start or Resume stops on any of them: a late grant goes back to the server that issued it,
+    // nothing is requested again, and a Resume keeps its break.
     onInhibitedChanged: {
         if (!inhibited) {
             interrupt();
@@ -80,11 +99,8 @@ Item {
             return;
         }
         // Revoked, by global Off for example: nothing is left to release.
-        if (leftoverCookie !== 0) {
+        if (kept) {
             forgetLeftover();
-            if (!busy && message === leftoverError) {
-                message = "";
-            }
         }
         if (active && !busy) {
             clear();
@@ -94,9 +110,6 @@ Item {
         if (!available) {
             // A request ends with the server that issued it.
             forgetLeftover();
-            if (message === leftoverError) {
-                message = "";
-            }
             if (busy || active || paused) {
                 clear();
                 message = i18nc("@info:status", "Quiet Session ended because the notification service stopped.");
@@ -105,16 +118,9 @@ Item {
     }
 
     function interrupt(): void {
-        if (!busy || acquiring === "") {
-            return;
+        if (busy && acquiring !== "") {
+            interrupted = true;
         }
-        const resuming = acquiring === "resume";
-        ++generation;
-        busy = false;
-        acquiring = "";
-        message = resuming
-            ? i18nc("@info:status", "Do Not Disturb changed while the session was resuming, so it is still paused.")
-            : i18nc("@info:status", "Do Not Disturb changed while the session was starting, so it did not start.");
     }
 
     function start(minutes: int): void {
@@ -130,24 +136,21 @@ Item {
         }
     }
 
+    // One attempt at a time: busy holds every action until each reply of this one is handled,
+    // and D-Bus answers every call, with an error once it times out.
     function begin(kind: string, duration: double): void {
         const request = ++generation;
         busy = true;
         acquiring = kind;
+        interrupted = false;
         message = "";
         returnLeftover(request, () => acquire(request, duration));
     }
 
     // A paused session keeps its break until Plasma confirms the new request.
     function acquire(request: int, duration: double): void {
-        const failed = () => {
-            if (request === generation) {
-                busy = false;
-                acquiring = "";
-                message = i18nc("@info:status", "Could not start a quiet session. Use Do Not Disturb instead.");
-            }
-        };
-        if (!available) {
+        const failed = () => halt(request, i18nc("@info:status", "Could not start a quiet session. Use Do Not Disturb instead."), true);
+        if (interrupted || !available) {
             failed();
             return;
         }
@@ -157,11 +160,8 @@ Item {
             iface: "org.freedesktop.DBus", member: "GetNameOwner",
             arguments: [new DBus.string(service)], signature: "(s)"
         }, reply => {
-            if (request !== generation) {
-                return;
-            }
             const address = String(reply.value?.value ?? reply.value);
-            if (!address.startsWith(":")) {
+            if (request !== generation || interrupted || !address.startsWith(":")) {
                 failed();
                 return;
             }
@@ -176,24 +176,15 @@ Item {
                     return;
                 }
                 if (request !== generation) {
-                    returnGrant(address, id, returned => {
-                        if (!returned && !busy && !active) {
-                            message = leftoverError;
-                        }
-                    });
+                    // The service stopped meanwhile, and its requests with it.
+                    release(address, id, () => {}, () => {});
                     return;
                 }
-                if (!held || !inhibited) {
-                    // Plasma listed the request without applying it. Nothing changes, and a
-                    // Resume stays paused, also when the request cannot be returned.
-                    acquiring = "";
-                    returnGrant(address, id, returned => {
-                        if (request === generation) {
-                            busy = false;
-                            message = returned ? i18nc("@info:status", "Could not confirm quiet mode. Check Do Not Disturb.")
-                                               : leftoverError;
-                        }
-                    });
+                if (interrupted || !held || !inhibited) {
+                    // Interrupted, or listed without being applied. The request goes back, and a
+                    // Resume stays paused, also when it cannot be returned.
+                    returnGrant(address, id, returned =>
+                        halt(request, i18nc("@info:status", "Could not confirm quiet mode. Check Do Not Disturb."), returned));
                     return;
                 }
                 owner = address;
@@ -209,6 +200,24 @@ Item {
         }, failed);
     }
 
+    // Ends an attempt that did not run. A Resume stays paused with its break.
+    function halt(request: int, why: string, returned: bool): void {
+        if (request !== generation) {
+            return;
+        }
+        const text = !interrupted ? why
+            : acquiring === "resume" ? i18nc("@info:status", "Do Not Disturb changed while the session was resuming, so it is still paused.")
+            : i18nc("@info:status", "Do Not Disturb changed while the session was starting, so it did not start.");
+        busy = false;
+        acquiring = "";
+        interrupted = false;
+        if (returned) {
+            message = text;
+        } else {
+            reportKept(text);
+        }
+    }
+
     function release(address: string, id: double, done, failed): void {
         DBus.SessionBus.asyncCall({
             service: address, path: "/org/freedesktop/Notifications", iface: service,
@@ -217,7 +226,8 @@ Item {
     }
 
     // Returns a request that is not the session's, on the server that issued it. One that cannot
-    // be returned is kept for the next Start, Resume or End.
+    // be returned while Plasma still lists it is kept. The attempt that asked for it returned any
+    // earlier one first, so nothing else is kept then.
     function returnGrant(address: string, id: double, done): void {
         release(address, id, () => done(true), () => {
             // Only a failed call needs a cross-check. Another client can have the same name.
@@ -225,7 +235,7 @@ Item {
                 done(true);
                 return;
             }
-            if (leftoverCookie === 0) {
+            if (!kept) {
                 leftoverOwner = address;
                 leftoverCookie = id;
             }
@@ -233,8 +243,9 @@ Item {
         });
     }
 
+    // Returns the kept request before anything else. If that fails, the action stops there.
     function returnLeftover(request: int, next): void {
-        if (leftoverCookie === 0) {
+        if (!kept) {
             next();
             return;
         }
@@ -250,7 +261,8 @@ Item {
             if (!returned) {
                 busy = false;
                 acquiring = "";
-                message = leftoverError;
+                interrupted = false;
+                reportKept("");
                 return;
             }
             next();
@@ -273,7 +285,7 @@ Item {
         }
         if (active) {
             stop(false, "");
-        } else if (paused || leftoverCookie !== 0) {
+        } else if (paused || kept) {
             // End discards the break, after returning any request kept from a failure.
             const request = ++generation;
             busy = true;
@@ -304,8 +316,10 @@ Item {
                 paused = true;
                 remainingMs = left;
                 untimed = indefinite;
-            } else if (leftoverCookie !== 0) {
-                // A request kept from an earlier failure ends with the session.
+            }
+            if (kept) {
+                // A request kept from an earlier failure goes with the session's own. If it cannot
+                // be returned, a paused session keeps its break and the request.
                 const next = ++generation;
                 busy = true;
                 returnLeftover(next, () => {
