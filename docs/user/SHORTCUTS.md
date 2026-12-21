@@ -153,7 +153,9 @@ Both methods follow the order you starred the devices. Remove a star and
 add it again to move that device to the end. A USB device without a serial
 number has no star. You can still select it manually. Use the device menu
 to change ports and Bluetooth profiles. A disconnected favorite
-keeps its place. If Fusion cannot confirm a switch, it opens **Sound**.
+keeps its place. Sound holds up to 32 favorites. When they are all used
+and some are disconnected, Sound offers to remove the disconnected ones
+after you confirm. If Fusion cannot confirm a switch, it opens **Sound**.
 Automatic switching needs `pactl`. Your app-specific audio routes and
 microphone settings remain under your control.
 

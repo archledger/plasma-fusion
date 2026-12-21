@@ -8,7 +8,8 @@ const vm = require("vm");
 const path = require("path");
 const file = path.join(__dirname, "../contents/code/audio-favorites.js");
 vm.runInThisContext(fs.readFileSync(file, "utf8").replace(/^\.pragma library$/m, ""), { filename: file });
-const { outputKey, nextOutput, readFavorites, toggleFavorite, switchCommand, outputLabel } = globalThis;
+const { outputKey, nextOutput, readFavorites, toggleFavorite, switchCommand, outputLabel,
+    unavailableFavorites } = globalThis;
 
 const speakers = { name: "alsa_output.pci-1.analog-stereo", description: "Speakers", index: 1 };
 const hdmi = { name: "alsa_output.pci-2.hdmi-stereo", description: "HDMI", index: 2 };
@@ -76,4 +77,14 @@ assert.strictEqual(nextOutput([a, b], [hdmi, unplugged, cans], hdmi, [], 2), can
     "skip an unavailable active route even when another port is available");
 unplugged.ports[1].availability = 0;
 assert.strictEqual(nextOutput([a, b], [hdmi, unplugged, cans], hdmi, [], 2), unplugged);
-console.log("Favorite outputs: selection, identity, commands and labels passed");
+const gone = outputKey({ name: "alsa_output.pci-9.analog-stereo" });
+const goneHeadset = outputKey({ name: "bluez_output.AA_BB_CC_DD_EE_FF.1" });
+assert.deepStrictEqual(unavailableFavorites([a, gone, b, goneHeadset, usbKey],
+    [hdmi, unplugged, reconnected, usb], []), [gone, goneHeadset],
+    "only keys without a live output; an unavailable port, a reconnected headset and a USB output "
+    + "whose card details have not arrived yet keep theirs");
+const twin = { ...speakers, properties: { "device.serial": "other" } };
+assert.deepStrictEqual(unavailableFavorites([outputKey(twin), a], [speakers, twin], []), [],
+    "outputs sharing a name keep both keys");
+assert.deepStrictEqual(unavailableFavorites([a, gone], [], []), [a, gone]);
+console.log("Favorite outputs: selection, identity, commands, labels and unavailable favorites passed");

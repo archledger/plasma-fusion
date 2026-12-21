@@ -79,6 +79,15 @@ function toggleFavorite(keys, key) {
     return keys.length < MAX_FAVORITES ? keys.concat([key]) : keys;
 }
 
+function unavailableFavorites(keys, devices, cards) {
+    const live = new Set(devices.map(device => outputKey(device, cards)));
+    const names = new Set(devices.map(sinkName));
+    // A sink that is still listed keeps its key even while its card details or identity are
+    // incomplete, so removal only offers outputs that are really gone.
+    return keys.filter(key => !live.has(key)
+        && !(key.startsWith("sink:") && names.has(key.slice(5).split("/")[0])));
+}
+
 function connected(device, unavailablePort) {
     const port = device && device.ports && device.ports[device.activePortIndex];
     return !port || unavailablePort === undefined || port.availability !== unavailablePort;

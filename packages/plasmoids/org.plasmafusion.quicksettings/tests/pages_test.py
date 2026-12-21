@@ -1002,6 +1002,7 @@ FAVORITE_OUTPUTS = """
 import QtQuick
 import "%(ui)s"
 import "%(ui)s/components"
+import "%(ui)s/global"
 Rectangle {
     id: root
     width: 324
@@ -1074,6 +1075,18 @@ Rectangle {
     function plug() { speakers.ports = []; }
     function disconnect() { outputs = [hdmi, headset]; }
     function reconnect() { outputs = [headset, speakers]; }
+    // Fills the 32 slots: disconnected outputs only, or after the live speakers and HDMI.
+    function fill(live: bool) {
+        const saved = live ? [favorites.keyFor(speakers), favorites.keyFor(hdmi)] : [];
+        for (let i = 0; saved.length < 32; ++i) {
+            saved.push("sink:gone_" + i);
+        }
+        Instances.saveFavoriteOutputs(JSON.stringify(saved));
+    }
+    function saved(): string { return Instances.favoriteOutputs; }
+    property Output dock: Output { name: "gone_0"; description: "Dock" }
+    // One offered output returns and the live HDMI output disappears before the confirmation.
+    function swapOutputs() { outputs = [headset, speakers, dock]; }
 }
 """
 
@@ -1088,6 +1101,10 @@ def test_favorite_outputs():
         @Slot(str, str, str, result=str)
         def i18nc(self, context, text, value=""):
             return text.replace("%1", value)
+
+        @Slot(str, str, str, int, result=str)
+        def i18ncp(self, context, singular, plural, count):
+            return (singular if count == 1 else plural).replace("%1", str(count))
 
     translator = SoundContext()
     view, root = load(FAVORITE_OUTPUTS, translator)
@@ -1182,6 +1199,72 @@ def test_favorite_outputs():
     last = find(root, "favorite-output-2")
     check(last and last.hasActiveFocus() and last.mapToItem(bounds, QPointF(0, last.height() + 4)).y() <= bounds.height() + .5,
           "Tab scrolls the focused star and ring into view")
+    view.close()
+    test_unavailable_favorites(translator)
+
+
+def test_unavailable_favorites(translator):
+    view, root = load(FAVORITE_OUTPUTS, translator)
+
+    def act(name, *args):
+        assert QMetaObject.invokeMethod(root, name, *args)
+        QTest.qWait(40)
+
+    def saved():
+        return json.loads(QMetaObject.invokeMethod(root, "saved", Qt.DirectConnection, Q_RETURN_ARG(str)))
+
+    act("fill", Q_ARG(bool, False))
+    offer = find(root, "favorite-output-cleanup")
+    check(offer is not None and "32" in offer.property("text"),
+          "Sound offers to remove 32 favorites when none of them is connected")
+    click(view, find(root, "favorite-output-1"))
+    check(not find(root, "favorite-output-1").property("toggleOn")
+          and "Remove a favorite" in find(root, "favorite-output-hint").property("text"),
+          "A full list still refuses a new star")
+    act("fill", Q_ARG(bool, True))
+    act("unplug")
+    offer = find(root, "favorite-output-cleanup")
+    check(offer is not None and "30" in offer.property("text"),
+          "Live favorites, also one whose active port is unavailable, are not offered for removal")
+    offer.forceActiveFocus(Qt.TabFocusReason)
+    QTest.keyClick(view, Qt.Key_Return)
+    QTest.qWait(60)
+    question = find(root, "favorite-output-cleanup-question")
+    cancel = find(root, "favorite-output-cleanup-cancel")
+    check(question is not None and "30" in question.property("text") and cancel is not None and cancel.hasActiveFocus()
+          and find(root, "favorite-output-cleanup") is None,
+          "The keyboard opens a confirmation that names the count and starts on Cancel")
+    shown = " ".join(str(i.property("text") or "") for i in items(find(root, "sound")) if i.isVisible())
+    check("gone_" not in shown and "sink:" not in shown, "Removal shows a count, never saved device keys")
+    QTest.keyClick(view, Qt.Key_Return)
+    QTest.qWait(60)
+    offer = find(root, "favorite-output-cleanup")
+    check(find(root, "favorite-output-cleanup-question") is None and len(saved()) == 32 and offer is not None
+          and offer.hasActiveFocus(), "Cancel keeps every favorite and returns to the offer")
+    QTest.keyClick(view, Qt.Key_Space)
+    QTest.qWait(60)
+    root.setProperty("touch", True)
+    QTest.qWait(80)
+    buttons = [find(root, "favorite-output-cleanup-" + name) for name in ("cancel", "remove")]
+    check(all(b is not None and b.width() >= 44 and b.height() >= 44 for b in buttons),
+          "Both confirmation buttons reach 44 px in touch mode")
+    act("swapOutputs")
+    remove = find(root, "favorite-output-cleanup-remove")
+    remove.forceActiveFocus(Qt.TabFocusReason)
+    QTest.keyClick(view, Qt.Key_Return)
+    QTest.qWait(80)
+    check(saved() == ["sink:alsa_output.analog", "sink:alsa_output.hdmi", "sink:gone_0"],
+          "Removing rechecks the outputs: it keeps live and returning favorites and only removes what it offered")
+    check(root.property("selections") == 0 and not array_value(root.property("calls")),
+          "Removing favorites leaves playback alone")
+    hint = find(root, "favorite-output-hint")
+    check(find(root, "favorite-output-cleanup") is None and hint is not None and "29" in hint.property("text"),
+          "Sound reports the removal and the offer goes away")
+    focused = view.activeFocusItem()
+    check(focused is not None and focused.isVisible() and focused in list(items(find(root, "sound"))),
+          "Keyboard focus stays on the Sound page after removal")
+    click(view, find(root, "favorite-output-1"))
+    check(find(root, "favorite-output-1").property("toggleOn"), "The freed slot takes a new favorite")
     view.close()
 
 

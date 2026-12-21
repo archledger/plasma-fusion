@@ -16,6 +16,11 @@ Item {
     property var cardModel: null
     property int unavailablePort: -1
     readonly property var keys: Favorites.readFavorites(Instances.favoriteOutputs)
+    readonly property bool full: keys.length >= Favorites.MAX_FAVORITES
+    // Saved favorites without an output in the list, which Sound cannot show as rows. An empty
+    // list can mean the audio server is not ready, so it offers none.
+    property var unavailable: []
+    onKeysChanged: Qt.callLater(refreshUnavailable)
     property string message: ""
     signal confirmed(string label)
     signal showSound()
@@ -34,15 +39,15 @@ Item {
         id: rows
         model: selector.outputs
         delegate: AudioObject {}
-        onObjectRemoved: Qt.callLater(selector.check)
-        onObjectAdded: Qt.callLater(selector.check)
+        onObjectRemoved: Qt.callLater(selector.refresh)
+        onObjectAdded: Qt.callLater(selector.refresh)
     }
     Instantiator {
         id: cardRows
         model: selector.cardModel
         delegate: AudioObject {}
-        onObjectRemoved: Qt.callLater(selector.check)
-        onObjectAdded: Qt.callLater(selector.check)
+        onObjectRemoved: Qt.callLater(selector.refresh)
+        onObjectAdded: Qt.callLater(selector.refresh)
     }
 
     function objects(source): var {
@@ -60,6 +65,29 @@ Item {
 
     function keyFor(device: var): string {
         return Favorites.outputKey(device, objects(cardRows));
+    }
+
+    function refreshUnavailable(): void {
+        const live = devices();
+        unavailable = live.length ? Favorites.unavailableFavorites(keys, live, objects(cardRows)) : [];
+    }
+
+    function refresh(): void {
+        check();
+        refreshUnavailable();
+    }
+
+    // Removes offered favorites that are still missing; outputs that came back keep their place.
+    function removeUnavailable(offered: var): void {
+        refreshUnavailable();
+        const removed = unavailable.filter(key => offered.includes(key));
+        if (removed.length) {
+            Instances.saveFavoriteOutputs(JSON.stringify(keys.filter(key => !removed.includes(key))));
+        }
+        message = removed.length
+            ? i18ncp("@info:status", "Removed %1 unavailable favorite.",
+                     "Removed %1 unavailable favorites.", removed.length)
+            : i18nc("@info:status", "The outputs changed, so no favorites were removed.");
     }
 
     function toggle(device: var): void {

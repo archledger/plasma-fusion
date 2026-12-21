@@ -24,6 +24,8 @@ ColumnLayout {
 
     readonly property Item firstFocusItem: header.backButton
     readonly property var favorites: backend.favoriteOutputs ?? null
+    // The unavailable favorites a pending confirmation would remove. Only their count is shown.
+    property var cleanupOffer: null
 
     Connections {
         target: page.favorites
@@ -53,6 +55,7 @@ ColumnLayout {
         id: tabs
         Layout.fillWidth: true
         currentIndex: page.initialTab
+        onCurrentIndexChanged: page.cleanupOffer = null
         // The bar gives its buttons its content height: 44 px tabs in touch mode (as the
         // clipboard sheet's tabs).
         contentHeight: page.pal.touch ? 44 : Math.max(outputTab.implicitHeight, inputTab.implicitHeight, appsTab.implicitHeight)
@@ -75,6 +78,83 @@ ColumnLayout {
         elide: Text.ElideNone
         Accessible.role: Accessible.StaticText
         Accessible.name: text
+    }
+    // A full list may hold only outputs that are gone, which have no row with a star to clear.
+    TextButton {
+        id: cleanupButton
+        objectName: "favorite-output-cleanup"
+        Layout.maximumWidth: page.width
+        visible: tabs.currentIndex === 0 && !!page.favorites && page.favorites.full
+                 && page.favorites.unavailable.length > 0 && !page.cleanupOffer
+        pal: page.pal
+        metrics: page.metrics
+        targetHeight: page.metrics.px(32)
+        radius: height / 2
+        sidePadding: page.metrics.px(14)
+        fill: page.pal.overlay(0.08)
+        fontSize: 12.5
+        text: i18ncp("@action:button", "Remove %1 unavailable favorite", "Remove %1 unavailable favorites",
+                     page.favorites ? page.favorites.unavailable.length : 0)
+        onClicked: {
+            page.cleanupOffer = page.favorites.unavailable.slice();
+            Qt.callLater(() => cleanupCancel.forceActiveFocus(Qt.TabFocusReason));
+        }
+    }
+    FText {
+        objectName: "favorite-output-cleanup-question"
+        Layout.fillWidth: true
+        Layout.minimumWidth: 0
+        pal: page.pal
+        metrics: page.metrics
+        color: pal.body
+        px: 12
+        visible: tabs.currentIndex === 0 && !!page.cleanupOffer
+        text: page.cleanupOffer
+            ? i18ncp("@info", "Remove %1 favorite that is not connected? You can star it again later.",
+                     "Remove %1 favorites that are not connected? You can star them again later.",
+                     page.cleanupOffer.length)
+            : ""
+        wrapMode: Text.Wrap
+        elide: Text.ElideNone
+        Accessible.role: Accessible.StaticText
+        Accessible.name: text
+    }
+    RowLayout {
+        objectName: "favorite-output-cleanup-actions"
+        Layout.fillWidth: true
+        visible: tabs.currentIndex === 0 && !!page.cleanupOffer
+        spacing: page.metrics.px(8)
+        Item {
+            Layout.fillWidth: true
+        }
+        TextButton {
+            id: cleanupCancel
+            objectName: "favorite-output-cleanup-cancel"
+            pal: page.pal
+            metrics: page.metrics
+            targetHeight: page.metrics.px(32)
+            sidePadding: page.metrics.px(14)
+            text: i18nc("@action:button", "Cancel")
+            onClicked: {
+                page.cleanupOffer = null;
+                Qt.callLater(() => cleanupButton.forceActiveFocus(Qt.TabFocusReason));
+            }
+        }
+        TextButton {
+            objectName: "favorite-output-cleanup-remove"
+            pal: page.pal
+            metrics: page.metrics
+            destructive: true
+            targetHeight: page.metrics.px(32)
+            sidePadding: page.metrics.px(14)
+            text: i18nc("@action:button remove the unavailable favorite outputs", "Remove")
+            onClicked: {
+                const offered = page.cleanupOffer;
+                page.cleanupOffer = null;
+                page.favorites.removeUnavailable(offered);
+                Qt.callLater(() => outputTab.forceActiveFocus(Qt.TabFocusReason));
+            }
+        }
     }
     ListView {
         id: list
