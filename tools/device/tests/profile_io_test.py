@@ -3976,7 +3976,9 @@ class SharingFilterUnitTests(unittest.TestCase):
         filtered, _removed = self.mod.filter_workspace_set_references(layout)
         self.assertEqual(self._keys(filtered, 1, 0)["launchers"], "applications:org.kde.dolphin.desktop")
 
-    def test_reference_in_an_unknown_setting_is_refused_without_its_value(self):
+    def test_a_set_in_the_icon_widgets_link_is_refused_by_its_known_names_only(self):
+        # The stock Icon widget's url is a setting these rules know but cannot remove a set from:
+        # the refusal names the widget type and setting, never the link it holds.
         layout = _share_layout()
         layout["panels"][1]["widgets"].append({"type": "org.kde.plasma.icon", "shortcut": "", "config": [
             {"group": ["General"], "keys": {"url": f"file:///home/demo/.local/share/applications/{SHARE_SET_DESKTOP}"}},
@@ -3998,9 +4000,10 @@ class SharingFilterUnitTests(unittest.TestCase):
         for raw in ("not json", '{"key": "ws"}', "[1, 2"):
             layout = _share_layout()
             self._keys(layout, 0, 0)["quickKeys"] = raw
-            with self.subTest(raw=raw), self.assertRaises(ValueError) as ctx:
-                self.mod.filter_workspace_set_references(layout)
-            self.assertIn("quickKeys", str(ctx.exception))
+            with self.subTest(raw=raw):
+                with self.assertRaises(ValueError) as ctx:
+                    self.mod.filter_workspace_set_references(layout)
+                self.assertIn("quickKeys", str(ctx.exception))
 
     def test_refusals_never_echo_setting_names_or_widget_types(self):
         # Setting names and widget types are text from the panels: a reason names only the
@@ -4042,9 +4045,10 @@ class SharingFilterUnitTests(unittest.TestCase):
                 _assert_no_share_markers(self, str(ctx.exception), SHARE_PRIVATE_NAME_MARKERS, "error message")
 
     def test_malformed_quick_keys_are_refused_as_the_settings_module_refuses_them(self):
-        # Qt's JSON parser (the settings module's filter) takes no NaN or Infinity, no number
-        # beyond a double's range, no lone surrogate escape, and no U+001C to U+001F around an empty
-        # value.
+        # Qt's JSON parser (the settings module's filter) takes no NaN or Infinity, also nested,
+        # no number beyond a double's range either way, no U+001C to U+001F with nothing else but
+        # blanks, and nothing nested deeper than 1024 arrays and objects. A lone surrogate escape
+        # it does read (SHARE_READABLE_QUICK_KEYS below).
         for raw in SHARE_MALFORMED_QUICK_KEYS:
             layout = _share_layout()
             self._keys(layout, 0, 0)["quickKeys"] = raw
