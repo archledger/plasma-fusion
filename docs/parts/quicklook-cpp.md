@@ -55,9 +55,9 @@ macOS; another selection replaces it and the window comes to the front with the 
 activation token. Local files only (`X-KDE-Protocols=file`; remote ones are left out, as Dolphin's
 own maintainers want for now, see "Upstream").
 
-The window is a Qt Quick Controls window in the desktop style (`org.kde.desktop`) with Kirigami:
-it has the colours, fonts and window decoration every KDE application has under Plasma Fusion and
-draws nothing of its own (no board has a preview window; nothing beyond the system style is used).
+The window uses Qt Quick Controls in the desktop style (`org.kde.desktop`) with Kirigami.
+Every viewer uses Kirigami's window background so text stays readable even when the platform
+theme leaves the default background light in a dark colour scheme.
 
 ## Starting it
 
@@ -203,25 +203,28 @@ wrapped with its QML modules). The main package recommends it (Arch: optdepends)
   single-instance D-Bus switching across media and document viewers, `quicklookviewertest` (real
   Qt key, pointer and touch events verifying menu selection with Enter, menu dismissal with Escape
   before closing, pointer focus on Play/Pause and pointer and touch focus on Audio track with
-  post-click Space and keyboard menu handling, file switching outside the selector and Dolphin Space/Enter baseline,
-  focused slider Left/Right seeking plus anti-catch-up passage preservation, deterministic
-  snap-back regression and the 150 ms expiry of a pending seek, playing and paused track switches
-  on `recording.mkv` (video) and `recording-edge.mka` (audio only): a slider seek and switch in the
-  same turn keep the passage (no sample more than 50 ms before it during a 500 to 1200 ms span
-  that ends 200 ms past it), a paused switch to the silent track keeps the exact position and state, an
-  out-of-range index keeps the selection, and the next file starts from its first track; real
+  post-click Space and keyboard menu handling, switching files outside the selector, Dolphin's
+  Space and Enter actions, seeking with Left/Right and the 150 ms expiry of a pending seek).
+  On `recording.mkv` (video) and `recording-edge.mka` (audio only), the test seeks and
+  switches tracks in the same turn. It samples for 500 to 1200 ms, requiring at least 200 ms
+  of progress and no sample more than 50 ms behind the requested position. A paused switch
+  to the silent track keeps the exact position and state, an out-of-range index keeps the
+  selection, and the next file starts on its first track. Other checks cover real
   `bad-track.mka` codec-rejection handling without false selection and its recovery after moving
   away and back, open-menu model stability and in-place item reset, supplementary-Unicode title
   truncation in `recording-unicode.mka`, the selector's accessible name and current track through
   Qt's accessibility interface, the window's theme background behind the text view, Tab order,
-  narrow-width reflow, and touch targets under `KDE_KIRIGAMI_TABLET_MODE=1`), and zero
-  `"Binding loop"` or QML runtime error log assertions.
+  narrow-width reflow and touch targets under `KDE_KIRIGAMI_TABLET_MODE=1`. Binding loops
+  and QML runtime errors in the logs fail the test.
 - Sanitizers, 2026-10-15: the two suites of that time, `quicklook-model` and the first
   `quicklook-viewers`, passed with `-Werror` and under AddressSanitizer and
   UndefinedBehaviorSanitizer with leak detection (`tools/sanitizers/run.sh`), and
   `packaging/build-rpm.sh --compiled` built the package with rpmlint at 0 errors (Fedora 44
-  container). That result predates `quicklook-fuzz`, the later viewers and `quicklookviewertest`;
-  this page records no sanitizer run of the current suites, which CI's `sanitizers` workflow runs.
+  container). That result predates `quicklook-fuzz`, the later viewers and `quicklookviewertest`.
+- On Arch Linux with Qt 6.12.1, the instrumented desktop and tablet interaction tests passed
+  separately after the fixture took ownership of its simulated touchscreen. The full local
+  suite still reported leaks during the scaled picture test with software decoding. The same
+  picture test also reported leaks on the unchanged base. CI runs the suite on Fedora 44.
 - The setup's step: `tools/device/tests/quicklook-keys-unit.sh` (CI `build`, docs/parts/device.md).
 - `tests/vsession/scenario-quicklook.sh`: real Dolphin in a private session (KWin's emulated keys),
   Quick Look installed below `~/.local` (a service menu there needs the executable bit, as KIO asks

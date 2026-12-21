@@ -364,6 +364,7 @@ private Q_SLOTS:
         QVERIFY2(!m_samplesDir.isEmpty() && QDir(m_samplesDir).exists(), qPrintable(QStringLiteral("PF_QUICKLOOK_SAMPLES_DIR missing: ") + m_samplesDir));
         m_screenshotDir = qEnvironmentVariable("PF_QL_SCREENSHOT_DIR");
         m_touchDevice = QTest::createTouchDevice();
+        m_touchDevice->setParent(this);
 
         m_engine.setNetworkAccessManagerFactory(&m_offlineNetwork);
         KLocalization::setupLocalizedContext(&m_engine);
