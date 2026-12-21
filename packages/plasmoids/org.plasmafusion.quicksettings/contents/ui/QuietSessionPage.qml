@@ -20,15 +20,21 @@ ColumnLayout {
     readonly property bool running: !!session && (session.active || session.paused)
     readonly property bool busy: !!session && session.busy
     readonly property Item firstFocusItem: header.backButton
-    property bool returnFocus: false
+    // The control a keyboard user activated, until its request completes.
+    property Item focusOrigin: null
     spacing: metrics.px(12)
 
-    // A disabled button hands its focus to an enclosing item, and a hidden one can keep it. Any
-    // other control holding focus when the reply arrives was chosen by the user (Back, or the page
-    // that Back opened).
-    function focusMovedFrom(button: Item): bool {
+    function activated(control: Item): void {
+        focusOrigin = control.visualFocus ? control : null;
+    }
+
+    // A disabled button hands its focus to an enclosing item, and a hidden one can keep it. The
+    // control that made the request gets its focus back, without the ring, when it is enabled
+    // again. Any other control holding focus when the reply arrives was chosen by the user (Back,
+    // or the page that Back opened).
+    function focusMovedFrom(origin: Item): bool {
         const current = Window.window?.activeFocusItem;
-        if (!current || current === button || !current.visible || !current.enabled) {
+        if (!current || current === origin || !current.visible || !current.enabled) {
             return false;
         }
         for (let item = page; item; item = item.parent) {
@@ -40,12 +46,14 @@ ColumnLayout {
     }
 
     function restoreFocus(): void {
-        if (!returnFocus || busy) {
+        const origin = focusOrigin;
+        if (!origin || busy) {
             return;
         }
-        returnFocus = false;
-        const button = running ? pauseButton : choices.itemAt(0);
-        if (button && button.visible && Window.window?.visible && !focusMovedFrom(button)) {
+        focusOrigin = null;
+        // A refused request leaves its control in place. Otherwise the session's next action.
+        const button = origin.visible && origin.enabled ? origin : running ? pauseButton : choices.itemAt(0);
+        if (button && button.visible && Window.window?.visible && !focusMovedFrom(origin)) {
             // Re-enabling the same button restores focus with a non-keyboard reason.
             button.focus = false;
             button.forceActiveFocus(Qt.TabFocusReason);
@@ -113,6 +121,7 @@ ColumnLayout {
         id: choices
         model: [30, 60, 240, 0]
         delegate: ListRow {
+            id: choice
             required property int modelData
             objectName: "quiet-" + modelData
             Layout.fillWidth: true
@@ -131,7 +140,7 @@ ColumnLayout {
                 }
             }
             onClicked: {
-                page.returnFocus = visualFocus;
+                page.activated(choice);
                 page.session.start(modelData);
                 Qt.callLater(page.restoreFocus);
             }
@@ -153,7 +162,7 @@ ColumnLayout {
             text: paused ? i18nc("@action:button quiet session", "Resume") : i18nc("@action:button quiet session", "Pause")
             iconPath: paused ? Icons.play : Icons.pause
             onClicked: {
-                page.returnFocus = visualFocus;
+                page.activated(pauseButton);
                 if (paused) {
                     page.session.resume();
                 } else {
@@ -163,6 +172,7 @@ ColumnLayout {
             }
         }
         TextButton {
+            id: endButton
             objectName: "quiet-end"
             Layout.fillWidth: true
             enabled: !page.busy
@@ -170,7 +180,7 @@ ColumnLayout {
             metrics: page.metrics
             text: i18nc("@action:button quiet session", "End")
             onClicked: {
-                page.returnFocus = visualFocus;
+                page.activated(endButton);
                 page.session.end();
                 Qt.callLater(page.restoreFocus);
             }

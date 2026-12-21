@@ -1813,6 +1813,12 @@ Rectangle {
             pending = null;
             change();
         }
+        // The server refused the held request: the state stays as it was.
+        function fail() {
+            pending = null;
+            busy = false;
+            message = "Could not change quiet mode.";
+        }
         function start(minutes) {
             settle(() => { active = true; untimed = minutes === 0; remainingMs = minutes * 60000; busy = false; }, false);
         }
@@ -1886,9 +1892,9 @@ del controller, choice
 
 
 def test_quiet_focus():
-    """Keyboard focus after a Quiet Session action, with an immediate and a held reply: it returns
-    with its ring unless the user moved it while the reply was pending, and never into a hidden
-    view."""
+    """Keyboard focus after a Quiet Session action, with an immediate, a held and a refused reply:
+    it returns with its ring unless the user moved it while the reply was pending, never into a
+    hidden view, and never after a pointer press."""
     view, root = load(QUIET, quiet_context)
 
     # Keyboard only. A pointer left over the header's back button opens its tooltip, a separate
@@ -1904,8 +1910,11 @@ def test_quiet_focus():
     page = find(root, "quiet")
     back = root.property("quietBack")
     states = {"idle": (False, False), "running": (True, False), "paused": (False, True)}
-    # The action, the state it starts from, the control pressed, and where focus returns.
+    # The action, the state it starts from, the control pressed, and where focus returns after it.
     actions = (("Start", "idle", "quiet-30", "quiet-pause"),
+               ("Start for 1 hour", "idle", "quiet-60", "quiet-pause"),
+               ("Start for 4 hours", "idle", "quiet-240", "quiet-pause"),
+               ("Start until ended", "idle", "quiet-0", "quiet-pause"),
                ("Pause", "running", "quiet-pause", "quiet-resume"),
                ("Resume", "paused", "quiet-resume", "quiet-pause"),
                ("End", "running", "quiet-end", "quiet-30"))
@@ -1917,6 +1926,7 @@ def test_quiet_focus():
         controller.setProperty("active", active)
         controller.setProperty("paused", paused)
         controller.setProperty("remainingMs", 1800000.0)
+        controller.setProperty("message", "")
         QTest.qWait(40)
 
     # As Tab arrives: Qt keeps an earlier non-keyboard focus reason, and with it no ring.
@@ -1929,13 +1939,26 @@ def test_quiet_focus():
         QTest.keyClick(view, Qt.Key_Return)
         QTest.qWait(40)
 
-    def finish():
-        assert QMetaObject.invokeMethod(controller, "finish")
+    # The controls take no focus from a pointer, so nothing has a ring before the press.
+    def tap(name):
+        focused = view.activeFocusItem()
+        if focused is not None:
+            focused.setFocus(False)
+        click(view, find(root, name))
+        pointer_away()
+        QTest.qWait(20)
+
+    def reply(name):
+        assert QMetaObject.invokeMethod(controller, name)
         QTest.qWait(60)
 
     def ring(name):
         item = find(root, name)
         return item is not None and item.hasActiveFocus() and item.property("visualFocus")
+
+    def no_ring():
+        focused = view.activeFocusItem()
+        return focused is None or not focused.property("visualFocus")
 
     for action, state, pressed, target in actions:
         prepare(state, False)
@@ -1945,7 +1968,7 @@ def test_quiet_focus():
         prepare(state, True)
         press(pressed)
         held = controller.property("busy")
-        finish()
+        reply("finish")
         check(held and ring(target), f"A delayed {action} restores the keyboard focus ring")
 
         prepare(state, True)
@@ -1953,7 +1976,7 @@ def test_quiet_focus():
         QTest.keyClick(view, Qt.Key_Backtab)
         QTest.qWait(40)
         moved = back.hasActiveFocus()
-        finish()
+        reply("finish")
         check(moved and back.hasActiveFocus() and not find(root, target).hasActiveFocus(),
               f"Shift+Tab to Back during {action} keeps the focus on Back")
 
@@ -1965,13 +1988,13 @@ def test_quiet_focus():
         QTest.qWait(40)
         opener = find(root, "quiet-opener")
         left = opener.hasActiveFocus()
-        finish()
+        reply("finish")
         check(left and opener.hasActiveFocus(), f"Leaving the page during {action} keeps the focus where Back put it")
 
         prepare(state, True)
         press(pressed)
         page.setVisible(False)
-        finish()
+        reply("finish")
         page.setVisible(True)
         QTest.qWait(40)
         check(not find(root, target).property("visualFocus"), f"A hidden page gets no focus ring after {action}")
@@ -1980,13 +2003,42 @@ def test_quiet_focus():
         press(pressed)
         view.hide()
         QTest.qWait(40)
-        finish()
+        reply("finish")
         view.show()
         view.requestActivate()
         pointer_away()
         QTest.qWait(80)
         check(QGuiApplication.focusWindow() == view and not find(root, target).property("visualFocus"),
               f"A hidden popup gets no focus ring after {action}")
+
+        prepare(state, True)
+        tap(pressed)
+        held = controller.property("busy")
+        reply("finish")
+        check(held and no_ring(), f"A pointer {action} gets no keyboard focus ring")
+
+    # A refused request leaves the page as it was, so focus stays on the control that was used.
+    for action, state, pressed, _ in actions:
+        prepare(state, True)
+        press(pressed)
+        held = controller.property("busy")
+        reply("fail")
+        check(held and controller.property("message") and ring(pressed),
+              f"A refused {action} keeps the keyboard focus ring on {pressed}")
+
+        prepare(state, True)
+        press(pressed)
+        QTest.keyClick(view, Qt.Key_Backtab)
+        QTest.qWait(40)
+        moved = back.hasActiveFocus()
+        reply("fail")
+        check(moved and back.hasActiveFocus() and back.property("visualFocus") and not find(root, pressed).hasActiveFocus(),
+              f"Shift+Tab to Back during a refused {action} keeps the focus ring on Back")
+
+        prepare(state, True)
+        tap(pressed)
+        reply("fail")
+        check(controller.property("message") and no_ring(), f"A refused pointer {action} gets no keyboard focus ring")
     view.close()
 
 

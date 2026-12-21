@@ -1407,9 +1407,10 @@ including when the Do Not Disturb tile is hidden. `openRequest` mode `quiet-sess
 opens the same controls directly. Opening the page never changes notifications.
 After Pause or End, the page shows why Do Not Disturb is still on if another rule applies.
 After a keyboard Start, Pause, Resume or End, focus returns with its ring to Pause, Resume
-or the first duration. It stays where the user moved it while notifications were updating,
-such as on Back or the page Back opened, and a hidden popup gets no restored ring
-(`tests/pages_test.py`, with immediate and delayed replies).
+or the first duration. A refused request keeps it on the control that was used. Focus stays
+where the user moved it while notifications were updating, such as on Back or the page Back
+opened. A pointer press, a hidden page or a hidden popup gets no restored ring
+(`tests/pages_test.py`, with immediate, delayed and refused replies).
 
 All the top bars share `global/QuietSession.qml` in the shell's QML
 engine. It asks Plasma for its own `org.freedesktop.Notifications.Inhibit` request and
