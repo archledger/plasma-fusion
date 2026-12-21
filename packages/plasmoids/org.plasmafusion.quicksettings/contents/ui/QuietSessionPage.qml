@@ -23,13 +23,29 @@ ColumnLayout {
     property bool returnFocus: false
     spacing: metrics.px(12)
 
+    // A disabled button hands its focus to an enclosing item, and a hidden one can keep it. Any
+    // other control holding focus when the reply arrives was chosen by the user (Back, or the page
+    // that Back opened).
+    function focusMovedFrom(button: Item): bool {
+        const current = Window.window?.activeFocusItem;
+        if (!current || current === button || !current.visible || !current.enabled) {
+            return false;
+        }
+        for (let item = page; item; item = item.parent) {
+            if (item === current) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     function restoreFocus(): void {
         if (!returnFocus || busy) {
             return;
         }
         returnFocus = false;
         const button = running ? pauseButton : choices.itemAt(0);
-        if (button && button.visible) {
+        if (button && button.visible && Window.window?.visible && !focusMovedFrom(button)) {
             // Re-enabling the same button restores focus with a non-keyboard reason.
             button.focus = false;
             button.forceActiveFocus(Qt.TabFocusReason);

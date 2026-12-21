@@ -26,7 +26,7 @@ os.environ.setdefault("QT_QUICK_BACKEND", "software")
 from PySide6.QtCore import (
     Q_ARG, Q_RETURN_ARG, QMetaObject, QObject, QPoint, QPointF, Qt, QUrl, Slot,
 )  # noqa: E402
-from PySide6.QtGui import QFont, QGuiApplication  # noqa: E402
+from PySide6.QtGui import QCursor, QFont, QGuiApplication  # noqa: E402
 from PySide6.QtQuick import QQuickItem, QQuickView  # noqa: E402
 from PySide6.QtQml import QQmlComponent, QQmlExpression, qmlContext  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
@@ -1778,6 +1778,8 @@ Rectangle {
     property bool dark: true
     property bool touch: true
     property bool openedDnd: false
+    property bool leaveOnBack: false
+    readonly property Item quietBack: quietPage.firstFocusItem
     property QtObject quietSession: controller
     property QtObject dnd: QtObject {
         property bool active: true
@@ -1791,30 +1793,61 @@ Rectangle {
         property bool untimed: false
         property double remainingMs: 0
         property string message: ""
+        // A held reply stands for a slow notification server: the action stays busy until
+        // finish() applies it.
+        property bool hold: false
+        property var pending: null
+        function settle(change, later) {
+            if (hold) {
+                busy = true;
+                pending = change;
+            } else if (later) {
+                busy = true;
+                Qt.callLater(change);
+            } else {
+                change();
+            }
+        }
+        function finish() {
+            const change = pending;
+            pending = null;
+            change();
+        }
         function start(minutes) {
-            active = true;
-            untimed = minutes === 0;
-            remainingMs = minutes * 60000;
+            settle(() => { active = true; untimed = minutes === 0; remainingMs = minutes * 60000; busy = false; }, false);
         }
         function pause() {
-            busy = true;
-            Qt.callLater(() => { active = false; busy = false; paused = true; });
+            settle(() => { active = false; busy = false; paused = true; }, true);
         }
         function resume() {
-            busy = true;
-            Qt.callLater(() => { active = true; paused = false; busy = false; });
+            settle(() => { active = true; paused = false; busy = false; }, true);
         }
-        function end() { active = false; paused = false; }
+        function end() {
+            settle(() => { active = false; busy = false; paused = false; }, false);
+        }
     }
     FusionPalette { id: colors; dark: root.dark; touch: root.touch }
     FusionMetrics { id: sizes }
+    // Stands for the control that PopupContent.closePage() focuses after Back. The page stays
+    // visible meanwhile, as during its exit transition.
+    TextButton {
+        id: opener
+        objectName: "quiet-opener"
+        anchors.bottom: parent.bottom
+        visible: root.leaveOnBack
+        pal: colors
+        metrics: sizes
+        text: "Opener"
+    }
     QuietSessionPage {
+        id: quietPage
         objectName: "quiet"
         width: root.width
         backend: root
         metrics: sizes
         pal: colors
         onShowDnd: root.openedDnd = true
+        onBack: if (root.leaveOnBack) Qt.callLater(() => opener.forceActiveFocus(Qt.TabFocusReason))
     }
 }
 """
@@ -1850,6 +1883,114 @@ click(view, find(root, "quiet-dnd"))
 check(root.property("openedDnd"), "The fallback opens existing Do Not Disturb controls")
 view.close()
 del controller, choice
+
+
+def test_quiet_focus():
+    """Keyboard focus after a Quiet Session action, with an immediate and a held reply: it returns
+    with its ring unless the user moved it while the reply was pending, and never into a hidden
+    view."""
+    view, root = load(QUIET, quiet_context)
+
+    # Keyboard only. A pointer left over the header's back button opens its tooltip, a separate
+    # window that takes window focus in the offscreen platform. A window shown again takes its
+    # hover from the platform cursor, so that moves too.
+    def pointer_away():
+        away = QPoint(round(view.width()) + 20, round(view.height()) + 20)
+        QCursor.setPos(view.mapToGlobal(away))
+        QTest.mouseMove(view, away)
+
+    pointer_away()
+    controller = root.property("quietSession")
+    page = find(root, "quiet")
+    back = root.property("quietBack")
+    states = {"idle": (False, False), "running": (True, False), "paused": (False, True)}
+    # The action, the state it starts from, the control pressed, and where focus returns.
+    actions = (("Start", "idle", "quiet-30", "quiet-pause"),
+               ("Pause", "running", "quiet-pause", "quiet-resume"),
+               ("Resume", "paused", "quiet-resume", "quiet-pause"),
+               ("End", "running", "quiet-end", "quiet-30"))
+
+    def prepare(state, hold):
+        active, paused = states[state]
+        root.setProperty("leaveOnBack", False)
+        controller.setProperty("hold", hold)
+        controller.setProperty("active", active)
+        controller.setProperty("paused", paused)
+        controller.setProperty("remainingMs", 1800000.0)
+        QTest.qWait(40)
+
+    # As Tab arrives: Qt keeps an earlier non-keyboard focus reason, and with it no ring.
+    def press(name):
+        item = find(root, name)
+        item.setFocus(False)
+        item.forceActiveFocus(Qt.TabFocusReason)
+        QTest.qWait(20)
+        assert QGuiApplication.focusWindow() == view, "another window took focus from the page"
+        QTest.keyClick(view, Qt.Key_Return)
+        QTest.qWait(40)
+
+    def finish():
+        assert QMetaObject.invokeMethod(controller, "finish")
+        QTest.qWait(60)
+
+    def ring(name):
+        item = find(root, name)
+        return item is not None and item.hasActiveFocus() and item.property("visualFocus")
+
+    for action, state, pressed, target in actions:
+        prepare(state, False)
+        press(pressed)
+        check(ring(target), f"An immediate {action} restores the keyboard focus ring")
+
+        prepare(state, True)
+        press(pressed)
+        held = controller.property("busy")
+        finish()
+        check(held and ring(target), f"A delayed {action} restores the keyboard focus ring")
+
+        prepare(state, True)
+        press(pressed)
+        QTest.keyClick(view, Qt.Key_Backtab)
+        QTest.qWait(40)
+        moved = back.hasActiveFocus()
+        finish()
+        check(moved and back.hasActiveFocus() and not find(root, target).hasActiveFocus(),
+              f"Shift+Tab to Back during {action} keeps the focus on Back")
+
+        prepare(state, True)
+        root.setProperty("leaveOnBack", True)
+        press(pressed)
+        back.forceActiveFocus(Qt.TabFocusReason)
+        QTest.keyClick(view, Qt.Key_Return)
+        QTest.qWait(40)
+        opener = find(root, "quiet-opener")
+        left = opener.hasActiveFocus()
+        finish()
+        check(left and opener.hasActiveFocus(), f"Leaving the page during {action} keeps the focus where Back put it")
+
+        prepare(state, True)
+        press(pressed)
+        page.setVisible(False)
+        finish()
+        page.setVisible(True)
+        QTest.qWait(40)
+        check(not find(root, target).property("visualFocus"), f"A hidden page gets no focus ring after {action}")
+
+        prepare(state, True)
+        press(pressed)
+        view.hide()
+        QTest.qWait(40)
+        finish()
+        view.show()
+        view.requestActivate()
+        pointer_away()
+        QTest.qWait(80)
+        check(QGuiApplication.focusWindow() == view and not find(root, target).property("visualFocus"),
+              f"A hidden popup gets no focus ring after {action}")
+    view.close()
+
+
+test_quiet_focus()
 
 # Verify the real staged Backend.qml exposes callable toggle() on every toggle target called by
 # performRequest(), immediately with popupOpen === false (before any popup is ever created).
