@@ -1888,14 +1888,22 @@ adds a new `plasma5support` `executable` DataSource: both reuse `Backend.execSer
   nothing unless the snapshot has the same identifier; the reply then sets `retrySkipped` and
   describes the current session. A snapshot without an identifier comes from an older helper,
   which did not mark a failed exit, so `status` still lists its failed steps but `retry` does not
-  reapply them; turning Presentation off resumes the restore. Without an identifier the page
-  offers no retry and asks the user to turn Presentation off, not to turn it back on.
-  Before changing anything, `exit` records the restore step `exit_interrupted` unless restore
-  steps are already recorded, so an exit stopped part way resumes as a restore. If that
-  checkpoint cannot be saved, the exit goes on. `status` does not take the lock, so it can show
-  this step while another process is still turning Presentation off. During an unfinished
-  restore, `enter` with a list saves nothing and returns `restore_pending` with exit status 1;
-  `update-apps` still saves it.
+  reapply them; turning Presentation off resumes the restore.
+  Activation retry also needs an empty, private marker file for the session,
+  `plasmafusion-presentation-<session>.retry` in `$XDG_RUNTIME_DIR`, or next to the snapshot when
+  that variable is unset. `enter` creates it after saving its first snapshot and before changing
+  any setting; if it cannot, the session offers no activation retry. Without an identifier or
+  marker, also after logging out, `retry` and `enter` reapply nothing for the active session, and
+  `enter` with a list saves nothing and returns `retry_unavailable` with exit status 1. The page
+  then offers no retry and asks the user to turn Presentation off, not to turn it back on. Before
+  changing anything, `exit` removes the marker under the lock and records the restore step
+  `exit_interrupted` unless restore steps are already recorded, so an exit stopped part way
+  resumes as a restore. If that checkpoint cannot be saved, the exit goes on. Removing the marker
+  needs no room for a new file, so an exit stopped after a failed checkpoint is still not offered
+  as a retry. If the marker cannot be removed either, it can be; no record helps when every write
+  and removal fails. `status` does not take the lock, so it can show this step while another
+  process is still turning Presentation off. During an unfinished restore, `enter` with a list
+  saves nothing and returns `restore_pending` with exit status 1; `update-apps` still saves it.
   The snapshot records the desktop switch, app exclusion key and both Do Not Disturb keys
   separately. A partial restore leaves completed operations alone on the next attempt. If the
   helper disabled the plugin, it waits for confirmation that the script unloaded. An older
@@ -1912,14 +1920,15 @@ adds a new `plasma5support` `executable` DataSource: both reuse `Backend.execSer
   or recording it as Presentation's. A script that is not loaded needs no reload, and an unknown
   state counts as a failed one.
 - Before each save the helper reads the list it is about to replace. A list that could not be
-  saved stays pending with that earlier list, also after further failed attempts. A retry reads
-  the saved list again and writes only if it still matches. If it has changed, also through the
-  script's own settings in KWin, or the earlier list could not be read, the pending list is
-  dropped with a warning instead. A failed read at retry keeps it pending without writing, and a
-  list that a reported failure saved anyway counts as saved. KWin's settings can still change
-  between that read and the write, outside the helper's lock. The newest list from `enter` or
-  `update-apps` replaces an older pending one, even if it could not be saved either, and a
-  pending list ends with its session.
+  saved stays pending with a fixed-size digest of that earlier list, which also tells an absent
+  key from any saved list, and keeps it after further failed attempts. A retry reads the saved
+  list again and writes only if it still matches. If it has changed, also through the script's own
+  settings in KWin, or the earlier list could not be read, the pending list is dropped with a
+  warning instead. A failed read at retry keeps it pending without writing, and a list that a
+  reported failure saved anyway counts as saved. KWin's settings can still change between that
+  read and the write, outside the helper's lock. The newest list from `enter` or `update-apps`
+  replaces an older pending one, even if it could not be saved either, and a pending list ends
+  with its session.
 - **Five reversible privacy controls (`packages/presentation/plasma-fusion-presentation`):**
   persists an atomic `0600` (`O_NOFOLLOW`) restoration snapshot to
   `${XDG_CONFIG_HOME:-~/.config}/plasmafusion-presentation-state.json` before mutating any session

@@ -221,8 +221,8 @@ ColumnLayout {
                 lines.push(i18nc("@info:status", "Some Presentation settings did not take effect."));
             }
             if (steps.length && !report.canRetry) {
-                // Only a helper without session identifiers offers no retry here. It did not mark a
-                // failed exit, so these steps may be settings the user was turning off.
+                // The helper offers no retry without a session identifier or its retry marker, which
+                // an exit removes first, so these steps may be settings the user was turning off.
                 lines.push(i18nc("@info:status", "Turn Presentation off to restore your settings."));
             }
         }

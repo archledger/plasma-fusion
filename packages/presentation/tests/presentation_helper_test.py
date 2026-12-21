@@ -13,6 +13,7 @@ Run:
 
 from importlib.machinery import SourceFileLoader
 from importlib.util import module_from_spec, spec_from_loader
+import hashlib
 import io
 import json
 import os
@@ -25,6 +26,9 @@ import unittest
 
 REPO = Path(__file__).resolve().parents[3]
 HELPER_PATH = REPO / "packages" / "presentation" / "plasma-fusion-presentation"
+# Expected baselines, computed apart from the helper: the SHA-256 of "original" and of no input.
+ORIGINAL_DIGEST = "sha256:" + hashlib.sha256(b"original").hexdigest()
+EMPTY_DIGEST = "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
 
 
 def load_helper():
@@ -261,13 +265,14 @@ class PresentationHelperTests(unittest.TestCase):
         self.script_file = Path(self.tmp.name) / "main.qml"
         self.script_file.write_text("import QtQuick\nItem {}\n", encoding="utf-8")
         self.fake = FakeSystem(script_path=str(self.script_file))
+        self.env_extra = {}
 
     def tearDown(self):
         self.tmp.cleanup()
 
     def _run_cli(self, argv):
         buf = io.StringIO()
-        env = {"XDG_CONFIG_HOME": str(self.cfg_dir), "HOME": self.tmp.name}
+        env = {"XDG_CONFIG_HOME": str(self.cfg_dir), "HOME": self.tmp.name, **self.env_extra}
         code = self.mod.main(
             argv,
             runner=self.fake.run,
@@ -996,7 +1001,7 @@ class PresentationHelperTests(unittest.TestCase):
                 original = self._user_script_with_unsaved_list()
                 self.fake.run = original
                 self.assertEqual(self._state()["applied"]["pendingExcludedAppsOver"],
-                                 self.mod._UNSET_SENTINEL if before is None else before)
+                                 "absent" if before is None else EMPTY_DIGEST)
                 self.fake.kconfig[self._list_key] = after
                 _, retried = self._run_cli(["retry", "--session", self._state()["session"]])
                 self.assertEqual(self.fake.kconfig[self._list_key], after)
@@ -1079,7 +1084,7 @@ class PresentationHelperTests(unittest.TestCase):
         self.fake.kconfig[self._list_key] = "original"
         original = self._failing_list_writes(change_to="newer")
         self.assertEqual(self._run_cli(["enter", "--excluded-apps", "editor"])[1]["failedEnterSteps"], ["excludeApps"])
-        self.assertEqual(self._state()["applied"]["pendingExcludedAppsOver"], "original")
+        self.assertEqual(self._state()["applied"]["pendingExcludedAppsOver"], ORIGINAL_DIGEST)
         self.fake.run = original
         _, retried = self._run_cli(["retry", "--session", session])
         self.assertEqual(self.fake.kconfig[self._list_key], "newer")
@@ -1092,11 +1097,11 @@ class PresentationHelperTests(unittest.TestCase):
         original = self._failing_list_writes()
         self.assertEqual(self._run_cli(["enter", "--excluded-apps", "editor"])[1]["failedEnterSteps"], ["excludeApps"])
         self.assertEqual(self._run_cli(["retry", "--session", session])[1]["failedEnterSteps"], ["excludeApps"])
-        self.assertEqual(self._state()["applied"]["pendingExcludedAppsOver"], "original")
+        self.assertEqual(self._state()["applied"]["pendingExcludedAppsOver"], ORIGINAL_DIGEST)
         self.fake.run = original
         self._failing_list_writes(change_to="newer")
         self.assertEqual(self._run_cli(["retry", "--session", session])[1]["failedEnterSteps"], ["excludeApps"])
-        self.assertEqual(self._state()["applied"]["pendingExcludedAppsOver"], "original")
+        self.assertEqual(self._state()["applied"]["pendingExcludedAppsOver"], ORIGINAL_DIGEST)
         self.fake.run = original
         self._run_cli(["retry", "--session", session])
         self.assertEqual(self.fake.kconfig[self._list_key], "newer")
@@ -1118,11 +1123,149 @@ class PresentationHelperTests(unittest.TestCase):
 
         self.fake.run = run
         self.assertEqual(self._run_cli(["enter", "--excluded-apps", "editor"])[1]["failedEnterSteps"], ["excludeApps"])
-        self.assertEqual(self._state()["applied"]["pendingExcludedAppsOver"], "original")
+        self.assertEqual(self._state()["applied"]["pendingExcludedAppsOver"], ORIGINAL_DIGEST)
         self.fake.run = original
         _, retried = self._run_cli(["retry", "--session", session])
         self.assertEqual(self.fake.kconfig[self._list_key], "editor")
         self.assertEqual(retried.get("failedEnterSteps", []), [])
+
+    def test_a_literal_unset_marker_saved_in_kwin_is_kept(self):
+        session = self._session_next_to_users_script()
+        original = self._failing_list_writes()
+        self.assertEqual(self._run_cli(["enter", "--excluded-apps", "editor"])[1]["failedEnterSteps"], ["excludeApps"])
+        self.fake.run = original
+        self.fake.kconfig[self._list_key] = "__PF_UNSET__"  # a valid list token, saved in KWin
+        _, retried = self._run_cli(["retry", "--session", session])
+        self.assertEqual(self.fake.kconfig[self._list_key], "__PF_UNSET__")
+        self.assertTrue(any("dropped" in warning for warning in retried["warnings"]))
+
+    def test_a_long_list_saved_in_kwin_keeps_the_snapshot_readable(self):
+        session = self._session_next_to_users_script()
+        self.fake.kconfig[self._list_key] = "\u00e9" * 50000  # not limited like lists passed to the helper
+        longest = "a" * 512  # the longest list the helper accepts
+        original = self._failing_list_writes()
+        self.assertEqual(self._run_cli(["enter", "--excluded-apps", longest])[1]["failedEnterSteps"], ["excludeApps"])
+        self.fake.run = original
+        snapshot = self.cfg_dir / "plasmafusion-presentation-state.json"
+        self.assertLessEqual(snapshot.stat().st_size, 65536)
+        self.assertEqual(self._run_cli(["status"])[0], 0)
+        _, retried = self._run_cli(["retry", "--session", session])
+        self.assertEqual(self.fake.kconfig[self._list_key], longest, "an unchanged long list stays replaceable")
+        self.assertEqual(retried.get("failedEnterSteps", []), [])
+        self.assertEqual(self._run_cli(["exit"])[0], 0)
+
+    def test_exit_stopped_after_its_checkpoint_failed_offers_no_activation_retry(self):
+        original = self._failing(self._icons_call)
+        self.assertEqual(self._run_cli(["enter"])[1]["failedEnterSteps"], ["hideIcons"])
+        self.fake.run = original
+        session = self._state()["session"]
+        real_save = self.mod.save_state_atomic
+
+        def full_disk(path, payload):
+            raise OSError(28, "No space left on device")
+
+        self.mod.save_state_atomic = full_disk
+        self.fake.fail_on_call = self._dnd_write
+        try:
+            with self.assertRaises(RuntimeError):
+                self._run_cli(["exit"])
+        finally:
+            self.mod.save_state_atomic = real_save
+            self.fake.fail_on_call = None
+        _, status = self._run_cli(["status"])
+        self.assertFalse(status.get("canRetry", False), "the user was turning Presentation off")
+        self.fake.calls.clear()
+        self._run_cli(["retry", "--session", session])
+        self._run_cli(["enter"])
+        self.assertEqual(self._privacy_calls(), [])
+        code, exited = self._run_cli(["exit"])
+        self.assertEqual(code, 0)
+        self.assertFalse(exited["active"])
+        self.assertIsNone(self.fake.kconfig[("plasmanotifyrc", ("DoNotDisturb",), "Until")])
+
+    def _marker(self, session, directory=None):
+        return (directory or self.cfg_dir) / f"plasmafusion-presentation-{session}.retry"
+
+    def _session_with_failed_icons(self):
+        original = self._failing(self._icons_call)
+        _, entered = self._run_cli(["enter"])
+        self.fake.run = original
+        self.assertEqual(entered["failedEnterSteps"], ["hideIcons"])
+        return entered
+
+    def test_activation_retry_needs_the_sessions_marker_in_the_runtime_dir(self):
+        runtime = Path(self.tmp.name) / "runtime"
+        runtime.mkdir(mode=0o700)
+        self.env_extra["XDG_RUNTIME_DIR"] = str(runtime)
+        entered = self._session_with_failed_icons()
+        marker = self._marker(entered["session"], runtime)
+        self.assertTrue(entered["canRetry"])
+        self.assertEqual(stat.S_IMODE(marker.lstat().st_mode), 0o600)
+        self.assertEqual(marker.lstat().st_size, 0)
+        self.assertEqual(list(self.cfg_dir.glob("*.retry")), [])
+        self.assertEqual(self._run_cli(["exit"])[0], 0)
+        self.assertFalse(marker.exists())
+
+    def test_session_without_its_marker_can_only_be_turned_off(self):
+        """After logging out the marker in the runtime directory is gone."""
+        session = self._session_with_failed_icons()["session"]
+        self._marker(session).unlink()
+        snapshot = self._state()
+        _, status = self._run_cli(["status"])
+        self.assertTrue(status["partial"])
+        self.assertFalse(status.get("canRetry", False))
+        self.fake.calls.clear()
+        self.assertTrue(self._run_cli(["retry", "--session", session])[1]["retrySkipped"])
+        self.assertEqual(self._run_cli(["enter"])[0], 0)
+        code, refused = self._run_cli(["enter", "--excluded-apps", "editor"])
+        self.assertEqual(code, 1)
+        self.assertEqual(refused["error"], "retry_unavailable")
+        self.assertIn("The list of excluded apps was not saved.", refused["warnings"])
+        self.assertEqual(self._privacy_calls(), [])
+        self.assertEqual(self._list_writes(), [])
+        self.assertEqual(self._state(), snapshot)
+        code, exited = self._run_cli(["exit"])
+        self.assertEqual(code, 0)
+        self.assertFalse(exited["active"])
+        self.assertIsNone(self.fake.kconfig[("plasmanotifyrc", ("DoNotDisturb",), "Until")])
+
+    def test_session_whose_marker_cannot_be_created_offers_no_retry(self):
+        self.env_extra["XDG_RUNTIME_DIR"] = str(Path(self.tmp.name) / "missing")
+        entered = self._session_with_failed_icons()
+        self.assertTrue(entered["active"])
+        self.assertFalse(entered.get("canRetry", False))
+        self.fake.calls.clear()
+        self._run_cli(["retry", "--session", entered["session"]])
+        self.assertEqual(self._privacy_calls(), [])
+        self.assertEqual(self._run_cli(["exit"])[0], 0)
+
+    def test_only_a_regular_marker_allows_retry(self):
+        target = Path(self.tmp.name) / "elsewhere"
+        target.write_text("", encoding="utf-8")
+        for kind in ("symlink", "directory"):
+            with self.subTest(kind=kind):
+                session = self._session_with_failed_icons()["session"]
+                marker = self._marker(session)
+                marker.unlink()
+                if kind == "symlink":
+                    marker.symlink_to(target)
+                else:
+                    marker.mkdir()
+                self.assertFalse(self._run_cli(["status"])[1].get("canRetry", False))
+                self.fake.calls.clear()
+                self._run_cli(["retry", "--session", session])
+                self.assertEqual(self._privacy_calls(), [])
+                self.assertEqual(self._run_cli(["exit"])[0], 0, "turning off does not depend on the marker")
+                self.assertTrue(target.exists())
+                self.assertFalse(marker.is_symlink(), "exit removes a link, not what it points to")
+
+    def test_status_reads_a_literal_unset_marker_as_a_list(self):
+        self.fake.kconfig[self._list_key] = "__PF_UNSET__"
+        _, status = self._run_cli(["status"])
+        self.assertEqual(status["excludedApps"], "__PF_UNSET__")
+        self.assertTrue(status["excludedAppsKnown"])
+        self.fake.kconfig[self._list_key] = None
+        self.assertIn("keepassxc", self._run_cli(["status"])[1]["excludedApps"])
 
     def test_failed_list_update_replaces_an_older_unsaved_list(self):
         original = self._user_script_with_unsaved_list()

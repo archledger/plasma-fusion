@@ -21,6 +21,7 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 import errno
 import fcntl
+import hashlib
 import json
 import math
 import os
@@ -98,6 +99,45 @@ def state_file_path(env):
 
 def lock_file_path(env):
     return _config_home(env) / LOCK_FILENAME
+
+
+def _retry_marker(env, session):
+    """The empty file that lets a session retry activation, kept apart from its snapshot.
+
+    In the runtime directory it ends with the login session. Without one it sits next to the snapshot.
+    """
+    runtime = env.get("XDG_RUNTIME_DIR", "")
+    base = Path(runtime) if runtime.startswith("/") else _config_home(env)
+    return base / f"{KWIN_SCRIPT_NAME}-{session}.retry"
+
+
+def _allow_retry(env, session):
+    """Create the marker. If that fails, the session offers no activation retry."""
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0)
+    try:
+        os.close(os.open(_retry_marker(env, session), flags, 0o600))
+    except OSError:
+        pass
+
+
+def _retry_allowed(env, session):
+    """Only a regular file of this user's, for a valid session, allows activation retry."""
+    if session is None:
+        return False
+    try:
+        st = os.lstat(_retry_marker(env, session))
+    except OSError:
+        return False
+    return stat.S_ISREG(st.st_mode) and st.st_uid == os.geteuid()
+
+
+def _revoke_retry(env, session):
+    """Remove the marker. Unlinking needs no room for a new file and removes a link, not its target."""
+    if session is not None:
+        try:
+            os.unlink(_retry_marker(env, session))
+        except OSError:
+            pass  # Already gone, or it cannot be removed; turning Presentation off goes on.
 
 
 @contextmanager
@@ -767,15 +807,14 @@ def _build_status_payload(action, state, bridge, dry_run=False, virtual_screen_i
     reduced_motion = bridge.probe_reduced_motion()
     source_types = bridge.probe_screencast_source_types()
     virtual_screen_supported = bool(source_types is not None and (source_types & 4) != 0)
-    excluded_ok, excluded_raw = bridge.kread_checked(
-        "kwinrc", f"Script-{KWIN_SCRIPT_NAME}", "ExcludedApps", default=_UNSET_SENTINEL
-    )
-    if not excluded_ok:
+    listed = _read_list(bridge)
+    excluded_ok = listed is not None
+    if listed is None:
         excluded_apps = ""
-    elif excluded_raw == _UNSET_SENTINEL:
+    elif listed is False:
         excluded_apps = DEFAULT_EXCLUDED_APPS
     else:
-        excluded_apps = excluded_raw
+        excluded_apps = listed
     kwin_active_raw = bridge.kread("kwinrc", f"Script-{KWIN_SCRIPT_NAME}", "Active")
     kwin_script_active = kwin_active_raw.lower() == "true"
     kwin_script_loaded = bridge.probe_kwin_script_loaded()
@@ -854,8 +893,8 @@ def _build_status_payload(action, state, bridge, dry_run=False, virtual_screen_i
     elif active and persisted_failed:
         payload["partial"] = True
         payload["failedEnterSteps"] = persisted_failed
-        # An older helper's snapshot can also be a failed exit, which it did not mark.
-        payload["canRetry"] = session is not None
+        # An older helper's snapshot has no marker and can also be a failed exit, which it did not mark.
+        payload["canRetry"] = _retry_allowed(bridge.env, session)
     if planned is not None:
         payload["plannedActions"] = planned
     return payload
@@ -972,11 +1011,24 @@ def _reload_failed(applied, reloaded):
 
 
 def _read_list(bridge):
-    """The saved ExcludedApps, _UNSET_SENTINEL when the key is absent, or None if unreadable."""
-    ok, raw = bridge.kread_checked(
-        "kwinrc", f"Script-{KWIN_SCRIPT_NAME}", "ExcludedApps", default=_UNSET_SENTINEL
-    )
+    """The saved ExcludedApps, False when the key is absent, or None if unreadable."""
+    group = f"Script-{KWIN_SCRIPT_NAME}"
+    ok, raw = bridge.kread_checked("kwinrc", group, "ExcludedApps", default=_UNSET_SENTINEL)
+    if ok and raw == _UNSET_SENTINEL:
+        # The sentinel is also a valid list, so a second default tells the two apart.
+        ok, raw = bridge.kread_checked("kwinrc", group, "ExcludedApps", default=_UNSET_SENTINEL + "_")
+        if ok and raw == _UNSET_SENTINEL + "_":
+            return False
     return raw if ok else None
+
+
+def _list_digest(listed):
+    """A fixed-size stand-in for a list read from KWin, whose length the helper does not limit."""
+    if listed is None:
+        return None
+    if listed is False:
+        return "absent"
+    return "sha256:" + hashlib.sha256(listed.encode("utf-8", "surrogatepass")).hexdigest()
 
 
 def _save_list(bridge, applied, value):
@@ -991,7 +1043,7 @@ def _write_list(bridge, applied, value, before):
         # The newest list replaces an older pending one. A retry writes it only over the list read
         # before this attempt, so a list saved since, also in KWin's own settings, is kept.
         applied["pendingExcludedApps"] = value
-        applied["pendingExcludedAppsOver"] = before
+        applied["pendingExcludedAppsOver"] = _list_digest(before)
         return False
     applied.pop("pendingExcludedApps", None)
     applied.pop("pendingExcludedAppsOver", None)
@@ -1008,7 +1060,7 @@ def _replay_pending_list(bridge, applied):
         return False
     if current != pending:
         over = applied.get("pendingExcludedAppsOver")
-        if over is None or current != over:
+        if over is None or _list_digest(current) != over:
             # A newer list may have been saved since; do not replace it with an older request.
             bridge.warnings.append("An unsaved list of excluded apps was dropped because the saved list may have changed.")
         else:
@@ -1037,6 +1089,20 @@ def _retry_settings(action, state, state_path, bridge, custom_excluded=None):
             )
         return payload
     pending_retry = list(applied.get("failedEnterSteps") or [])
+    if (pending_retry or custom_excluded is not None) and not _retry_allowed(bridge.env, _session_of(state)):
+        # Without its marker this may be an exit that stopped before its snapshot could be saved,
+        # so nothing it was turning off is reapplied. Turning Presentation off still restores.
+        if custom_excluded is not None:
+            bridge.warnings.append("The list of excluded apps was not saved.")
+        payload = _build_status_payload(action, state, bridge)
+        payload["retrySkipped"] = True
+        if custom_excluded is not None:
+            payload["error"] = "retry_unavailable"
+            payload["message"] = (
+                "This Presentation session can no longer reapply settings, so the list of excluded apps "
+                "was not saved. Turn Presentation off, or use update-apps."
+            )
+        return payload
     if pending_retry or custom_excluded is not None:
         prev_ex = state.get("previous", {}).get("excludeApps", {})
         prev_plugin_enabled = str(prev_ex.get("pluginEnabledRaw", ""))
@@ -1199,6 +1265,7 @@ def _start_presentation(state_path, bridge, options, custom_excluded, reduced_mo
 
     # 2. Persist state BEFORE mutating any system setting so crashes stay recoverable.
     save_state_atomic(state_path, state)
+    _allow_retry(bridge.env, state["session"])
     failed_enter = []
 
     # 3. Subsystem 1: Strict Do Not Disturb.
@@ -1319,6 +1386,9 @@ def cmd_exit(args, state_path, bridge):
             planned.append("dnd_restore")
         return _build_status_payload("exit", state, bridge, dry_run=True, planned=planned)
 
+    # Revoke activation retry first. The marker is not part of the snapshot, and removing it needs no
+    # room for a new file, unlike the checkpoint below.
+    _revoke_retry(bridge.env, _session_of(state))
     if not applied.get("failedRestoreSteps"):
         # Record the exit before changing anything, so one stopped part-way is resumed as a restore
         # rather than offered as an activation retry. Turning Presentation off must not depend on it.
@@ -1609,11 +1679,8 @@ def main(
                 )
             state = load_state(st_path)
             # A page names the session it showed. If another one replaced it since, act on nothing.
-            stale = args.session is not None and _session_of(state) != args.session
-            # Without an identifier an older helper wrote the snapshot, and it did not mark a failed
-            # exit, so retrying activation could reapply settings the user was turning off.
-            ambiguous = not args.restore and bool(state and state.get("active")) and _session_of(state) is None
-            if stale or ambiguous:
+            # Activation retry also needs the session's marker, which _retry_settings checks.
+            if args.session is not None and _session_of(state) != args.session:
                 payload = _build_status_payload("retry", state, bridge)
                 payload["retrySkipped"] = True
                 return payload
