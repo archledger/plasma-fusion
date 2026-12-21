@@ -102,11 +102,13 @@ def main():
                     help="delay each --act step via QTest.qWait by this many ms (regression hook for interaction gates)")
     ap.add_argument("--key-dropdown", nargs=2, metavar=("N", "KEY"),
                     help="first give the Nth drop-down the focus and press KEY in it (Qt's key name: Down, Up, End)")
-    ap.add_argument("--sharing", default="", choices=("", "show", "toggle", "escape", "cancel", "picker-cancel", "save"),
+    ap.add_argument("--sharing", default="",
+                    choices=("", "show", "toggle", "escape", "cancel", "picker-cancel", "save", "reopen"),
                     help="open Export for sharing's preview with the keyboard and print it with its Tab order"
                          " (REPORT_SHARING), then: show keeps it open for the picture, toggle checks both choices with"
                          " the keyboard, escape and cancel close it, picker-cancel and save choose Save Copy… and"
-                         " cancel or accept the file picker")
+                         " cancel or accept the file picker, reopen chooses Save Copy…, cancels the picker and"
+                         " presses Preview… again before the preview has closed, then presses the new one's Cancel")
     args = ap.parse_args()
 
     config_home = tempfile.mkdtemp(prefix="pfkm-cfg-", dir=os.environ.get("PFKM_TMP"))
@@ -869,6 +871,7 @@ QQC2.ApplicationWindow {
         top = sharing_top() if dialog.property("opened") else None
         at = top.mapToScene(top.boundingRect().topLeft()) if top is not None else None
         return {"open": bool(dialog.property("opened")), "title": dialog.property("title"),
+                "intro": next((i.property("text") for i in sharing_items("sharingIntro")), None) if top is not None else None,
                 "geometry": {"x": at.x(), "y": at.y(), "width": top.width(), "height": top.height(),
                              "windowWidth": win.width(), "windowHeight": win.height()} if top is not None else None,
                 "labels": [i.property("text") for i in sharing_items("sharingSectionLabel") if i.isVisible()],
@@ -879,14 +882,16 @@ QQC2.ApplicationWindow {
                 "pickerOpen": bool(page_evaluate("sharingFileDialog.visible")),
                 "include": dict(kcm.include), "calls": list(kcm.calls)}
 
+    def sharing_preview_button():
+        from PySide6.QtQuick import QQuickItem
+        rows = [i for i in root.findChildren(QQuickItem)
+                if i.metaObject().className().startswith("ActionRow_QMLTYPE") and i.property("text") == "Export for sharing"]
+        return next(c for c in rows[0].findChildren(QQuickItem) if c.property("text") == "Preview…")
+
     def sharing_start():
         nonlocal sharing_done
         try:
-            from PySide6.QtQuick import QQuickItem
-            rows = [i for i in root.findChildren(QQuickItem)
-                    if i.metaObject().className().startswith("ActionRow_QMLTYPE") and i.property("text") == "Export for sharing"]
-            button = next(c for c in rows[0].findChildren(QQuickItem) if c.property("text") == "Preview…")
-            sharing_press(button)
+            sharing_press(sharing_preview_button())
             QTimer.singleShot(600, sharing_report)
         except Exception:
             import traceback
@@ -914,6 +919,12 @@ QQC2.ApplicationWindow {
                 sharing_press(sharing_button("Cancel"))
             elif args.sharing in ("picker-cancel", "save"):
                 sharing_press(sharing_button("Save Copy…"))
+            elif args.sharing == "reopen":
+                # All before the preview has finished closing (its closing animation).
+                from PySide6.QtCore import QMetaObject
+                sharing_press(sharing_button("Save Copy…"))
+                page_evaluate("sharingFileDialog.reject()")
+                QMetaObject.invokeMethod(sharing_preview_button(), "click")
             print("REPORT_SHARING " + json.dumps({"before": state}))
             QTimer.singleShot(600, sharing_after)
         except Exception:
@@ -921,9 +932,20 @@ QQC2.ApplicationWindow {
             traceback.print_exc()
             sharing_done = True
 
+    reopened = {}
+
     def sharing_after():
         nonlocal sharing_done
         try:
+            if args.sharing == "reopen" and not reopened:
+                # The preview opened again: its own Cancel (clicked: the file picker took the
+                # window's keyboard focus), then the report.
+                from PySide6.QtCore import QMetaObject
+                reopened.update(open=bool(root.findChild(QObject, "sharingDialog").property("opened")),
+                                calls=list(kcm.calls))
+                QMetaObject.invokeMethod(sharing_button("Cancel"), "click")
+                QTimer.singleShot(600, sharing_after)
+                return
             picker = bool(page_evaluate("sharingFileDialog.visible"))
             if args.sharing == "picker-cancel":
                 page_evaluate("sharingFileDialog.reject()")
@@ -932,12 +954,12 @@ QQC2.ApplicationWindow {
             after = sharing_state()
             after["pickerOpenedBySave"] = picker
             after["documents"] = QUrl.fromLocalFile(os.path.join(config_home, "Documents")).toString()
+            after["reopened"] = reopened or None
             print("REPORT_SHARING_AFTER " + json.dumps(after))
         except Exception:
             import traceback
             traceback.print_exc()
-        finally:
-            sharing_done = True
+        sharing_done = True
 
     if args.sharing:
         QTimer.singleShot(500, sharing_start)

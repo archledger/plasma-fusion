@@ -3893,20 +3893,26 @@ def _share_private_name_layouts():
     return layouts
 
 
-# Quick Keys the settings module's filter cannot read (Qt's JSON parser): NaN or Infinity, a
-# number beyond a double's range either way, or U+001C to U+001F with nothing else but blanks.
-# Both tools refuse them for sharing.
+# Quick Keys nested deeper than Qt's JSON parser reads (1024 arrays and objects), the second far
+# past what Python's parser can recurse through.
+SHARE_DEEP_QUICK_KEYS = tuple('[{"key":"ed","x":' + "[" * depth + "]" * depth + "}]" for depth in (1023, 200000))
+# Quick Keys the settings module's filter cannot read (Qt's JSON parser): NaN or Infinity, also
+# nested, a number beyond a double's range either way, U+001C to U+001F with nothing else but
+# blanks, or nested too deep. Both tools refuse them for sharing.
 SHARE_MALFORMED_QUICK_KEYS = (
     "\x1c", " \x1d\t", "\x1e\x1f", "[NaN]", "[Infinity]", "[-Infinity]",
     '[{"key":"ed","target":"app:org.kde.kate.desktop","n":1e400}]', "[" + "9" * 400 + "]",
     '[{"key":"ws","target":"workspace-set:wsslugq7x","n":-1e999}]', "[1e-400]", "[2e-324]",
-)
-# Quick Keys both read: blank (kept as it is), the edges of a double, a surrogate pair, and a lone
-# surrogate escape kept next to a Quick Key that opens a set (written back as the escape).
+    '[{"key":"ed","x":{"y":[1,{"z":NaN}]}}]',
+) + SHARE_DEEP_QUICK_KEYS
+# Quick Keys both read: blank (kept as it is), the edges of a double, a surrogate pair, a lone
+# surrogate escape and 1024 levels of nesting, each kept next to a Quick Key that opens a set
+# (written back without it, the escape as an escape).
 SHARE_READABLE_QUICK_KEYS = (
     "", " \t\n", '[{"key":"ed","target":"app:org.kde.kate.desktop","label":"Ed","n":1.5e300}]',
     '[{"key":"ed","target":"app:org.kde.kate.desktop","label":"\\ud83d\\ude00","n":3e-324,"z":0e-400}]',
     '[{"key":"ed","label":"\\ud800"},{"key":"ws","target":"workspace-set:wsslugq7x"}]',
+    '[{"key":"ed","x":' + "[" * 1022 + "]" * 1022 + '},{"key":"ws","target":"workspace-set:wsslugq7x"}]',
 )
 
 
@@ -4014,7 +4020,7 @@ class SharingFilterUnitTests(unittest.TestCase):
         for raw in SHARE_MALFORMED_QUICK_KEYS:
             layout = _share_layout()
             self._keys(layout, 0, 0)["quickKeys"] = raw
-            with self.subTest(raw=raw):
+            with self.subTest(raw=raw[:80]):
                 with self.assertRaises(ValueError) as ctx:
                     self.mod.filter_workspace_set_references(layout)
                 self.assertIn("quickKeys", str(ctx.exception))
@@ -4024,7 +4030,7 @@ class SharingFilterUnitTests(unittest.TestCase):
         for raw in SHARE_READABLE_QUICK_KEYS:
             layout = _share_layout()
             self._keys(layout, 0, 0)["quickKeys"] = raw
-            with self.subTest(raw=raw):
+            with self.subTest(raw=raw[:80]):
                 filtered, removed = self.mod.filter_workspace_set_references(layout)
                 text = self._keys(filtered, 0, 0)["quickKeys"]
                 text.encode("utf-8")
@@ -4556,6 +4562,41 @@ bash "{cli}" export "{included}" --for-sharing --include-workspace-sets
                         text = f.read()
                     self.assertIn("cannot export for sharing", text)
                     _assert_no_share_markers(self, text, SHARE_PRIVATE_NAME_MARKERS, f"{kind} output")
+        with open(share, "rb") as f:
+            self.assertEqual(f.read(), b"earlier export\n", "a refused export leaves the destination unchanged")
+
+    def test_quick_keys_nested_too_deep_are_refused_without_a_traceback(self):
+        cli = os.path.join(self.pkg, "bin", "plasma-fusion")
+        stub = os.path.join(self.pkg, "share", "plasma", "look-and-feel", "org.plasmafusion.dark.desktop",
+                            "contents", "layouts", "export-layout.js")
+        share = os.path.join(self.tmp, "share.json")
+        lines = [f"printf 'earlier export\\n' >\"{share}\""]
+        for index, raw in enumerate(SHARE_DEEP_QUICK_KEYS):
+            layout = _share_layout()
+            layout["panels"][0]["widgets"][0]["config"][0]["keys"]["quickKeys"] = raw
+            source = os.path.join(self.tmp, f"export-layout-deep-{index}.js")
+            with open(source, "w", encoding="utf-8") as f:
+                f.write(f"print(JSON.stringify({json.dumps(layout)}));\n")
+            out = os.path.join(self.tmp, f"deep-{index}")
+            lines += [
+                f'cp "{source}" "{stub}"',
+                f'rc=0; bash "{cli}" export --for-sharing --dry-run >"{out}.preview" 2>&1 || rc=$?; echo "$rc" >"{out}.rc"',
+                f'rc=0; bash "{cli}" export "{share}" --for-sharing >"{out}.export" 2>&1 || rc=$?; echo "$rc" >>"{out}.rc"',
+            ]
+        proc, _lay, _kga, _calls = self._run_on_private_bus(self.mock_layout, {"components": {}}, "\n".join(lines) + "\n")
+        self.assertEqual(proc.returncode, 0, f"STDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}")
+        for index in range(len(SHARE_DEEP_QUICK_KEYS)):
+            out = os.path.join(self.tmp, f"deep-{index}")
+            with self.subTest(depth=index):
+                with open(f"{out}.rc", encoding="utf-8") as f:
+                    self.assertEqual(f.read().split(), ["1", "1"], "the preview and the export are refused")
+                for kind in ("preview", "export"):
+                    with open(f"{out}.{kind}", encoding="utf-8") as f:
+                        text = f.read()
+                    self.assertIn("cannot export for sharing", text)
+                    self.assertIn("quickKeys setting cannot be read", text)
+                    self.assertNotIn("Traceback", text)
+                    self.assertLess(len(text), 1000, "one line, not the value")
         with open(share, "rb") as f:
             self.assertEqual(f.read(), b"earlier export\n", "a refused export leaves the destination unchanged")
 

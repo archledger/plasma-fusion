@@ -849,12 +849,15 @@ that read in memory and writes no file; the dialog shows each section as a count
 with the names of `plasma-fusion export --dry-run` (`sharingSections`), never a snippet's text, a
 set's name or ID, a path or the shell's output. The clipboard snippets and the Workspace Sets stay
 out unless their box is checked (`sharingIncludeSnippets`, `sharingIncludeWorkspaceSets`, both
-unchecked at each preview); the keyboard starts at the first box. "Save Copy…" asks for a file
+unchecked at each preview); the keyboard starts at the first box. The dialog says that "Save
+Copy…" saves the copy as a file on this computer and sends nothing. "Save Copy…" asks for a file
 (Documents and `plasma-fusion-settings-for-sharing.json` by default) and `exportForSharing` writes
 the copy the preview showed, atomically and owner-only as an export does. A change made after the
 preview (a setting applied, a snippet or set added, the panels changed) is not in it. Cancel,
 Escape, a click outside the dialog and a cancelled file dialog drop the read
-(`cancelSharingExport`); saving drops it too, so each copy has its own preview.
+(`cancelSharingExport`); saving drops it too, so each copy has its own preview. Each "Preview…"
+starts as not choosing a file, so a preview opened again before the last one had closed (its Save
+Copy… cut short) still drops its read when it is cancelled.
 
 Without the Workspace Sets the copy also leaves out what opens one, by the rules of
 `filter_workspace_set_references` in `tools/device/profile-io.py`: the entries naming a set's
@@ -981,19 +984,28 @@ Tests:
   of `--dry-run`); a set named by an icon widget's `url` or by an App Pair refused, naming only the
   widget type and key or the section; panel and widget settings named after a set, a widget type
   holding personal text, and Quick Keys at the edges of what Qt reads (NaN, out of a double's
-  range, U+001C to U+001F, a lone surrogate escape), each taken or refused by the module and the
+  range, U+001C to U+001F, a lone surrogate escape, 1024 levels of nesting and more, up to far past
+  what Python's parser recurses through), each taken or refused by the module and the
   CLI's filter alike, the copies' Quick Keys the same, no name repeated, the refused copy not
   written; a 9 MiB dock pin that opens a set: too large for a full
   export, the copy without the sets saved; Workspace Sets that cannot be read; a missing folder and
   a symbolic link refused without a path; cancelling; a second copy without a new preview refused;
   changes after the preview (a snippet, a set, the panels, a setting) not in the copy; the copy
-  imported by someone with snippets and Workspace Sets of their own leaves both as they were. No
-  message or property read in these runs holds a marker or a test path.
+  imported by someone with Quick Keys, pins, a tile order, snippets and Workspace Sets of their own
+  (an `import-layout.js` stand-in that empties their panels and makes the copy's widgets with
+  their settings, as `profile_io_test.py`'s round trip): every setting of the copy's widgets in
+  place, its Quick Keys without the set's, its pins and tile order, none of the sender's markers,
+  the recipient's widgets gone, their snippets and local Quick Settings state given back, their
+  set store and set entry unchanged byte for byte. No message or property read in these runs holds
+  a marker or a test path.
 - `tests/page_layout_test.py` (CI `build`, `offscreen_preview.py --sharing` with a stand-in
   module): the preview opened with Space shows every section's count, both boxes unchecked and the
   focus on the first; Tab goes to the second box, Save Copy…, Cancel and Close; Space on a box adds
   its section; Escape, Cancel and a cancelled file dialog call `cancelSharingExport`, Save Copy…
-  and the file dialog `exportForSharing`; a copy that cannot be made says why and cannot be saved;
+  and the file dialog `exportForSharing`; Save Copy…, the file dialog cancelled and Preview…
+  pressed again before the preview had closed: the new preview's Cancel calls
+  `cancelSharingExport`; the dialog says the copy is a file on this computer and nothing is sent;
+  a copy that cannot be made says why and cannot be saved;
   sets that cannot be read cannot be chosen; no snippets box without Quick Settings; the dialog
   fits a 420 px window and 15 pt text (it scrolls, the buttons stay), with no QML warning.
 - `tests/fuzz-kcmctl.sh` (ctest `kcmctl-fuzz`): every other round imports a random settings file

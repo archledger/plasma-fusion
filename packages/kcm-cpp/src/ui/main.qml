@@ -1268,6 +1268,9 @@ KCM.SimpleKCM {
                         buttonIcon: "document-share"
                         enabled: kcm.shellRunning && kcm.settingsFileAvailable && !kcm.busy
                         onTriggered: {
+                            // A new preview is not choosing a file, even when the last one's Save
+                            // Copy… was cut short before that preview had closed.
+                            sharingDialog.choosingFile = false;
                             if (kcm.previewSharingExport()) {
                                 sharingDialog.open();
                             }
@@ -1394,9 +1397,10 @@ KCM.SimpleKCM {
             spacing: Kirigami.Units.largeSpacing
 
             QQC2.Label {
+                objectName: "sharingIntro"
                 Layout.fillWidth: true
                 wrapMode: Text.WordWrap
-                text: i18nc("@info", "The copy holds these settings, read just now. Nothing is saved until you choose where.")
+                text: i18nc("@info", "The copy holds these settings, read just now. Save Copy… saves it as a file on this computer; nothing is sent anywhere.")
             }
             GridLayout {
                 Layout.fillWidth: true

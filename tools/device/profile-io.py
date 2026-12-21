@@ -3322,7 +3322,8 @@ def _sharing_setting_name(wtype, key):
 
 
 # Python's json takes what Qt's JSON parser (the settings module's copy for sharing) refuses: NaN
-# and Infinity, and numbers beyond a double's range, too large or a non-zero one that rounds to 0.
+# and Infinity, numbers beyond a double's range, too large or a non-zero one that rounds to 0, and
+# nesting deeper than QT_JSON_NESTING_LIMIT (far deeper, it raises RecursionError).
 def _refuse_json_constant(name):
     raise ValueError(f"{name} is not a JSON number")
 
@@ -3344,6 +3345,20 @@ def _json_int_in_range(text):
     return value
 
 
+# Qt's JSON parser reads at most this many arrays and objects inside one another.
+QT_JSON_NESTING_LIMIT = 1024
+
+
+def _json_nesting(value):
+    deepest, stack = 0, [(value, 1)]
+    while stack:
+        item, depth = stack.pop()
+        if isinstance(item, (list, dict)):
+            deepest = max(deepest, depth)
+            stack.extend((child, depth + 1) for child in (item.values() if isinstance(item, dict) else item))
+    return deepest
+
+
 def _drop_set_quick_keys(raw, where):
     # Blank as Qt's trimmed() sees it: Python's strip() also takes U+001C to U+001F.
     if not raw.strip() and not any("\x1c" <= ch <= "\x1f" for ch in raw):
@@ -3351,9 +3366,9 @@ def _drop_set_quick_keys(raw, where):
     try:
         entries = json.loads(raw, parse_constant=_refuse_json_constant, parse_float=_json_float_in_range,
                              parse_int=_json_int_in_range)
-    except ValueError:
+    except (ValueError, RecursionError):
         entries = None
-    if not isinstance(entries, list):
+    if not isinstance(entries, list) or _json_nesting(entries) > QT_JSON_NESTING_LIMIT:
         raise ValueError(f"{where} cannot be read, so the Workspace Sets it opens cannot be removed")
     kept = [entry for entry in entries if not _names_workspace_set(json.dumps(entry, ensure_ascii=False))]
     if len(kept) == len(entries):

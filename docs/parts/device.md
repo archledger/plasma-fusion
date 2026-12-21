@@ -72,8 +72,8 @@ lists, split at the commas no backslash escapes, as KF 6.33's `deserializeList` 
 `org.plasmafusion.workspaceset-ID.desktop` or `workspace-set:ID` in any letter case. The other
 entries keep their exact text. A set named anywhere else in the panels or in another section (an
 App Pair that opens one, for example), or Quick Keys the settings module cannot read either (not a
-JSON array, NaN or Infinity, a number beyond a double's range, or U+001C to U+001F with only
-blanks), stops the export with exit 1. The message names the section, or the widget type and key
+JSON array, NaN or Infinity, a number beyond a double's range, U+001C to U+001F with only
+blanks, or more than 1024 arrays and objects inside one another), stops the export with exit 1. The message names the section, or the widget type and key
 only for the settings these rules know (the dock's and launcher's above, and the Icon widget's
 `url`); another setting name or widget type is text from the panels and is not repeated, nor is
 any value. A kept Quick Key with a lone surrogate escape gets the escape back, as the launcher
@@ -97,7 +97,8 @@ Tests: `SharingFilterUnitTests`, `SharingExportOfflineTests` and `SharingExportO
 `profile_io_test.py` seed distinct markers in every place a snippet or set appears and search the
 whole output, the preview and the messages for them in any letter case; panel and widget settings
 named after a set, or a widget type holding personal text, are refused by `--dry-run` and the
-export without the name in any message and without a write.
+export without the name in any message and without a write, and so are Quick Keys nested deeper
+than Qt reads, with one line and no traceback.
 
 The order of a run: backup, "My previous desktop", install, Global Theme, **layout migration**
 (inside the plasmashell restart the run needs anyway), fonts and cursor (first run only), workspaces,

@@ -124,6 +124,14 @@ def sharing_checks():
     check(not after["open"] and after["calls"] == [["previewSharingExport"],
                                                     ["exportForSharing", after["documents"] + "/plasma-fusion-settings-for-sharing.json"]],
           "sharing: Save Copy… and the file picker save the copy, by default in Documents (%s)" % after["calls"])
+    _, after, _ = sharing("reopen")
+    dropped = [["previewSharingExport"], ["cancelSharingExport"]]
+    check((after["reopened"] or {}).get("open") is True and (after["reopened"] or {}).get("calls") == dropped + [["previewSharingExport"]]
+          and not after["open"] and not after["pickerOpen"] and after["calls"] == dropped * 2,
+          "sharing: the picker cancelled and the preview opened again before it closed: the new one's Cancel drops"
+          " what it read (%s)" % after)
+    check(before["intro"] is not None and "file on this computer" in before["intro"] and "nothing is sent" in before["intro"],
+          "sharing: the preview says Save Copy… makes a file on this computer (%s)" % before["intro"])
 
     problem = "The org.kde.plasma.icon widget's url setting opens a Workspace Set in a way that cannot be removed safely."
     before, _, _ = sharing("show", "--state", "sharingProblemText=" + problem)

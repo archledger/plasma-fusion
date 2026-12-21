@@ -1261,46 +1261,115 @@ LAYOUT=$share/layout-shell.json session share-late "call previewSharingExport" \
   "set sharingIncludeSnippets true" "set sharingIncludeWorkspaceSets true" "get sharingSections" \
   "call exportForSharing $share/late.json"
 check "sharing: changes after the preview are not in the copy" python3 "$share/share-check.py" "$top" late
-# The copy, as saved, imported by someone with snippets and Workspace Sets of their own: the
-# sections it leaves out are not cleared. This import-layout.js stand-in keeps the recipient's
-# panels (the one before it fails its add step, for "addfail" above).
-python3 - "$share" "$work/config-recipient" <<'PY'
+# The copy, as saved, imported by someone with snippets, Quick Keys, pins, a tile order and
+# Workspace Sets of their own, none of the sender's (as profile_io_test.py's
+# test_sharing_round_trip_keeps_the_recipients_snippets_and_sets).
+recipient_entry=$work/data/applications/org.plasmafusion.workspaceset-recipq8r.desktop
+python3 - "$share" "$work/config-recipient" "$recipient_entry" <<'PY'
 import json, os, sys
-share, config = sys.argv[1:3]
-shell = json.load(open(f"{share}/layout-shell.json"))
+share, config, entry = sys.argv[1:4]
 mine = [{"id": "recipq8r", "title": "RecipSnipQ8r", "tags": [], "body": "RecipSnipQ8r"}]
-shell["panels"][0]["widgets"][1]["config"]["General"]["clipboardSnippets"] = json.dumps(mine)
-json.dump(shell, open(f"{share}/layout-recipient.json", "w"))
+keys = [{"key": "rc", "target": "app:org.kde.kcalc.desktop", "label": "RecipQkQ8r"}]
+json.dump({"knownWidgetTypes": ["org.plasmafusion.launcher", "org.plasmafusion.quicksettings", "org.plasmafusion.dock"],
+           "desktops": [{"id": 1, "widgets": []}],
+           "panels": [{"id": 2, "location": "top", "widgets": [
+                          {"id": 3, "type": "org.plasmafusion.launcher", "config": {"General": {"quickKeys": json.dumps(keys), "staleQ8r": "x"}}},
+                          {"id": 4, "type": "org.plasmafusion.quicksettings", "config": {"General": {
+                              "sharedRevision": "5", "tileOrder": "wifi", "clipboardSnippets": json.dumps(mine),
+                              "lastVpnConnection": "RecipVpnQ8r", "staleQ8r": "x"}}}]},
+                      {"id": 5, "location": "bottom", "widgets": [
+                          {"id": 6, "type": "org.plasmafusion.dock", "config": {"General": {
+                              "launchers": "applications:org.kde.kcalc.desktop", "staleQ8r": "x"}}}]}]},
+          open(f"{share}/layout-recipient.json", "w"))
 os.makedirs(config)
 store = json.load(open(f"{os.path.dirname(share)}/config-share/plasmafusion-workspacesets.json"))
-store["sets"][0].update(id="recipq8r", name="RecipSetQ8r")
+store["sets"][0].update(id="recipq8r", name="RecipSetQ8r", desktopEntry=True)
 json.dump(store, open(f"{config}/plasmafusion-workspacesets.json", "w"))
+with open(entry, "w", encoding="utf-8") as f:
+    f.write("[Desktop Entry]\nType=Application\nName=RecipSetQ8r\nX-PlasmaFusion-WorkspaceSet=recipq8r\n")
 PY
 cp "$work/config-recipient/plasmafusion-workspacesets.json" "$share/recipient-store.json"
+cp "$recipient_entry" "$share/recipient-entry.desktop"
+find "$work/data/applications" -name 'org.plasmafusion.workspaceset-*' -printf '%f\n' | sort >"$share/recipient-entries.list"
 cp "$layouts/import-layout.js" "$share/import-layout-before.js"
+# The stand-in shell cannot make panels: this import-layout.js empties the recipient's in its remove
+# step and makes the copy's widgets, with their settings, in them in its add step. The recipient's
+# Quick Settings widget and its snippets are gone until the module gives them back.
 cat >"$layouts/import-layout.js" <<'JS'
+var ps = panels();
 if (PHASE === "remove") {
-    print(JSON.stringify({ removed: 0 }));
+    for (var i = 0; i < ps.length; ++i) {
+        var ws = ps[i].widgets();
+        for (var j = ws.length - 1; j >= 0; --j) ws[j].remove();
+    }
+    print(JSON.stringify({ removed: ps.length }));
 } else {
-    print(JSON.stringify({ panels: LAYOUT.panels.length, widgets: 0, screens: 1, notInstalled: [], leftOut: 0, keys: [] }));
+    var made = 0;
+    for (var i = 0; i < LAYOUT.panels.length && i < ps.length; ++i) {
+        var want = LAYOUT.panels[i].widgets;
+        for (var j = 0; j < want.length; ++j) {
+            var w = ps[i].addWidget(want[j].type);
+            ++made;
+            for (var g = 0; g < want[j].config.length; ++g) {
+                w.currentConfigGroup = want[j].config[g].group;
+                for (var k in want[j].config[g].keys) w.writeConfig(k, want[j].config[g].keys[k]);
+            }
+        }
+    }
+    print(JSON.stringify({ panels: LAYOUT.panels.length, widgets: made, screens: screenCount, notInstalled: [], leftOut: 0, keys: [] }));
 }
 JS
 XDG_CONFIG_HOME=$work/config-recipient LAYOUT=$share/layout-recipient.json session share-import "call importSettings $share/share.json"
 cp "$share/import-layout-before.js" "$layouts/import-layout.js"
-check "sharing: an imported copy keeps the recipient's snippets and Workspace Sets" python3 - "$work" "$share" <<'PY'
-import json, sys
-work, share = sys.argv[1:3]
+check "sharing: an imported copy replaces the panels and keeps the recipient's snippets and Workspace Sets" \
+  python3 - "$work" "$share" "$recipient_entry" <<'PY'
+import json, os, sys
+work, share, entry = sys.argv[1:4]
+markers = json.load(open(f"{share}/markers.json"))
 log = open(f"{work}/share-import.log", encoding="utf-8").read().splitlines()
 errors = [line for line in log if line.startswith("kcmctl: errorText=")]
-qs = json.load(open(f"{work}/layout.json"))["panels"][0]["widgets"][1]["config"]["General"]
-snippets = json.loads(qs["clipboardSnippets"])
-store = open(f"{work}/config-recipient/plasmafusion-workspacesets.json").read()
-ok = (errors == ["kcmctl: errorText="] and [s["title"] for s in snippets] == ["RecipSnipQ8r"]
-      and store == open(f"{share}/recipient-store.json").read())
-if not ok:
-    print("  ", errors, snippets, store[:200])
-sys.exit(0 if ok else 1)
+shared = json.load(open(f"{share}/share.json"))
+after = json.load(open(f"{work}/layout.json"))
+wrong = []
+def want(ok, what):
+    if not ok:
+        wrong.append(what)
+want(errors == ["kcmctl: errorText="], f"no error: {errors}")
+want([[w["type"] for w in p["widgets"]] for p in after["panels"]]
+     == [["org.plasmafusion.launcher", "org.plasmafusion.quicksettings"], ["org.plasmafusion.dock"]], f"the copy's widgets: {after['panels']}")
+# A key only the recipient's own widgets had: gone with them.
+want(not [w["type"] for p in after["panels"] for w in p["widgets"] if "staleQ8r" in w["config"].get("General", {})],
+     "the recipient's widgets were removed and the copy's made")
+# Every setting of the copy's widgets, as the copy holds it (Quick Settings: below).
+for panel, saved in zip(after["panels"], shared["layout"]["panels"]):
+    for widget, copy in zip(panel["widgets"], saved["widgets"]):
+        if widget["type"] == "org.plasmafusion.quicksettings":
+            continue
+        for group in copy["config"]:
+            have = widget["config"].get("/".join(group["group"]), {})
+            for key, value in group["keys"].items():
+                want(have.get(key) == value, f"{widget['type']} {key}: {have.get(key)!r}, the copy has {value!r}")
+top, bottom = after["panels"]
+launcher = top["widgets"][0]["config"].get("General", {})
+want([k["key"] for k in json.loads(launcher.get("quickKeys", "[]"))] == ["ed", "wx"], f"the copy's Quick Keys, without the set's: {launcher}")
+dock = bottom["widgets"][0]["config"].get("General", {})
+want("kcalc" not in dock.get("launchers", "") and "org.kde.dolphin.desktop" in dock.get("launchers", ""), f"the copy's pins: {dock}")
+qs = top["widgets"][1]["config"]["General"]
+want([s["title"] for s in json.loads(qs.get("clipboardSnippets", "[]"))] == ["RecipSnipQ8r"], f"the recipient's snippets back: {qs}")
+want(qs.get("lastVpnConnection") == "RecipVpnQ8r", f"the recipient's local Quick Settings state back: {qs}")
+want(qs.get("tileOrder") == ",".join(shared["quickSettings"]["tileOrder"]) != "wifi", f"the copy's tile order: {qs}")
+text = json.dumps(after, ensure_ascii=False).casefold()
+want(not [m for m in markers["snippets"] + markers["sets"] + markers["local"] if m.casefold() in text], "none of the sender's")
+want(open(f"{work}/config-recipient/plasmafusion-workspacesets.json", "rb").read() == open(f"{share}/recipient-store.json", "rb").read(),
+     "the recipient's Workspace Sets as they were")
+want(open(entry, "rb").read() == open(f"{share}/recipient-entry.desktop", "rb").read(), "the recipient's set entry as it was")
+entries = sorted(f for f in os.listdir(os.path.dirname(entry)) if f.startswith("org.plasmafusion.workspaceset-"))
+want(entries == open(f"{share}/recipient-entries.list").read().split(), f"no set entry added or removed: {entries}")
+if wrong:
+    print("  " + "\n  ".join(wrong))
+sys.exit(1 if wrong else 0)
 PY
+rm "$recipient_entry"
 unset TMPDIR
 export XDG_CONFIG_HOME=$work/config-c
 
