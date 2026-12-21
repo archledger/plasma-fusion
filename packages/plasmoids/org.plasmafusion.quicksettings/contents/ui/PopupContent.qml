@@ -53,6 +53,18 @@ Item {
     // view (review 4253488189).
     function syncPage(): void {
         const name = content.backend.page;
+        // Leaving the clipboard sheet ends its reveal now, before the page fades out: nothing of
+        // what it showed is drawn, named or reachable on the way out (ClipboardPage.qml).
+        if (name !== "clipboard" && clipboardPage.item) {
+            clipboardPage.item.conceal();
+            // A focus still in the leaving sheet, or fallen back to its loader, goes to the page
+            // that follows it, unless the sheet's own back or opener gives it (they do, after this).
+            Qt.callLater(() => {
+                if (content.focusInside(clipboardPage)) {
+                    content.focusFirst();
+                }
+            });
+        }
         if (name === "quiet-session" && name !== _shownPage) {
             scroller.contentY = 0;
         }
@@ -165,6 +177,15 @@ Item {
         Qt.callLater(() => opener.forceActiveFocus(keyboard ? Qt.TabFocusReason : Qt.OtherFocusReason));
         pageOpener = null;
     }
+    // Whether the keyboard focus is in `item` or below it.
+    function focusInside(item: Item): boolean {
+        for (let at = content.Window.activeFocusItem; at; at = at.parent) {
+            if (at === item) {
+                return true;
+            }
+        }
+        return false;
+    }
     function focusFirst() {
         const pageItem = content.pageItem;
         if (backend.page !== "main" && pageItem && pageItem.firstFocusItem) {
@@ -228,6 +249,11 @@ Item {
     onOpenChanged: {
         if (open) {
             scroller.contentY = 0;
+            // Opened again on the clipboard sheet before its page went back to the quick settings:
+            // a new opening as well (ClipboardPage.reset()), so the sheet starts covered.
+            if (clipboardPage.isCurrent && clipboardPage.item) {
+                clipboardPage.item.reset();
+            }
         } else if (clipboardPage.item) {
             // The clipboard sheet's reveal is for one opening (ClipboardPage.qml).
             clipboardPage.item.conceal();
@@ -364,12 +390,6 @@ Item {
                     transform: Translate { x: clipboardPage.slideX }
                     visible: isCurrent || opacity > 0.005
                     sourceComponent: clipboardComponent
-                    onVisibleChanged: {
-                        // Once the sheet left this page, its opening is over, and so is a reveal.
-                        if (!visible && item) {
-                            item.conceal();
-                        }
-                    }
                 }
                 Loader {
                     id: subPage

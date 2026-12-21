@@ -35,8 +35,9 @@ import "../code/snippets.js" as Snippets
 // "Presentation Privacy Curtain") an explanation and Reveal once stand in for all of it. None of
 // the content is made then, so nothing of it is drawn, named for assistive technology or reached
 // by keys; Reveal once has the focus, and the sheet's own Back and Escape still work. A reveal is
-// this page's alone and ends with the opening (PopupContent.qml) or the protection period
-// (Backend.clipboardProtection). An unsaved edit stays with the page, covered, for the next reveal.
+// this page's alone and ends with the opening (PopupContent.qml: when the sheet closes or leaves,
+// before the page fades out) or the protection period (Backend.clipboardProtection). An unsaved
+// edit stays with the page, covered, for the next reveal.
 ColumnLayout {
     id: page
 
@@ -98,7 +99,8 @@ ColumnLayout {
     property bool altHeld: false
     // The cover while Presentation may be on. Backend.clipboardProtected is one state for every
     // bar. A reveal belongs to this page, to one opening (shown: PopupContent.qml calls reset()
-    // and conceal()) and to one protection period (Backend.clipboardProtection).
+    // when the sheet opens and conceal() when it closes or leaves, before the page fades) and to
+    // one protection period (Backend.clipboardProtection).
     property bool shown: true
     // The protection period this page was revealed in; -1 while covered.
     property int revealPeriod: -1
@@ -370,7 +372,7 @@ ColumnLayout {
         snippetEditError = "";
         altHeld = false;
         // After the editor or the QR code is gone (it had the focus).
-        Qt.callLater(() => page.firstFocusItem.forceActiveFocus(Qt.TabFocusReason));
+        Qt.callLater(() => refocus());
     }
     function focusList(): void {
         if (activeTab === "snippets") {
@@ -442,13 +444,21 @@ ColumnLayout {
         }
     }
     // Reveal once: the content shows until this opening ends or another protection period begins.
+    // A sheet that is leaving takes none, also not from its fading view.
     function revealOnce(): void {
-        if (!covered) {
+        if (!covered || !shown) {
             return;
         }
         revealPeriod = page.backend.clipboardProtection;
         // The list, or the editor or QR code that was open, takes the focus back once it is back.
-        Qt.callLater(() => page.firstFocusItem && page.firstFocusItem.forceActiveFocus(Qt.TabFocusReason));
+        Qt.callLater(() => refocus());
+    }
+    // Gives the focus to what the page shows first, once the items of this turn exist. A sheet
+    // that left in the meantime leaves the focus to the page that follows it.
+    function refocus(): void {
+        if (shown && page.firstFocusItem) {
+            page.firstFocusItem.forceActiveFocus(Qt.TabFocusReason);
+        }
     }
     // Ends the reveal: the sheet is closing or leaving this page (PopupContent.qml).
     function conceal(): void {

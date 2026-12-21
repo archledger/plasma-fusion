@@ -1806,16 +1806,21 @@ Show notifications off, the bell's empty list, the clipboard page).
   Ordinary copying, pasting and the history itself are not touched: nothing is read, changed or
   cleared, and a paste gets what was copied before.
   - **Reveal once** shows the content to this one sheet, for one opening and for the protection
-    period it was given in (`Backend.clipboardProtection`). The reveal ends when the sheet closes
-    or leaves its page (every opening starts covered), when a start is asked for on any bar,
-    before the helper answers, when a check sees another session, and when a check fails after
-    Presentation was known off. A check that sees the same session keeps it. Another bar's sheet
-    stays covered, and nothing reveals a view by itself: a reply that Presentation is off shows
-    the content because nothing is protected then.
+    period it was given in (`Backend.clipboardProtection`). The reveal ends when a start is asked
+    for on any bar, before the helper answers, when a check sees another session, and when a check
+    fails after Presentation was known off; a check that fails during the session, or sees the same
+    session again, keeps it. It ends with the opening as well: when the sheet closes or leaves its
+    page, in that same turn and before the page fades out (`PopupContent.syncPage()` calls
+    `conceal()`). The page on its way out then shows the cover, takes no reveal (from its button or
+    from `revealOnce()`) and keeps no focus: a focus still in it goes to the page that follows,
+    unless the sheet's own back or opener gives it. Opened again before its page went back to the
+    quick settings, the sheet is reset like a new opening and starts covered. Another bar's sheet
+    stays covered, and nothing reveals a view by itself: a reply that Presentation is off shows the
+    content because nothing is protected then.
   - An unsaved edit or snippet stays with the page while it is covered, not drawn and not in the
     accessible tree, and comes back with its editor at the next reveal of the same opening.
-    Escape and Back then leave the sheet without saving or discarding it. Closing the sheet drops
-    it, as it always did.
+    Escape and Back then leave the sheet without saving or discarding it. Closing the sheet or
+    leaving its page drops it at the next opening, as it always did.
   - The sheet is covered in its first frame when it opens covered: after a plasmashell start the
     state is uncertain until the opening check answers (the first opening shows the cover for that
     round trip), and without the helper it stays so. The cover is then explained and Reveal once
@@ -2205,16 +2210,21 @@ adds a new `plasma5support` `executable` DataSource: both reuse `Backend.execSer
     reaches it with its ring and the focused state, Space reveals with the Starred tab back, a new
     period covers again with the focus on Reveal once and the Starred tab gone, and Tab from Reveal
     once reaches no covered control.
-  - The real sheet (10 checks in each of two processes, one with the animations on and one
-    with them off, and the suite's check of each) loads the real
-    `Backend.qml` and `PopupContent.qml` with the helper's answers in place of the command runner:
-    the sheet opens covered before the helper answered, explains the cover and takes Reveal once
-    as its first focus item; the opening check asks the helper and an Off answer shows the content
-    without a reveal; a check that sees a session covers; Reveal once gives the period; closing
-    the sheet ends the reveal at once and reopening starts covered; leaving the page ends it and
-    coming back starts covered; a start asked for covers the revealed sheet before the helper
-    answers and its Off answer shows the content; the activation's answer keeps it covered and a
-    check of the same session keeps a new reveal; a check that sees another session covers it, a
-    failed check in the period does not, and a failed check after Off covers until a reply shows
-    Off; with a missing helper the sheet stays covered and explained, Reveal once works and Hide
-    clipboard previews stays locked.
+  - The real sheet (13 checks in each of two processes, one with the animations on and one with
+    them off, and the suite's check of each) loads the real `Backend.qml` and `PopupContent.qml`
+    with the helper's answers in place of the command runner: the sheet opens covered before the
+    helper answered, explains the cover and takes Reveal once as its first focus item; the opening
+    check asks the helper and an Off answer shows the content without a reveal; a check that sees a
+    session covers; Reveal once gives the period; closing the sheet ends the reveal at once and
+    reopening starts covered; leaving the page ends it in the turn of the change, before the page
+    fades (the search text cleared, its field disabled and unfocused, the accessible tree without
+    it; the page still fading with the animations on, gone at once without them); on the way out
+    the sheet stays covered, takes no reveal from its button or from `revealOnce()` and no focus,
+    and is gone after the fade; coming straight back, in one turn with the departure, starts
+    covered with Reveal once first; a reveal and the departure in one turn leave the focus to the
+    other page; a start asked for covers the revealed sheet before the helper answers and its Off
+    answer shows the content; the activation's answer keeps it covered and a check of the same
+    session keeps a new reveal; a check that sees another session covers it, a failed check in the
+    period does not, and a failed check after Off covers until a reply shows Off; with a missing
+    helper the sheet stays covered and explained, Reveal once works and Hide clipboard previews
+    stays locked.

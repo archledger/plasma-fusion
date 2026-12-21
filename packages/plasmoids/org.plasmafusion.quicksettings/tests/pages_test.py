@@ -2971,9 +2971,9 @@ test_clipboard_cover_view()
 
 # The cover on the real Backend.qml and PopupContent.qml, the helper's answers in place of the
 # command runner: the sheet follows the properties the backend gives it; a reveal ends with the
-# opening (close, navigation) and with a protection period (a start asked for, another session);
-# and with a missing helper the sheet stays covered, explained and revealable. Once with Plasma's
-# animations on and once with them off.
+# opening (close, navigation, also while the page fades out) and with a protection period (a start
+# asked for, another session); and with a missing helper the sheet stays covered, explained and
+# revealable. Once with Plasma's animations on and once with them off.
 SHEET = """
 import QtQuick
 import "%(ui)s"
@@ -3070,15 +3070,86 @@ QTest.qWait(60)
 assert page.property("covered") is True and page.property("firstFocusItem").objectName() == "clipboardReveal"
 passed("closing the sheet ends the reveal at once, and reopening starts covered")
 
-# The opening ends: leaving its page.
+# Leaving the page ends the reveal in the turn of the change, before the page fades: nothing of
+# the content is drawn, named or reachable on the way out, the fading page takes no reveal and no
+# focus, and coming straight back starts covered. With the animations on, and with them off.
+QAccessible.setActive(True)
+kind = "animations on" if animated else "animations off"
+assert evaluated(popup, "pal.motion.animate") is animated, "the sheet must run with the %s" % kind
 reveal()
-backend.setProperty("page", "main")
-QTest.qWait(700)
-assert page.property("revealPeriod") == -1 and not page.parentItem().isVisible(), "leaving the page must end the reveal"
+field = find("clipboardSearch")
+field.setProperty("text", "TEST_FUSION_SYNTHETIC_051")
+field.forceActiveFocus()
+QTest.qWait(60)
+layer = page.parentItem()
+assert field.hasActiveFocus() and layer.opacity() > 0.99, "the sheet must be shown and its search field focused"
+
+
+def focus_in_sheet():
+    item = view.activeFocusItem()
+    while item is not None and not same_item(item, layer):
+        item = item.parentItem()
+    return item is not None
+
+
+def still_covered():
+    return (page.property("covered") is True and page.property("revealPeriod") == -1
+            and not field.isVisible() and not field.property("enabled"))
+
+
+def accessible_marker():
+    interface = QAccessible.queryAccessibleInterface(field)
+    return bool(interface and not interface.state().invisible
+                and "SYNTHETIC" in interface.text(QAccessible.Text.Value))
+
+
+# The sheet's own way back: the quick settings page takes the focus.
+QMetaObject.invokeMethod(popup, "closePage", Q_ARG(bool, True))
+assert (page.property("revealPeriod") == -1 and page.property("shown") is False and page.property("covered") is True), (
+    "leaving must end the reveal in the turn of the change")
+assert field.property("text") == "" and field.property("enabled") is False and not field.isVisible(), (
+    "the covered controls must be cleared and disabled in the turn of the change")
+assert not accessible_marker() and not field.hasActiveFocus(), (
+    "the field must not be named or focused in the turn of the change")
+assert layer.isVisible() is animated, "with the animations on the page is still fading; off, it is gone at once"
+passed("leaving the clipboard page ends the reveal in the turn of the change, before the page fades (%s)" % kind)
+for wait in (22, 48, 650):
+    QTest.qWait(wait)
+    assert still_covered(), "the sheet must stay covered %d ms after leaving" % wait
+    assert not focus_in_sheet(), "the fading sheet must not take the focus %d ms after leaving" % wait
+    QMetaObject.invokeMethod(page, "revealOnce")
+    button = named("clipboardReveal")
+    if button is not None:
+        QMetaObject.invokeMethod(button, "clicked")
+    assert still_covered(), "a reveal asked for on the way out is not one (%d ms after leaving)" % wait
+QTest.qWait(60)
+assert not layer.isVisible() and backend.property("page") == "main" and not focus_in_sheet()
+passed("on the way out the sheet stays covered, takes no reveal and no focus, and is gone after the fade (%s)" % kind)
+
+# Straight back, in one turn with the departure: the new opening is covered, and nothing of the
+# old reveal is left.
 backend.setProperty("page", "clipboard")
 QTest.qWait(120)
-assert page.property("covered") is True and find("clipboardSearch") is None, "coming back must start covered"
-passed("leaving the clipboard page ends the reveal, and coming back starts covered")
+assert page.property("covered") is True and find("clipboardReveal") is not None, "coming back must start covered"
+reveal()
+backend.setProperty("page", "main")
+backend.setProperty("page", "clipboard")
+assert (page.property("covered") is True and page.property("revealPeriod") == -1 and page.property("shown") is True
+        and page.property("firstFocusItem").objectName() == "clipboardReveal"), "coming straight back must start covered"
+QTest.qWait(120)
+assert still_covered() and find("clipboardReveal") is not None
+passed("coming straight back to the clipboard page starts covered, with Reveal once first")
+
+# A reveal and the departure in one turn: the focus the reveal queued is not given to the fading sheet.
+QMetaObject.invokeMethod(page, "revealOnce")
+backend.setProperty("page", "main")
+QTest.qWait(30)
+assert page.property("covered") is True and page.property("revealPeriod") == -1, "leaving must end the reveal"
+assert not focus_in_sheet(), "the focus the reveal queued must not reach the fading sheet"
+passed("a reveal and the departure in one turn leave the focus to the other page")
+backend.setProperty("page", "clipboard")
+QTest.qWait(120)
+assert page.property("covered") is True
 
 # Another period: a start asked for covers before the helper answers.
 reveal()
