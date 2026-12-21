@@ -492,6 +492,13 @@ def load(text, translator=None):
 
 
 app = QGuiApplication(sys.argv[:1])
+# The pointer away from every page: where it starts, at the top left, it hovers the header's back
+# button, whose tooltip opens a window of its own a moment later. The offscreen platform gives
+# that window the focus, and keys meant for the page are lost (the clipboard sheet's suite does
+# the same).
+from PySide6.QtGui import QCursor  # noqa: E402
+
+QCursor.setPos(5000, 5000)
 # Pin the text scale to its minimum (FusionMetrics.ts clamps to 0.85): the touch floors are raw
 # 44 px, so the sweeps must hold at the strictest scale, not the container's default.
 app.setFont(QFont(app.font().family(), 8))
