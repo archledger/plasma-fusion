@@ -22,22 +22,6 @@ RUNTIME_DIR=$(mktemp -d "$RT_BASE/pf-ql-XXXXXX")
 chmod 700 "$RUNTIME_DIR"
 
 cleanup() {
-  local p pids=()
-  for p in /proc/[0-9]*; do
-    [ -r "$p/environ" ] || continue
-    if grep -Fxz "XDG_RUNTIME_DIR=$RUNTIME_DIR" "$p/environ" >/dev/null 2>&1; then
-      [ "${p#/proc/}" != "$$" ] && pids+=("${p#/proc/}")
-    fi
-  done
-  if [ "${#pids[@]}" -gt 0 ]; then
-    kill "${pids[@]}" 2>/dev/null || true
-    for _ in $(seq 1 15); do
-      local alive=0 pid
-      for pid in "${pids[@]}"; do [ -d "/proc/$pid" ] && alive=1; done
-      [ "$alive" -eq 0 ] && break
-      sleep 0.1
-    done
-  fi
   rm -rf "$RUNTIME_DIR"
 }
 trap cleanup EXIT
@@ -542,7 +526,7 @@ run_isolated "$WORK/home" \
     set -euo pipefail
     "$1" "$2/readme.md" &
     pid=$!
-    trap "kill \"$pid\" 2>/dev/null || true" EXIT
+    trap "kill \"$pid\" 2>/dev/null || true; wait \"$pid\" 2>/dev/null || true" EXIT
     ready=0
     if command -v dbus-send >/dev/null 2>&1; then
       for _ in $(seq 1 150); do
