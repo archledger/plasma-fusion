@@ -121,6 +121,13 @@ ColumnLayout {
     }
     onCoveredChanged: {
         if (!covered) {
+            // The cover's button went with the cover, so a focus still on it goes to what the
+            // sheet shows: after the opening check says Off or a session ends (Reveal once asks
+            // for the same focus itself). A Back button that has the focus was reached on purpose:
+            // it keeps it. A turn later, when what the sheet shows is enabled again.
+            if (shown && !header.backButton.activeFocus) {
+                Qt.callLater(() => refocus());
+            }
             return;
         }
         modeFocus = null;
@@ -768,6 +775,7 @@ ColumnLayout {
         IconButton {
             objectName: "clipboardCopyText"
             visible: page.mode === "list" && !page.covered
+            enabled: !page.covered
             pal: page.pal
             size: 32
             iconSize: 16
@@ -779,6 +787,7 @@ ColumnLayout {
         IconButton {
             objectName: "clipboardEmoji"
             visible: page.mode === "list" && !page.covered
+            enabled: !page.covered
             pal: page.pal
             size: 32
             iconSize: 16
@@ -790,6 +799,7 @@ ColumnLayout {
         TextButton {
             objectName: "snippetNew"
             visible: page.mode === "list" && !page.covered && page.activeTab === "snippets"
+            enabled: !page.covered
             pal: page.pal
             metrics: page.metrics
             radius: height / 2
@@ -806,6 +816,7 @@ ColumnLayout {
             objectName: "clipboardClear"
             visible: page.mode === "list" && !page.covered && page.activeTab !== "snippets"
                 && page.service !== null && page.service.sourceCount > page.service.starredCount
+            enabled: !page.covered
             pal: page.pal
             metrics: page.metrics
             radius: height / 2
@@ -928,7 +939,7 @@ ColumnLayout {
             }
         }
         onCurrentIndexChanged: {
-            if (!tabs.activeFocus) {
+            if (!tabs.activeFocus || page.covered) {
                 return;
             }
             const entry = page.tabModel[currentIndex];
@@ -1320,7 +1331,7 @@ ColumnLayout {
         visible: active
         onLoaded: {
             page.modeFocus = item.textArea;
-            Qt.callLater(() => page.modeFocus && page.modeFocus.forceActiveFocus(Qt.TabFocusReason));
+            Qt.callLater(() => page.refocus());
         }
         sourceComponent: ColumnLayout {
             id: editView
@@ -1394,7 +1405,7 @@ ColumnLayout {
         visible: active
         onLoaded: {
             page.modeFocus = item.titleField;
-            Qt.callLater(() => page.modeFocus && page.modeFocus.forceActiveFocus(Qt.TabFocusReason));
+            Qt.callLater(() => page.refocus());
         }
         sourceComponent: ColumnLayout {
             id: snippetForm
@@ -1550,7 +1561,7 @@ ColumnLayout {
             item.metrics = Qt.binding(() => page.metrics);
             item.text = Qt.binding(() => page.modeText);
             page.modeFocus = item;
-            Qt.callLater(() => page.modeFocus && page.modeFocus.forceActiveFocus(Qt.TabFocusReason));
+            Qt.callLater(() => page.refocus());
         }
         FText {
             anchors.fill: parent
@@ -1571,6 +1582,7 @@ ColumnLayout {
         objectName: "clipboardCover"
         Layout.fillWidth: true
         visible: page.covered
+        enabled: page.covered
         spacing: page.metrics.px(10)
 
         FText {
@@ -1608,6 +1620,8 @@ ColumnLayout {
             TextButton {
                 id: revealButton
                 objectName: "clipboardReveal"
+                Layout.minimumWidth: 0
+                Layout.maximumWidth: page.width
                 pal: page.pal
                 metrics: page.metrics
                 primary: true
@@ -1641,6 +1655,9 @@ ColumnLayout {
             Layout.maximumWidth: page.width
             pal: page.pal
             metrics: page.metrics
+            // Disabled on the button itself: a disabled parent does not keep an item from taking
+            // the focus (Qt 6.12.1).
+            enabled: !page.covered
             implicitHeight: page.pal.touch ? 44 : page.metrics.px(32)
             radius: height / 2
             sidePadding: page.metrics.px(14)

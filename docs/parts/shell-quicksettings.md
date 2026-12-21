@@ -1801,9 +1801,11 @@ Show notifications off, the bell's empty list, the clipboard page).
   it is drawn, read by assistive technology or reached by keys. Hiding it would not be enough: an
   invisible item that keeps the focus still gets key presses and stays in the accessible tree
   (Qt 6.12.1, `qaccessiblequickitem.cpp`), so the cover's button takes the focus at once, the
-  hidden controls are disabled and out of the tab chain, and the key handlers of the page and its
-  lists take no key while covered. The search text goes with the cover, and the Starred tab and
-  "Clear all" are not there while covered, as their presence says something about the history.
+  hidden controls are disabled and out of the tab chain (the header's and footer's buttons too,
+  each on the button itself: a disabled parent does not keep an item from taking the focus), and
+  the key handlers of the page and its lists take no key while covered. The search text goes with
+  the cover, and the Starred tab and "Clear all" are not there while covered, as their presence
+  says something about the history.
   Ordinary copying, pasting and the history itself are not touched: nothing is read, changed or
   cleared, and a paste gets what was copied before.
   - **Reveal once** shows the content to this one sheet, for one opening and for the protection
@@ -1817,12 +1819,17 @@ Show notifications off, the bell's empty list, the clipboard page).
     which `main.qml` follows with its `closeSync` timer while the window is already hidden. The
     page on its way out shows the cover, takes no reveal (from its button or from `revealOnce()`)
     and keeps no focus: a focus still in it goes to the page that follows, unless the sheet's own
-    back or opener gives it. Opened again before its page went back to the quick settings, the
-    sheet is reset like a new opening and starts covered: the page does not change then, so
-    `main.qml`'s `setPopupOpen` tells the content (`PopupContent.opening()`), which resets the
-    sheet before `popupOpen` moves the focus with the pop-up's visibility. Another bar's sheet
-    stays covered, and nothing reveals a view by itself: a reply that Presentation is off shows the
-    content because nothing is protected then.
+    back or opener gives it (with the keyboard's ring when it was the keyboard's; that focus is
+    asked for first, as the change's own pass would reach the same item and leave it without
+    the ring). Opened again before its page went back to the quick settings, the sheet is reset
+    like a new opening and starts covered: the page does not change then, so `main.qml`'s
+    `setPopupOpen` tells the content (`PopupContent.opening()`), which resets the sheet before
+    `popupOpen` moves the focus with the pop-up's visibility. Another bar's sheet stays covered,
+    and nothing reveals a view by itself: a reply that Presentation is off shows the content
+    because nothing is protected then. Uncovered by such a reply, the cover's button goes
+    with the cover, and a focus still on it follows to what the sheet shows a turn later, when
+    that is enabled again (`ClipboardPage.onCoveredChanged` queues `refocus()`): the history, the
+    search field, or the view that was open. A Back button that has the focus keeps it.
   - An unsaved edit or snippet stays with the page while it is covered, not drawn and not in the
     accessible tree, and comes back with its editor at the next reveal of the same opening.
     Escape and Back then leave the sheet without saving or discarding it. Closing the sheet or
@@ -1830,7 +1837,9 @@ Show notifications off, the bell's empty list, the clipboard page).
   - The sheet is covered in its first frame when it opens covered: after a plasmashell start the
     state is uncertain until the opening check answers (the first opening shows the cover for that
     round trip), and without the helper it stays so. The cover is then explained and Reveal once
-    leads to the content, as the opt-out switch stays locked.
+    leads to the content, as the opt-out switch stays locked. When the opening check then says
+    Off, the focus that the opening gave to Reveal once goes to the history (or the search field),
+    so the first Meta+V and Enter after a start chooses an entry.
   - Limits: only Fusion's clipboard sheet is covered. Klipper's own pop-up (the legacy path when
     Plasma's clipboard module is missing, and its shortcut where the setup kept it), the stock
     tray clipboard applet and the Copy Text OSD are not, and neither are other apps. A session
@@ -1843,7 +1852,7 @@ Show notifications off, the bell's empty list, the clipboard page).
   expansion), `packages/clipboard-plain/tests/clipboard_plain_test.py` (synthetic Wayland
   `ext_data_control_manager_v1` / `zwlr_data_control_manager_v1` protocol suite covering rich text,
   images, file lists, primary selection isolation, password-manager secrets, size caps, and
-  timeouts) and `tests/clipboard_sheet_test.py` (192 checks, plus 2 when Klipper prompts: the
+  timeouts) and `tests/clipboard_sheet_test.py` (202 checks, plus 2 when Klipper prompts: the
   service on Klipper's model, newest first, search, image entries with their pictures, stars shared
   with a second view and kept in Klipper's storage across processes, choose, the on-screen hint,
   Klipper D-Bus `copyText` and live Wayland `stripFormatting` across both `services/Clipboard.qml`
@@ -1862,16 +1871,21 @@ Show notifications off, the bell's empty list, the clipboard page).
   any back, the accessible tree without the marker, the unsaved edit and the unsaved snippet, only
   Back and Reveal once as controls, the explanation and the button drawn and nothing below them,
   no row made, the Starred tab gone, the search text gone, Reveal once focused with its ring and
-  reported as a focused button, the hidden list taking no focus, arrows, Delete, Menu, Ctrl+F,
-  Backspace, typing, `Alt+1` and `Alt+2` and Escape changing nothing, Tab between Back and Reveal
-  once, Return on Reveal once, a new period covering again at once, Off showing without a reveal,
+  reported as a focused button, the hidden list taking no focus, the header's four buttons and
+  the footer's button disabled and taking no focus, arrows, Delete, Menu, Ctrl+F, Backspace,
+  typing, `Alt+1` and `Alt+2` and Escape changing nothing, Tab between Back and Reveal once,
+  Return on Reveal once, a new period covering again at once, Off showing without a reveal and
+  the focus then in the history with Enter choosing from it (a Back button that has the focus
+  keeping it),
   an unsaved edit in the editor and one in the snippet editor kept to the page across a cover and
   back with their editors and the focus, Escape and Back leaving them as they are, Save after the
   reveal, the QR code of an entry and of a snippet gone and back, open row actions not made, a
   cold open covered in its first frame, the reset of a new opening covered, the history unchanged
   but for the one Save, a paste getting what was saved, Enter picking after a reveal, the QR page
   without its view (Prison's module missing) giving the focus to the back button, also after a
-  cover, and the cover at 240 px in both palettes). Both
+  cover, a cold open whose Off reply moves the focus from Reveal once to the history with Enter
+  choosing, leaving with the focus on a header button dropping it in that turn, and the cover at
+  240 px in both palettes). Both
   fail without the sheet (the files do not exist on 0.4.1); the file preview check fails on 2a872e3
   (0x0 picture).
   The test confirms the specific "Remove Starred Item" dialog when Klipper shows it despite
@@ -2139,7 +2153,10 @@ adds a new `plasma5support` `executable` DataSource: both reuse `Backend.execSer
   - A request that may start Presentation (the tile's and the shortcut's `toggle`, the page's
     enter) covers first and asks the helper after. A request to end leaves the state covered until
     the answer confirms off. An unfinished restore (`restore_failed`), a partly applied session and
-    a failed check keep it covered, and a missing helper does not count as off.
+    a failed check keep it covered, and a missing helper does not count as off. An answer that
+    says the session is off but lists settings it could not restore does not count as off either,
+    as the page reads it (`Presentation.statusKind`): the bars stay covered until a reply shows a
+    restore finished.
   - The helper may carry requests out in another order than the bars made them, so the order of
     the requests proves nothing. Every start asked for, on any bar, is counted while it has not
     answered, and each request remembers whether a start was already on its way when it was made.
@@ -2177,7 +2194,8 @@ adds a new `plasma5support` `executable` DataSource: both reuse `Backend.execSer
   answer and the switch locked until then, a start covering before its reply, two bars, a check
   answering Off during another bar's pending start in both answer orders, a failed start, a bar
   leaving with its start pending, a start that cannot be sent, and the later check that reconciles
-  each, partial, failed and missing-helper answers, an unfinished restore, replies that arrive after
+  each, partial, failed and missing-helper answers, an unfinished restore (also an answer that
+  says the session is off but lists settings it could not restore), replies that arrive after
   a newer request or change, a session started elsewhere and sessions with another, the same, no or
   an invalid name, the switch and the shared setter refusing changes before Off is confirmed, while
   unknown, without the helper and while another bar's session is on, the opt-out while off and its
@@ -2217,22 +2235,25 @@ adds a new `plasma5support` `executable` DataSource: both reuse `Backend.execSer
     reaches it with its ring and the focused state, Space reveals with the Starred tab back, a new
     period covers again with the focus on Reveal once and the Starred tab gone, and Tab from Reveal
     once reaches no covered control.
-  - The real sheet (14 checks in each of two processes, one with the animations on and one with
+  - The real sheet (15 checks in each of two processes, one with the animations on and one with
     them off, and the suite's check of each) loads the real `Backend.qml` and `PopupContent.qml`
     with the helper's answers in place of the command runner: the sheet opens covered before the
-    helper answered, explains the cover and takes Reveal once as its first focus item; the opening
-    check asks the helper and an Off answer shows the content without a reveal; a check that sees a
+    helper answered, explains the cover and takes Reveal once as its first focus item, and the
+    pop-up's focus pass lands on it; the opening check asks the helper and an Off answer shows the
+    content with the focus in the search field, which takes a key; a check that sees a
     session covers; Reveal once gives the period; closing the sheet ends the reveal at once and
     reopening, as `main.qml` does it, starts covered, shown, and takes a reveal again by name;
     leaving the page ends it in the turn of the change, before the page fades (the search text
     cleared, its field disabled and unfocused, the accessible tree without it; the page still
     fading with the animations on, gone at once without them); on the way out the sheet stays
     covered, takes no reveal from its button or from `revealOnce()` and no focus, and is gone after
-    the fade, with the focus on the quick settings page's first focus item; coming straight back,
-    in one turn with the departure, starts covered with Reveal once first; a reveal and the
-    departure in one turn leave the focus to the quick settings page's first focus item; a start
-    asked for covers the revealed sheet before the helper answers and its Off
-    answer shows the content; the activation's answer keeps it covered and a check of the same
+    the fade, with the focus on the quick settings page's first focus item and its ring (the
+    sheet's own back was the keyboard's); a sheet opened from an item of the quick settings page
+    gives that item the focus back, with its ring; coming straight back, in one turn with the
+    departure, starts covered with Reveal once first; a reveal and the departure in one turn leave
+    the focus to the quick settings page's first focus item; a start asked for covers the revealed
+    sheet before the helper answers and its Off answer shows the content with the focus in it
+    again; the activation's answer keeps it covered and a check of the same
     session keeps a new reveal; a check that sees another session covers it, a failed check in the
     period does not, and a failed check after Off covers until a reply shows Off; with a missing
     helper the sheet stays covered and explained, Reveal once works and Hide clipboard previews

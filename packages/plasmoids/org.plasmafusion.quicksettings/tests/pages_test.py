@@ -1208,6 +1208,12 @@ def test_clipboard_protection():
     reply(root, 1, dict(good, failedSteps=["dnd_restore"], canRetryRestore=True, error="restore_failed"), 1)
     check(state(root)[1], "An unfinished restore keeps every bar covered")
     ask(root, 0, "refresh")
+    reply(root, 0, dict(active=False, failedSteps=["dnd_restore"]))
+    check(state(root)[1], "A reply that says the session is off but lists a setting it could not restore keeps every bar covered")
+    ask(root, 0, "refresh")
+    reply(root, 0, dict(active=False, failedSteps=["dnd_restore"], error="restore_failed"), 1)
+    check(state(root)[1], "A failed restore that says the session is off keeps every bar covered as well")
+    ask(root, 0, "refresh")
     reply(root, 0, off)
     check(not state(root)[1], "A check that shows the restore finished uncovers every bar")
 
@@ -3071,15 +3077,29 @@ assert page.property("firstFocusItem").objectName() == "clipboardReveal", "Revea
 assert "Presentation" in find("clipboardCoverTitle").property("text"), "the cover must explain itself"
 passed("the real sheet explains the cover and takes Reveal once as its first focus item")
 
-# The opening check: the helper says Off, and the content shows without a reveal.
+# The pop-up gives the focus as main.qml does when it opens (the content's focusFirst()): it lands
+# on Reveal once.
+QMetaObject.invokeMethod(popup, "focusFirst")
+assert find("clipboardReveal").property("activeFocus") is True, "the opening's focus pass must land on Reveal once"
+
+# The opening check: the helper says Off, and the content shows without a reveal. The cover's
+# button went with the cover: the focus is in the search field, and keys reach it.
 backend.setProperty("popupOpen", True)
 QTest.qWait(50)
 assert int(root.property("requests")) == 1, "the opening must ask the helper once (%r)" % root.property("requests")
 assert page.property("covered") is True, "a check on its way must not uncover"
 reply(off)
 assert backend.property("clipboardProtected") is False and page.property("covered") is False
-assert find("clipboardSearch") is not None
-passed("the sheet's opening check asks the helper, and an Off answer shows the content without a reveal")
+field = find("clipboardSearch")
+assert field is not None
+reveal_once = root.findChild(QQuickItem, "clipboardReveal")
+assert not reveal_once.property("activeFocus") and same_item(view.activeFocusItem(), field), (
+    "once the opening check says Off, the focus must be in the search field, not on the button that went with the cover")
+QTest.keyClick(view, Qt.Key_Q)
+QTest.qWait(30)
+assert field.property("text") == "q", "a key must reach the search field once the opening check said Off"
+field.setProperty("text", "")
+passed("the sheet's opening check asks the helper, and an Off answer shows the content with the focus in it")
 QMetaObject.invokeMethod(root, "checkAgain")
 reply(good)
 assert page.property("covered") is True and page.property("revealPeriod") == -1, "a session seen by a check must cover"
@@ -3108,7 +3128,6 @@ passed("after the reopening the sheet takes a reveal again by name")
 QAccessible.setActive(True)
 kind = "animations on" if animated else "animations off"
 assert evaluated(popup, "pal.motion.animate") is animated, "the sheet must run with the %s" % kind
-reveal()
 field = find("clipboardSearch")
 field.setProperty("text", "TEST_FUSION_SYNTHETIC_051")
 field.forceActiveFocus()
@@ -3158,10 +3177,10 @@ QTest.qWait(60)
 assert not layer.isVisible() and backend.property("page") == "main" and not focus_in_sheet()
 # The page that follows has the focus: positively, on its first focus item.
 main_first = evaluated(layer, "mainPage.firstFocusItem")  # the id lives where the loader does
-assert main_first is not None and same_item(view.activeFocusItem(), main_first), (
-    "after the sheet's own back, the quick settings page has the focus")
+assert main_first is not None and same_item(view.activeFocusItem(), main_first) and main_first.property("visualFocus"), (
+    "after the sheet's own back from the keyboard, the quick settings page has the focus, with its ring")
 passed("on the way out the sheet stays covered, takes no reveal and no focus, and is gone after the fade; "
-       "then the quick settings page has the focus (%s)" % kind)
+       "then the quick settings page has the focus, with its ring (%s)" % kind)
 
 # Straight back, in one turn with the departure: the new opening is covered, and nothing of the
 # old reveal is left.
@@ -3191,6 +3210,24 @@ backend.setProperty("page", "clipboard")
 QTest.qWait(120)
 assert page.property("covered") is True
 
+# Opened from an item of the quick settings page (openPage with an opener): the sheet's own back
+# gives that item the focus, with its ring.
+QMetaObject.invokeMethod(popup, "closePage", Q_ARG(bool, True))
+QTest.qWait(650)
+opener = evaluated(layer, "mainPage.wifiDetails")  # the id lives where the loader does
+assert opener is not None and opener.isVisible() and not same_item(opener, evaluated(layer, "mainPage.firstFocusItem"))
+QMetaObject.invokeMethod(popup, "openPage", Q_ARG(str, "clipboard"), Q_ARG(QQuickItem, opener))
+QTest.qWait(120)
+assert backend.property("page") == "clipboard" and page.property("covered") is True, "the sheet must open from the opener"
+QMetaObject.invokeMethod(popup, "closePage", Q_ARG(bool, True))
+QTest.qWait(60)
+assert (backend.property("page") == "main" and same_item(view.activeFocusItem(), opener)
+        and bool(opener.property("visualFocus"))), "after the sheet's own back, the opener must have the focus, with its ring"
+passed("a sheet opened from an item of the quick settings page gives it the focus back when it closes (%s)" % kind)
+backend.setProperty("page", "clipboard")
+QTest.qWait(120)
+assert page.property("covered") is True
+
 # Another period: a start asked for covers before the helper answers.
 reveal()
 requests_before = int(root.property("requests"))
@@ -3201,7 +3238,9 @@ assert int(root.property("requests")) == requests_before + 1, "the start must be
 assert page.property("revealPeriod") != backend.property("clipboardProtection"), "the reveal must belong to an earlier period"
 reply(off)
 assert page.property("covered") is False and find("clipboardSearch") is not None, "an Off answer must show the content again"
-passed("a start asked for covers the revealed sheet before the helper answers; its Off answer shows the content again")
+assert same_item(view.activeFocusItem(), find("clipboardSearch")), "... and the Off answer puts the focus back in the search field"
+passed("a start asked for covers the revealed sheet before the helper answers; its Off answer shows the content again, "
+       "the focus in it")
 QMetaObject.invokeMethod(backend, "togglePresentation")
 reply(good)
 assert page.property("covered") is True, "the activation's answer must keep the sheet covered"
@@ -3400,7 +3439,14 @@ print("ready", flush=True)
 GLib.MainLoop().run()
 ''' % str(copies)], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
 assert klipper.stdout.readline().strip() == "ready"
-atexit.register(klipper.terminate)
+
+
+def stop_klipper():
+    klipper.terminate()
+    klipper.wait(timeout=5)
+
+
+atexit.register(stop_klipper)
 import dbus
 session = dbus.SessionBus()
 
@@ -3539,6 +3585,7 @@ quick_reopen(in_editor, True, "editor open, the other order")
 passed("with the content's open set before the pop-up's visibility, the same holds")
 assert klipper.poll() is None, "the Klipper stand-in left before the probe ended"
 view.close()
+stop_klipper()
 print("PROBE_OK")
 """
 

@@ -80,8 +80,11 @@ QtObject {
             parsed.state = result.state;
         }
         result = parsed;
+        // A session whose restoring failed part-way is not known to be off, as the page reads it
+        // (Presentation.statusKind): the clipboard stays covered until a reply says Off.
         Instances.presentationAnswered(order, parsed.ok || parsed.error === "restore_failed",
-                                       parsed.state.active, parsed.state.session);
+                                       parsed.state.active || parsed.error === "restore_failed"
+                                       || parsed.state.failedSteps.length > 0, parsed.state.session);
         // Screen shares can include the OSD. Never pass through helper diagnostics.
         if (needsAttention && !popupOpen && (shortcut || (!parsed.ok && pendingToggles.includes(true)))) {
             attentionRequested(i18nc("@info:osd", "Check Presentation settings"));

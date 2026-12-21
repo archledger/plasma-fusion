@@ -96,7 +96,7 @@ Item {
         _shownPage = name;
         if (prev === "clipboard" && name !== "clipboard") {
             // A focus still in the leaving sheet, or fallen back to its loader, goes to the page
-            // that follows it, unless the sheet's own back or opener gives it (they do, after this).
+            // that follows it, unless the sheet's own back or opener gives it first (closePage).
             Qt.callLater(() => {
                 if (content.focusInside(clipboardPage)) {
                     content.focusFirst();
@@ -172,11 +172,17 @@ Item {
     function closePage(fromKeyboard: bool) {
         const pageItem = content.pageItem;
         const keyboard = fromKeyboard || !!(pageItem && pageItem.firstFocusItem && pageItem.firstFocusItem.visualFocus);
+        // A page opened on its own has no opener: the focus goes to the top of quick settings,
+        // read when this runs, with the page changed. Queued before the page changes, so that it
+        // comes before the change's own focus pass (syncPage), which would reach the same item
+        // first and leave it without the keyboard's ring.
+        const openedFrom = pageOpener;
+        Qt.callLater(() => {
+            const opener = openedFrom || mainPage.firstFocusItem;
+            opener.forceActiveFocus(keyboard ? Qt.TabFocusReason : Qt.OtherFocusReason);
+        });
         backend.page = "main";
         backend.pageDirect = false;
-        // A page opened on its own has no opener: the focus goes to the top of quick settings.
-        const opener = pageOpener || mainPage.firstFocusItem;
-        Qt.callLater(() => opener.forceActiveFocus(keyboard ? Qt.TabFocusReason : Qt.OtherFocusReason));
         pageOpener = null;
     }
     // The owner is opening the pop-up on the page backend.page names (main.qml, setPopupOpen).
