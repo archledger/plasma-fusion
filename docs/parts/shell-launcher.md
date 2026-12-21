@@ -188,6 +188,8 @@ file manager's places, the removable drives and the recent folders. Plasma 6 app
   during deferred opening, both output-reply paths, posture changes, expanded-state cancellation,
   immediate readiness and retained prewarming. It also dispatches a Workspace Set and checks
   how the launcher combines launch failures and placement warnings using a controlled reply.
+  Presentation and Next Favorite Output must wait for the launcher to close and be sent once;
+  the test watches for 260 ms after the first request, so a later duplicate would not be seen.
   Rendering and real D-Bus transport require a session.
 - `tests/views_test.py` (CI step "Launcher views on Kicker's models"): Kicker's real models on a
   private bus with a throw-away HOME, three test apps (kbuildsycoca6) and kactivitymanagerd fed with

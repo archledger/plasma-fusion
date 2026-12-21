@@ -228,6 +228,12 @@ Item {
             if root.property("messages").toVariant() and not root.property("dispatchPending"):
                 break
             QTest.qWait(20)
+        # A separate later request: keep watching for 260 ms, past the longest deferred dispatch
+        # (250 ms). The window is bounded, so a duplicate sent even later would still pass.
+        for _ in range(13):
+            if root.property("messages").toVariant() != [mode]:
+                break
+            QTest.qWait(20)
         assert root.property("messages").toVariant() == [mode] and not root.property("dispatchPending"), \
             f"dispatch {mode} exactly once"
 
