@@ -660,7 +660,13 @@ packages or background daemons:
   computed from the content and never read back from the size the Dialog writes into the item
   (`QQuickItem::setSize()`, which bypasses bindings). On Wayland, libplasma 6.8.4 writes the
   window's previous size there while the content grows, and limits bound to the item's own height
-  kept the window at the loading height on the first open.
+  kept the window at the loading height on the first open. The real window is also kept within
+  the limits the Dialog set from them (`keepWithinLimits()`, after each size or limit change,
+  except in full screen): Qt Wayland (6.11.3, 6.12.1) applies a configure's size even below the
+  window's minimum, and KWin's activation of a new window carries the size it was mapped with,
+  so when Qt applies it after the review arrived, the window went back to the loading height and
+  the Dialog, which resizes only when the content's size changes, left it there. KWin tiles and
+  maximizes only resizable windows, and this one's limits make it of fixed size.
 - **Verification:** `tests/commands.test.js` (crowded searches keep the primary rows and their
   order as before, with built-ins and pinned set, action and unsaved-set Quick Keys; review
   rows after the cap, one per saved set, the sixth included; the commands and their
@@ -682,10 +688,13 @@ packages or background daemons:
   hovered row, boxes and the focus ring on its most common pixel; the window's height from a
   fresh window's first open through loading, the review and
   the confirmation row coming and going, on a short screen and in the cases above, each also after
-  the Dialog's write of the previous height, emulated with its own slots; no token or handle in
-  any text, accessible name or log line; six matching sets in the card and in a live tablet
-  sheet: twelve rows, the keyboard to the last Open and review row and the hand-off row, each
-  scrolled into view, Home, End, a click or tap, each row's
+  the Dialog's write of the previous height, emulated with its own slots; the real window given
+  its loading height back after the review arrived (a small set, a list capped by a bottom panel,
+  another width too, tablet, large text): back to its size, with its footer and first choice in
+  it, in its place, no other command, the focus left on another window; full screen left alone;
+  no token or handle in any text, accessible name or log line; six matching sets in the card and
+  in a live tablet sheet: twelve rows, the keyboard to the last Open and review row and the
+  hand-off row, each scrolled into view, Home, End, a click or tap, each row's
   accessible press action, nothing run by choosing a row). `PF_REVIEW_SHOTS=DIR`
   saves screenshots. On a host whose menu file is only `plasma-applications.menu`, Kicker's
   all-apps model in `views_test.py` needs `XDG_MENU_PREFIX=plasma-`, and a long

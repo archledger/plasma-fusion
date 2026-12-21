@@ -72,6 +72,35 @@ PlasmaCore.Dialog {
     x: Math.round(area.x + (area.width - width) / 2)
     y: Math.round(area.y + (area.height - height) / 2)
 
+    // Qt Wayland applies a configure's size even below the minimum the window declared, and one
+    // sent before the window grew can be applied after it: KWin's activation of a new window
+    // carries the size it was mapped with. libplasma's Dialog then writes that size into the main
+    // item and resizes the window only when the content's size changes again, so a review whose
+    // list was already capped kept its loading height. The limits are the Dialog's own, from what
+    // the content asks for (the main item's Layout.*): keep the real window inside them. KWin tiles
+    // and maximizes only resizable windows, so only full screen sizes this one otherwise. It runs on
+    // the next turn of the event loop: Dialog::resizeEvent() and Qt's applyConfigure() are still
+    // running when the size changes.
+    function keepWithinLimits(): void {
+        if (!visible || visibility !== Window.Windowed) {
+            return;
+        }
+        const w = Math.max(minimumWidth, Math.min(width, maximumWidth));
+        const h = Math.max(minimumHeight, Math.min(height, maximumHeight));
+        if (w !== width) {
+            width = w;
+        }
+        if (h !== height) {
+            height = h;
+        }
+    }
+    onWidthChanged: Qt.callLater(keepWithinLimits)
+    onHeightChanged: Qt.callLater(keepWithinLimits)
+    onMinimumWidthChanged: Qt.callLater(keepWithinLimits)
+    onMaximumWidthChanged: Qt.callLater(keepWithinLimits)
+    onMinimumHeightChanged: Qt.callLater(keepWithinLimits)
+    onMaximumHeightChanged: Qt.callLater(keepWithinLimits)
+
     function start(id: string, name: string): void {
         // Opened again while a retry runs, or after the window was closed during one: its answer is
         // dropped, and moves may have been made (by that set's retry, also when this is another set).

@@ -898,6 +898,20 @@ def stale_main_item_size(host, window, height):
     QTest.qWait(60)
 
 
+def stale_configure(window, height, width=None):
+    """What Qt Wayland does with a configure that KWin sent before the window grew and applies
+    after it: KWin's activation of a newly mapped window carries the size it was mapped with
+    (XdgToplevelWindow::sendRoleConfigure(), moveResizeGeometry()), and Qt applies configures later
+    (QWaylandWindow::applyConfigureWhenPossible()), so a review that arrived in between is undone.
+    Qt 6.11.3 and 6.12.1 resize the real window to it even below the minimum the window declared
+    (resizeFromApplyConfigure() -> setGeometry(), not bounded), and libplasma's
+    Dialog::resizeEvent() writes that size into the main item with its own size slot disconnected.
+    Offscreen, QWindow::resize() takes the same route from the platform window's geometry change to
+    Dialog::resizeEvent(). Seen on a real KWin: logs/t3-r2-wprobe-*-wayland.log."""
+    window.resize(window.width() if width is None else width, height)
+    QTest.qWait(80)
+
+
 def run_review_checks(launcher_window):
     """WorkspaceReview.qml: a read-only review, explicit choices, consent, retry and recheck."""
     from PySide6.QtCore import QPoint, QRectF, qInstallMessageHandler
@@ -1007,6 +1021,60 @@ def run_review_checks(launcher_window):
     clear_of_bar(h_host, "a short screen")
     shot(h_review, "review-short-screen.png")
     h_review.hide()
+
+    # A configure sent before the window grew, applied after the review arrived (fix round 2): the
+    # real window takes the loading height again. It must come back to what its content asks for,
+    # for a small set and for a list capped by the area, with its footer and first choice inside
+    # it, in its place, without any other command and without taking the focus.
+    from PySide6.QtGui import QWindow
+    other = QWindow()
+    other.resize(200, 120)
+    other.show()
+    for label, area, keep in (("a small set", (0, 0, 1440, 900), (1, 2)),
+                              ("a list capped by a 46 px bottom panel", (0, 0, 1440, 754), None)):
+        c_host, c_review = make(area=area)
+        call(c_host, "start", "coding", "Coding Studio")
+        QTest.qWait(150)
+        c_loading = json.loads(call(c_host, "geometry"))
+        finish(c_host, 0, 0, review_reply(now_ms() + 120000, keep=keep))
+        c_ready = sized(c_host, f"{label}: the review arrived",
+                        lambda g: g["window"] > c_loading["window"] + 1 and (keep is not None or g["need"] > g["cap"]))
+        asked = commands(c_host)
+        other.requestActivate()
+        QTest.qWaitForWindowActive(other)
+        stale_configure(c_review, c_loading["window"])
+        c_after = sized(c_host, f"{label}: after a stale configure gave the real window its loading height back",
+                        lambda g: abs(g["window"] - c_ready["window"]) <= 1 and c_review.height() == g["window"]
+                        and (keep is not None or g["scrolls"]))
+        s = st(c_host)
+        check(abs(s["x"] - round(area[0] + (area[2] - s["width"]) / 2)) <= 1
+              and abs(s["y"] - round(area[1] + (area[3] - s["height"]) / 2)) <= 1
+              and len(asked) == 1 and asked[0].endswith("'coding' '--json'") and commands(c_host) == asked
+              and QGuiApplication.focusWindow() is other,
+              f"review: {label}: back in its place, the review its only command, the focus left where it was "
+              f"({s['x']},{s['y']} {s['width']}x{s['height']}, {len(commands(c_host))} command(s), focus on the other window: "
+              f"{QGuiApplication.focusWindow() is other})")
+        stale_configure(c_review, c_loading["window"], width=c_review.width() - 120)
+        sized(c_host, f"{label}: after a stale configure with another width too",
+              lambda g: abs(g["window"] - c_after["window"]) <= 1 and abs(g["windowWidth"] - c_after["windowWidth"]) <= 1)
+        c_review.hide()
+    other.hide()
+
+    # Full screen (the window menu) is the compositor's to size: the window is not held to its limits.
+    f_host, f_review = make()
+    call(f_host, "start", "coding", "Coding Studio")
+    finish(f_host, 0, 0, review_reply(now_ms() + 120000, keep=(1, 2)))
+    f_ready = sized(f_host, "before full screen")
+    f_review.showFullScreen()
+    QTest.qWait(150)
+    screen = f_review.screen().geometry()
+    check(f_review.height() == screen.height() and f_review.width() == screen.width(),
+          "review: full screen is left alone (%sx%s on %sx%s)" % (f_review.width(), f_review.height(),
+                                                                   screen.width(), screen.height()))
+    f_review.showNormal()
+    QTest.qWait(150)
+    sized(f_host, "full screen left again", lambda g: abs(g["window"] - f_ready["window"]) <= 1)
+    f_review.hide()
 
     # The last retry's answers belong to the apps and places they were asked for. The recheck after
     # a retry keeps an answer only beside the same app with the same saved place (the set can be
@@ -1410,7 +1478,9 @@ def run_review_checks(launcher_window):
              if ctl["shown"] and n.startswith(("reviewChoice", "reviewLaunch", "reviewRetry", "reviewAgain", "reviewClose"))
              and (ctl["width"] < 44 or ctl["height"] < 44)}
     check(not small, "review: tablet targets reach 44 x 44 (%r)" % small)
-    sized(t_host, "tablet")
+    t_ready = sized(t_host, "tablet")
+    stale_configure(t_review, 150)
+    sized(t_host, "tablet, after a stale configure", lambda g: abs(g["window"] - t_ready["window"]) <= 1)
     clear_of_bar(t_host, "tablet")
     shot(t_review, "review-tablet-light.png")
     t_review.hide()
@@ -1549,6 +1619,8 @@ def run_review_visual(variant, stage_dir, shots):
         def jcall(name, *args):
             return QMetaObject.invokeMethod(host, name, Q_RETURN_ARG("QVariant"), *[Q_ARG("QVariant", a) for a in args])
         jcall("start", "coding", "Coding Studio")
+        QTest.qWait(150)
+        loading = json.loads(jcall("geometry"))
         jcall("finish", 0, 0, review_reply(int(time.time() * 1000) + 120000))
         QTest.qWait(200)
         s = json.loads(jcall("state"))
@@ -1562,7 +1634,13 @@ def run_review_visual(variant, stage_dir, shots):
             g = json.loads(jcall("gutter"))
             clear = g["bar"] and g["right"] <= g["barX"] - 1
             print(("PASS" if clear else "FAIL"), "review: large text: the list scrolls and its scroll bar covers nothing (%s)" % g)
-            good = good and sized_ok and clear
+            ready = json.loads(jcall("geometry"))
+            stale_configure(window, loading["window"])
+            back_ok, message, back = review_size(jcall("geometry"), "large text, after a stale configure gave the real "
+                                                 "window its loading height back", window)
+            back_ok = back_ok and abs(back["window"] - ready["window"]) <= 1 and back["window"] > loading["window"] + 1
+            print(("PASS" if back_ok else "FAIL"), message)
+            good = good and sized_ok and clear and back_ok
         else:
             good = review_contrast(json.loads(jcall("palette")), dark=True) and jcall("choose") is True
             QTest.qWait(100)
