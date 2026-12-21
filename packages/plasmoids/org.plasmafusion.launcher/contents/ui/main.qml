@@ -562,7 +562,7 @@ PlasmoidItem {
                 // Another screen than the applet's: its top bar is as tall as this one's.
                 const topBar = root.availableScreenRect.y;
                 area = {
-                    x: screen.virtualX, y: screen.virtualY, width: screen.width, height: screen.height,
+                    output: screen.name, x: screen.virtualX, y: screen.virtualY, width: screen.width, height: screen.height,
                     availTop: screen.virtualY + topBar, availBottom: screen.virtualY + screen.height,
                     availLeft: screen.virtualX, availWidth: screen.width, availHeight: screen.height - topBar
                 };
@@ -1139,14 +1139,62 @@ PlasmoidItem {
                 break;
             }
         }
-        const a = (!tablet && lastOpenArea) || screenArea();
+        workspaceReviewOn = tablet ? null : lastOpenArea;
         workspaceReviewLoader.active = true;
         const review = workspaceReviewLoader.item;
         if (!review) {
             return;
         }
-        review.area = Qt.rect(a.x, a.y, a.width, a.height);
+        review.area = workspaceReviewArea();
         review.start(id, name);
+    }
+
+    // The other screen the shown review opened on (lastOpenArea then), or null for the applet's.
+    property var workspaceReviewOn: null
+
+    // Where the review window fits: the part of its screen that panels leave free. Plasma gives an
+    // applet the panels of its own screen only (availableScreenRect, relative to that screen), so
+    // another screen is taken to keep the same edges free. If that screen is gone, the applet's
+    // own screen. This places the review window only, never a set's apps.
+    function workspaceReviewArea(): rect {
+        const own = root.screenGeometry;
+        const avail = root.availableScreenRect;
+        let s = Qt.rect(own.x, own.y, own.width, own.height);
+        const on = workspaceReviewOn;
+        if (on) {
+            // qmllint disable missing-property
+            for (const screen of Qt.application.screens) {
+                if (screen.name === on.output && screen.virtualX === on.x && screen.virtualY === on.y
+                        && screen.width === on.width && screen.height === on.height) {
+                    s = Qt.rect(on.x, on.y, on.width, on.height);
+                }
+            }
+            // qmllint enable missing-property
+        }
+        if (avail.width <= 0 || avail.height <= 0) {
+            return s;
+        }
+        const left = Math.max(0, avail.x);
+        const top = Math.max(0, avail.y);
+        const right = Math.max(0, own.width - avail.x - avail.width);
+        const bottom = Math.max(0, own.height - avail.y - avail.height);
+        return Qt.rect(s.x + left, s.y + top, Math.max(0, s.width - left - right), Math.max(0, s.height - top - bottom));
+    }
+
+    // Screens or panels changed while a review is shown: keep it inside the free area.
+    function placeWorkspaceReview(): void {
+        const review = workspaceReviewLoader.item;
+        if (review && review.visible) {
+            review.area = workspaceReviewArea();
+        }
+    }
+    onAvailableScreenRectChanged: placeWorkspaceReview()
+    onScreenGeometryChanged: placeWorkspaceReview()
+    Connections {
+        target: Qt.application
+        function onScreensChanged() {
+            root.placeWorkspaceReview();
+        }
     }
 
     function showWorkspaceSetResult(code: int, out: string): void {

@@ -597,7 +597,8 @@ packages or background daemons:
   only activating a row runs it. Without KRunner rows the list has no model, so it scrolls
   itself to the top (Up, Home) and to the hand-off row (Down past the last row, End), which
   ListView's `positionViewAt*()` would not do. Choosing the review row closes the launcher
-  and, 120 ms later, opens `WorkspaceReview.qml` centred on the screen the card was on. It is
+  and, 120 ms later, opens `WorkspaceReview.qml` centred in the free part of the screen the
+  card was on (see *Size*). It is
   its own window (a normal `PlasmaCore.Dialog` that does not hide on deactivation, built the
   first time a review is asked for), so closing the card or the sheet, their deactivation and
   a posture change leave it open. Choosing the row again starts a new review in the same window; during a retry it
@@ -641,8 +642,13 @@ packages or background daemons:
   status moves under the app. The window uses the Plasma style's solid dialog background
   (`SolidBackground`): the standard one is 85 % opaque, and a white desktop behind a dark style
   took the muted text to 4.21:1 (Breeze Dark over white, measured in a guest).
-- **Size:** the window is as tall as its content asks (at most the screen's height less 32 px;
-  beyond that the list scrolls and the footer stays). The main item's size and the limits the
+- **Size:** the window is as tall as its content asks (at most the free area's height less 32 px;
+  beyond that the list scrolls and the footer stays). The free area (`main.qml`
+  `workspaceReviewArea()`) is the part of the screen that panels leave free: the applet's
+  `availableScreenRect` on its own screen. Plasma gives an applet only its own screen's panels, so
+  another screen the card opened on is taken to keep the same edges free; if that screen is gone,
+  the applet's own screen is used. Screen and panel changes move a shown review back into it. This
+  places the review window only, never a set's apps. The main item's size and the limits the
   Dialog reads (`Layout.minimum*`/`maximum*`) come from `wantedWidth`/`wantedHeight`, which are
   computed from the content and never read back from the size the Dialog writes into the item
   (`QQuickItem::setSize()`, which bypasses bindings). On Wayland, libplasma 6.8.4 writes the
@@ -654,7 +660,9 @@ packages or background daemons:
   argv through a stand-in helper, strict review and retry parsing (an answer about other apps
   is a mismatch), the choice rules, the confirmation key); `tests/opening_test.py` (the
   deferred start, the window built on first use, no helper call by `main.qml`, the review left
-  open after the launcher closes, a posture change, `expanded` and the sheet);
+  open after the launcher closes, a posture change, `expanded` and the sheet; the free area with a
+  bottom, top, left or right panel, none known yet, another screen, tablet, that screen gone
+  before or while the review is shown, and a panel moved while it is shown);
   `tests/views_test.py` (a stand-in `runExec`: read-only open, keyboard, explicit choices, the
   confirmation, retry argv, partial and lost answers, the recheck, answers after the set was
   saved again (before the recheck and before *Retry*), *Review Again*, a delayed launch, expiry,

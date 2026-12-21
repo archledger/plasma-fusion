@@ -33,6 +33,7 @@ logic = ("    // The card is built on idle;" + opening + "    // BEGIN tablet sh
          + "    // `expanded` mirrors" + expanded)
 logic += source[source.index("    Timer {\n        id: deferredActionTimer"):source.index("    BackdropWindow {")]
 logic = logic.replace("Qt.application.screens", "root.screens").replace("DBus.SessionBus", "bus")
+logic = logic.replace("target: Qt.application\n", "target: root\n")
 logic = logic.replace("Plasmoid.configuration", "root.config").replace("Plasmoid.containment", "root.containment")
 
 fixture = r"""
@@ -87,8 +88,29 @@ Item {
     }
     function reviewState(): string {
         return JSON.stringify({review: workspaceReview.visible, started: workspaceReview.started, execs: execs,
-                               area: [workspaceReview.area.width, workspaceReview.area.height],
+                               area: [workspaceReview.area.x, workspaceReview.area.y,
+                                      workspaceReview.area.width, workspaceReview.area.height],
                                card: launcherWindow.visible, sheet: sheetWindow.visible});
+    }
+    // A review opened after the card opened on `output` ("" for the applet's own screen), with
+    // these screens and this free area of the applet's screen; then `after` changes them while
+    // the review is open. Returns the review's area before and after.
+    function placeReview(setup: string): string {
+        const s = JSON.parse(setup);
+        const rect = a => Qt.rect(a[0], a[1], a[2], a[3]);
+        if (s.avail) availableScreenRect = rect(s.avail);
+        if (s.screens) screens = s.screens;
+        tablet = !!s.tablet;
+        readyCard();
+        openOn("home", "", s.output || "");
+        close();
+        if (s.before) screens = s.before;
+        startWorkspaceReview("desk");
+        const area = a => [a.x, a.y, a.width, a.height];
+        const first = area(workspaceReview.area);
+        if (s.after && s.after.screens) screens = s.after.screens;
+        if (s.after && s.after.avail) availableScreenRect = rect(s.after.avail);
+        return JSON.stringify({first: first, then: area(workspaceReview.area)});
     }
     function dismissLauncher(how: string): void {
         if (how === "close") close();
@@ -313,7 +335,7 @@ Item {
         state = review_call("reviewState")
         assert state["review"] and state["started"] == [["desk", "Desk"]], state
         assert state["execs"] == [], "main.qml runs no helper command for a review: the window does"
-        assert state["area"] == [1440, 900], state
+        assert state["area"] == [0, 34, 1440, 866], f"the free area of the screen (34 px top bar): {state}"
         QMetaObject.invokeMethod(root, "dismissLauncher", Qt.DirectConnection, Q_ARG(str, how))
         QTest.qWait(50)
         state = review_call("reviewState")
@@ -327,6 +349,43 @@ Item {
     print("Workspace Set review: deferred start, no helper call, survives launcher close, posture and sheet dismissal")
     root.deleteLater()
     app.processEvents()
+
+    # The review fits the part of the screen that panels leave free (the applet's
+    # availableScreenRect, relative to its screen). Plasma gives an applet only its own screen's
+    # panels, so another screen is taken to keep the same edges free; if that screen is gone, the
+    # applet's own screen. Also while the review is open. Placement of the set's apps is not
+    # involved.
+    own = {"name": "A", "virtualX": 0, "virtualY": 0, "width": 1440, "height": 900}
+    second = {"name": "B", "virtualX": 1440, "virtualY": 0, "width": 1920, "height": 1080}
+    bottom, top, left, right = (0, 0, 1440, 854), (0, 46, 1440, 854), (60, 0, 1380, 900), (0, 0, 1380, 900)
+    review_cases = [
+        ("a 46 px bottom panel", {"avail": bottom, "screens": [own]}, [0, 0, 1440, 854], None),
+        ("a 46 px top panel", {"avail": top, "screens": [own]}, [0, 46, 1440, 854], None),
+        ("a 60 px left panel", {"avail": left, "screens": [own]}, [60, 0, 1380, 900], None),
+        ("a 60 px right panel", {"avail": right, "screens": [own]}, [0, 0, 1380, 900], None),
+        ("no free area known yet", {"avail": (0, 0, 0, 0), "screens": [own]}, [0, 0, 1440, 900], None),
+        ("the card on another screen", {"avail": bottom, "screens": [own, second], "output": "B"},
+         [1440, 0, 1920, 1034], None),
+        ("tablet: the applet's screen", {"avail": bottom, "screens": [own, second], "output": "B", "tablet": True},
+         [0, 0, 1440, 854], None),
+        ("that screen gone before the review", {"avail": bottom, "screens": [own, second], "output": "B",
+                                                "before": [own]}, [0, 0, 1440, 854], None),
+        ("that screen gone while the review is open", {"avail": bottom, "screens": [own, second], "output": "B",
+                                                       "after": {"screens": [own]}}, [1440, 0, 1920, 1034],
+         [0, 0, 1440, 854]),
+        ("the panel moved to the top while it is open", {"avail": bottom, "screens": [own],
+                                                         "after": {"avail": top}}, [0, 0, 1440, 854], [0, 46, 1440, 854]),
+    ]
+    for label, setup, first, then in review_cases:
+        root = component.create()
+        got = review_call("placeReview", json.dumps(setup))
+        ok = got["first"] == first and got["then"] == (then or first)
+        print(("PASS" if ok else "FAIL"), "review area:", label, json.dumps(got))
+        if not ok:
+            failures.append("review area: " + label)
+        root.deleteLater()
+        app.processEvents()
+    print(f"Review area: {len(review_cases)} cases")
     del component
     del engine
 if failures:
