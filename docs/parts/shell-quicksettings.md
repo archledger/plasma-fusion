@@ -1890,20 +1890,21 @@ adds a new `plasma5support` `executable` DataSource: both reuse `Backend.execSer
   which did not mark a failed exit, so `status` still lists its failed steps but `retry` does not
   reapply them; turning Presentation off resumes the restore.
   Activation retry also needs an empty, private marker file for the session,
-  `plasmafusion-presentation-<session>.retry` in `$XDG_RUNTIME_DIR`, or next to the snapshot when
-  that variable is unset. `enter` creates it after saving its first snapshot and before changing
-  any setting; if it cannot, the session offers no activation retry. Without an identifier or
-  marker, also after logging out, `retry` and `enter` reapply nothing for the active session, and
-  `enter` with a list saves nothing and returns `retry_unavailable` with exit status 1. The page
-  then offers no retry and asks the user to turn Presentation off, not to turn it back on. Before
-  changing anything, `exit` removes the marker under the lock and records the restore step
-  `exit_interrupted` unless restore steps are already recorded, so an exit stopped part way
-  resumes as a restore. If that checkpoint cannot be saved, the exit goes on. Removing the marker
-  needs no room for a new file, so an exit stopped after a failed checkpoint is still not offered
-  as a retry. If the marker cannot be removed either, it can be; no record helps when every write
-  and removal fails. `status` does not take the lock, so it can show this step while another
-  process is still turning Presentation off. During an unfinished restore, `enter` with a list
-  saves nothing and returns `restore_pending` with exit status 1; `update-apps` still saves it.
+  `plasmafusion-presentation-<session>.retry`, next to the snapshot, so every process that uses
+  the snapshot finds it. It does not expire when the user logs out; it lasts until `exit` removes
+  it. `enter` creates it after saving its first snapshot and before changing any setting; if it
+  cannot, the session offers no activation retry. Without an identifier or marker, `retry` and
+  `enter` reapply nothing for the active session, and `enter` with a list saves nothing and
+  returns `retry_unavailable` with exit status 1. The page then offers no retry and asks the user
+  to turn Presentation off, not to turn it back on. Before changing anything, `exit` removes the
+  marker under the lock and records the restore step `exit_interrupted` unless restore steps are
+  already recorded, so an exit stopped part way resumes as a restore. If that checkpoint cannot be
+  saved, the exit goes on. Removing the marker needs no room for a new file, so when only the
+  checkpoint fails, an exit stopped part way is still not offered as a retry. If the marker cannot
+  be removed either, it can be; no record helps when every write and removal fails. `status` does
+  not take the lock, so it can show this step while another process is still turning Presentation
+  off. During an unfinished restore, `enter` with a list saves nothing and returns
+  `restore_pending` with exit status 1; `update-apps` still saves it.
   The snapshot records the desktop switch, app exclusion key and both Do Not Disturb keys
   separately. A partial restore leaves completed operations alone on the next attempt. If the
   helper disabled the plugin, it waits for confirmation that the script unloaded. An older

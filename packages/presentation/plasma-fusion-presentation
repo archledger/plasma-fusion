@@ -102,13 +102,11 @@ def lock_file_path(env):
 
 
 def _retry_marker(env, session):
-    """The empty file that lets a session retry activation, kept apart from its snapshot.
+    """The empty file beside the snapshot that lets a session retry activation.
 
-    In the runtime directory it ends with the login session. Without one it sits next to the snapshot.
+    Any process that finds the snapshot also finds the marker, and it lasts until exit removes it.
     """
-    runtime = env.get("XDG_RUNTIME_DIR", "")
-    base = Path(runtime) if runtime.startswith("/") else _config_home(env)
-    return base / f"{KWIN_SCRIPT_NAME}-{session}.retry"
+    return state_file_path(env).with_name(f"{KWIN_SCRIPT_NAME}-{session}.retry")
 
 
 def _allow_retry(env, session):

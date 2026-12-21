@@ -22,6 +22,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import types
 import unittest
 
 REPO = Path(__file__).resolve().parents[3]
@@ -1155,10 +1156,35 @@ class PresentationHelperTests(unittest.TestCase):
         self.assertEqual(self._run_cli(["exit"])[0], 0)
 
     def test_exit_stopped_after_its_checkpoint_failed_offers_no_activation_retry(self):
-        original = self._failing(self._icons_call)
-        self.assertEqual(self._run_cli(["enter"])[1]["failedEnterSteps"], ["hideIcons"])
-        self.fake.run = original
-        session = self._state()["session"]
+        session = self._session_with_failed_icons()["session"]
+        self._exit_stopped_with_every_save_failing()
+        _, status = self._run_cli(["status"])
+        self.assertFalse(status.get("canRetry", False), "the user was turning Presentation off")
+        self.fake.calls.clear()
+        self._run_cli(["retry", "--session", session])
+        self._run_cli(["enter"])
+        self.assertEqual(self._privacy_calls(), [])
+        code, exited = self._run_cli(["exit"])
+        self.assertEqual(code, 0)
+        self.assertFalse(exited["active"])
+        self.assertIsNone(self.fake.kconfig[("plasmanotifyrc", ("DoNotDisturb",), "Until")])
+
+    def test_exit_in_another_environment_still_revokes_retry(self):
+        """A profile restore or another shell can exit without the runtime directory enter had."""
+        runtime = Path(self.tmp.name) / "runtime"
+        runtime.mkdir(mode=0o700)
+        self.env_extra["XDG_RUNTIME_DIR"] = str(runtime)
+        session = self._session_with_failed_icons()["session"]
+        self.env_extra.clear()
+        self._exit_stopped_with_every_save_failing()
+        self.env_extra["XDG_RUNTIME_DIR"] = str(runtime)
+        self.assertFalse(self._run_cli(["status"])[1].get("canRetry", False))
+        self.fake.calls.clear()
+        self._run_cli(["retry", "--session", session])
+        self.assertEqual(self._privacy_calls(), [])
+
+    def _exit_stopped_with_every_save_failing(self):
+        """Exit with no room for the snapshot, stopping at Do Not Disturb."""
         real_save = self.mod.save_state_atomic
 
         def full_disk(path, payload):
@@ -1172,19 +1198,9 @@ class PresentationHelperTests(unittest.TestCase):
         finally:
             self.mod.save_state_atomic = real_save
             self.fake.fail_on_call = None
-        _, status = self._run_cli(["status"])
-        self.assertFalse(status.get("canRetry", False), "the user was turning Presentation off")
-        self.fake.calls.clear()
-        self._run_cli(["retry", "--session", session])
-        self._run_cli(["enter"])
-        self.assertEqual(self._privacy_calls(), [])
-        code, exited = self._run_cli(["exit"])
-        self.assertEqual(code, 0)
-        self.assertFalse(exited["active"])
-        self.assertIsNone(self.fake.kconfig[("plasmanotifyrc", ("DoNotDisturb",), "Until")])
 
-    def _marker(self, session, directory=None):
-        return (directory or self.cfg_dir) / f"plasmafusion-presentation-{session}.retry"
+    def _marker(self, session):
+        return self.cfg_dir / f"plasmafusion-presentation-{session}.retry"
 
     def _session_with_failed_icons(self):
         original = self._failing(self._icons_call)
@@ -1193,21 +1209,21 @@ class PresentationHelperTests(unittest.TestCase):
         self.assertEqual(entered["failedEnterSteps"], ["hideIcons"])
         return entered
 
-    def test_activation_retry_needs_the_sessions_marker_in_the_runtime_dir(self):
+    def test_retry_marker_sits_beside_the_snapshot(self):
+        """Every later exit for this snapshot finds it there, whatever runtime directory it has."""
         runtime = Path(self.tmp.name) / "runtime"
         runtime.mkdir(mode=0o700)
         self.env_extra["XDG_RUNTIME_DIR"] = str(runtime)
         entered = self._session_with_failed_icons()
-        marker = self._marker(entered["session"], runtime)
+        marker = self._marker(entered["session"])
         self.assertTrue(entered["canRetry"])
         self.assertEqual(stat.S_IMODE(marker.lstat().st_mode), 0o600)
         self.assertEqual(marker.lstat().st_size, 0)
-        self.assertEqual(list(self.cfg_dir.glob("*.retry")), [])
+        self.assertEqual(list(runtime.iterdir()), [])
         self.assertEqual(self._run_cli(["exit"])[0], 0)
         self.assertFalse(marker.exists())
 
     def test_session_without_its_marker_can_only_be_turned_off(self):
-        """After logging out the marker in the runtime directory is gone."""
         session = self._session_with_failed_icons()["session"]
         self._marker(session).unlink()
         snapshot = self._state()
@@ -1230,8 +1246,11 @@ class PresentationHelperTests(unittest.TestCase):
         self.assertIsNone(self.fake.kconfig[("plasmanotifyrc", ("DoNotDisturb",), "Until")])
 
     def test_session_whose_marker_cannot_be_created_offers_no_retry(self):
-        self.env_extra["XDG_RUNTIME_DIR"] = str(Path(self.tmp.name) / "missing")
+        real = self.mod.secrets
+        self.mod.secrets = types.SimpleNamespace(token_hex=lambda n: "0123456789abcdef" if n == 8 else real.token_hex(n))
+        self._marker("0123456789abcdef").mkdir()  # takes the marker's place
         entered = self._session_with_failed_icons()
+        self.assertEqual(entered["session"], "0123456789abcdef")
         self.assertTrue(entered["active"])
         self.assertFalse(entered.get("canRetry", False))
         self.fake.calls.clear()
