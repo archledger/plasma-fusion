@@ -9,7 +9,7 @@ const path = require("path");
 const file = path.join(__dirname, "../contents/code/audio-favorites.js");
 vm.runInThisContext(fs.readFileSync(file, "utf8").replace(/^\.pragma library$/m, ""), { filename: file });
 const { outputKey, nextOutput, readFavorites, toggleFavorite, switchCommand, outputLabel,
-    unavailableFavorites } = globalThis;
+    unavailableFavorites, starKey, NO_CARD } = globalThis;
 
 const speakers = { name: "alsa_output.pci-1.analog-stereo", description: "Speakers", index: 1 };
 const hdmi = { name: "alsa_output.pci-2.hdmi-stereo", description: "HDMI", index: 2 };
@@ -101,6 +101,29 @@ assert.deepStrictEqual(unavailableFavorites(retired, [unidentified], [{ index: 9
 const waiting = { ...dock(32), cardIndex: 9 };
 assert.deepStrictEqual(unavailableFavorites(retired, [waiting], []), [], "a sink serial alone waits for the card details");
 assert.deepStrictEqual(unavailableFavorites(retired, [waiting], [{ index: 9, properties: {} }]), retired);
+assert.deepStrictEqual(unavailableFavorites(retired, [{ ...dock(32), cardIndex: NO_CARD }], []),
+    retired,
+    "an output without a card has no card details to wait for");
+
+// A star waits for the card details that complete the output's key.
+assert.strictEqual(NO_CARD, 4294967295, "PA_INVALID_INDEX, uint32_t(-1)");
+const pci = { name: "alsa_output.pci-1.analog-stereo", cardIndex: 8,
+    properties: { "device.bus": "pci" } };
+const pciCard = { index: 8, properties: { "device.serial": "unit-test" } };
+assert.notStrictEqual(outputKey(pci, []), outputKey(pci, [pciCard]));
+assert.strictEqual(starKey(pci, []), "", "no star before the card arrives");
+assert.strictEqual(starKey(pci, [{ index: 2, properties: {} }]), "", "nor after it leaves");
+assert.strictEqual(starKey(pci, [pciCard]), "sink:alsa_output.pci-1.analog-stereo/unit-test");
+assert.strictEqual(starKey({ ...pci, cardIndex: NO_CARD }, []),
+    "sink:alsa_output.pci-1.analog-stereo",
+    "an output without a card gets its star at once");
+assert.strictEqual(starKey(speakers, []), a);
+assert.strictEqual(starKey({ name: "bluez_output.12_34_56_78_9A_BC.1", cardIndex: 3 }, []),
+    "bt:12_34_56_78_9A_BC", "a Bluetooth key needs only the address");
+assert.strictEqual(starKey(usb, [{ index: 4, properties: {} }]), "",
+    "a USB output still needs a serial");
+// A key saved before the card arrived is neither removed nor rewritten.
+assert.deepStrictEqual(unavailableFavorites([outputKey(pci, [])], [pci], [pciCard]), []);
 assert.deepStrictEqual(unavailableFavorites([a], [{ ...speakers, properties: { "device.serial": "x" } }], []), [],
     "a saved key without a serial cannot prove that the listed unit differs");
 assert.deepStrictEqual(unavailableFavorites([outputKey(twin)], [speakers], []), [], "nor can a listed unit without one");

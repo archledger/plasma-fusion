@@ -175,7 +175,8 @@ ColumnLayout {
             required property var model
             required property int index
             readonly property var device: model.PulseObject
-            readonly property string key: tabs.currentIndex === 0 && page.favorites ? page.favorites.keyFor(device) : ""
+            readonly property string key: tabs.currentIndex === 0 && page.favorites
+                                          ? page.favorites.starKeyFor(device) : ""
             width: ListView.view.width
             spacing: page.metrics.px(4)
             readonly property bool focused: selection.activeFocus || star.activeFocus

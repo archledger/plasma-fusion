@@ -67,6 +67,11 @@ Item {
         return Favorites.outputKey(device, objects(cardRows));
     }
 
+    // The key a star saves, or "" while the output's card is loading.
+    function starKeyFor(device: var): string {
+        return Favorites.starKey(device, objects(cardRows));
+    }
+
     function refreshUnavailable(): void {
         const live = devices();
         unavailable = live.length ? Favorites.unavailableFavorites(keys, live, objects(cardRows)) : [];
@@ -91,7 +96,11 @@ Item {
     }
 
     function toggle(device: var): void {
-        const updated = Favorites.toggleFavorite(keys, keyFor(device));
+        const key = starKeyFor(device);
+        if (!key) {
+            return;
+        }
+        const updated = Favorites.toggleFavorite(keys, key);
         if (updated === keys) {
             message = i18nc("@info:status", "Remove a favorite before adding another output.");
             return;

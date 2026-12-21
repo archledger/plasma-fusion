@@ -1112,6 +1112,17 @@ Rectangle {
         property var properties: ({ "device.serial": "unit5" })
     }
     function cardArrives() { cards.append({ PulseObject: dockCard }); }
+    function clearFavorites() { Instances.saveFavoriteOutputs("[]"); }
+    // HDMI waits for its card; the headset's card and the cardless speakers never hold a star back.
+    function awaitCards() { hdmi.cardIndex = 7; headset.cardIndex = 3; speakers.cardIndex = 4294967295; }
+    QtObject {
+        id: hdmiCard
+        property int index: 7
+        property var properties: ({ "device.serial": "hdmi-unit" })
+    }
+    function hdmiCardArrives() { cards.append({ PulseObject: hdmiCard }); }
+    function hdmiCardLeaves() { cards.clear(); }
+    function toggleHdmi() { favorites.toggle(hdmi); }
 }
 """
 
@@ -1226,6 +1237,48 @@ def test_favorite_outputs():
           "Tab scrolls the focused star and ring into view")
     view.close()
     test_unavailable_favorites(translator)
+    test_card_pending_star(translator)
+
+
+def test_card_pending_star(translator):
+    view, root = load(FAVORITE_OUTPUTS, translator)
+
+    def act(name):
+        assert QMetaObject.invokeMethod(root, name)
+        QTest.qWait(40)
+
+    def saved():
+        return json.loads(QMetaObject.invokeMethod(root, "saved", Qt.DirectConnection, Q_RETURN_ARG(str)))
+
+    def star(index):
+        item = find(root, "favorite-output-" + str(index))
+        return item if item is not None and item.isVisible() else None
+
+    act("clearFavorites")
+    act("awaitCards")
+    check(star(0) is None and star(1) is not None and star(2) is not None,
+          "Only the output whose card is loading waits for a star; Bluetooth and cardless outputs keep theirs")
+    act("toggleHdmi")
+    hint = find(root, "favorite-output-hint")
+    check(saved() == [] and (hint is None or "Remove a favorite" not in hint.property("text")),
+          "Starring an output whose card is loading saves nothing")
+    row = next(i for i in items(find(root, "sound")) if any("ListRow" in c for c in classes(i))
+               and i.property("text") == "HDMI")
+    click(view, row)
+    check(root.property("selections") == 1, "An output whose card is loading can still be selected")
+    act("hdmiCardArrives")
+    check(star(0) is not None and not star(0).property("toggleOn"), "The star appears once the card arrives")
+    click(view, star(0))
+    check(saved() == ["sink:alsa_output.hdmi/hdmi-unit"] and star(0).property("toggleOn"),
+          "The star saves the key with the card's serial")
+    act("hdmiCardLeaves")
+    act("toggleHdmi")
+    check(star(0) is None and saved() == ["sink:alsa_output.hdmi/hdmi-unit"],
+          "When the card leaves, the star hides and the favorite stays")
+    act("hdmiCardArrives")
+    check(star(0) is not None and star(0).property("toggleOn"), "The favorite returns with its card")
+    check(not array_value(root.property("calls")), "Stars never switch the output")
+    view.close()
 
 
 def test_unavailable_favorites(translator):

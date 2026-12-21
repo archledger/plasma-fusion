@@ -3,12 +3,22 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 var MAX_FAVORITES = 32;
+// PA_INVALID_INDEX: the output has no card, so no card details will follow.
+var NO_CARD = 4294967295;
 
 function sinkName(device) {
     const name = device && device.name;
     // Only a symbolic sink name, never a transient index or a pactl special target.
     return typeof name === "string" && name !== "auto_null" && /^[A-Za-z_][A-Za-z0-9_.:-]{0,254}$/.test(name)
         ? name : "";
+}
+
+// The output's card is listed by index but has not arrived, or has left; its details may still
+// add the serial that completes the output's key.
+function cardPending(device, cards) {
+    const index = device ? device.cardIndex : undefined;
+    return typeof index === "number" && index !== NO_CARD
+        && !(cards || []).some(card => card.index === index);
 }
 
 function cardProperties(device, cards) {
@@ -52,6 +62,13 @@ function outputKey(device, cards) {
     return "sink:" + name + (typeof serial === "string" && serial ? "/" + serial : "");
 }
 
+// The key a new star saves. Apart from a Bluetooth address, it waits for the card details, so a
+// favorite never keeps a key that stops matching its output once they arrive.
+function starKey(device, cards) {
+    const key = outputKey(device, cards);
+    return key.startsWith("bt:") || !cardPending(device, cards) ? key : "";
+}
+
 function readFavorites(raw) {
     if (typeof raw !== "string" || !raw || raw.length > 32768) {
         return [];
@@ -92,8 +109,7 @@ function mayBeListed(key, devices, cards) {
     const listed = outputKey(device, cards);
     const serial = slash < 0 ? "" : normalizedId(key.slice(slash + 1));
     const other = listed.startsWith("sink:" + name + "/") ? normalizedId(listed.slice(name.length + 6)) : "";
-    const waiting = device.cardIndex !== undefined && !(cards || []).some(card => card.index === device.cardIndex);
-    return !serial || !other || other === serial || waiting;
+    return !serial || !other || other === serial || cardPending(device, cards);
 }
 
 function unavailableFavorites(keys, devices, cards) {

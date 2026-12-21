@@ -256,15 +256,19 @@ device serial when available, or the Bluetooth address in a BlueZ sink name. Aud
 indices and display names can change or repeat. USB outputs require a serial on the sink or
 its sound card. An ambiguous key or name stops the switch. An unavailable active port skips
 that output even when a different port on it is connected.
+Plasma can list a sink before its card, whose serial would change the key. A row whose card
+index names a card that is not listed shows no star and refuses a toggle until the card is
+there. It can still be selected, and its saved favorite stays. A Bluetooth output and an output
+without a card (`PA_INVALID_INDEX`) get their star at once.
 When all 32 slots are used and some favorites have no output in the list, Sound offers to
 remove those. The button and its confirmation show only the count, and Cancel keeps the list.
 A favorite stays while a listed output has its key. A sink key also stays while an output
 with its name is listed, unless that is the only output with the name, its card details have
-arrived and its serial differs from the saved one. So an unavailable port, a shared name, or
-missing card details or serial keep a favorite, while an older unit of a replaced USB device
-can go. Remove checks the outputs again and drops only offered favorites that are still
-missing. Favorites are never removed automatically, and the change leaves the default output
-and streams alone.
+arrived (or it has no card) and its serial differs from the saved one. So an unavailable port,
+a shared name, or missing card details or serial keep a favorite, while an older unit of a
+replaced USB device can go. Remove checks the outputs again and drops only offered favorites
+that are still missing. Favorites are never removed automatically, and the change leaves the
+default output and streams alone.
 
 The optional `pactl set-default-sink` command targets one validated symbolic name. This avoids
 the saved stream routing writes in pulseaudio-qt 1.9.0's `Context::setDefaultSink`. The selector
