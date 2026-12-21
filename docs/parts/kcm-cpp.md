@@ -149,6 +149,7 @@ control is `ChoiceRow`, an action row `ActionRow`). The keys are the plan's regi
 | | Home indicator | every dock's `[General] homeIndicator` |
 | | (after any of the four script keys) | kglobalaccel `invokeShortcut "Plasma Fusion: Tablet Window Mode"` on `/component/kwin` (the tablet script re-reads its keys; nothing happens without the script) |
 | Start over | Export my settings… (file dialog) | at once, no Apply: a JSON settings file (`src/settingsfile.cpp`; "Settings file" below) with the applied settings of this page (a change not applied yet is not in it; the row says so) and the panels as the Global Theme's `export-layout.js` reads them in plasmashell. Disabled without the shell or without the Global Theme's export and import scripts |
+| | Export for sharing: Preview… (dialog, then file dialog) | at once, no Apply: the copy `plasma-fusion export --for-sharing` makes, after a preview that shows each section as a count; clipboard snippets and Workspace Sets (with the pins and Quick Keys that open a set) only when checked ("A copy for sharing" below). Disabled as Export |
 | | Import settings… (file dialog, confirmation) | at once: a file that is not a Plasma Fusion settings file of this version changes nothing; otherwise its settings are set on the page and applied as Apply does, and its panels take the place of the ones there are (`import-layout.js`), then the widgets get their keys and the panels their glass, top bars and docks as after "Reset Fusion layout" ("Settings file" below). Disabled as Export |
 | | Restore my previous desktop… (confirmation) | `plasma-apply-lookandfeel --apply org.plasmafusion.previous.desktop` at once (the gate lane's "My previous desktop"); automatic light/dark switching goes off with it. The login check switches the Fusion lock screen, title bars and KWin scripts off at the next login. Panels and desktop widgets stay, and the confirmation dialog directs users to `plasma-fusion restore` in a terminal to restore panels, desktop widgets, shortcuts and workspaces too (`fusion-restore.sh` is the full undo). Disabled when the package does not exist |
 | | Reset Fusion layout… (confirmation) | `org.kde.PlasmaShell.loadLookAndFeelDefaultLayout` with the Plasma Fusion Global Theme in use (only the layout: no colours, decoration or fonts are applied). The widgets' global shortcuts are read first; the rebuilt layout's widgets get the key their type had (quick settings Meta+A under owner decision 6, Meta+N before it), and quick settings gets Meta+A when its type had none, the way `fusion-config.sh`'s `ensure_widget_shortcut` does (the pen menu gets Meta+Shift+W only when the old one had it: the setup gives it with `--pen` only; before 0.5.0 the reset gave it to every pen menu): a key still held by a widget of the old layout (an `activate widget N` entry whose widget is gone; old ids are always lower than the new ones) is released with `unregister`, a key another live action holds is left alone and reported, the key is set through the widget and read back. Meta+N for the notification list is a kglobalaccel component of its own (DEVICE-1), not tied to a widget id, so it needs nothing. The widgets' own settings go back to their defaults, as the confirmation says (quick settings' tile order and hidden tiles, its other settings and the keyboard policy among them; the page then reads them from the new widgets); what the page keeps in plasmafusionrc stays. Then the glass level and the top-bar choice are applied to the new panels, extra top bars are removed when Every screen is off, and a running power service is restarted when its tier is not full, so it applies itself to the new widgets. Disabled without a Plasma Fusion Global Theme or without the shell |
@@ -173,7 +174,7 @@ off.
 | `packages/kcm-cpp/CMakeLists.txt`, `src/CMakeLists.txt` | ECM / KCMUtils project (`kcmutils_add_qml_kcm`: plugin, QML as resources, generated `kcm_plasmafusion.desktop`) |
 | `src/kcm.h`, `src/kcm.cpp` | `PlasmaFusionKcm`: state, load / save / defaults, the configuration-file writes above |
 | `src/shell.cpp` | everything through the Plasma shell (desktop scripting over `evaluateScript`: dock, top bar, panels, glass keys, Folder View, widget keys) and the two actions (restore, layout reset with the widgets' shortcuts) |
-| `src/settingsfile.cpp` | the settings file: Export my settings, Import settings ("Settings file" below) |
+| `src/settingsfile.cpp` | the settings file: Export my settings, Export for sharing, Import settings ("Settings file" below) |
 | `src/kcm_p.h` | names and helpers shared by the source files |
 | `src/kcm_plasmafusion.json` | plugin metadata: name "Plasma Fusion", icon `plasmafusion-logo`, `X-KDE-System-Settings-Parent-Category: appearance`, weight 1 (first in Appearance & Style), search keywords (covering appearance, dock, top bar, quick settings, pop-up width, auto-hide, island, live activity pill, privacy, presentation, kill switch, meters, touchpad gestures, always-on-top highlight border, active window accent border, tiling gap, master width, smart gaps, default workspace layout, auto-float apps, scratchpad, sticky floating, dynamic tiling shortcut presets, lock screen, notifications, launcher, export/import, video wallpaper, app icons, restore and file search) |
 | `src/ui/main.qml` | the page (`KCM.SimpleKCM`) |
@@ -185,7 +186,7 @@ off.
 | `icons/plasmafusion-logo.svg` | the logo mark (three discs), installed as hicolor `apps/plasmafusion-logo` (CC-BY-SA-4.0) |
 | `build-remote.sh`, `container-build.sh` | development: build in the container on the ThinkPad and fetch the installed tree (`root/`) for test sessions; the package is built by `packaging/build-rpm.sh --compiled` (system.md) |
 | `LICENSES/` | GPL-2.0-or-later (code), CC-BY-SA-4.0 (icon) |
-| `tests/` | test tooling, not installed: `offscreen_preview.py` (renders the QML with a stand-in module, laptop; `--report` prints where the content column is, `--gestures` the touchpad gesture rows, `--key-dropdown` presses a key in a drop-down, `--open-dropdown` opens one's list, `--rows` the choice and switch rows, `--act` clicks one), `page_layout_test.py` (the column's place in System Settings' widths, the touchpad gesture rows and the dock's rows, CI `build`), `make-seed.sh`, `session-common.sh`, `scenario-look.sh`, `scenario-interact.sh`, `scenario-decoration.sh`, `scenario-sunset.sh`; 1.0.0-4: `kcmctl/` (loads the plugin as System Settings does and drives it from stdin commands: set, save, load, defaults, call, get, dump; its first line names the plugin file it loaded), `scenario-controls.sh`, `scenario-actions.sh`, `scenario-page.sh`, `scenario-everydock.sh` ("Dock on every screen" on two outputs), `scenario-docksize.sh` (the dock's sizes and grouping), `scenario-dockedge.sh` (the dock on the left or right) |
+| `tests/` | test tooling, not installed: `offscreen_preview.py` (renders the QML with a stand-in module, laptop; `--report` prints where the content column is, `--gestures` the touchpad gesture rows, `--key-dropdown` presses a key in a drop-down, `--open-dropdown` opens one's list, `--rows` the choice and switch rows, `--act` clicks one, `--sharing` opens Export for sharing's preview with the keyboard and reports it), `page_layout_test.py` (the column's place in System Settings' widths, the touchpad gesture rows, the dock's rows and the sharing preview, CI `build`), `make-seed.sh`, `session-common.sh`, `scenario-look.sh`, `scenario-interact.sh`, `scenario-decoration.sh`, `scenario-sunset.sh`; 1.0.0-4: `kcmctl/` (loads the plugin as System Settings does and drives it from stdin commands: set, save, load, defaults, call, get, dump; its first line names the plugin file it loaded; `get` prints a list or a map as one line of JSON), `scenario-controls.sh`, `scenario-actions.sh`, `scenario-page.sh`, `scenario-everydock.sh` ("Dock on every screen" on two outputs), `scenario-docksize.sh` (the dock's sizes and grouping), `scenario-dockedge.sh` (the dock on the left or right) |
 | `tests/CMakeLists.txt`, `tests/run-kcmctl.sh`, `tests/run-power-tier.sh`, `tests/run-reset-layout.sh`, `tests/run-settings-file.sh`, `tests/run-gestures.sh`, `tests/run-tiling-presets.sh`, `tests/shell-panels.sh`, `tests/fit-video.sh`, `tests/session-bus.conf` | with `BUILD_TESTING` (on by default; the RPM build turns it off) `kcmctl` is built with the module, and the ctest test `kcmctl-load` loads the built module in a scratch HOME on a private D-Bus session without service activation: every property read, the defaults applied in memory, every property read again; nothing is saved. `tests/fuzz-kcmctl.sh` (ctest test `kcmctl-fuzz`) writes random configuration files and settings files and drives the module with random commands, saving and importing included, in a scratch HOME with stand-ins for the programs it starts. `tests/meters-switch.sh` (ctest test `kcmctl-meters`) turns the system meters switch on and off against `fakeshell` (`tests/fakeshell/`: a stand-in Plasma shell answering `evaluateScript` with a QJSEngine model of desktop scripting, `shell.js`, that can list new widgets late, per bar too, add them at the bar's end or fail to make them): meters placed by hand stay, the new ones are placed before quick settings, also on two bars whose meters are listed 0.4 s and 1.8 s late (the module placed only the first bar's before a71fb66), the errors without quick settings and when the widget cannot be made, Apply returning at once while the shell is slow, and off removing every one. `tests/shell-panels.sh` (ctest test `kcmctl-panels`) changes the panels against it: with a top bar on a missing screen (the model crashes on its opacity, as plasmashell 6.8 does) the state is read and the look applied without touching that bar; with a shell that answers 7 s late (`scriptDelayMs`, `slowFrom`) the page reads it, and turning on the system meters or "Top bar on every screen" reports no error while kcmctl's `heartbeat` timer keeps ticking during Apply. `tests/run-power-tier.sh` (ctest test `kcmctl-power`, with node and python3-gobject) runs the module and the power service against a stand-in plasmashell and KWin (`packages/powerfx/tests/mock-session.py`): the page's choices while a tier is held; `tests/run-reset-layout.sh` (`kcmctl-reset`) the layout reset and the keys it gives, `tests/run-settings-file.sh` (`kcmctl-settingsfile`) the v1/v2 settings file, `tests/run-gestures.sh` (`kcmctl-gestures`) the touchpad gestures and the desktops in one row, and `tests/run-tiling-presets.sh` (`kcmctl-tiling-presets`) the guided dynamic-tiling shortcut presets. The `compiled` and `sanitizers` workflows run all ten, `kcmctl-fitvideo` included (docs/parts/ci.md, "Dynamic analysis") |
 
 ## Build
@@ -769,7 +770,8 @@ screen". The new switch under it keeps its choice in plasmafusionrc `[Dock] Ever
 "Export my settings…" and "Import settings…" (at the start of Start over) move this page's
 settings and the panels to another computer or back to later (`src/settingsfile.cpp`). No board has
 them; they are two more `ActionRow`s with the system's file dialog (`QtQuick.Dialogs`), Documents
-and `plasma-fusion-settings.json` by default.
+and `plasma-fusion-settings.json` by default ("Export for sharing" between them: "A copy for
+sharing" below).
 
 The file is one JSON object following **schema v2** (backward-compatible with **v1** on import,
 and shared with `plasma-fusion export` / `plasma-fusion import` in `tools/device/profile-io.py`):
@@ -836,6 +838,36 @@ and shared with `plasma-fusion export` / `plasma-fusion import` in `tools/device
 
 A file larger than an import takes (8 MiB) is not written: the page says how large it would be.
 Export writes atomically (`QSaveFile`, mode `0600`) and refuses symlinks and non-regular targets.
+
+### A copy for sharing (2026-12-21)
+
+"Export for sharing" (after "Export my settings") makes the copy `plasma-fusion export
+--for-sharing` makes, a file to give to someone else. "Preview…" reads what an export reads, once
+(`previewSharingExport`): the panels through `export-layout.js`, the applied settings, the
+shortcuts, App Pairs, Workspace Sets, desktop layouts, Quick Settings and snippets. The module holds
+that read in memory and writes no file; the dialog shows each section as a count, in the order and
+with the names of `plasma-fusion export --dry-run` (`sharingSections`), never a snippet's text, a
+set's name or ID, a path or the shell's output. The clipboard snippets and the Workspace Sets stay
+out unless their box is checked (`sharingIncludeSnippets`, `sharingIncludeWorkspaceSets`, both
+unchecked at each preview); the keyboard starts at the first box. "Save Copy…" asks for a file
+(Documents and `plasma-fusion-settings-for-sharing.json` by default) and `exportForSharing` writes
+the copy the preview showed, atomically and owner-only as an export does. A change made after the
+preview (a setting applied, a snippet or set added, the panels changed) is not in it. Cancel,
+Escape, a click outside the dialog and a cancelled file dialog drop the read
+(`cancelSharingExport`); saving drops it too, so each copy has its own preview.
+
+Without the Workspace Sets the copy also leaves out what opens one, by the rules of
+`filter_workspace_set_references` in `tools/device/profile-io.py`: the entries naming a set's
+desktop entry (`org.plasmafusion.workspaceset-*`) in the dock's `launchers` and
+`launcherFallbacks` and the launcher's `favorites` and `hiddenApplications` (KConfig lists whose
+other entries keep their text), and the launcher's Quick Keys that open `workspace-set:*`, in any
+letter case and through KConfig escapes. The preview counts them. A set named anywhere else (another
+widget or panel setting, an App Pair, any other section) cannot be removed safely: the dialog says
+where (the widget type and setting, or the section, never the value), and Save Copy… stays off
+until the box is checked or the reference is gone. Workspace Sets that cannot be read are left out
+uncounted and cannot be added (a full export still refuses them). The 8 MiB limit applies to the
+copy chosen. The messages of a copy for sharing name no file. Device-local Quick Settings state
+(`airplaneRestore`, `lockedA2dpDevices`, `lastVpnConnection`) is in no export.
 
 Import first reads the whole file via `O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC`, refusing
 symlinks, FIFOs, devices, directories, and files over 8 MiB, and validates every section present
@@ -937,8 +969,30 @@ Tests:
   left as they were; without `export-layout.js` the action is not offered and an export says why.
   Each of the module's steps fails a check when taken out (the escape too: the stand-in shell
   refuses an unescaped U+2028 as QJSEngine does).
+- `tests/run-settings-file.sh`, Export for sharing (eleven checks, with the CLI's fixtures from
+  `tools/device/tests/profile_io_test.py` on the same stand-in shell): the preview's sections,
+  counts and defaults, each box alone and both, a new preview unchecked again; the preview writes
+  no file; each saved copy holds what its preview showed (`saved_sections == previewed_sections`),
+  mode 0600, none of the snippets', sets' or device-local markers in any letter case, the dock's
+  other pins and the Quick Keys without a set as they were; the module's copy and `plasma-fusion
+  export --for-sharing`'s the same (layout, App Pairs, desktop layouts, Quick Settings; the counts
+  of `--dry-run`); a set named by an icon widget's `url` or by an App Pair refused, naming only the
+  widget type and key or the section; a 9 MiB dock pin that opens a set: too large for a full
+  export, the copy without the sets saved; Workspace Sets that cannot be read; a missing folder and
+  a symbolic link refused without a path; cancelling; a second copy without a new preview refused;
+  changes after the preview (a snippet, a set, the panels, a setting) not in the copy; the copy
+  imported by someone with snippets and Workspace Sets of their own leaves both as they were. No
+  message or property read in these runs holds a marker or a test path.
+- `tests/page_layout_test.py` (CI `build`, `offscreen_preview.py --sharing` with a stand-in
+  module): the preview opened with Space shows every section's count, both boxes unchecked and the
+  focus on the first; Tab goes to the second box, Save Copy…, Cancel and Close; Space on a box adds
+  its section; Escape, Cancel and a cancelled file dialog call `cancelSharingExport`, Save Copy…
+  and the file dialog `exportForSharing`; a copy that cannot be made says why and cannot be saved;
+  sets that cannot be read cannot be chosen; no snippets box without Quick Settings; the dialog
+  fits a 420 px window and 15 pt text (it scrolls, the buttons stay), with no QML warning.
 - `tests/fuzz-kcmctl.sh` (ctest `kcmctl-fuzz`): every other round imports a random settings file
-  (valid, odd and wrongly typed values, cut short, or none), and the commands can import or export.
+  (valid, odd and wrongly typed values, cut short, or none), and the commands can import or export,
+  or preview, save and cancel a copy for sharing.
 - Session test (`tests/scenario-settingsfile.sh`; 2026-10-16, a private session on the Fedora 44
   test laptop with two outputs, Plasma 6.7.5, the module and kcmctl from this change; the real
   plasmashell, kglobalaccel and the layout part's scripts): **22 checks pass** (review round 3).

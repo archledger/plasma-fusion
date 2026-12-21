@@ -64,6 +64,7 @@
 #include <sys/file.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <utility>
 
 using namespace Qt::StringLiterals;
 using namespace PlasmaFusion;
@@ -2108,6 +2109,194 @@ void stripNonPortableQuickSettingsFromLayout(QJsonObject *layout)
     layout->insert(u"panels"_s, panels);
 }
 
+// A copy for sharing leaves the Workspace Sets out, and with them every panel setting that names
+// one: a set's ID is a slug of its name by default, so a pin or Quick Key left behind would still
+// show the name. The rules are those of plasma-fusion export --for-sharing
+// (tools/device/profile-io.py, filter_workspace_set_references); kcmctl-settingsfile compares the
+// two copies.
+
+// Widget keys holding KConfig lists of launcher URLs or desktop IDs: an entry that names a set is
+// dropped and the others keep their text.
+bool workspaceSetListKey(const QString &type, const QString &key)
+{
+    return (type == u"org.plasmafusion.dock"_s && (key == u"launchers"_s || key == u"launcherFallbacks"_s))
+        || (type == u"org.plasmafusion.launcher"_s && (key == u"favorites"_s || key == u"hiddenApplications"_s));
+}
+
+// The launcher's Quick Keys: a JSON array of {key, target, label}.
+bool workspaceSetJsonKey(const QString &type, const QString &key)
+{
+    return type == u"org.plasmafusion.launcher"_s && key == u"quickKeys"_s;
+}
+
+// A set's desktop entry (org.plasmafusion.workspaceset-ID.desktop) or a Quick Key target
+// (workspace-set:ID), in any letter case, and also without backslashes so that a KConfig escape
+// cannot hide one.
+bool namesWorkspaceSet(const QString &text)
+{
+    static const QStringList markers = {u"org.plasmafusion.workspaceset-"_s, u"workspace-set:"_s};
+    const QString folded = text.toCaseFolded();
+    const QString unescaped = QString(folded).remove(u'\\');
+    return std::any_of(markers.cbegin(), markers.cend(), [&](const QString &marker) {
+        return folded.contains(marker) || unescaped.contains(marker);
+    });
+}
+
+QString compactJson(const QJsonValue &value)
+{
+    if (value.isObject()) {
+        return QString::fromUtf8(QJsonDocument(value.toObject()).toJson(QJsonDocument::Compact));
+    }
+    if (value.isArray()) {
+        return QString::fromUtf8(QJsonDocument(value.toArray()).toJson(QJsonDocument::Compact));
+    }
+    return value.toString();
+}
+
+// KConfig list text split at the commas no backslash escapes, keeping the escapes, as KF 6.33's
+// KConfigGroupPrivate::deserializeList splits it: kept items joined with commas give their text.
+QStringList splitKConfigList(const QString &raw)
+{
+    QStringList items;
+    QString current;
+    bool escaped = false;
+    for (const QChar ch : raw) {
+        if (escaped) {
+            escaped = false;
+        } else if (ch == u'\\') {
+            escaped = true;
+        } else if (ch == u',') {
+            items.append(current);
+            current.clear();
+            continue;
+        }
+        current.append(ch);
+    }
+    items.append(current);
+    return items;
+}
+
+// RAW without its entries that name a set (counted in REMOVED); RAW itself when none does.
+QString dropWorkspaceSetEntries(const QString &raw, int *removed)
+{
+    const QStringList items = splitKConfigList(raw);
+    QStringList kept;
+    for (const QString &item : items) {
+        if (!namesWorkspaceSet(item)) {
+            kept.append(item);
+        }
+    }
+    if (kept.size() == items.size()) {
+        return raw;
+    }
+    *removed += int(items.size() - kept.size());
+    return kept.join(u',');
+}
+
+// The Quick Keys without those that name a set (counted in REMOVED), written as the launcher
+// writes them (JSON.stringify, compact); false when RAW is not a JSON array.
+bool dropWorkspaceSetQuickKeys(QString *raw, int *removed)
+{
+    if (raw->trimmed().isEmpty()) {
+        return true;
+    }
+    QJsonParseError error;
+    const QJsonDocument doc = QJsonDocument::fromJson(raw->toUtf8(), &error);
+    if (error.error != QJsonParseError::NoError || !doc.isArray()) {
+        return false;
+    }
+    const QJsonArray entries = doc.array();
+    QJsonArray kept;
+    for (const QJsonValue &entry : entries) {
+        if (!namesWorkspaceSet(compactJson(entry))) {
+            kept.append(entry);
+        }
+    }
+    if (kept.size() < entries.size()) {
+        *removed += int(entries.size() - kept.size());
+        *raw = QString::fromUtf8(QJsonDocument(kept).toJson(QJsonDocument::Compact));
+    }
+    return true;
+}
+
+// LAYOUT (export-layout.js's, valid) without its Workspace Set references; REMOVED counts the
+// entries dropped. The reason when a setting names a set in a form that cannot be removed safely,
+// naming the widget type and key, never the value; LAYOUT is then left half filtered.
+QString filterWorkspaceSetReferences(QJsonObject *layout, int *removed)
+{
+    *removed = 0;
+    QJsonArray panels = layout->value(u"panels"_s).toArray();
+    for (qsizetype pi = 0; pi < panels.size(); ++pi) {
+        QJsonObject panel = panels.at(pi).toObject();
+        for (const QJsonValue &group : panel.value(u"config"_s).toArray()) {
+            const QJsonObject keys = group.toObject().value(u"keys"_s).toObject();
+            for (auto it = keys.constBegin(); it != keys.constEnd(); ++it) {
+                if (namesWorkspaceSet(it.value().toString())) {
+                    return i18nc("@info %1 setting name", "The panel setting %1 opens a Workspace Set.", it.key());
+                }
+            }
+        }
+        QJsonArray widgets = panel.value(u"widgets"_s).toArray();
+        for (qsizetype wi = 0; wi < widgets.size(); ++wi) {
+            QJsonObject widget = widgets.at(wi).toObject();
+            const QString type = widget.value(u"type"_s).toString();
+            QJsonArray groups = widget.value(u"config"_s).toArray();
+            for (qsizetype gi = 0; gi < groups.size(); ++gi) {
+                QJsonObject group = groups.at(gi).toObject();
+                QJsonObject keys = group.value(u"keys"_s).toObject();
+                for (auto it = keys.begin(); it != keys.end(); ++it) {
+                    QString value = it.value().toString();
+                    if (workspaceSetJsonKey(type, it.key())) {
+                        if (!dropWorkspaceSetQuickKeys(&value, removed)) {
+                            return i18nc("@info %1 widget type, %2 setting name",
+                                         "The %1 widget's %2 setting cannot be read, so the Workspace Sets it opens cannot be removed.",
+                                         type,
+                                         it.key());
+                        }
+                    } else if (workspaceSetListKey(type, it.key())) {
+                        value = dropWorkspaceSetEntries(value, removed);
+                    } else if (namesWorkspaceSet(value)) {
+                        return i18nc("@info %1 widget type, %2 setting name",
+                                     "The %1 widget's %2 setting opens a Workspace Set in a way that cannot be removed safely.",
+                                     type,
+                                     it.key());
+                    } else {
+                        continue;
+                    }
+                    it.value() = value;
+                }
+                group.insert(u"keys"_s, keys);
+                groups[gi] = group;
+            }
+            if (widget.contains(u"config"_s)) {
+                widget.insert(u"config"_s, groups);
+            }
+            widgets[wi] = widget;
+        }
+        panel.insert(u"widgets"_s, widgets);
+        panels[pi] = panel;
+    }
+    layout->insert(u"panels"_s, panels);
+    // Anything else that still names a set, such as a widget's shortcut text.
+    if (namesWorkspaceSet(compactJson(*layout))) {
+        return i18nc("@info", "The panels name a Workspace Set outside the widget settings.");
+    }
+    return {};
+}
+
+// A failure's reason, or "" when it names PATH, its folder or its file name (a copy for sharing
+// names no file): QSaveFile puts the path in some of its reasons.
+QString reasonWithoutPath(const QString &reason, const QString &path)
+{
+    const QFileInfo info(path);
+    for (const QString &part : {path, info.absolutePath(), info.fileName()}) {
+        if (!part.isEmpty() && reason.contains(part)) {
+            return {};
+        }
+    }
+    return reason;
+}
+
 void remapLayoutAppPairIds(QJsonObject *layout, const QHash<QString, QString> &idRemap)
 {
     if (!layout || idRemap.isEmpty()) {
@@ -2918,6 +3107,143 @@ bool PlasmaFusionKcm::settingsFileAvailable() const
     return !layoutScriptPath(u"export-layout.js"_s).isEmpty() && !layoutScriptPath(u"import-layout.js"_s).isEmpty();
 }
 
+bool PlasmaFusionKcm::readExport(ExportRead *read, bool forSharing)
+{
+    QFile script(layoutScriptPath(u"export-layout.js"_s));
+    if (script.fileName().isEmpty() || !script.open(QIODevice::ReadOnly)) {
+        addError(i18nc("@info", "The settings cannot be exported: the Global Theme's export-layout.js is not installed."));
+        return false;
+    }
+    bool ok = false;
+    const QString result = evaluateShellScript(QString::fromUtf8(script.readAll()), &ok);
+    QJsonObject layout = QJsonDocument::fromJson(result.toUtf8()).object();
+    if (!ok) {
+        // The shell's output can hold anything the panels hold.
+        addError(forSharing ? i18nc("@info", "The panels could not be read.") : i18nc("@info", "The panels could not be read: %1", result));
+        return false;
+    }
+    if (layout.value(u"version"_s).toInt() == 1 && layout.value(u"panels"_s).toArray().isEmpty()) {
+        addError(i18nc("@info", "The settings were not exported: no panel is on a connected screen."));
+        return false;
+    }
+    const QString problem = layoutProblem(layout);
+    if (!problem.isEmpty()) {
+        addError(forSharing ? i18nc("@info", "The panels could not be read.") : i18nc("@info %1 reason", "The panels could not be read: %1.", problem));
+        return false;
+    }
+    stripNonPortableQuickSettingsFromLayout(&layout);
+
+    // What is applied (m_saved), as the panels are, plus schema v2 portable sections.
+    bool tooManyAppPairs = false;
+    const QJsonArray appPairs = exportAppPairsSection(&tooManyAppPairs);
+    if (tooManyAppPairs) {
+        addError(i18nc("@info %1 limit",
+                       "The settings were not exported: more than %1 saved app pairs were found. Remove unused app pairs and try again.",
+                       s_appPairsMax));
+        return false;
+    }
+    QString workspaceSetsError;
+    const QJsonArray workspaceSets = exportWorkspaceSetsSection(&workspaceSetsError);
+    if (!workspaceSetsError.isEmpty() && !forSharing) {
+        addError(i18nc("@info %1 reason", "The settings were not exported: workspace sets could not be read: %1.", workspaceSetsError));
+        return false;
+    }
+    QString desktopLayoutsError;
+    const QJsonObject desktopLayouts = exportDesktopLayoutsSection(&desktopLayoutsError);
+    if (!desktopLayoutsError.isEmpty()) {
+        addError(forSharing ? i18nc("@info", "The settings were not exported: desktop layouts could not be read.")
+                            : i18nc("@info %1 reason", "The settings were not exported: desktop layouts could not be read: %1.", desktopLayoutsError));
+        return false;
+    }
+    bool shortcutsIncomplete = false;
+    QJsonObject root{
+        {u"format"_s, s_format},
+        {u"version"_s, s_version},
+        {u"settings"_s, settingsToFile(m_saved)},
+        {u"layout"_s, layout},
+        {u"shortcuts"_s, exportShortcutsSection(&shortcutsIncomplete)},
+        {u"appPairs"_s, appPairs},
+        {u"desktopLayouts"_s, desktopLayouts},
+    };
+    // A copy for sharing can leave out Workspace Sets that cannot be read: they are not counted.
+    if (workspaceSetsError.isEmpty()) {
+        root.insert(u"workspaceSets"_s, workspaceSets);
+    }
+    QJsonObject quickSettings;
+    QJsonArray snippets;
+    bool qsFound = false;
+    if (!readQuickSettingsAndSnippets(&quickSettings, &snippets, &qsFound)) {
+        addError(i18nc("@info", "Quick Settings and clipboard snippets could not be read, so the settings were not exported."));
+        return false;
+    }
+    if (qsFound) {
+        root.insert(u"quickSettings"_s, quickSettings);
+        root.insert(u"snippets"_s, snippets);
+    }
+
+    read->document = root;
+    read->panelsAway = 0;
+    for (const QJsonValue &reason : layout.value(u"left"_s).toArray()) {
+        read->panelsAway += reason.toString() == u"screen" ? 1 : 0;
+    }
+    read->quickSettingsFound = qsFound;
+    read->shortcutsIncomplete = shortcutsIncomplete;
+    read->workspaceSetsUnreadable = !workspaceSetsError.isEmpty();
+    return true;
+}
+
+bool PlasmaFusionKcm::writeSettingsFile(const QString &path, const QByteArray &bytes, bool forSharing)
+{
+    const auto fail = [&](const QString &reason) {
+        if (!forSharing) {
+            addError(i18nc("@info %1 file, %2 reason", "%1 could not be written: %2", path, reason));
+            return false;
+        }
+        const QString plain = reasonWithoutPath(reason, path);
+        addError(plain.isEmpty() ? i18nc("@info", "The copy for sharing could not be written.")
+                                 : i18nc("@info %1 reason", "The copy for sharing could not be written: %1", plain));
+        return false;
+    };
+    QSaveFile out(path);
+    if (!out.open(QIODevice::WriteOnly)) {
+        return fail(out.errorString());
+    }
+    constexpr QFileDevice::Permissions ownerMask = QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ReadUser | QFileDevice::WriteUser;
+    if (!out.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner) || (out.permissions() & ~ownerMask) != 0) {
+        const QString reason = out.errorString().isEmpty() ? i18nc("@info reason", "owner-only permissions could not be set") : out.errorString();
+        out.cancelWriting();
+        return fail(reason);
+    }
+    const QString commitCheck = checkWritableTarget(path);
+    if (!commitCheck.isEmpty()) {
+        out.cancelWriting();
+        return fail(commitCheck);
+    }
+    if (out.write(bytes) < 0 || !out.commit()) {
+        return fail(out.errorString());
+    }
+    return true;
+}
+
+QString PlasmaFusionKcm::exportNotes(const ExportRead &read)
+{
+    QString notes;
+    if (read.panelsAway > 0) {
+        notes += u' '
+            + i18ncp("@info",
+                     "A panel of a screen that is not connected is not in the file.",
+                     "%1 panels of screens that are not connected are not in the file.",
+                     read.panelsAway);
+    }
+    if (!read.quickSettingsFound) {
+        notes += u' ' + i18nc("@info", "No Quick Settings widget was found, so its tile layout and snippets were left out.");
+    }
+    if (read.shortcutsIncomplete) {
+        notes += u' ' + i18nc("@info", "Some global shortcuts could not be read and were left out.");
+    }
+    return notes;
+}
+
 bool PlasmaFusionKcm::exportSettings(const QString &location)
 {
     if (busy()) {
@@ -2939,75 +3265,13 @@ bool PlasmaFusionKcm::exportSettings(const QString &location)
         addError(i18nc("@info %1 file, %2 reason", "%1 could not be written: %2", path, targetProblem));
         return false;
     }
-    QFile script(layoutScriptPath(u"export-layout.js"_s));
-    if (script.fileName().isEmpty() || !script.open(QIODevice::ReadOnly)) {
-        addError(i18nc("@info", "The settings cannot be exported: the Global Theme's export-layout.js is not installed."));
+    ExportRead read;
+    if (!readExport(&read, false)) {
         return false;
-    }
-    bool ok = false;
-    const QString result = evaluateShellScript(QString::fromUtf8(script.readAll()), &ok);
-    QJsonObject layout = QJsonDocument::fromJson(result.toUtf8()).object();
-    if (!ok) {
-        addError(i18nc("@info", "The panels could not be read: %1", result));
-        return false;
-    }
-    if (layout.value(u"version"_s).toInt() == 1 && layout.value(u"panels"_s).toArray().isEmpty()) {
-        addError(i18nc("@info", "The settings were not exported: no panel is on a connected screen."));
-        return false;
-    }
-    const QString problem = layoutProblem(layout);
-    if (!problem.isEmpty()) {
-        addError(i18nc("@info %1 reason", "The panels could not be read: %1.", problem));
-        return false;
-    }
-    stripNonPortableQuickSettingsFromLayout(&layout);
-
-    // What is applied (m_saved), as the panels are, plus schema v2 portable sections.
-    bool tooManyAppPairs = false;
-    const QJsonArray appPairs = exportAppPairsSection(&tooManyAppPairs);
-    if (tooManyAppPairs) {
-        addError(i18nc("@info %1 limit",
-                       "The settings were not exported: more than %1 saved app pairs were found. Remove unused app pairs and try again.",
-                       s_appPairsMax));
-        return false;
-    }
-    QString workspaceSetsError;
-    const QJsonArray workspaceSets = exportWorkspaceSetsSection(&workspaceSetsError);
-    if (!workspaceSetsError.isEmpty()) {
-        addError(i18nc("@info %1 reason", "The settings were not exported: workspace sets could not be read: %1.", workspaceSetsError));
-        return false;
-    }
-    QString desktopLayoutsError;
-    const QJsonObject desktopLayouts = exportDesktopLayoutsSection(&desktopLayoutsError);
-    if (!desktopLayoutsError.isEmpty()) {
-        addError(i18nc("@info %1 reason", "The settings were not exported: desktop layouts could not be read: %1.", desktopLayoutsError));
-        return false;
-    }
-    bool shortcutsIncomplete = false;
-    QJsonObject root{
-        {u"format"_s, s_format},
-        {u"version"_s, s_version},
-        {u"settings"_s, settingsToFile(m_saved)},
-        {u"layout"_s, layout},
-        {u"shortcuts"_s, exportShortcutsSection(&shortcutsIncomplete)},
-        {u"appPairs"_s, appPairs},
-        {u"workspaceSets"_s, workspaceSets},
-        {u"desktopLayouts"_s, desktopLayouts},
-    };
-    QJsonObject quickSettings;
-    QJsonArray snippets;
-    bool qsFound = false;
-    if (!readQuickSettingsAndSnippets(&quickSettings, &snippets, &qsFound)) {
-        addError(i18nc("@info", "Quick Settings and clipboard snippets could not be read, so the settings were not exported."));
-        return false;
-    }
-    if (qsFound) {
-        root.insert(u"quickSettings"_s, quickSettings);
-        root.insert(u"snippets"_s, snippets);
     }
 
     // No file an import refuses (readSettingsFile takes at most s_maxFileSize).
-    const QByteArray bytes = QJsonDocument(root).toJson(QJsonDocument::Indented);
+    const QByteArray bytes = QJsonDocument(read.document).toJson(QJsonDocument::Indented);
     if (bytes.size() > s_maxFileSize) {
         addError(i18nc("@info %1 size, %2 limit, in MiB",
                        "The settings were not exported: the file would be %1 MiB, more than the %2 MiB an import takes.",
@@ -3015,48 +3279,303 @@ bool PlasmaFusionKcm::exportSettings(const QString &location)
                        QString::number(s_maxFileSize / (1024 * 1024))));
         return false;
     }
-    QSaveFile out(path);
-    if (!out.open(QIODevice::WriteOnly)) {
-        addError(i18nc("@info %1 file, %2 reason", "%1 could not be written: %2", path, out.errorString()));
+    if (!writeSettingsFile(path, bytes, false)) {
         return false;
     }
-    constexpr QFileDevice::Permissions ownerMask = QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ReadUser | QFileDevice::WriteUser;
-    if (!out.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner) || (out.permissions() & ~ownerMask) != 0) {
-        const QString reason = out.errorString().isEmpty() ? i18nc("@info reason", "owner-only permissions could not be set") : out.errorString();
-        out.cancelWriting();
-        addError(i18nc("@info %1 file, %2 reason", "%1 could not be written: %2", path, reason));
-        return false;
-    }
-    const QString commitCheck = checkWritableTarget(path);
-    if (!commitCheck.isEmpty()) {
-        out.cancelWriting();
-        addError(i18nc("@info %1 file, %2 reason", "%1 could not be written: %2", path, commitCheck));
-        return false;
-    }
-    if (out.write(bytes) < 0 || !out.commit()) {
-        addError(i18nc("@info %1 file, %2 reason", "%1 could not be written: %2", path, out.errorString()));
-        return false;
-    }
-    QString info = i18nc("@info %1 file", "Your settings are saved in %1.", path);
-    int away = 0;
-    for (const QJsonValue &reason : layout.value(u"left"_s).toArray()) {
-        away += reason.toString() == u"screen" ? 1 : 0;
-    }
-    if (away > 0) {
-        info += u' '
-            + i18ncp("@info",
-                     "A panel of a screen that is not connected is not in the file.",
-                     "%1 panels of screens that are not connected are not in the file.",
-                     away);
-    }
-    if (!qsFound) {
-        info += u' ' + i18nc("@info", "No Quick Settings widget was found, so its tile layout and snippets were left out.");
-    }
-    if (shortcutsIncomplete) {
-        info += u' ' + i18nc("@info", "Some global shortcuts could not be read and were left out.");
-    }
-    setInfoText(info);
+    setInfoText(i18nc("@info %1 file", "Your settings are saved in %1.", path) + exportNotes(read));
     return true;
+}
+
+namespace
+{
+// The sections of a settings file, in the order and with the names of plasma-fusion export
+// (tools/device/profile-io.py: ALL_SECTIONS, SECTION_CLI_NAMES).
+struct SharingSection {
+    QString key;
+    QString name;
+};
+
+const QList<SharingSection> &sharingSectionList()
+{
+    static const QList<SharingSection> sections = {
+        {u"settings"_s, u"settings"_s},
+        {u"layout"_s, u"layout"_s},
+        {u"shortcuts"_s, u"shortcuts"_s},
+        {u"appPairs"_s, u"app-pairs"_s},
+        {u"workspaceSets"_s, u"workspace-sets"_s},
+        {u"desktopLayouts"_s, u"desktop-layouts"_s},
+        {u"quickSettings"_s, u"quick-settings"_s},
+        {u"snippets"_s, u"snippets"_s},
+    };
+    return sections;
+}
+
+QString sharingSectionLabel(const QString &key)
+{
+    if (key == u"settings") {
+        return i18nc("@label section of the settings file", "Settings");
+    }
+    if (key == u"layout") {
+        return i18nc("@label section of the settings file", "Panels");
+    }
+    if (key == u"shortcuts") {
+        return i18nc("@label section of the settings file", "Shortcuts");
+    }
+    if (key == u"appPairs") {
+        return i18nc("@label section of the settings file", "App Pairs");
+    }
+    if (key == u"workspaceSets") {
+        return i18nc("@label section of the settings file", "Workspace Sets");
+    }
+    if (key == u"desktopLayouts") {
+        return i18nc("@label section of the settings file", "Desktop layouts");
+    }
+    if (key == u"quickSettings") {
+        return i18nc("@label section of the settings file", "Quick Settings");
+    }
+    return i18nc("@label section of the settings file", "Clipboard snippets");
+}
+
+// How many entries a section of the file holds, said as a count (never what they are).
+QString sharingSectionCount(const QString &key, int count)
+{
+    if (key == u"settings") {
+        return i18ncp("@info count", "%1 setting", "%1 settings", count);
+    }
+    if (key == u"shortcuts") {
+        return i18ncp("@info count", "%1 shortcut", "%1 shortcuts", count);
+    }
+    if (key == u"appPairs") {
+        return i18ncp("@info count", "%1 pair", "%1 pairs", count);
+    }
+    if (key == u"workspaceSets") {
+        return i18ncp("@info count", "%1 set", "%1 sets", count);
+    }
+    if (key == u"desktopLayouts") {
+        return i18ncp("@info count", "%1 desktop", "%1 desktops", count);
+    }
+    if (key == u"quickSettings") {
+        return i18ncp("@info count", "%1 tile", "%1 tiles", count);
+    }
+    return i18ncp("@info count", "%1 snippet", "%1 snippets", count);
+}
+} // namespace
+
+void PlasmaFusionKcm::updateSharingCopy()
+{
+    SharingPreview &preview = *m_sharing;
+    const QJsonObject &read = preview.read.document;
+    const bool setsReadable = !preview.read.workspaceSetsUnreadable;
+    const bool withSnippets = m_sharingIncludeSnippets && read.contains(u"snippets"_s);
+    const bool withSets = m_sharingIncludeWorkspaceSets && setsReadable;
+    QJsonObject doc = read;
+    if (!withSnippets) {
+        doc.remove(u"snippets"_s);
+    }
+    if (!withSets) {
+        doc.remove(u"workspaceSets"_s);
+    }
+
+    QString problem;
+    int removed = 0;
+    if (m_sharingIncludeWorkspaceSets && !setsReadable) {
+        problem = i18nc("@info", "The Workspace Sets could not be read, so they cannot be included.");
+    } else if (!withSets) {
+        const QString remedy = i18nc("@info", "Remove that from the panel, or include the Workspace Sets.");
+        QJsonObject layout = doc.value(u"layout"_s).toObject();
+        const QString reason = filterWorkspaceSetReferences(&layout, &removed);
+        if (!reason.isEmpty()) {
+            problem = reason + u' ' + remedy;
+            removed = 0;
+        } else {
+            doc.insert(u"layout"_s, layout);
+            // A set named elsewhere, such as an App Pair that opens one, has no entry to drop.
+            for (const SharingSection &section : sharingSectionList()) {
+                if (doc.contains(section.key) && namesWorkspaceSet(compactJson(doc.value(section.key)))) {
+                    problem = i18nc("@info %1 section of the settings file",
+                                    "Something in %1 opens a Workspace Set. Remove that reference, or include the Workspace Sets.",
+                                    sharingSectionLabel(section.key));
+                    break;
+                }
+            }
+        }
+    }
+    QByteArray bytes;
+    if (problem.isEmpty()) {
+        // The limit applies to the copy chosen: one without the Workspace Sets can be far smaller.
+        bytes = QJsonDocument(doc).toJson(QJsonDocument::Indented);
+        if (bytes.size() > s_maxFileSize) {
+            problem = i18nc("@info %1 size, %2 limit, in MiB",
+                            "The copy would be %1 MiB, more than the %2 MiB an import takes.",
+                            QString::number(double(bytes.size()) / (1024 * 1024), 'f', 1),
+                            QString::number(s_maxFileSize / (1024 * 1024)));
+            bytes.clear();
+        }
+    }
+
+    QVariantList rows;
+    for (const SharingSection &section : sharingSectionList()) {
+        const bool unreadable = section.key == u"workspaceSets" && !setsReadable;
+        if (!read.contains(section.key) && !unreadable) {
+            continue;
+        }
+        const QJsonValue value = read.value(section.key);
+        const bool included = doc.contains(section.key);
+        QVariantMap row{
+            {u"section"_s, section.name},
+            {u"label"_s, sharingSectionLabel(section.key)},
+            {u"included"_s, included},
+            {u"optional"_s, section.key == u"snippets" || section.key == u"workspaceSets"},
+            {u"readable"_s, !unreadable},
+        };
+        QString summary;
+        if (section.key == u"layout") {
+            const QJsonArray panels = value.toObject().value(u"panels"_s).toArray();
+            int widgets = 0;
+            for (const QJsonValue &panel : panels) {
+                widgets += int(panel.toObject().value(u"widgets"_s).toArray().size());
+            }
+            row.insert(u"panels"_s, int(panels.size()));
+            row.insert(u"widgets"_s, widgets);
+            row.insert(u"referencesRemoved"_s, removed);
+            summary = i18ncp("@info count", "%1 panel", "%1 panels", int(panels.size())) + u", " + i18ncp("@info count", "%1 widget", "%1 widgets", widgets);
+            if (removed > 0) {
+                summary += u", " + i18ncp("@info count", "%1 Workspace Set reference removed", "%1 Workspace Set references removed", removed);
+            }
+        } else if (!unreadable) {
+            const int count = section.key == u"quickSettings" ? int(value.toObject().value(u"tileOrder"_s).toArray().size())
+                : value.isObject()                            ? int(value.toObject().size())
+                                                              : int(value.toArray().size());
+            row.insert(u"count"_s, count);
+            summary = included ? sharingSectionCount(section.key, count) : i18ncp("@info %1 count", "Left out (%1 saved)", "Left out (%1 saved)", count);
+        } else {
+            summary = i18nc("@info", "Left out (could not be read)");
+        }
+        row.insert(u"summary"_s, summary);
+        rows.append(row);
+    }
+
+    preview.sections = rows;
+    preview.copy = bytes;
+    preview.problem = problem;
+}
+
+void PlasmaFusionKcm::discardSharingPreview()
+{
+    m_sharing.reset();
+    m_sharingIncludeSnippets = false;
+    m_sharingIncludeWorkspaceSets = false;
+    Q_EMIT sharingChanged();
+}
+
+bool PlasmaFusionKcm::previewSharingExport()
+{
+    discardSharingPreview();
+    if (busy()) {
+        return false;
+    }
+    setErrorText(QString());
+    setInfoText(QString());
+    if (!m_shellRunning) {
+        addError(i18nc("@info", "The settings cannot be exported while the Plasma desktop is not running."));
+        return false;
+    }
+    ExportRead read;
+    if (!readExport(&read, true)) {
+        return false;
+    }
+    m_sharing.emplace();
+    m_sharing->read = std::move(read);
+    updateSharingCopy();
+    Q_EMIT sharingChanged();
+    return true;
+}
+
+bool PlasmaFusionKcm::exportForSharing(const QString &location)
+{
+    // One copy per preview, saved or not: nothing read stays in memory after this.
+    const std::optional<SharingPreview> held = std::exchange(m_sharing, std::nullopt);
+    discardSharingPreview();
+    if (busy()) {
+        return false;
+    }
+    setErrorText(QString());
+    setInfoText(QString());
+    if (!held) {
+        addError(i18nc("@info", "The copy for sharing was not saved: preview it first."));
+        return false;
+    }
+    const SharingPreview &preview = *held;
+    if (!preview.problem.isEmpty()) {
+        addError(i18nc("@info %1 reason", "The copy for sharing was not saved. %1", preview.problem));
+        return false;
+    }
+    const QString path = localPath(location);
+    if (path.isEmpty()) {
+        addError(i18nc("@info", "The settings can only be saved in a local file."));
+        return false;
+    }
+    const QString targetProblem = checkWritableTarget(path);
+    if (!targetProblem.isEmpty()) {
+        addError(i18nc("@info %1 reason", "The copy for sharing could not be written: %1", targetProblem));
+        return false;
+    }
+    if (!writeSettingsFile(path, preview.copy, true)) {
+        return false;
+    }
+    setInfoText(
+        i18nc("@info", "The copy for sharing is saved.") + exportNotes(preview.read) + u' '
+        + i18nc("@info", "Widget settings, such as pinned files and folders or Quick Key labels, are copied as they are: read the file before sharing it."));
+    return true;
+}
+
+void PlasmaFusionKcm::cancelSharingExport()
+{
+    discardSharingPreview();
+}
+
+QVariantList PlasmaFusionKcm::sharingSections() const
+{
+    return m_sharing ? m_sharing->sections : QVariantList();
+}
+
+bool PlasmaFusionKcm::sharingIncludeSnippets() const
+{
+    return m_sharingIncludeSnippets;
+}
+
+void PlasmaFusionKcm::setSharingIncludeSnippets(bool include)
+{
+    if (m_sharingIncludeSnippets == include) {
+        return;
+    }
+    m_sharingIncludeSnippets = include;
+    if (m_sharing) {
+        updateSharingCopy();
+    }
+    Q_EMIT sharingChanged();
+}
+
+bool PlasmaFusionKcm::sharingIncludeWorkspaceSets() const
+{
+    return m_sharingIncludeWorkspaceSets;
+}
+
+void PlasmaFusionKcm::setSharingIncludeWorkspaceSets(bool include)
+{
+    if (m_sharingIncludeWorkspaceSets == include) {
+        return;
+    }
+    m_sharingIncludeWorkspaceSets = include;
+    if (m_sharing) {
+        updateSharingCopy();
+    }
+    Q_EMIT sharingChanged();
+}
+
+QString PlasmaFusionKcm::sharingProblem() const
+{
+    return m_sharing ? m_sharing->problem : QString();
 }
 
 void PlasmaFusionKcm::importSettings(const QString &location)

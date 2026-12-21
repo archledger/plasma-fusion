@@ -22,6 +22,11 @@ steps still unfinished 15 s (--report-deadline) after the report's first attempt
 each step that raised to its error, "stepSkipped" how many of its later actions were skipped. The
 test hooks --step-delay, --step-hang and --step-fail make the steps late, unfinished or failing,
 to check that ordering.
+--sharing ACTION opens Export for sharing's preview with the keyboard and prints "REPORT_SHARING
+{json}" (its rows, choices, problem, Save Copy… button, Tab order and the calls the page made),
+then does ACTION and prints "REPORT_SHARING_AFTER {json}". The stand-in's preview has every
+section; --state sharingProblemText=..., sharingSetsReadable=false and sharingQuickSettings=false
+change it. The file pickers start in a private Documents folder.
 Environment: PFKM_TMP (directory for the private configuration, default the system temp
 directory), PFKM_THEME (Qt platform theme, default kde).
 """
@@ -97,10 +102,19 @@ def main():
                     help="delay each --act step via QTest.qWait by this many ms (regression hook for interaction gates)")
     ap.add_argument("--key-dropdown", nargs=2, metavar=("N", "KEY"),
                     help="first give the Nth drop-down the focus and press KEY in it (Qt's key name: Down, Up, End)")
+    ap.add_argument("--sharing", default="", choices=("", "show", "toggle", "escape", "cancel", "picker-cancel", "save"),
+                    help="open Export for sharing's preview with the keyboard and print it with its Tab order"
+                         " (REPORT_SHARING), then: show keeps it open for the picture, toggle checks both choices with"
+                         " the keyboard, escape and cancel close it, picker-cancel and save choose Save Copy… and"
+                         " cancel or accept the file picker")
     args = ap.parse_args()
 
     config_home = tempfile.mkdtemp(prefix="pfkm-cfg-", dir=os.environ.get("PFKM_TMP"))
     write_kdeglobals(config_home, args.variant, args.font_pt)
+    # The file pickers start in Documents: a private one, so that no real folder is listed.
+    os.makedirs(os.path.join(config_home, "Documents"))
+    with open(os.path.join(config_home, "user-dirs.dirs"), "w") as f:
+        f.write('XDG_DOCUMENTS_DIR="%s"\n' % os.path.join(config_home, "Documents"))
     os.environ["XDG_CONFIG_HOME"] = config_home
     os.environ["QT_QPA_PLATFORM"] = "offscreen"
     os.environ.setdefault("QT_QUICK_BACKEND", "software")
@@ -145,7 +159,10 @@ def main():
              "settingsFileAvailable": True, "needsSave": False,
              "gestureSwipeUp": 1, "gestureSwipeDown": 2, "gestureSwipeLeft": 0, "gestureSwipeRight": 0,
              "gesturePinchIn": 5, "gesturePinchOut": 2, "desktopsInOneRow": True,
-             "gestureSidewaysShared": False, "gestureUpDownShared": False, "snapScriptOn": True}
+             "gestureSidewaysShared": False, "gestureUpDownShared": False, "snapScriptOn": True,
+             # The export for sharing's stand-in: why the copy cannot be made, whether the
+             # Workspace Sets could be read and whether a Quick Settings widget was found.
+             "sharingProblemText": "", "sharingSetsReadable": True, "sharingQuickSettings": True}
     for kv in args.state:
         k, v = kv.split("=", 1)
         cur = state[k]
@@ -157,6 +174,9 @@ def main():
         def __init__(self):
             super().__init__()
             self.s = dict(state)
+            self.calls = []
+            self.held = False
+            self.include = {"snippets": False, "sets": False}
 
         def _get(name):
             return lambda self: self.s[name]
@@ -259,6 +279,69 @@ def main():
         gestureSidewaysShared = Property(bool, _get("gestureSidewaysShared"), notify=changed)
         gestureUpDownShared = Property(bool, _get("gestureUpDownShared"), notify=changed)
         snapScriptOn = Property(bool, _get("snapScriptOn"), notify=changed)
+
+        # Export for sharing: a preview as the module's previewSharingExport reads it (counts
+        # only), the two choices, and the calls the page makes (in "calls").
+        def _sharing_sections(self):
+            if not self.held:
+                return []
+
+            def row(section, label, summary, included=True, optional=False, readable=True, **numbers):
+                return dict(section=section, label=label, summary=summary, included=included, optional=optional,
+                            readable=readable, **numbers)
+
+            sets_in = self.include["sets"] and self.s["sharingSetsReadable"]
+            rows = [row("settings", "Settings", "52 settings", count=52),
+                    row("layout", "Panels", "2 panels, 3 widgets" + ("" if sets_in else ", 6 Workspace Set references removed"),
+                        panels=2, widgets=3, referencesRemoved=0 if sets_in else 6),
+                    row("shortcuts", "Shortcuts", "12 shortcuts", count=12),
+                    row("app-pairs", "App Pairs", "1 pair", count=1)]
+            if not self.s["sharingSetsReadable"]:
+                rows.append(row("workspace-sets", "Workspace Sets", "Left out (could not be read)", False, True, False))
+            else:
+                rows.append(row("workspace-sets", "Workspace Sets", "1 set" if sets_in else "Left out (1 saved)", sets_in, True,
+                                count=1))
+            rows.append(row("desktop-layouts", "Desktop layouts", "1 desktop", count=1))
+            if self.s["sharingQuickSettings"]:
+                snippets_in = self.include["snippets"]
+                rows += [row("quick-settings", "Quick Settings", "3 tiles", count=3),
+                         row("snippets", "Clipboard snippets", "1 snippet" if snippets_in else "Left out (1 saved)", snippets_in,
+                             True, count=1)]
+            return rows
+
+        def _set_include(self, key, value):
+            self.include[key] = bool(value)
+            self.changed.emit()
+
+        sharingSections = Property("QVariantList", _sharing_sections, notify=changed)
+        sharingIncludeSnippets = Property(bool, lambda self: self.include["snippets"],
+                                          lambda self, v: self._set_include("snippets", v), notify=changed)
+        sharingIncludeWorkspaceSets = Property(bool, lambda self: self.include["sets"],
+                                               lambda self, v: self._set_include("sets", v), notify=changed)
+        sharingProblem = Property(str, lambda self: self.s["sharingProblemText"] if self.held else "", notify=changed)
+
+        @Slot(result=bool)
+        def previewSharingExport(self):
+            self.calls.append(["previewSharingExport"])
+            self.held = True
+            self.include.update(snippets=False, sets=False)
+            self.changed.emit()
+            return True
+
+        @Slot(str, result=bool)
+        def exportForSharing(self, location):
+            self.calls.append(["exportForSharing", location])
+            self.held = False
+            self.include.update(snippets=False, sets=False)
+            self.changed.emit()
+            return True
+
+        @Slot()
+        def cancelSharingExport(self):
+            self.calls.append(["cancelSharingExport"])
+            self.held = False
+            self.include.update(snippets=False, sets=False)
+            self.changed.emit()
 
         @Slot()
         def restorePreviousDesktop(self):
@@ -369,6 +452,8 @@ QQC2.ApplicationWindow {
                 select_section(index)
         if args.section is not None:
             select_section(args.section)
+        elif args.sharing:
+            select_section(4)
         elif args.gestures or args.key_dropdown or args.open_dropdown >= 0:
             select_section(2)
         elif args.rows or args.act:
@@ -543,9 +628,10 @@ QQC2.ApplicationWindow {
     # act_done, rows_done, and report_done so no report or quit preempts an in-flight interaction.
     act_done = not args.act
     rows_done = not args.rows
+    sharing_done = not args.sharing
 
     def grab():
-        if not act_done or not rows_done or (args.navigation and not report_done):
+        if not act_done or not rows_done or not sharing_done or (args.navigation and not report_done):
             QTimer.singleShot(50, grab)
             return
         try:
@@ -736,6 +822,125 @@ QQC2.ApplicationWindow {
         finally:
             rows_done = True
 
+    # Export for sharing: the row's button pressed with Space, the preview read back (in the order
+    # shown), the Tab order through it, then the action asked for and what the page called.
+    def sharing_top():
+        # The dialog's own item, in the window's overlay.
+        top = root.findChild(QObject, "sharingDialog").property("contentItem")
+        while top.parentItem() is not None and not top.parentItem().metaObject().className().startswith("QQuickOverlay"):
+            top = top.parentItem()
+        return top
+
+    def sharing_items(name=None, text=None):
+        # The dialog's items (its header, rows and footer buttons), in the order they are shown.
+        found, stack = [], [sharing_top()]
+        while stack:
+            item = stack.pop()
+            stack.extend(item.childItems())
+            if (name is None or item.objectName() == name) and (text is None or item.property("text") == text):
+                found.append(item)
+        return sorted(found, key=lambda i: (i.mapToScene(i.boundingRect().topLeft()).y(), i.mapToScene(i.boundingRect().topLeft()).x()))
+
+    def sharing_button(text):
+        return next((i for i in sharing_items(text=text) if "Button" in i.metaObject().className() and i.isVisible()), None)
+
+    def sharing_press(item, key="Space"):
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+        if item is not None:
+            item.forceActiveFocus()
+        QTest.keyClick(win, getattr(Qt.Key, "Key_" + key))
+
+    def sharing_focus():
+        item = win.activeFocusItem()
+        if item is None:
+            return None
+        return item.objectName() or item.property("text") or item.metaObject().className()
+
+    def sharing_state():
+        from PySide6.QtQuick import QQuickItem
+        dialog = root.findChild(QObject, "sharingDialog")
+        problem = root.findChild(QQuickItem, "sharingProblem")
+        checks = []
+        for name in ("sharingIncludeSnippets", "sharingIncludeWorkspaceSets"):
+            box = root.findChild(QQuickItem, name)
+            checks.append({"name": name, "text": box.property("text"), "checked": box.property("checked"),
+                           "enabled": box.isEnabled(), "visible": box.isVisible()})
+        top = sharing_top() if dialog.property("opened") else None
+        at = top.mapToScene(top.boundingRect().topLeft()) if top is not None else None
+        return {"open": bool(dialog.property("opened")), "title": dialog.property("title"),
+                "geometry": {"x": at.x(), "y": at.y(), "width": top.width(), "height": top.height(),
+                             "windowWidth": win.width(), "windowHeight": win.height()} if top is not None else None,
+                "labels": [i.property("text") for i in sharing_items("sharingSectionLabel") if i.isVisible()],
+                "summaries": [i.property("text") for i in sharing_items("sharingSectionSummary") if i.isVisible()],
+                "checks": checks,
+                "problem": problem.property("text") if problem.isVisible() else None,
+                "saveEnabled": save.isEnabled() if (save := sharing_button("Save Copy…")) is not None else None,
+                "pickerOpen": bool(page_evaluate("sharingFileDialog.visible")),
+                "include": dict(kcm.include), "calls": list(kcm.calls)}
+
+    def sharing_start():
+        nonlocal sharing_done
+        try:
+            from PySide6.QtQuick import QQuickItem
+            rows = [i for i in root.findChildren(QQuickItem)
+                    if i.metaObject().className().startswith("ActionRow_QMLTYPE") and i.property("text") == "Export for sharing"]
+            button = next(c for c in rows[0].findChildren(QQuickItem) if c.property("text") == "Preview…")
+            sharing_press(button)
+            QTimer.singleShot(600, sharing_report)
+        except Exception:
+            import traceback
+            traceback.print_exc()
+            sharing_done = True
+
+    def sharing_report():
+        nonlocal sharing_done
+        try:
+            state = sharing_state()
+            # Tab from where the dialog put the focus until it comes back (at most 12 presses).
+            tab = [sharing_focus()]
+            for _ in range(12):
+                sharing_press(None, "Tab")
+                tab.append(sharing_focus())
+                if tab[-1] == tab[0]:
+                    break
+            state["tabOrder"] = tab
+            if args.sharing == "toggle":
+                sharing_press(root.findChild(QObject, "sharingIncludeSnippets"))
+                sharing_press(root.findChild(QObject, "sharingIncludeWorkspaceSets"))
+            elif args.sharing == "escape":
+                sharing_press(None, "Escape")
+            elif args.sharing == "cancel":
+                sharing_press(sharing_button("Cancel"))
+            elif args.sharing in ("picker-cancel", "save"):
+                sharing_press(sharing_button("Save Copy…"))
+            print("REPORT_SHARING " + json.dumps({"before": state}))
+            QTimer.singleShot(600, sharing_after)
+        except Exception:
+            import traceback
+            traceback.print_exc()
+            sharing_done = True
+
+    def sharing_after():
+        nonlocal sharing_done
+        try:
+            picker = bool(page_evaluate("sharingFileDialog.visible"))
+            if args.sharing == "picker-cancel":
+                page_evaluate("sharingFileDialog.reject()")
+            elif args.sharing == "save":
+                page_evaluate("sharingFileDialog.accept()")
+            after = sharing_state()
+            after["pickerOpenedBySave"] = picker
+            after["documents"] = QUrl.fromLocalFile(os.path.join(config_home, "Documents")).toString()
+            print("REPORT_SHARING_AFTER " + json.dumps(after))
+        except Exception:
+            import traceback
+            traceback.print_exc()
+        finally:
+            sharing_done = True
+
+    if args.sharing:
+        QTimer.singleShot(500, sharing_start)
     if args.act:
         QTimer.singleShot(600, act)
     QTimer.singleShot(200, prepare_section)

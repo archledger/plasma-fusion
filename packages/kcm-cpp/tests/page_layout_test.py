@@ -13,6 +13,10 @@ group while the snap script, which does the gestures, is off. And the dock's row
 show the module's values and a click sets them, the magnified size reads +8 / +14 px; Dock position
 (board DockPosition.dc.html) shows the module's edge with its note and a click sets it; Hide the top
 bar automatically (board Island.dc.html) shows the module's value with its note and a click sets it.
+And Export for sharing's preview (offscreen_preview.py --sharing): opened with the keyboard, it
+shows each section's count with the two choices unchecked and the focus on the first; Space adds a
+section; Escape, Cancel and a cancelled file picker drop the preview, Save Copy… saves through the
+picker; a copy that cannot be made cannot be saved; it fits a narrow window and large text.
 
     tests/page_layout_test.py
 """
@@ -64,6 +68,79 @@ def rows(*extra):
 
 def notes(r):
     return [row["text"] for row in r["rows"] if row["note"]]
+
+
+def sharing(action, *extra, width=900, height=700):
+    """Export for sharing's preview (offscreen_preview.py --sharing): before ACTION, after it, and
+    the page's QML warnings."""
+    with tempfile.TemporaryDirectory(prefix="pfkm-layout-") as tmp:
+        out = subprocess.run([sys.executable, os.path.join(HERE, "offscreen_preview.py"), os.path.join(tmp, "page.png"), "dark",
+                              "--width", str(width), "--height", str(height), "--sharing", action, *extra],
+                             capture_output=True, text=True, timeout=120)
+    found = {}
+    for line in out.stdout.splitlines():
+        for prefix in ("REPORT_SHARING", "REPORT_SHARING_AFTER"):
+            if line.startswith(prefix + " "):
+                found[prefix] = json.loads(line[len(prefix) + 1:])
+    if len(found) != 2:
+        raise SystemExit("no sharing report for %s (rc %d):\n%s%s" % (action, out.returncode, out.stdout, out.stderr))
+    warnings = [line for line in out.stdout.splitlines() if line.startswith("QML:")]
+    return found["REPORT_SHARING"]["before"], found["REPORT_SHARING_AFTER"], warnings
+
+
+def sharing_fits(state):
+    g = state["geometry"]
+    return (g is not None and g["x"] >= 0 and g["y"] >= 0 and g["x"] + g["width"] <= g["windowWidth"]
+            and g["y"] + g["height"] <= g["windowHeight"])
+
+
+def sharing_checks():
+    sections = ["Settings", "Panels", "Shortcuts", "App Pairs", "Workspace Sets", "Desktop layouts", "Quick Settings",
+                "Clipboard snippets"]
+    tab = ["sharingIncludeSnippets", "sharingIncludeWorkspaceSets", "Save Copy…", "Cancel", "Close", "sharingIncludeSnippets"]
+    before, after, warnings = sharing("show")
+    check(before["open"] and before["title"] == "Export for Sharing" and before["labels"] == sections
+          and before["summaries"][4] == "Left out (1 saved)" and before["summaries"][7] == "Left out (1 saved)"
+          and "6 Workspace Set references removed" in before["summaries"][1],
+          "sharing: the preview opens from the keyboard with every section's count, snippets and sets left out (%s)" % before)
+    check([c["checked"] for c in before["checks"]] == [False, False] and all(c["enabled"] and c["visible"] for c in before["checks"])
+          and before["saveEnabled"] is True and before["problem"] is None and before["calls"] == [["previewSharingExport"]],
+          "sharing: both choices start unchecked, Save Copy… can be pressed (%s)" % before)
+    check(before["tabOrder"] == tab, "sharing: the focus starts at the first choice; Tab: choices, Save Copy…, Cancel, Close (%s)"
+          % before["tabOrder"])
+    check(after["open"] and after["calls"] == [["previewSharingExport"]] and not warnings and sharing_fits(before),
+          "sharing: left open, nothing else is called, the dialog is in the window, no QML warning (%s %s)" % (after, warnings))
+
+    _, after, _ = sharing("toggle")
+    check(after["include"] == {"snippets": True, "sets": True} and [c["checked"] for c in after["checks"]] == [True, True]
+          and after["summaries"][4] == "1 set" and after["summaries"][7] == "1 snippet" and after["summaries"][1] == "2 panels, 3 widgets",
+          "sharing: Space on each choice adds the section, and the preview shows it (%s)" % after)
+    for action in ("escape", "cancel", "picker-cancel"):
+        _, after, _ = sharing(action)
+        check(not after["open"] and not after["pickerOpen"] and after["calls"] == [["previewSharingExport"], ["cancelSharingExport"]]
+              and after["pickerOpenedBySave"] == (action == "picker-cancel"),
+              "sharing: %s drops the preview, and nothing is saved (%s)" % (action, after["calls"]))
+    _, after, _ = sharing("save")
+    check(not after["open"] and after["calls"] == [["previewSharingExport"],
+                                                    ["exportForSharing", after["documents"] + "/plasma-fusion-settings-for-sharing.json"]],
+          "sharing: Save Copy… and the file picker save the copy, by default in Documents (%s)" % after["calls"])
+
+    problem = "The org.kde.plasma.icon widget's url setting opens a Workspace Set in a way that cannot be removed safely."
+    before, _, _ = sharing("show", "--state", "sharingProblemText=" + problem)
+    check(before["problem"] == problem and before["saveEnabled"] is False,
+          "sharing: a copy that cannot be made says why, and Save Copy… cannot be pressed (%s)" % before)
+    before, _, _ = sharing("show", "--state", "sharingSetsReadable=false")
+    check(before["summaries"][4] == "Left out (could not be read)" and before["checks"][1]["enabled"] is False
+          and before["tabOrder"] == ["sharingIncludeSnippets", "Save Copy…", "Cancel", "Close", "sharingIncludeSnippets"],
+          "sharing: Workspace Sets that cannot be read are left out and cannot be chosen (%s)" % before)
+    before, _, _ = sharing("show", "--state", "sharingQuickSettings=false")
+    check(before["labels"] == sections[:6] and before["checks"][0]["visible"] is False
+          and before["tabOrder"][0] == "sharingIncludeWorkspaceSets",
+          "sharing: without a Quick Settings widget there is no snippets choice (%s)" % before)
+    for width, height, extra in ((420, 640, ()), (900, 700, ("--font-pt", "15"))):
+        before, _, warnings = sharing("show", *extra, width=width, height=height)
+        check(sharing_fits(before) and before["saveEnabled"] is True and not warnings,
+              "sharing: the dialog fits a %d px window%s (%s %s)" % (width, " with large text" if extra else "", before["geometry"], warnings))
 
 
 def main():
@@ -301,6 +378,8 @@ def main():
               and pill["repaintedOnDprSignal"] is True
               and pill["warnings"] == [],
               "wallpaper pill HiDPI (scale %s): snapped lineWidth/offset and DPR repaint (%s)" % (scale, pill))
+
+    sharing_checks()
     print("page_layout_test: %s" % ("all passed" if not failed else "%d failed" % failed))
     return 1 if failed else 0
 
