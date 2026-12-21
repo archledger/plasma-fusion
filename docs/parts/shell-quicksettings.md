@@ -2161,41 +2161,52 @@ adds a new `plasma5support` `executable` DataSource: both reuse `Backend.execSer
 - Tests: `tests/clipboard.test.js` (`hidePreviewsFromSetting`: the boolean false and the text
   `false` opt out; true, `False`, padded or empty text, a number, a missing and a malformed value
   keep the protection on). `tests/pages_test.py`, `test_clipboard_protection` (101 checks) runs two
-  controllers on the
-  shared `Instances` with scripted helper answers: covered until the first answer and the switch
-  locked until then, a start covering before its reply, two bars, a check answering Off during
-  another bar's pending start in both answer orders, a failed start, a bar leaving with its start
-  pending, a start that cannot be sent, and the later check that reconciles each, partial, failed
-  and missing-helper answers, an unfinished restore, replies that arrive after a newer request or
-  change, a session started elsewhere and sessions with another, the same, no or an invalid name,
-  the switch and the shared setter refusing changes before Off is confirmed, while unknown, without
-  the helper and while another bar's session is on, the opt-out while off and its file, the
-  opt-out read by a new engine, the row at a narrow width, with large text and in touch mode, Tab,
-  Space and Return on the switch, nothing asked while idle, and no call to the clipboard service.
-  The suite's backend probe checks `Backend.qml` for both properties before any popup exists. The
-  suite runs in a throw-away HOME, because the preference is a file of the HOME, and removes it
-  when the process ends, also after a failed assertion. After the opt-out is written, and for a
-  file written by hand with `true`, `false`, `False`, `maybe`, an empty value and no file at all,
-  a process of its own loads `Instances` from that directory and reports what it read: the writer's
-  cache cannot stand in for the file there.
-  - `test_clipboard_cover_view` (a process of its own per variant, 11 checks each and the suite's
-    check of its result) loads `ClipboardPage.qml` over a stub service with a marker entry and the
-    two properties under their `Backend.qml` names: at 240 px and 8 pt (text scale 0.85) in the
-    dark palette, at 324 px and 15 pt (text scale 1.54) in the light one, and at 260 px and 15 pt
-    in touch mode. The marker is in none of the text assistive technology reads, the explanation
-    wraps inside the sheet, Reveal once stays inside it with a 44 px target in touch mode, the
-    explanation and the button are drawn with nothing below the cover, only Back and Reveal once
-    are controls, the accessible tree names the explanation, Reveal once and Back and nothing
-    else, Reveal once is the first focus item, Tab from Back reaches it with its ring and the
-    focused state, Space reveals with the Starred tab back, a new period covers again with the
-    focus on Reveal once and the Starred tab gone, and Tab from Reveal once reaches no covered
-    control. Each process sets its text size before its first view, because Kirigami's default
-    font, which `FusionMetrics` reads, is taken once per process (Qt 6.12.1 and Kirigami 6.33
-    offscreen): a text size set after a process's first view scales nothing. The row loop of
-    `test_clipboard_protection` sets its 15 pt after the suite's first view, so its large-text
-    variants run at the suite's minimum scale there; the 15 pt measurements above come from a
-    process of their own.
-  - A process of its own (10 checks, and the suite's own check of its result) loads the real
+  controllers on the shared `Instances` with scripted helper answers: covered until the first
+  answer and the switch locked until then, a start covering before its reply, two bars, a check
+  answering Off during another bar's pending start in both answer orders, a failed start, a bar
+  leaving with its start pending, a start that cannot be sent, and the later check that reconciles
+  each, partial, failed and missing-helper answers, an unfinished restore, replies that arrive after
+  a newer request or change, a session started elsewhere and sessions with another, the same, no or
+  an invalid name, the switch and the shared setter refusing changes before Off is confirmed, while
+  unknown, without the helper and while another bar's session is on, the opt-out while off and its
+  file, the opt-out read by a new engine, nothing asked while idle, and no call to the clipboard
+  service. The suite's backend probe checks `Backend.qml` for both properties before any popup
+  exists. The suite runs in a throw-away HOME, because the preference is a file of the HOME, and
+  removes it when the process ends, also after a failed assertion. After the opt-out is written,
+  and for a file written by hand with `true`, `false`, `False`, `maybe`, an empty value and no file
+  at all, a process of its own loads `Instances` from that directory and reports what it read: the
+  writer's cache cannot stand in for the file there.
+  - The suite sets the pointer aside at its start, on the offscreen platform only (which has none;
+    a real pointer is never moved): where the pointer starts, it hovers the header's back button,
+    whose tooltip opens a window of its own about 700 ms later, and the offscreen platform gives
+    that window the focus, so a key pressed after it is lost. The clipboard sheet's suite does the
+    same.
+  - Checks that need what the suite's process cannot give run in a process of its own
+    (`run_probe`): another text size (Kirigami's default font, which `FusionMetrics` reads, is
+    taken once per process, Qt 6.12.1 and Kirigami 6.33 offscreen, so it is set before the first
+    view), reduced motion (`kdeglobals` `[KDE] AnimationDurationFactor=0` with Plasma's controls
+    style, as `luxury_motion_test.py` runs it), or Qt's accessibility switched on.
+  - `test_clipboard_opt_out_row` (10, 10 and 5 checks in its three processes, and the suite's check
+    of each) is the opt-out row in the sheet's narrowest and largest text: at 240 px and 8 pt (text
+    scale 0.85) in the dark palette, at 324 px and 15 pt (text scale 1.54) in the light one, and at
+    260 px and 15 pt in touch mode. Each process reads back the text size: the page's scale, and
+    each text's font against it (`px` × scale × 0.75; the title 8.3 pt and 15.0 pt). Then the row
+    is there and unlocked, title and subtitle wrap inside it (55, 145 and 191 px tall), the switch
+    stays inside it (40 × 22, 48 × 44 in touch mode), the row and the page stay as wide as the
+    sheet, and with a pointer an option before it takes the focus, Tab reaches the switch, it shows
+    its focus ring, and Space and Return turn the preference off and on.
+  - `test_clipboard_cover_view` (11 checks in each of three processes, and the suite's check of
+    each) loads `ClipboardPage.qml` over a stub service with a marker entry and the two properties
+    under their `Backend.qml` names, at the same three sizes. The marker is in none of the text
+    assistive technology reads, the explanation wraps inside the sheet, Reveal once stays inside it
+    with a 44 px target in touch mode, the explanation and the button are drawn with nothing below
+    the cover, only Back and Reveal once are controls, the accessible tree names the explanation,
+    Reveal once and Back and nothing else, Reveal once is the first focus item, Tab from Back
+    reaches it with its ring and the focused state, Space reveals with the Starred tab back, a new
+    period covers again with the focus on Reveal once and the Starred tab gone, and Tab from Reveal
+    once reaches no covered control.
+  - The real sheet (10 checks in each of two processes, one with the animations on and one
+    with them off, and the suite's check of each) loads the real
     `Backend.qml` and `PopupContent.qml` with the helper's answers in place of the command runner:
     the sheet opens covered before the helper answered, explains the cover and takes Reveal once
     as its first focus item; the opening check asks the helper and an Off answer shows the content

@@ -198,8 +198,10 @@ if view.status() == QQuickView.Error:
 root = view.rootObject()
 view.resize(400, 700)
 # The pointer away from the sheet: a tooltip under it would open a window of its own, which the
-# offscreen platform makes the focus window (Wayland gives a tooltip no focus).
-QCursor.setPos(5000, 5000)
+# offscreen platform makes the focus window (Wayland gives a tooltip no focus). Only there: the
+# offscreen platform has no pointer, and a real one is never moved.
+if app.platformName() == "offscreen":
+    QCursor.setPos(5000, 5000)
 view.show()
 QTest.qWaitForWindowExposed(view)
 service = root.findChild(QObject, "clipboardService")

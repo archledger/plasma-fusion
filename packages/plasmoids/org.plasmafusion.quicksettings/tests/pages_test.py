@@ -495,14 +495,145 @@ app = QGuiApplication(sys.argv[:1])
 # The pointer away from every page: where it starts, at the top left, it hovers the header's back
 # button, whose tooltip opens a window of its own a moment later. The offscreen platform gives
 # that window the focus, and keys meant for the page are lost (the clipboard sheet's suite does
-# the same).
+# the same). Only there: the offscreen platform has no pointer, and a real one is never moved.
 from PySide6.QtGui import QCursor  # noqa: E402
 
-QCursor.setPos(5000, 5000)
+if QGuiApplication.platformName() == "offscreen":
+    QCursor.setPos(5000, 5000)
 # Pin the text scale to its minimum (FusionMetrics.ts clamps to 0.85): the touch floors are raw
 # 44 px, so the sweeps must hold at the strictest scale, not the container's default.
 app.setFont(QFont(app.font().family(), 8))
 context = Context()
+
+# A probe in a process of its own, for what the suite's process cannot give: another text size
+# (Kirigami's default font, which FusionMetrics reads, is taken once per process, Qt 6.12.1 and
+# Kirigami 6.33 offscreen, so it is set here before the first view), another animation speed, or
+# Qt's accessibility switched on. The harness is written to a file and shown in a view; the probe's
+# own code follows the preamble with `view`, `root`, `animated`, the arguments (width, points, what)
+# and the helpers.
+PROBE_PREAMBLE = r"""
+import json, sys
+from pathlib import Path
+from PySide6.QtCore import Q_ARG, QMetaObject, QObject, QPointF, Qt, Q_RETURN_ARG, QUrl, Slot
+from PySide6.QtGui import QAccessible, QCursor, QFont, QGuiApplication, QImage
+from PySide6.QtQml import QQmlExpression, qmlContext
+from PySide6.QtQuick import QQuickItem, QQuickView
+from PySide6.QtTest import QTest
+import shiboken6
+
+
+def passed(message):
+    print("PASS " + message, flush=True)
+
+
+class Context(QObject):
+    @Slot(str, result=str)
+    def i18n(self, text):
+        return text
+
+    @Slot(str, str, result=str)
+    def i18nc(self, context, text):
+        return text
+
+
+qml, width, points, palette, mode, what, animated = sys.argv[1:8]
+width, points, animated = int(width), int(points), animated == "animated"
+dark, touch = palette == "dark", mode == "touch"
+app = QGuiApplication(sys.argv[:1])
+app.setFont(QFont(app.font().family(), points))
+# The pointer aside only where there is none to move: another platform's real pointer is left alone.
+if QGuiApplication.platformName() == "offscreen":
+    QCursor.setPos(5000, 5000)
+translations = Context()
+view = QQuickView()
+view.rootContext().setContextObject(translations)
+view.setSource(QUrl.fromLocalFile(qml))
+if view.status() == QQuickView.Error:
+    raise SystemExit("the view failed to load: " + "; ".join(e.toString() for e in view.errors()))
+root = view.rootObject()
+root.setProperty("dark", dark)
+root.setProperty("touch", touch)
+# A harness with a Backend gets no clipboard service: there is none on this bus.
+loader = root.findChild(QObject, "clipboardLoader")
+if loader is not None:
+    loader.setProperty("active", False)
+view.resize(round(root.width()), round(root.height()))
+view.show()
+QTest.qWait(120)
+
+
+def items(item):
+    yield item
+    for child in item.childItems():
+        yield from items(child)
+
+
+def find(name):
+    return next((i for i in items(root) if i.objectName() == name and i.isVisible()), None)
+
+
+def named(name):
+    return next((i for i in items(root) if i.objectName() == name), None)
+
+
+def same_item(a, b):
+    return a is not None and b is not None and shiboken6.getCppPointer(a)[0] == shiboken6.getCppPointer(b)[0]
+
+
+def evaluated(item, expression):
+    return QQmlExpression(qmlContext(item), item, expression).evaluate()[0]
+
+
+def classes(item):
+    names, meta = [], item.metaObject()
+    while meta is not None:
+        names.append(meta.className())
+        meta = meta.superClass()
+    return names
+"""
+
+
+def run_probe(harness, width, points, dark, touch, what, body, animated=True):
+    """A probe in a process of its own (PROBE_PREAMBLE, then `body`) on the `harness` QML: offscreen,
+    in a throw-away HOME, with Plasma's animations on or off. Its PASS lines become checks; the
+    caller checks the returned result."""
+    with tempfile.TemporaryDirectory(prefix="pf-qs-probe-") as probe_home:
+        qml = Path(probe_home) / "view.qml"
+        qml.write_text(harness % {"ui": UI.as_uri()}, encoding="utf-8")
+        extra = {}
+        if not animated:
+            # Reduced motion: the tokens read kdeglobals [KDE] AnimationDurationFactor, through the
+            # units of Plasma's controls style (luxury_motion_test.py runs its factor 0 the same way).
+            Path(probe_home, ".config").mkdir()
+            Path(probe_home, ".config", "kdeglobals").write_text("[KDE]\nAnimationDurationFactor=0\n", encoding="utf-8")
+            extra["QT_QUICK_CONTROLS_STYLE"] = "org.kde.desktop"
+        return subprocess.run(
+            [sys.executable, "-B", "-c", PROBE_PREAMBLE + body, str(qml), str(width), str(points),
+             "dark" if dark else "light", "touch" if touch else "pointer", what, "animated" if animated else "reduced"],
+            capture_output=True,
+            text=True,
+            timeout=180,
+            env=dict(
+                os.environ,
+                HOME=probe_home,
+                XDG_CONFIG_HOME=str(Path(probe_home) / ".config"),
+                XDG_DATA_HOME=str(Path(probe_home) / ".local/share"),
+                QT_QPA_PLATFORM="offscreen",
+                QT_QUICK_BACKEND="software",
+                **extra,
+            ),
+        )
+
+
+def probe_passed(result, what):
+    """The probe's own checks, then whether it ended well."""
+    for line in [line[5:] for line in result.stdout.splitlines() if line.startswith("PASS ")]:
+        check(True, line)
+    check(
+        result.returncode == 0 and "PROBE_OK" in result.stdout,
+        what + f" (rc={result.returncode}, stderr={result.stderr.strip()[-400:]!r})",
+    )
+
 
 PRESENTATION = """
 import QtQuick
@@ -858,14 +989,6 @@ print("HIDDEN" if root.property("hidden") else "SHOWN")
     return done.stdout.strip()
 
 
-def labels_in(row):
-    """The title and the subtitle of a SwitchRow, in reading order."""
-    texts = {i.property("text"): i for i in items(row)
-             if any(c.startswith("QQuickText") for c in classes(i)) and i.property("text")}
-    return [texts["Hide clipboard previews"], next(i for text, i in texts.items()
-                                                   if text.startswith("Cover the clipboard sheet"))]
-
-
 def test_clipboard_protection():
     off = dict(active=False)
     good = dict(active=True, options={"excludeApps": True}, excludedApps="editor",
@@ -1179,57 +1302,83 @@ def test_clipboard_protection():
     check(int(root.property("clipboardCalls")) == 0, "The protection never touches the clipboard service")
     view.close()
 
-    # The row in the sheet's narrowest and widest text: it wraps, the switch stays inside the row
-    # and reachable by Tab, and its keys work.
-    small_font = app.font()
-    for what, width, points, dark, touch in (("narrow", 240, 8, True, False),
-                                             ("large text", 324, 15, False, False),
-                                             ("narrow, large text and touch", 260, 15, False, True)):
-        app.setFont(QFont(small_font.family(), points))
-        view, root = load(PROTECTION.replace("width: 324", "width: %d" % width))
-        root.setProperty("dark", dark)
-        root.setProperty("touch", touch)
-        QTest.qWait(40)
-        reply(root, 0, off)
-        row = find(root, "presentation-hide-clipboard-row")
-        switch = find(root, "presentation-hide-clipboard-switch")
-        labels = labels_in(row) if row is not None else []
-        check(row is not None and switch is not None and switch.isEnabled() and len(labels) == 2,
-              "Hide clipboard previews is there and unlocked (%s)" % what)
-        check(labels[1].property("text").startswith("Cover the clipboard sheet")
-              and all(i.property("truncated") is False and i.property("paintedWidth") <= i.width() + 1 for i in labels)
-              and labels[0].height() > 0 and labels[1].y() >= labels[0].y() + labels[0].height() - 1,
-              "Title and subtitle wrap inside the row (%s)" % what)
-        right = switch.mapToItem(row, switch.width(), 0).x()
-        check(0 <= switch.x() and right <= row.width() + 0.5 and switch.y() >= -0.5
-              and switch.y() + switch.height() <= row.height() + 0.5
-              and switch.height() >= (44 if touch else 22) and switch.width() >= (44 if touch else 40),
-              "The switch stays inside the row (%s)" % what)
-        check(row.width() <= root.width() + 0.5 and find(root, "presentation").width() <= root.width() + 0.5,
-              "The row and the page stay as wide as the sheet (%s)" % what)
-        if not touch:
-            # The option before it: the cursor effects one, or the one before that if Reduce motion
-            # disables it.
-            for name in ("presentation-cursor-fx-switch", "presentation-virtual-screen-switch",
-                         "presentation-virtual-desktop-switch"):
-                previous = find(root, name)
-                previous.forceActiveFocus(Qt.TabFocusReason)
-                if same_item(view.activeFocusItem(), previous):
-                    break
-            check(same_item(view.activeFocusItem(), previous), "An option before it takes the focus (%s)" % what)
-            QTest.keyClick(view, Qt.Key_Tab)
-            check(same_item(view.activeFocusItem(), switch),
-                  "Tab reaches Hide clipboard previews after the last option (%s)" % what)
-            check(bool(switch.property("visualFocus")), "The focused switch shows its focus ring (%s)" % what)
-            QTest.keyClick(view, Qt.Key_Space)
-            check(state(root)[0] is False, "Space turns Hide clipboard previews off (%s)" % what)
-            QTest.keyClick(view, Qt.Key_Return)
-            check(state(root)[0] is True, "Return turns it on again (%s)" % what)
-        view.close()
-    app.setFont(small_font)
-
 
 test_clipboard_protection()
+
+# The opt-out row (PresentationPage.qml's Hide clipboard previews) in the sheet's narrowest and
+# largest text: it wraps, the switch stays inside the row and is reachable by Tab, and its keys
+# work. A process of its own per text size, which reads back the text size the page and the row
+# render at: Kirigami's default font is taken once per process (run_probe).
+OPT_OUT_ROW_PROBE = r"""
+QMetaObject.invokeMethod(root, "reply", Q_ARG(int, 0), Q_ARG(int, 0), Q_ARG(str, json.dumps({"active": False})))
+QTest.qWait(20)
+row = find("presentation-hide-clipboard-row")
+switch = find("presentation-hide-clipboard-switch")
+texts = ({i.property("text"): i for i in items(row)
+          if any(c.startswith("QQuickText") for c in classes(i)) and i.property("text")} if row is not None else {})
+labels = ([texts["Hide clipboard previews"], next(i for text, i in texts.items() if text.startswith("Cover the clipboard sheet"))]
+          if "Hide clipboard previews" in texts
+          and any(text.startswith("Cover the clipboard sheet") for text in texts) else [])
+scale = evaluated(root, "sizes.ts")
+sizes = [evaluated(i, "font.pointSize") for i in labels]
+assert abs(scale - max(0.85, min(1.6, points / 9.75))) < 0.01, "the page must render at the text size asked for (ts %r)" % scale
+assert len(labels) == 2 and all(abs(size - evaluated(i, "px") * scale * 0.75) < 0.01 for size, i in zip(sizes, labels)), (
+    "the row's texts must render at that text scale (%r)" % sizes)
+passed("Hide clipboard previews renders at the text size asked for (%s: text scale %.2f, title %.1f pt, subtitle %.1f pt)"
+       % (what, scale, sizes[0], sizes[1]))
+assert row is not None and switch is not None and switch.isEnabled() and len(labels) == 2
+passed("Hide clipboard previews is there and unlocked (%s)" % what)
+assert (labels[1].property("text").startswith("Cover the clipboard sheet")
+        and all(i.property("truncated") is False and i.property("paintedWidth") <= i.width() + 1 for i in labels)
+        and labels[0].height() > 0 and labels[1].y() >= labels[0].y() + labels[0].height() - 1)
+passed("Title and subtitle wrap inside the row (%s)" % what)
+right = switch.mapToItem(row, QPointF(switch.width(), 0)).x()
+assert (0 <= switch.x() and right <= row.width() + 0.5 and switch.y() >= -0.5
+        and switch.y() + switch.height() <= row.height() + 0.5
+        and switch.height() >= (44 if touch else 22) and switch.width() >= (44 if touch else 40))
+passed("The switch stays inside the row (%s)" % what)
+assert row.width() <= root.width() + 0.5 and find("presentation").width() <= root.width() + 0.5
+passed("The row and the page stay as wide as the sheet (%s)" % what)
+if not touch:
+    # The option before it: the cursor effects one, or the one before that if Reduce motion
+    # disables it.
+    for name in ("presentation-cursor-fx-switch", "presentation-virtual-screen-switch",
+                 "presentation-virtual-desktop-switch"):
+        previous = find(name)
+        previous.forceActiveFocus(Qt.TabFocusReason)
+        if same_item(view.activeFocusItem(), previous):
+            break
+    assert same_item(view.activeFocusItem(), previous)
+    passed("An option before it takes the focus (%s)" % what)
+    QTest.keyClick(view, Qt.Key_Tab)
+    assert same_item(view.activeFocusItem(), switch)
+    passed("Tab reaches Hide clipboard previews after the last option (%s)" % what)
+    assert bool(switch.property("visualFocus"))
+    passed("The focused switch shows its focus ring (%s)" % what)
+    QTest.keyClick(view, Qt.Key_Space)
+    assert root.property("hidden") is False
+    passed("Space turns Hide clipboard previews off (%s)" % what)
+    QTest.keyClick(view, Qt.Key_Return)
+    assert root.property("hidden") is True
+    passed("Return turns it on again (%s)" % what)
+view.close()
+print("PROBE_OK")
+"""
+
+
+def test_clipboard_opt_out_row():
+    # The row in the sheet's narrowest and widest text: it wraps, the switch stays inside the row
+    # and reachable by Tab, and its keys work.
+    for what, width, points, dark, touch in (("narrow", 240, 8, True, False),
+                                              ("large text", 324, 15, False, False),
+                                              ("narrow, large text and touch", 260, 15, False, True)):
+        result = run_probe(PROTECTION.replace("width: 324", "width: %d" % width), width, points, dark, touch, what,
+                           OPT_OUT_ROW_PROBE)
+        probe_passed(result, "the opt-out row passes at %s (%d px, %d pt%s)"
+                     % (what, width, points, ", touch" if touch else ""))
+
+
+test_clipboard_opt_out_row()
 
 # ---- Power mode chooser (P7)
 view, root = load(PROFILES)
@@ -2681,85 +2830,11 @@ Rectangle {
 }
 """
 
-
-CLIPBOARD_COVER_VIEW_PROBE = r"""
-import sys
-from pathlib import Path
-from PySide6.QtCore import QObject, QPointF, Qt, QUrl, Slot
-from PySide6.QtGui import QAccessible, QCursor, QFont, QGuiApplication, QImage
-from PySide6.QtQml import QQmlExpression, qmlContext
-from PySide6.QtQuick import QQuickView
-from PySide6.QtTest import QTest
-import shiboken6
-
-
-def passed(message):
-    print("PASS " + message, flush=True)
-
-
-class Context(QObject):
-    @Slot(str, result=str)
-    def i18n(self, text):
-        return text
-
-    @Slot(str, str, result=str)
-    def i18nc(self, context, text):
-        return text
-
-
-qml, width, points, palette, mode, what = sys.argv[1:7]
-width, points = int(width), int(points)
-dark, touch = palette == "dark", mode == "touch"
+# The cover's layout, keyboard and accessible states at the sheet's narrowest and with the largest
+# text, in both palettes and in touch mode, each in a process of its own at the text size it names.
+COVER_VIEW_PROBE = r"""
 marker = "SYNTHETIC marker 0c4be2 in the history"
-
-app = QGuiApplication(sys.argv[:1])
-# The text size before the first view: Kirigami's default font, which FusionMetrics reads, is
-# taken once per process. The pointer away from the page, as the suite keeps it.
-app.setFont(QFont(app.font().family(), points))
-QCursor.setPos(5000, 5000)
-translations = Context()
-view = QQuickView()
-view.rootContext().setContextObject(translations)
-view.setSource(QUrl.fromLocalFile(qml))
-if view.status() == QQuickView.Error:
-    raise SystemExit("the view failed to load: " + "; ".join(e.toString() for e in view.errors()))
-root = view.rootObject()
-root.setProperty("width", width)
-root.setProperty("dark", dark)
-root.setProperty("touch", touch)
-view.resize(width, round(root.height()))
-view.show()
-QTest.qWait(120)
 QAccessible.setActive(True)
-
-
-def items(item):
-    yield item
-    for child in item.childItems():
-        yield from items(child)
-
-
-def find(name):
-    return next((i for i in items(root) if i.objectName() == name and i.isVisible()), None)
-
-
-def same_item(a, b):
-    return a is not None and b is not None and shiboken6.getCppPointer(a)[0] == shiboken6.getCppPointer(b)[0]
-
-
-def evaluated(item, expression):
-    value = QQmlExpression(qmlContext(item), item, expression).evaluate()[0]
-    return value
-
-
-def classes(item):
-    names, meta = [], item.metaObject()
-    while meta is not None:
-        names.append(meta.className())
-        meta = meta.superClass()
-    return names
-
-
 def accessible_text():
     '''All the text the view shows or names for assistive technology: the accessible tree Qt
     builds for it (names, descriptions, values and text), and the text and tooltips of its items.'''
@@ -2878,84 +2953,28 @@ QTest.keyClick(view, Qt.Key_Tab)
 assert same_item(view.activeFocusItem(), back)
 passed("(%s) covered, Tab from Reveal once reaches Back and no covered control" % what)
 view.close()
-print("CLIPBOARD_COVER_VIEW_OK")
+print("PROBE_OK")
 """
 
 
 def test_clipboard_cover_view():
-    """The cover's layout, keyboard and accessible states at the sheet's narrowest and with the
-    largest text, in both palettes and in touch mode. Each variant is a process of its own, with
-    its text size set before the first view: Kirigami's default font, which FusionMetrics reads,
-    is taken once per process, so a change after the suite's first view scales nothing."""
     for what, width, points, dark, touch in (("narrow", 240, 8, True, False),
                                               ("large text", 324, 15, False, False),
                                               ("narrow, large text and touch", 260, 15, False, True)):
-        with tempfile.TemporaryDirectory(prefix="pf-qs-cover-view-") as probe_home:
-            qml = Path(probe_home) / "view.qml"
-            qml.write_text(COVER_VIEW % {"ui": UI.as_uri()}, encoding="utf-8")
-            view_probe = subprocess.run(
-                [sys.executable, "-B", "-c", CLIPBOARD_COVER_VIEW_PROBE, str(qml), str(width), str(points),
-                 "dark" if dark else "light", "touch" if touch else "pointer", what],
-                capture_output=True,
-                text=True,
-                timeout=120,
-                env=dict(
-                    os.environ,
-                    HOME=probe_home,
-                    XDG_CONFIG_HOME=str(Path(probe_home) / ".config"),
-                    XDG_DATA_HOME=str(Path(probe_home) / ".local/share"),
-                    QT_QPA_PLATFORM="offscreen",
-                    QT_QUICK_BACKEND="software",
-                ),
-            )
-        for line in [line[5:] for line in view_probe.stdout.splitlines() if line.startswith("PASS ")]:
-            check(True, line)
-        check(
-            view_probe.returncode == 0 and "CLIPBOARD_COVER_VIEW_OK" in view_probe.stdout,
-            "the clipboard cover's view passes at %s (%d px, %d pt%s)"
-            % (what, width, points, ", touch" if touch else "")
-            + f" (rc={view_probe.returncode}, stderr={view_probe.stderr.strip()[-400:]!r})",
-        )
+        result = run_probe(COVER_VIEW.replace("width: 240", "width: %d" % width), width, points, dark, touch, what,
+                           COVER_VIEW_PROBE)
+        probe_passed(result, "the clipboard cover's view passes at %s (%d px, %d pt%s)"
+                     % (what, width, points, ", touch" if touch else ""))
 
 
 test_clipboard_cover_view()
 
-
-# The cover on the real Backend.qml and PopupContent.qml: the sheet follows the properties the
-# backend gives it, a reveal ends with the opening (close, navigation) and with a protection
-# period (a start asked for, another session), and with a missing helper the sheet stays
-# covered, explained and revealable. The helper's answers are the probe's.
-CLIPBOARD_COVER_PROBE = r"""
-import json, sys, tempfile
-from pathlib import Path
-from PySide6.QtCore import Q_ARG, QMetaObject, QObject, QUrl, Slot
-from PySide6.QtGui import QGuiApplication
-from PySide6.QtQuick import QQuickView
-from PySide6.QtTest import QTest
-
-passed_count = 0
-
-
-def passed(message):
-    global passed_count
-    passed_count += 1
-    print("PASS " + message, flush=True)
-
-
-class Context(QObject):
-    @Slot(str, result=str)
-    def i18n(self, text):
-        return text
-
-    @Slot(str, str, result=str)
-    def i18nc(self, context, text):
-        return text
-
-
-ui = Path(sys.argv[1]).resolve()
-work = tempfile.TemporaryDirectory(prefix="pf-qs-cover-")
-qml = Path(work.name) / "sheet.qml"
-qml.write_text('''
+# The cover on the real Backend.qml and PopupContent.qml, the helper's answers in place of the
+# command runner: the sheet follows the properties the backend gives it; a reveal ends with the
+# opening (close, navigation) and with a protection period (a start asked for, another session);
+# and with a missing helper the sheet stays covered, explained and revealable. Once with Plasma's
+# animations on and once with them off.
+SHEET = """
 import QtQuick
 import "%(ui)s"
 import "%(ui)s/components"
@@ -2991,32 +3010,13 @@ Item {
         open: root.popupOpen
     }
 }
-''' % {"ui": ui.as_uri()}, encoding="utf-8")
+"""
 
-app = QGuiApplication(sys.argv[:1])
-view = QQuickView()
-translations = Context()
-view.rootContext().setContextObject(translations)
-view.setSource(QUrl.fromLocalFile(str(qml)))
-if view.status() == QQuickView.Error:
-    raise SystemExit("the sheet failed to load: " + "; ".join(e.toString() for e in view.errors()))
-root = view.rootObject()
-view.resize(420, 780)
-view.show()
+SHEET_PROBE = r"""
+# The sheet's content is its search field and tabs (the preamble gave the backend no clipboard
+# service); its services settle.
+QTest.qWait(200)
 backend = root.findChild(QObject, "backend")
-# No clipboard service on this bus: the sheet's content is its search field and tabs.
-backend.findChild(QObject, "clipboardLoader").setProperty("active", False)
-QTest.qWait(300)
-
-
-def items(item):
-    yield item
-    for child in item.childItems():
-        yield from items(child)
-
-
-def find(name):
-    return next((i for i in items(root) if i.objectName() == name), None)
 
 
 def reply(data, code=0):
@@ -3027,10 +3027,6 @@ def reply(data, code=0):
 def reveal():
     QMetaObject.invokeMethod(page, "revealOnce")
     QTest.qWait(80)
-
-
-def shown():
-    return "the search field is shown" if find("clipboardSearch").isVisible() else "the cover is shown"
 
 
 off = dict(active=False)
@@ -3044,7 +3040,7 @@ QTest.qWait(120)
 popup = find("popupContent")
 page = popup.property("pageItem")
 assert page.property("covered") is True and page.property("revealPeriod") == -1, "the sheet must open covered"
-assert find("clipboardReveal").isVisible() and not find("clipboardSearch").isVisible(), "the sheet must show the cover"
+assert find("clipboardReveal") is not None and find("clipboardSearch") is None, "the sheet must show the cover"
 passed("the real sheet opens covered before the helper answered")
 assert page.property("firstFocusItem").objectName() == "clipboardReveal", "Reveal once must be the first focus item"
 assert "Presentation" in find("clipboardCoverTitle").property("text"), "the cover must explain itself"
@@ -3056,7 +3052,8 @@ QTest.qWait(50)
 assert int(root.property("requests")) == 1, "the opening must ask the helper once (%r)" % root.property("requests")
 assert page.property("covered") is True, "a check on its way must not uncover"
 reply(off)
-assert backend.property("clipboardProtected") is False and page.property("covered") is False and find("clipboardSearch").isVisible()
+assert backend.property("clipboardProtected") is False and page.property("covered") is False
+assert find("clipboardSearch") is not None
 passed("the sheet's opening check asks the helper, and an Off answer shows the content without a reveal")
 QMetaObject.invokeMethod(root, "checkAgain")
 reply(good)
@@ -3065,20 +3062,22 @@ reveal()
 assert page.property("covered") is False and page.property("revealPeriod") == backend.property("clipboardProtection")
 passed("Reveal once shows the real sheet's content for the protection period")
 
-# The opening ends: closing the sheet, leaving its page.
+# Closing the sheet ends the reveal at once, and reopening starts covered.
 root.setProperty("popupOpen", False)
 assert page.property("revealPeriod") == -1 and page.property("covered") is True, "closing must end the reveal at once"
 root.setProperty("popupOpen", True)
 QTest.qWait(60)
 assert page.property("covered") is True and page.property("firstFocusItem").objectName() == "clipboardReveal"
 passed("closing the sheet ends the reveal at once, and reopening starts covered")
+
+# The opening ends: leaving its page.
 reveal()
 backend.setProperty("page", "main")
 QTest.qWait(700)
 assert page.property("revealPeriod") == -1 and not page.parentItem().isVisible(), "leaving the page must end the reveal"
 backend.setProperty("page", "clipboard")
 QTest.qWait(120)
-assert page.property("covered") is True and not find("clipboardSearch").isVisible(), "coming back must start covered"
+assert page.property("covered") is True and find("clipboardSearch") is None, "coming back must start covered"
 passed("leaving the clipboard page ends the reveal, and coming back starts covered")
 
 # Another period: a start asked for covers before the helper answers.
@@ -3090,7 +3089,7 @@ assert covered_before_helper_reply, "a start asked for must cover the revealed s
 assert int(root.property("requests")) == requests_before + 1, "the start must be asked once"
 assert page.property("revealPeriod") != backend.property("clipboardProtection"), "the reveal must belong to an earlier period"
 reply(off)
-assert page.property("covered") is False and find("clipboardSearch").isVisible(), "an Off answer must show the content again"
+assert page.property("covered") is False and find("clipboardSearch") is not None, "an Off answer must show the content again"
 passed("a start asked for covers the revealed sheet before the helper answers; its Off answer shows the content again")
 QMetaObject.invokeMethod(backend, "togglePresentation")
 reply(good)
@@ -3102,7 +3101,8 @@ assert page.property("covered") is False, "a check that sees the same session mu
 passed("the activation's answer keeps the sheet covered, and a check that sees the same session keeps a new reveal")
 QMetaObject.invokeMethod(root, "checkAgain")
 reply(dict(good, session="fedcba9876543210"))
-assert page.property("covered") is True and page.property("revealPeriod") != backend.property("clipboardProtection"), "another session must cover the sheet"
+assert page.property("covered") is True and page.property("revealPeriod") != backend.property("clipboardProtection"), (
+    "another session must cover the sheet")
 reveal()
 QMetaObject.invokeMethod(root, "checkAgain")
 reply(dict(active=False, error="state_read_failed", message="private detail"), 1)
@@ -3113,8 +3113,8 @@ assert page.property("covered") is False
 # Off was known, then a check fails: the state is uncertain, which is a new period, so covered.
 QMetaObject.invokeMethod(root, "checkAgain")
 reply(dict(active=False, error="state_read_failed", message="private detail"), 1)
-assert backend.property("clipboardProtected") is True and page.property("covered") is True \
-    and find("clipboardReveal").isVisible(), "a failed check after Off must cover the sheet"
+assert (backend.property("clipboardProtected") is True and page.property("covered") is True
+        and find("clipboardReveal") is not None), "a failed check after Off must cover the sheet"
 QMetaObject.invokeMethod(root, "checkAgain")
 reply(off)
 assert page.property("covered") is False
@@ -3124,41 +3124,28 @@ passed("a check that sees another session covers a revealed sheet, and a failed 
 # once is the way to the content, and the opt-out stays locked.
 QMetaObject.invokeMethod(backend, "togglePresentation")
 reply(dict(active=False, error="missing_helper"), 1)
-assert page.property("covered") is True and find("clipboardReveal").isVisible() \
-    and find("clipboardCoverNote").isVisible(), "a missing helper must leave the sheet covered and explained"
+assert (page.property("covered") is True and find("clipboardReveal") is not None
+        and find("clipboardCoverNote") is not None), "a missing helper must leave the sheet covered and explained"
 reveal()
-assert page.property("covered") is False and find("clipboardSearch").isVisible(), "Reveal once must work without the helper"
+assert page.property("covered") is False and find("clipboardSearch") is not None, "Reveal once must work without the helper"
 backend.setProperty("page", "presentation")
 QTest.qWait(120)
 switch = find("presentation-hide-clipboard-switch")
-assert switch is not None and switch.isVisible() and not switch.property("enabled"), "the opt-out must stay locked"
+assert switch is not None and not switch.property("enabled"), "the opt-out must stay locked"
 passed("with a missing helper the sheet stays covered and explained, Reveal once still works, and Hide clipboard previews stays locked")
 view.close()
-print("CLIPBOARD_COVER_OK %d" % passed_count)
+print("PROBE_OK")
 """
 
-with tempfile.TemporaryDirectory(prefix="pf-qs-cover-probe-") as probe_home:
-    cover_probe = subprocess.run(
-        [sys.executable, "-B", "-c", CLIPBOARD_COVER_PROBE, str(UI)],
-        capture_output=True,
-        text=True,
-        timeout=180,
-        env=dict(
-            os.environ,
-            HOME=probe_home,
-            XDG_CONFIG_HOME=str(Path(probe_home) / ".config"),
-            XDG_DATA_HOME=str(Path(probe_home) / ".local/share"),
-            QT_QPA_PLATFORM="offscreen",
-            QT_QUICK_BACKEND="software",
-        ),
-    )
-    for line in [line[5:] for line in cover_probe.stdout.splitlines() if line.startswith("PASS ")]:
-        check(True, line)
-    check(
-        cover_probe.returncode == 0 and "CLIPBOARD_COVER_OK" in cover_probe.stdout,
-        "the clipboard cover on the real Backend.qml and PopupContent.qml passes "
-        f"(rc={cover_probe.returncode}, stderr={cover_probe.stderr.strip()[-400:]!r})",
-    )
+
+def test_clipboard_cover_sheet():
+    for animated in (True, False):
+        result = run_probe(SHEET, 420, 8, True, False, "the real sheet", SHEET_PROBE, animated)
+        probe_passed(result, "the clipboard cover on the real Backend.qml and PopupContent.qml passes (%s)"
+                     % ("animations on" if animated else "animations off"))
+
+
+test_clipboard_cover_sheet()
 
 # Verify the real staged Backend.qml exposes callable toggle() on every toggle target called by
 # performRequest(), immediately with popupOpen === false (before any popup is ever created).
