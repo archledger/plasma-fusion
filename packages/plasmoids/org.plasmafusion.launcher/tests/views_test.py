@@ -96,6 +96,7 @@ class I18n(QObject):
     @Slot(str, str, "QVariant", result=str)
     @Slot(str, str, "QVariant", "QVariant", result=str)
     @Slot(str, str, "QVariant", "QVariant", "QVariant", result=str)
+    @Slot(str, str, "QVariant", "QVariant", "QVariant", "QVariant", result=str)
     def i18nc(self, context, text, *args):
         return subst(text, args)
 
@@ -728,12 +729,43 @@ Item {
         let right = 0;
         let rightmost = "";
         for (const item of all(flick.contentItem, [])) {
-            if (!shown(item) || !/^review(SlotStatus|SlotResult|Choice|Launch|Reason)/.test(item.objectName)) continue;
+            if (!shown(item) || !/^review(SlotHeading|SlotStatus|SlotResult|Choice|Launch|Reason)/.test(item.objectName)) continue;
             const edge = item.mapToItem(flick, item.width, 0).x;
             if (edge > right) { right = edge; rightmost = item.objectName; }
         }
         return JSON.stringify({ bar: bar !== null && shown(bar) && bar.size < 1, barX: bar ? bar.x : -1,
                                 barWidth: bar ? bar.width : 0, right: right, rightmost: rightmost, list: flick.width });
+    }
+    // The list's rows (headings, choices, starts, reasons), each below the one before and none
+    // empty, and each heading around its status and answer.
+    function stacking() {
+        const first = find(review.contentItem, "reviewSlotHeading-0");
+        let flick = first ? first.parent : null;
+        while (flick && flick.contentY === undefined) flick = flick.parent;
+        if (!flick) return JSON.stringify({ rows: 0, overlaps: [], outside: [], empty: [] });
+        const rows = [];
+        const outside = [];
+        const empty = [];
+        for (const item of all(flick.contentItem, [])) {
+            if (!shown(item)) continue;
+            const name = item.objectName;
+            if (/^review(SlotHeading|Choice|Launch|Reason)-/.test(name)) {
+                const top = item.mapToItem(flick.contentItem, 0, 0).y;
+                rows.push({ name: name, top: top, bottom: top + item.height });
+                if (item.height < 1) empty.push(name);
+            } else if (/^review(SlotStatus|SlotResult)-/.test(name)) {
+                const heading = find(review.contentItem, "reviewSlotHeading-" + name.split("-")[1]);
+                const p = heading ? item.mapToItem(heading, 0, 0) : null;
+                if (!p || p.y < -0.5 || p.y + item.height > heading.height + 0.5
+                        || p.x < -0.5 || p.x + item.width > heading.width + 0.5) outside.push(name);
+            }
+        }
+        rows.sort((a, b) => a.top - b.top);
+        const overlaps = [];
+        for (let i = 1; i < rows.length; ++i) {
+            if (rows[i].top < rows[i - 1].bottom - 0.5) overlaps.push([rows[i - 1].name, rows[i].name]);
+        }
+        return JSON.stringify({ rows: rows.length, overlaps: overlaps, outside: outside, empty: empty });
     }
     function commands() { return JSON.stringify(calls); }
     // The colours the review draws with, and the theme's window background under them.
@@ -776,6 +808,15 @@ Item {
         }
         return true;
     }
+    // Whether an item in the list lies inside the list's visible part (scrolled into view).
+    function inView(name) {
+        const item = find(review.contentItem, name);
+        let flick = item ? item.parent : null;
+        while (flick && flick.contentY === undefined) flick = flick.parent;
+        if (!item || !flick || !shown(item)) return false;
+        const y = item.mapToItem(flick, 0, 0).y;
+        return y >= -0.5 && y + item.height <= flick.height + 0.5;
+    }
     // Where an item is in the review window, for a click there (scrolled into view first, as a
     // user would).
     function centerOf(name) {
@@ -802,7 +843,7 @@ Item {
                     && item.font !== undefined) {
                 texts.push(item.text);
             }
-            if (/^review(Choice|Launch|Consent|Retry|Again|Close|SlotStatus|SlotResult|Status|Notice|Reason)/.test(item.objectName)) {
+            if (/^review(Choice|Launch|Consent|Retry|Again|Close|SlotHeading|SlotStatus|SlotResult|Status|Notice|Reason)/.test(item.objectName)) {
                 controls[item.objectName] = control(item.objectName);
             }
         }
@@ -907,7 +948,7 @@ def stale_configure(window, height, width=None):
     (resizeFromApplyConfigure() -> setGeometry(), not bounded), and libplasma's
     Dialog::resizeEvent() writes that size into the main item with its own size slot disconnected.
     Offscreen, QWindow::resize() takes the same route from the platform window's geometry change to
-    Dialog::resizeEvent(). Seen on a real KWin: logs/t3-r2-wprobe-*-wayland.log."""
+    Dialog::resizeEvent()."""
     window.resize(window.width() if width is None else width, height)
     QTest.qWait(80)
 
@@ -970,10 +1011,33 @@ def run_review_checks(launcher_window):
     def now_ms():
         return int(time.time() * 1000)
 
+    def tab_until(host, window, name, limit=40, backwards=False):
+        """Tab (or Shift+Tab) until `name` has the focus; every stop on the way, in order."""
+        seen = []
+        for _ in range(limit):
+            if backwards:
+                QTest.keyClick(window, Qt.Key_Backtab, Qt.ShiftModifier)
+            else:
+                QTest.keyClick(window, Qt.Key_Tab)
+            QTest.qWait(30)
+            seen.append(st(host)["focus"])
+            if seen[-1] == name:
+                break
+        return seen
+
+    def before_in(seen, first, then):
+        return first in seen and then in seen and seen.index(first) < seen.index(then)
+
+    def rows_apart(host, what):
+        r = json.loads(call(host, "stacking"))
+        check(r["rows"] > 0 and not r["overlaps"] and not r["outside"] and not r["empty"],
+              "review: %s: each row below the one before, each heading around its status and answer (%s)" % (what, r))
+
     def clear_of_bar(host, what):
         g = json.loads(call(host, "gutter"))
         check(g["bar"] and g["right"] <= g["barX"] - 1,
               "review: %s: the list scrolls and its scroll bar covers nothing (%s)" % (what, g))
+        rows_apart(host, what)
 
     def sized(host, what, extra=lambda g: True):
         window = next(w for h, w in hosts if h is host)
@@ -1184,6 +1248,159 @@ def run_review_checks(launcher_window):
           "review: a lost retry and an unreadable recheck keep the warning (%r, %r)" % (status, notice))
     f_review.hide()
 
+    # Whole-branch review I1: no answer to a retry, the recheck fails, then Review Again fails too.
+    # No answer never says that nothing changed, and the warning stays until a review succeeds,
+    # also when the window is opened again.
+    u_host, u_review = make()
+    call(u_host, "start", "coding", "Coding Studio")
+    finish(u_host, 0, 0, review_reply(now_ms() + 120000))
+    call(u_host, "toggle", 2, -1)
+    QTest.qWait(80)
+    click(u_host, u_review, "reviewRetry")
+    finish(u_host, 1, 1, json.dumps({"available": False, "reason": "timeout"}))
+    finish(u_host, 2, 1, json.dumps({"available": False, "reason": "kwin"}))
+    click(u_host, u_review, "reviewAgain")
+    s, shown, notice = answers(u_host)
+    check(s["phase"] == "loading" and "may have been made" in notice,
+          "review: Review Again after a lost retry and a failed recheck keeps the warning (%r)" % notice)
+    finish(u_host, 3, 1, json.dumps({"available": False, "reason": "kwin"}))
+    s, shown, notice = answers(u_host)
+    status = s["controls"]["reviewStatus"]["text"]
+    check(s["phase"] == "error" and "Nothing changed" not in status and "may have been made" in notice,
+          "review: and when it fails too, nothing claims that nothing changed (%r, %r)" % (status, notice))
+    click(u_host, u_review, "reviewClose")
+    call(u_host, "start", "coding", "Coding Studio")
+    s, shown, notice = answers(u_host)
+    check(s["visible"] and "may have been made" in notice,
+          "review: opened again with no review since, it still says moves may have been made (%r)" % notice)
+    finish(u_host, 4, 0, review_reply(now_ms() + 120000))
+    s, shown, notice = answers(u_host)
+    check(s["phase"] == "ready" and "may have been made" in notice,
+          "review: the review that succeeds shows the warning beside where things are now (%r)" % notice)
+    click(u_host, u_review, "reviewClose")
+    call(u_host, "start", "coding", "Coding Studio")
+    s, shown, notice = answers(u_host)
+    check(notice == "", "review: once a review succeeded, opening again shows no warning (%r)" % notice)
+    finish(u_host, 5, 0, review_reply(now_ms() + 120000))
+    # An answer about other apps, a failed recheck and a failed Review Again: still not confirmed.
+    call(u_host, "toggle", 2, -1)
+    QTest.qWait(80)
+    click(u_host, u_review, "reviewRetry")
+    finish(u_host, 6, 0, json.dumps({"available": True, "set": "coding", "results": [
+        {"index": 2, "app": "org.kde.konsole.desktop", "action": "launch", "outcome": "requested", "reason": None}]}))
+    finish(u_host, 7, 1, json.dumps({"available": False, "reason": "kwin"}))
+    click(u_host, u_review, "reviewAgain")
+    finish(u_host, 8, 1, "")
+    s, shown, notice = answers(u_host)
+    status = s["controls"]["reviewStatus"]["text"]
+    check(s["phase"] == "error" and "Nothing changed" not in status and "not confirmed" in notice,
+          "review: an unconfirmed answer keeps its warning through failed reviews (%r, %r)" % (status, notice))
+    u_review.hide()
+
+    # M1: why a review could not be made, in words a user can act on, and never "Nothing changed".
+    m_host, m_review = make()
+    call(m_host, "start", "coding", "Coding Studio")
+    for i, (code, out, words) in enumerate((
+            (1, json.dumps({"available": False, "reason": "timeout"}), "log out and back in"),
+            (1, json.dumps({"available": False, "reason": "kwin"}), "KWin could not be reached"),
+            (1, json.dumps({"available": False, "reason": "transport"}), "log out and back in"),
+            (1, json.dumps({"available": False, "reason": "reply"}), "log out and back in"),
+            (1, "", "may have been removed"),
+            (127, "", "not installed"),
+            (2, "", "Update Plasma Fusion"),
+            (1, "Traceback (most recent call last)", "answer could not be read"))):
+        if i:
+            click(m_host, m_review, "reviewAgain")
+        finish(m_host, i, code, out)
+        s = st(m_host)
+        status = s["controls"]["reviewStatus"]["text"]
+        check(s["phase"] == "error" and words.lower() in status.lower() and "Nothing changed" not in status
+              and s["controls"]["reviewAgain"]["enabled"] and not s["canRetry"],
+              f"review: exit {code} ({out[:28]!r}) says why: {status!r}")
+    m_review.hide()
+
+    # I3: "held" is KWin keeping the window in place (it will not move or resize it, or let it
+    # leave its display), not a window that is busy.
+    k_host, k_review = make()
+    call(k_host, "start", "coding", "Coding Studio")
+    held = json.loads(review_reply(now_ms() + 120000))
+    held["slots"][0]["candidates"][1]["state"] = "held"
+    finish(k_host, 0, 0, json.dumps(held))
+    c = st(k_host)["controls"]
+    why = c.get("reviewReason-0-1", {"text": ""})["text"]
+    check("KWin keeps" in why and "window rules" in why and "busy" not in why.lower()
+          and c["reviewChoice-0-1"]["accDescription"] == why and not c["reviewChoice-0-1"]["enabled"],
+          "review: a held window: KWin keeps it in place, move it yourself or check its window rules (%r)" % why)
+    call(k_host, "toggle", 0, 0)
+    QTest.qWait(80)
+    click(k_host, k_review, "reviewConsent")
+    click(k_host, k_review, "reviewRetry")
+    finish(k_host, 1, 1, json.dumps({"available": True, "set": "coding", "results": [
+        {"index": 0, "app": "org.kde.kate.desktop", "action": "move", "outcome": "declined", "reason": "held"}]}))
+    s, shown, notice = answers(k_host)
+    check(shown.get(0) == "Last retry: not done, KWin keeps it in place",
+          "review: a retry KWin declined as held says so (%r)" % shown)
+    k_review.hide()
+
+    # I2: every app's heading is a stop in the Tab order, before its choices, named for the app,
+    # its saved place, its status and the last retry's answer, and scrolled into view; also an
+    # app with nothing to choose, and after the review expired. The keyboard still starts on the
+    # first choice.
+    g_host, g_review = make(area=(0, 0, 1440, 420))
+    call(g_host, "start", "coding", "Coding Studio")
+    g_review.requestActivate()
+    QTest.qWaitForWindowActive(g_review)
+    finish(g_host, 0, 0, review_reply(now_ms() + 120000))
+    QTest.qWait(80)
+    check(st(g_host)["focus"] == "reviewChoice-0-0", "review: the keyboard starts on the first choice")
+    seen = tab_until(g_host, g_review, "reviewSlotHeading-0", backwards=True)
+    name = st(g_host)["controls"].get("reviewSlotHeading-0", {}).get("accName", "")
+    check(seen == ["reviewSlotHeading-0"] and "Kate" in name and "Saved place: DP-1, desktop 1" in name
+          and "Open, not in its saved place" in name,
+          "review: Shift+Tab from the first choice reaches its app's heading (%r, %r)" % (seen, name))
+    seen = tab_until(g_host, g_review, "reviewSlotHeading-5")
+    s = st(g_host)
+    name = s["controls"].get("reviewSlotHeading-5", {}).get("accName", "")
+    check(s["focus"] == "reviewSlotHeading-5" and call(g_host, "inView", "reviewSlotHeading-5") is True
+          and "Gwenview" in name and "In its saved place" in name
+          and before_in(seen, "reviewSlotHeading-1", "reviewChoice-1-0")
+          and before_in(seen, "reviewSlotHeading-2", "reviewLaunch-2"),
+          "review: Tab reaches an app with nothing to choose, scrolled into view, each heading before "
+          "its choices (%r, %r)" % (seen, name))
+    clear_of_bar(g_host, "with the headings")
+    shot(g_review, "review-heading-focus.png")
+    call(g_host, "toggle", 2, -1)
+    QTest.qWait(80)
+    click(g_host, g_review, "reviewRetry")
+    finish(g_host, 1, 0, json.dumps({"available": True, "set": "coding", "results": [
+        {"index": 2, "app": "org.kde.dolphin.desktop", "action": "launch", "outcome": "requested", "reason": None}]}))
+    finish(g_host, 2, 0, review_reply(now_ms() + 120000, {2: "waiting"}))
+    name = st(g_host)["controls"].get("reviewSlotHeading-2", {}).get("accName", "")
+    check("Dolphin" in name and "Starting, no window yet" in name and "Last retry: start requested" in name,
+          "review: a heading names the last retry's answer (%r)" % name)
+    click(g_host, g_review, "reviewAgain")
+    finish(g_host, 3, 0, review_reply(now_ms() + 4200))
+    wait_for(lambda: st(g_host)["phase"] == "expired", "the review did not expire", seconds=5)
+    seen = tab_until(g_host, g_review, "reviewSlotHeading-0")
+    check(seen[-1:] == ["reviewSlotHeading-0"] and call(g_host, "inView", "reviewSlotHeading-0") is True,
+          "review: after the review expired, the keyboard still reaches the apps (%r)" % seen)
+    g_review.hide()
+
+    # Another set chosen while a retry runs (today's behaviour): a new review for that set, and a
+    # warning about the other one.
+    o_host, o_review = make()
+    call(o_host, "start", "coding", "Coding Studio")
+    finish(o_host, 0, 0, review_reply(now_ms() + 120000))
+    click(o_host, o_review, "reviewLaunch-2")
+    click(o_host, o_review, "reviewRetry")
+    call(o_host, "start", "writing", "Writing")
+    QTest.qWait(80)
+    s, shown, notice = answers(o_host)
+    cmds = commands(o_host)
+    check(s["phase"] == "loading" and "another set" in notice and len(cmds) == 3 and cmds[2].endswith("'writing' '--json'"),
+          "review: another set chosen during a retry: its own review and a warning about the other (%r)" % notice)
+    o_review.hide()
+
     # Closed while the retry runs (Escape), then opened again: its answer is not known, so moves
     # may have been made; the old answer arriving late changes nothing, and nothing is sent again.
     e_host, e_review = make()
@@ -1275,6 +1492,7 @@ def run_review_checks(launcher_window):
           and "Kate" in c["reviewChoice-0-0"]["accName"] and c["reviewRetry"]["role"] == QAccessible.Role.Button.value,
           "review: choices are check boxes named for their app, actions are buttons")
     check(s["focus"] == "reviewChoice-0-0", "review: the keyboard starts on the first choice (%r)" % s["focus"])
+    rows_apart(host, "the review")
     shot(review, "review-desktop-light-ready.png")
     check(review_contrast(json.loads(call(host, "palette")), dark=False), "review: light text and the primary button pass WCAG AA")
     check(review_backing(review, json.loads(call(host, "palette")), "light"),
@@ -1291,18 +1509,18 @@ def run_review_checks(launcher_window):
           and "meeting" in s["controls"]["reviewConsent"]["accDescription"],
           "review: the confirmation explains the meeting-sharing risk")
     says_why(s["controls"], "reviewChoice-1-0", "another place")
-    QTest.keyClick(review, Qt.Key_Tab)
-    QTest.qWait(80)
-    check(st(host)["focus"] == "reviewChoice-1-1", "review: Tab skips the unavailable choices")
+    seen = tab_until(host, review, "reviewChoice-1-1")
+    check(seen == ["reviewSlotHeading-1", "reviewChoice-1-1"],
+          "review: Tab goes to the next app, then skips the unavailable choices (%r)" % seen)
     QTest.keyClick(review, Qt.Key_Space)
-    QTest.keyClick(review, Qt.Key_Tab)
-    QTest.qWait(80)
-    check(st(host)["focus"] == "reviewLaunch-2", "review: Tab reaches the missing app's start")
+    seen = tab_until(host, review, "reviewLaunch-2")
+    check(seen == ["reviewSlotHeading-2", "reviewLaunch-2"], "review: Tab reaches the missing app's start (%r)" % seen)
     QTest.keyClick(review, Qt.Key_Space)
-    QTest.keyClick(review, Qt.Key_Tab)
-    QTest.qWait(80)
+    seen = tab_until(host, review, "reviewConsent")
     s = st(host)
-    check(s["focus"] == "reviewConsent" and s["selected"] == 3, "review: then the confirmation (%r)" % s["focus"])
+    check(seen == ["reviewSlotHeading-3", "reviewSlotHeading-4", "reviewSlotHeading-5", "reviewSlotHeading-6",
+                   "reviewConsent"] and s["selected"] == 3,
+          "review: then past the apps with nothing to choose to the confirmation (%r)" % seen)
     QTest.keyClick(review, Qt.Key_Space)
     QTest.qWait(80)
     s = st(host)
@@ -1390,12 +1608,13 @@ def run_review_checks(launcher_window):
               f"review: retry exit {code} ({out[:20]!r}): {words!r}, then a fresh review")
         finish(host, base + 2, 0, review_reply(now_ms() + 120000))
 
-    # The helper could not review: nothing changed, try again.
+    # The helper could not review: it says why, claims nothing, and offers Review Again.
     click(host, review, "reviewAgain")
     finish(host, 13, 1, json.dumps({"available": False, "reason": "kwin"}))
     s = st(host)
-    check(s["phase"] == "error" and "Nothing changed" in s["controls"]["reviewStatus"]["text"] and not s["canRetry"]
-          and s["controls"]["reviewAgain"]["enabled"], "review: an unavailable review offers Review Again")
+    status = s["controls"]["reviewStatus"]["text"]
+    check(s["phase"] == "error" and "Nothing changed" not in status and "KWin" in status and not s["canRetry"]
+          and s["controls"]["reviewAgain"]["enabled"], "review: an unavailable review says why and offers Review Again (%r)" % status)
     check(private_free(s), "review: still no token or handle anywhere")
 
     # Cancel: Escape closes and forgets, a late answer is ignored, and nothing is sent.
@@ -1411,32 +1630,55 @@ def run_review_checks(launcher_window):
     finish(host, 15, 0, review_reply(now_ms() + 120000))
     s = st(host)
     check(not s["visible"] and s["phase"] == "idle" and s["calls"] == 16, "review: an answer after closing is ignored")
-    # Opened again (from the launcher) while a review runs: only the newest answer counts.
-    call(host, "start", "coding", "Coding Studio")
+    # Chosen again from the launcher while its window is open: the window comes to the front as it
+    # is (the review or retry in flight, the choices, the last answers and the notice); only the
+    # confirmation of moves is taken back, and nothing is asked again.
     call(host, "start", "coding", "Coding Studio")
     QTest.qWait(80)
-    review.requestActivate()
-    QTest.qWaitForWindowActive(review)
+    check(st(host)["phase"] == "loading" and st(host)["calls"] == 17, "review: opened again after closing: a new review")
+    front = QWindow()
+    front.resize(200, 120)
+    front.show()
+    front.requestActivate()
+    QTest.qWaitForWindowActive(front)
+    call(host, "start", "coding", "Coding Studio")
+    QTest.qWait(80)
+    s = st(host)
+    check(s["phase"] == "loading" and s["calls"] == 17 and QTest.qWaitForWindowActive(review),
+          "review: chosen again while it loads: to the front, the review in flight kept, nothing asked again")
     finish(host, 16, 0, review_reply(now_ms() + 120000))
-    check(st(host)["phase"] == "loading", "review: an older review's answer is ignored")
-    finish(host, 17, 0, review_reply(now_ms() + 120000))
-    check(st(host)["phase"] == "ready" and st(host)["selected"] == 0, "review: the newest review is shown, nothing chosen")
-    # Opened again while a retry runs: the retry's answer is dropped, and the window says that
-    # moves may have been made.
+    check(st(host)["phase"] == "ready", "review: and that review's answer is shown")
     click(host, review, "reviewLaunch-2")
     click(host, review, "reviewRetry")
     call(host, "start", "coding", "Coding Studio")
     QTest.qWait(80)
     s = st(host)
-    check(s["phase"] == "loading" and s["calls"] == 20
-          and "may have been made" in s["controls"].get("reviewNotice", {"text": ""})["text"],
-          "review: opened again during a retry, it says moves may have been made")
-    finish(host, 18, 0, json.dumps({"available": True, "set": "coding", "results": [
+    check(s["phase"] == "retrying" and s["calls"] == 18 and "reviewNotice" not in s["controls"],
+          "review: chosen again during a retry: the retry goes on, and no warning")
+    finish(host, 17, 0, json.dumps({"available": True, "set": "coding", "results": [
         {"index": 2, "app": "org.kde.dolphin.desktop", "action": "launch", "outcome": "requested", "reason": None}]}))
-    check(st(host)["phase"] == "loading" and "reviewSlotResult-2" not in st(host)["controls"],
-          "review: the dropped retry's answer is not shown")
+    finish(host, 18, 0, review_reply(now_ms() + 120000, {2: "waiting"}))
+    s = st(host)
+    check(s["phase"] == "ready" and s["controls"]["reviewSlotResult-2"]["text"] == "Last retry: start requested",
+          "review: and its answer is shown")
+    click(host, review, "reviewChoice-0-0")
+    click(host, review, "reviewConsent")
+    before = st(host)
+    check(before["consent"] and before["canRetry"], "review: a move chosen and confirmed")
+    front.requestActivate()
+    QTest.qWaitForWindowActive(front)
+    call(host, "start", "coding", "Coding Studio")
+    QTest.qWait(80)
+    s = st(host)
+    check(s["phase"] == "ready" and s["selection"] == before["selection"] and not s["consent"] and not s["canRetry"]
+          and s["controls"]["reviewSlotResult-2"]["text"] == "Last retry: start requested"
+          and s["controls"]["reviewNotice"]["text"] == before["controls"]["reviewNotice"]["text"]
+          and s["calls"] == 19 and QTest.qWaitForWindowActive(review),
+          "review: chosen again when ready: the same review, choices, answers and notice; the confirmation taken back")
+    front.hide()
+    click(host, review, "reviewAgain")
     finish(host, 19, 0, review_reply(now_ms() + 120000))
-    check(st(host)["phase"] == "ready", "review: then the new review is shown")
+    check(st(host)["phase"] == "ready", "review: Review Again still asks again")
     # The launcher going away leaves the review alone.
     launcher_window.hide()
     QTest.qWait(80)
@@ -1625,6 +1867,11 @@ def run_review_visual(variant, stage_dir, shots):
         QTest.qWait(200)
         s = json.loads(jcall("state"))
         name = f"review-{'tablet' if tablet else 'desktop'}-{variant}"
+        r = json.loads(jcall("stacking"))
+        apart = r["rows"] > 0 and not r["overlaps"] and not r["outside"] and not r["empty"]
+        print(("PASS" if apart else "FAIL"),
+              f"review: {name}: each row below the one before, each heading around its status and answer ({r})")
+        ok = ok and apart
         if variant == "large-text":
             good = s["ts"] >= 1.5 and s["width"] <= 1440 - 16 and s["height"] <= 900 and s["phase"] == "ready"
             print(("PASS" if good else "FAIL"), "review: large text (ts %.2f) fits the screen (%sx%s, %s)"

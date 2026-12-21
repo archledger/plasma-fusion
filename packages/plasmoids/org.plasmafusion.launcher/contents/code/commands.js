@@ -879,10 +879,17 @@ function cleanReviewSlot(raw, index) {
 }
 
 // The helper's review, field by field, or null for anything else: no title, window or activity ID
-// can pass. `{ available: false, reason }` when KWin could not answer (exit 1).
+// can pass. `{ available: false, reason }` when KWin could not answer (exit 1 with the helper's
+// reason), or with no output: no-helper (127, none in HELPER_DIRS), no-set (1, the set was not
+// found or could not be read) or refused (2, a request the installed helper does not take).
 function parseWorkspaceReview(code, raw) {
     if (typeof raw !== "string" || raw.length > MAX_WORKSPACE_REVIEW_RESULT) {
         return null;
+    }
+    if (raw.trim() === "") {
+        return code === 127 ? { available: false, reason: "no-helper" }
+            : code === 1 ? { available: false, reason: "no-set" }
+            : code === 2 ? { available: false, reason: "refused" } : null;
     }
     var r;
     try {

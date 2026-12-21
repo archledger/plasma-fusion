@@ -45,10 +45,15 @@ PlasmaCore.Dialog {
     // answer about other apps) or changed (answers dropped because the set changed since).
     property var results: ({})
     property string notice: ""
-    // A retry was sent and its answer was not read (it still runs, or the window was closed
-    // during it, which drops the answer): kept while the window is hidden, for the next start().
-    property bool retryUnanswered: false
-    property string retrySet: ""
+    // Retries whose effect is not known, by set ID: sent (no answer read yet: it still runs, or the
+    // window was closed or the activity changed during it), lost (no answer, or an unreadable one)
+    // or mismatch (an answer about other apps). Kept while the window is hidden. Only a review of
+    // that set that arrives settles one: it shows where things are now. A review that fails, or
+    // none, says nothing about what changed (pendingNotice()).
+    property var unsettled: ({})
+    // Why the last review could not be made (phase error): the helper's reason, no-set,
+    // no-helper, refused (Commands.parseWorkspaceReview()) or unreadable.
+    property string failure: ""
     property var apps: ({})
     // Every review and retry has its own number; an answer for an older one is dropped.
     property int serial: 0
@@ -102,15 +107,21 @@ PlasmaCore.Dialog {
     onMaximumHeightChanged: Qt.callLater(keepWithinLimits)
 
     function start(id: string, name: string): void {
-        // Opened again while a retry runs, or after the window was closed during one: its answer is
-        // dropped, and moves may have been made (by that set's retry, also when this is another set).
-        const unanswered = retryUnanswered;
-        retryUnanswered = false;
+        if (visible && id === setId) {
+            // Chosen again while its window is open: to the front as it is, with the review or retry
+            // in flight, the choices and the answers. Only the confirmation of moves is taken back.
+            consentKey = "";
+            raise();
+            requestActivate();
+            return;
+        }
+        // Another set chosen while a retry runs: that answer is dropped, and its moves may have been
+        // made (unsettled). So may an earlier retry's that got no answer.
         setId = id;
         setName = name;
         review = null;
         results = ({});
-        notice = !unanswered ? "" : retrySet === id ? "lost" : "lost-other";
+        notice = pendingNotice(id);
         focusOnReady = true;
         visible = true;
         requestActivate();
@@ -134,11 +145,32 @@ PlasmaCore.Dialog {
         }
     }
 
-    // Review Again: a new review without the last retry's answers.
+    // Review Again: a new review without the last retry's answers. That moves may have been made
+    // is still said until a review arrives.
     function reviewAgain(): void {
         results = ({});
-        notice = "";
+        notice = pendingNotice(setId);
         runReview();
+    }
+
+    // The warning a window showing set `id` gives for retries whose effect is not known.
+    function pendingNotice(id: string): string {
+        const own = unsettled[id];
+        if (own !== undefined) {
+            return own === "mismatch" ? "mismatch" : "lost";
+        }
+        return Object.keys(unsettled).length > 0 ? "lost-other" : "";
+    }
+
+    // Marks how a retry of set `id` stands ("" settles it).
+    function settle(id: string, how: string): void {
+        const next = Object.assign({}, unsettled);
+        if (how === "") {
+            delete next[id];
+        } else {
+            next[id] = how;
+        }
+        unsettled = next;
     }
 
     // A read-only review. While it runs nothing can be chosen; the last retry's answers stay.
@@ -151,6 +183,7 @@ PlasmaCore.Dialog {
         const command = Commands.workspaceReviewCommand(setId);
         if (!launcher || command === "") {
             review = null;
+            failure = "no-set";
             phase = "error";
             return;
         }
@@ -178,8 +211,14 @@ PlasmaCore.Dialog {
             if (Object.keys(results).length === 0) {
                 review = null;
             }
+            failure = r && !r.available ? r.reason : "unreadable";
             phase = "error";
             return;
+        }
+        // Where things are now: a retry of this set whose effect was not known is settled. Its
+        // warning stays beside this review.
+        if (unsettled[setId] !== undefined) {
+            settle(setId, "");
         }
         const ids = [];
         for (const slot of r.slots) {
@@ -250,8 +289,7 @@ PlasmaCore.Dialog {
         const asked = { "review": review, "selection": selection };
         const s = ++serial;
         expiry.stop();
-        retryUnanswered = true;
-        retrySet = setId;
+        settle(setId, "sent");
         phase = "retrying";
         focusOnReady = true;
         launcher.runExec(command, (code, out) => {
@@ -263,7 +301,6 @@ PlasmaCore.Dialog {
 
     // An answer is never taken for placement: a fresh review shows where things are now.
     function retryArrived(code: int, out: string, asked: var): void {
-        retryUnanswered = false;
         const r = Commands.parseWorkspaceRetry(code, out, asked.review, asked.selection);
         const byIndex = {};
         if (r && r.available) {
@@ -275,6 +312,8 @@ PlasmaCore.Dialog {
             // Unreadable counts as no answer: moves may stand.
             notice = r ? r.reason : "lost";
         }
+        // Known when answered, or when nothing was sent.
+        settle(setId, notice === "lost" || notice === "mismatch" ? notice : "");
         results = byIndex;
         runReview();
     }
@@ -288,9 +327,8 @@ PlasmaCore.Dialog {
 
     // Another activity's windows are not shown, and an answer for the old one is dropped.
     function leaveActivity(): void {
-        const wasRetrying = phase === "retrying";
-        if (wasRetrying) {
-            retryUnanswered = false;
+        if (phase === "retrying") {
+            settle(setId, "lost");
         }
         ++serial;
         expiry.stop();
@@ -298,7 +336,7 @@ PlasmaCore.Dialog {
         selection = [];
         consentKey = "";
         results = ({});
-        notice = wasRetrying ? "lost" : "";
+        notice = pendingNotice(setId);
         phase = "activity";
     }
 
@@ -367,32 +405,58 @@ PlasmaCore.Dialog {
         case "expired":
             return i18nc("@info review status", "This review has expired. Review again to choose.");
         case "error":
-            // After a retry something may have changed: no claim either way.
-            return notice !== "" ? i18nc("@info review status", "Could not check where the apps are now. Try Review Again.")
-                                 : i18nc("@info review status", "Could not check where the apps are. Nothing changed. Try Review Again.");
+            return failureText(failure);
         case "activity":
             return i18nc("@info review status", "The activity changed. Review again to see this activity's windows.");
         }
         return "";
     }
 
+    // Why a review could not be made, and what to do about it. No claim about what changed: a
+    // review that failed after a retry, or after one that got no answer, cannot tell.
+    function failureText(reason: string): string {
+        switch (reason) {
+        case "timeout":
+            return i18nc("@info review status", "Could not check where the apps are: KWin did not answer. If Plasma Fusion was updated since you logged in, log out and back in, then try Review Again.");
+        case "reply":
+            return i18nc("@info review status", "Could not check where the apps are: KWin's answer was not in the expected form. If Plasma Fusion was updated since you logged in, log out and back in, then try Review Again.");
+        case "kwin":
+            return i18nc("@info review status", "Could not check where the apps are: KWin could not be reached. Reviews need a Plasma session with KWin. Try Review Again in a moment.");
+        case "transport":
+            return i18nc("@info review status", "Could not check where the apps are: this session's private runtime folder is missing or could not be used. Log out and back in, then try Review Again.");
+        case "no-set":
+            return i18nc("@info review status", "Could not read this set. It may have been removed or changed. Choose it again in the launcher.");
+        case "no-helper":
+            return i18nc("@info review status", "Could not check where the apps are: the Workspace Sets helper is not installed. Reinstall Plasma Fusion.");
+        case "refused":
+            return i18nc("@info review status", "Could not check where the apps are: the installed Workspace Sets helper does not take reviews. Update Plasma Fusion, then log out and back in.");
+        }
+        return i18nc("@info review status", "Could not check where the apps are: the helper's answer could not be read. Try Review Again.");
+    }
+
     function noticeText(): string {
+        // Whether a review made since the retry is shown: the list then shows where things are now.
+        const current = phase === "ready" || phase === "expired";
         switch (notice) {
         case "complete":
             // Only a recheck that arrived shows where things are now.
-            return phase === "ready" || phase === "expired"
+            return current
                 ? i18nc("@info after a retry", "Your choices were sent. Each app shows the answer; the list shows where things are now.")
                 : i18nc("@info after a retry", "Your choices were sent. Each app shows the answer.");
         case "partial":
             return i18nc("@info after a retry", "Some choices were not done. Each app shows what happened.");
         case "lost":
-            return i18nc("@info after a retry", "No answer came back, so some moves may have been made. Review again to see where things are.");
+            return current
+                ? i18nc("@info after a retry", "No answer came back, so some moves may have been made. The list shows where things are now.")
+                : i18nc("@info after a retry", "No answer came back, so some moves may have been made. Review again to see where things are.");
         case "lost-other":
-            return i18nc("@info after a retry", "An earlier retry of another set got no answer, so some of its moves may have been made.");
+            return i18nc("@info after a retry", "An earlier retry of another set was not confirmed, so some of its moves may have been made.");
         case "not-sent":
             return i18nc("@info after a retry", "Nothing was sent, so nothing changed.");
         case "mismatch":
-            return i18nc("@info after a retry", "The answer was about other apps than you chose, so what was done is not confirmed. Some moves may have been made. Review again to see where things are.");
+            return current
+                ? i18nc("@info after a retry", "The answer was about other apps than you chose, so what was done is not confirmed. Some moves may have been made. The list shows where things are now.")
+                : i18nc("@info after a retry", "The answer was about other apps than you chose, so what was done is not confirmed. Some moves may have been made. Review again to see where things are.");
         case "changed":
             return i18nc("@info after a retry", "Your choices were sent, but the set has changed since. Apps that changed show no answer; the list shows where things are now.");
         }
@@ -450,7 +514,9 @@ PlasmaCore.Dialog {
         case "keep-above":
             return i18nc("@info why a window cannot be moved", "Kept above others. Turn that off, then review again.");
         case "held":
-            return i18nc("@info why a window cannot be moved", "Busy with another change. Wait a moment, then review again.");
+            // KWin will not move or resize it (a window rule that forces its position or size, a
+            // window of a fixed size), or not let it leave its display.
+            return i18nc("@info why a window cannot be moved", "KWin keeps it in place, so it cannot be moved here. Move it yourself, or check its window rules.");
         case "minimized":
             return i18nc("@info why a window cannot be moved", "Minimized. Restore it, then review again.");
         case "indistinguishable":
@@ -506,7 +572,7 @@ PlasmaCore.Dialog {
         case "keep-above":
             return i18nc("@info why a retry was not done", "kept above others");
         case "held":
-            return i18nc("@info why a retry was not done", "busy with another change");
+            return i18nc("@info why a retry was not done", "KWin keeps it in place");
         case "indistinguishable":
             return i18nc("@info why a retry was not done", "looks the same as another window");
         case "ambiguous":
@@ -733,80 +799,120 @@ PlasmaCore.Dialog {
                                 color: colors.footerEdge
                             }
 
-                            // The status beside the app, or under it on a narrow window.
-                            GridLayout {
-                                id: slotHead
-                                readonly property bool narrow: slotColumn.width < fusionMetrics.px(400)
+                            // The app's heading, also a stop for Tab (before the app's choices), so
+                            // an app with nothing to choose, or an expired review, is still reached
+                            // and read: the app, its saved place, its status and the last retry's
+                            // answer. A click does not focus it. The ring is on its own edge, inside
+                            // the list's gutter.
+                            T.Control {
+                                id: heading
+                                objectName: "reviewSlotHeading-" + block.slot.index
                                 Layout.fillWidth: true
-                                columns: narrow ? 2 : 3
-                                columnSpacing: fusionMetrics.px(10)
-                                rowSpacing: fusionMetrics.px(2)
+                                // A template control has no size of its own (a style gives it one).
+                                implicitWidth: implicitContentWidth + leftPadding + rightPadding
+                                implicitHeight: implicitContentHeight + topPadding + bottomPadding
+                                focusPolicy: Qt.TabFocus
+                                horizontalPadding: fusionMetrics.px(8)
+                                verticalPadding: fusionMetrics.px(4)
 
-                                Kirigami.Icon {
-                                    Layout.row: 0
-                                    Layout.column: 0
-                                    Layout.rowSpan: slotHead.narrow ? 2 : 1
-                                    Layout.alignment: Qt.AlignTop
-                                    Layout.preferredWidth: fusionMetrics.px(28)
-                                    Layout.preferredHeight: fusionMetrics.px(28)
-                                    source: {
-                                        const info = window.apps[block.slot.app];
-                                        return info && info.icon ? info.icon : "application-x-executable";
-                                    }
+                                Accessible.role: Accessible.Heading
+                                Accessible.name: block.result !== null
+                                    ? i18nc("@info:accessible %1 an app, %2 its saved place, %3 its status, %4 the last retry's answer",
+                                            "%1. %2. %3. %4", window.appName(block.slot), window.targetText(block.slot.target),
+                                            window.statusText(block.slot), window.resultText(block.result))
+                                    : i18nc("@info:accessible %1 an app, %2 its saved place, %3 its status", "%1. %2. %3",
+                                            window.appName(block.slot), window.targetText(block.slot.target),
+                                            window.statusText(block.slot))
+
+                                onActiveFocusChanged: if (activeFocus) window.reveal(heading)
+
+                                background: Rectangle {
+                                    visible: heading.visualFocus
+                                    radius: fusionMetrics.px(10)
+                                    color: "transparent"
+                                    border.width: 2
+                                    border.color: colors.focusRing
                                 }
 
-                                ColumnLayout {
-                                    Layout.row: 0
-                                    Layout.column: 1
-                                    Layout.fillWidth: true
-                                    spacing: fusionMetrics.px(2)
+                                contentItem: ColumnLayout {
+                                    spacing: fusionMetrics.px(6)
+
+                                    // The status beside the app, or under it on a narrow window.
+                                    GridLayout {
+                                        id: slotHead
+                                        readonly property bool narrow: slotColumn.width < fusionMetrics.px(400)
+                                        Layout.fillWidth: true
+                                        columns: narrow ? 2 : 3
+                                        columnSpacing: fusionMetrics.px(10)
+                                        rowSpacing: fusionMetrics.px(2)
+
+                                        Kirigami.Icon {
+                                            Layout.row: 0
+                                            Layout.column: 0
+                                            Layout.rowSpan: slotHead.narrow ? 2 : 1
+                                            Layout.alignment: Qt.AlignTop
+                                            Layout.preferredWidth: fusionMetrics.px(28)
+                                            Layout.preferredHeight: fusionMetrics.px(28)
+                                            source: {
+                                                const info = window.apps[block.slot.app];
+                                                return info && info.icon ? info.icon : "application-x-executable";
+                                            }
+                                        }
+
+                                        ColumnLayout {
+                                            Layout.row: 0
+                                            Layout.column: 1
+                                            Layout.fillWidth: true
+                                            spacing: fusionMetrics.px(2)
+
+                                            FusionText {
+                                                Layout.fillWidth: true
+                                                text: window.appName(block.slot)
+                                                color: colors.text
+                                                metrics: fusionMetrics
+                                                px: 14
+                                                weight: 800
+                                                elide: Text.ElideRight
+                                            }
+                                            FusionText {
+                                                Layout.fillWidth: true
+                                                text: window.targetText(block.slot.target)
+                                                color: colors.muted
+                                                metrics: fusionMetrics
+                                                px: 12
+                                                wrapMode: Text.Wrap
+                                            }
+                                        }
+
+                                        FusionText {
+                                            objectName: "reviewSlotStatus-" + block.slot.index
+                                            Layout.row: slotHead.narrow ? 1 : 0
+                                            Layout.column: slotHead.narrow ? 1 : 2
+                                            Layout.fillWidth: slotHead.narrow
+                                            Layout.alignment: Qt.AlignTop
+                                            Layout.maximumWidth: slotHead.narrow ? Number.POSITIVE_INFINITY : slotColumn.width * 0.42
+                                            text: window.statusText(block.slot)
+                                            color: colors.textSecondary
+                                            metrics: fusionMetrics
+                                            px: 12
+                                            weight: 700
+                                            wrapMode: Text.Wrap
+                                            horizontalAlignment: slotHead.narrow ? Text.AlignLeft : Text.AlignRight
+                                        }
+                                    }
 
                                     FusionText {
+                                        objectName: "reviewSlotResult-" + block.slot.index
                                         Layout.fillWidth: true
-                                        text: window.appName(block.slot)
+                                        visible: block.result !== null
+                                        text: window.resultText(block.result)
                                         color: colors.text
                                         metrics: fusionMetrics
-                                        px: 14
-                                        weight: 800
-                                        elide: Text.ElideRight
-                                    }
-                                    FusionText {
-                                        Layout.fillWidth: true
-                                        text: window.targetText(block.slot.target)
-                                        color: colors.muted
-                                        metrics: fusionMetrics
                                         px: 12
+                                        weight: 700
                                         wrapMode: Text.Wrap
                                     }
                                 }
-
-                                FusionText {
-                                    objectName: "reviewSlotStatus-" + block.slot.index
-                                    Layout.row: slotHead.narrow ? 1 : 0
-                                    Layout.column: slotHead.narrow ? 1 : 2
-                                    Layout.fillWidth: slotHead.narrow
-                                    Layout.alignment: Qt.AlignTop
-                                    Layout.maximumWidth: slotHead.narrow ? Number.POSITIVE_INFINITY : slotColumn.width * 0.42
-                                    text: window.statusText(block.slot)
-                                    color: colors.textSecondary
-                                    metrics: fusionMetrics
-                                    px: 12
-                                    weight: 700
-                                    wrapMode: Text.Wrap
-                                    horizontalAlignment: slotHead.narrow ? Text.AlignLeft : Text.AlignRight
-                                }
-                            }
-
-                            FusionText {
-                                objectName: "reviewSlotResult-" + block.slot.index
-                                Layout.fillWidth: true
-                                visible: block.result !== null
-                                text: window.resultText(block.result)
-                                color: colors.text
-                                metrics: fusionMetrics
-                                px: 12
-                                weight: 700
-                                wrapMode: Text.Wrap
                             }
 
                             Repeater {

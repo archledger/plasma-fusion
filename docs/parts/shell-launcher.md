@@ -601,24 +601,37 @@ packages or background daemons:
   card was on (see *Size*). It is
   its own window (a normal `PlasmaCore.Dialog` that does not hide on deactivation, built the
   first time a review is asked for), so closing the card or the sheet, their deactivation and
-  a posture change leave it open. Choosing the row again starts a new review in the same window; during a retry it
-  says that moves may have been made, since that answer is dropped. Escape, Close and
-  minimizing close it and drop everything shown. Closed during a retry, it drops that answer
-  too, and the next opening says that moves may have been made (for another set: that an earlier
-  retry of another set got no answer); nothing is sent again.
+  a posture change leave it open. Choosing the row again while that set's window is open brings
+  the window to the front as it is: the review or retry in flight, the choices, the last answers
+  and the notice stay, only the confirmation of moves is taken back, and nothing is asked again.
+  Choosing another set's row starts that set's review in the same window; during a retry it says
+  that moves may have been made, since that answer is dropped. Escape, Close and minimizing close
+  it and drop everything shown. Closed during a retry, it drops that answer too, and the next
+  opening says that moves may have been made (for another set: that an earlier retry of another
+  set was not confirmed); nothing is sent again.
 - **Review:** opening runs only `plasma-fusion-workspace-set review <id> --json` (the helper
   found through `HELPER_DIRS`, the validated ID as a positional argument; formats in
   [`apppairs.md`](apppairs.md)). `parseWorkspaceReview()` accepts exactly the helper's fields
   and values, so no title, window ID or activity ID can be shown. Each slot shows its app (name
   and icon from Kicker's all-apps model), its saved display and desktop, and its status in words
   (in its saved place, open elsewhere, starting, not open, saved display or desktop missing),
-  never by colour alone. Nothing is chosen at first.
+  never by colour alone. Nothing is chosen at first. Each slot's heading is a stop for Tab
+  before its choices, also when nothing can be chosen or the review has expired; it is read as
+  the app, its saved place, its status and the last retry's answer, and the list scrolls it into
+  view. A click does not focus it. A review that cannot be made says why and what to do, and
+  never that nothing changed: KWin did not answer or answered outside the format (after an
+  update, log out and back in), KWin could not be reached, the session's private runtime
+  directory is missing or unusable (log out and back in), the set could not be read (exit 1
+  without output: it may have been removed), or the helper is missing (127; reinstall) or does
+  not take reviews (exit 2; update Plasma Fusion).
 - **Choices:** a listed window can be moved into its slot, and an app the review shows missing
   can be started. Each slot takes one choice and each window one slot. A choice KWin would
   refuse is shown but cannot be made, with the reason and the way back beside it, also as its
   accessible description: full screen, tiled (there is no way to untile from here), into a
-  desktop that tiles, on all desktops, kept above, busy, minimized, indistinguishable or
-  ambiguous windows, a saved display or desktop that is missing, an app already starting. Moves
+  desktop that tiles, on all desktops, kept above, kept in place by KWin (`held`: KWin will not
+  move or resize it, or not let it leave its display; the way back is to move it yourself or to
+  check its window rules), minimized, indistinguishable or ambiguous windows, a saved display or
+  desktop that is missing, an app already starting. Moves
   also need *Move the chosen windows* ticked, which says that a moved window shows on its saved
   display, also when that display is shared in a meeting or recorded. Any change of the selection
   or a new review takes that confirmation back. Launches alone need none.
@@ -634,14 +647,20 @@ packages or background daemons:
   says that some moves may have been made; so does an answer that names other apps than were
   chosen (the helper's *set-changed* after the set was saved again), which is not shown and
   leaves what was done unconfirmed. Exit 2 or a missing helper says that nothing was sent.
-  If the review that follows a retry fails, the reviewed apps stay with the retry's answers, each
-  *Not checked* and without choices, and the window says only that it could not check where the
-  apps are now: neither that nothing changed nor that the list is current.
+  That warning stays through *Review Again*, reviews that fail, an activity switch and closing
+  and opening the window, until a review of that set arrives; it then stands beside where things
+  are now. If the review that follows a retry fails, the reviewed apps stay with the retry's
+  answers, each *Not checked* and without choices, and the window says why it could not check
+  where the apps are now (see *Review*): neither that nothing changed nor that the list is
+  current.
   Nothing is retried or sent without the user pressing *Retry*.
 - **Expiry and activity:** the review stops taking choices 3 s before KWin's 2 minutes end and
   offers *Review Again*. When the current activity changes, the shown review is dropped (its
   windows belong to the other activity) and an answer for it is ignored. The token and handles
-  stay in the window's memory and the helper's arguments; nothing is logged.
+  stay in the window's memory and the helper's arguments; nothing is logged. Other local users
+  can read a process's arguments unless `/proc` is mounted with `hidepid`: the token and handles
+  are opaque, expire with the review, and are of no use without this user's runtime directory
+  and session bus, through which the helper reaches KWin.
 - **Look:** the launcher's palette, type, focus ring and pills; slots are separated by hairlines,
   not cards. With touch input every target is at least 44 x 44 px; on a narrow screen the
   status moves under the app. When the list scrolls, it leaves the scroll bar (an overlay, 9 px)
@@ -671,7 +690,10 @@ packages or background daemons:
   order as before, with built-ins and pinned set, action and unsaved-set Quick Keys; review
   rows after the cap, one per saved set, the sixth included; the commands and their
   argv through a stand-in helper, strict review and retry parsing (an answer about other apps
-  is a mismatch), the choice rules, the confirmation key); `tests/opening_test.py` (the
+  is a mismatch; a review without output by exit status), the helper's own lists of statuses,
+  window states, retry outcomes and reasons and why KWin could not answer, each read by the
+  parsers and each in words in `WorkspaceReview.qml`, the choice rules, the confirmation key);
+  `tests/opening_test.py` (the
   deferred start, the window built on first use, no helper call by `main.qml`, the review left
   open after the launcher closes, a posture change, `expanded` and the sheet; the free area with a
   bottom, top, left or right panel, none known yet, another screen, tablet, that screen gone
@@ -679,14 +701,22 @@ packages or background daemons:
   `tests/views_test.py` (a stand-in `runExec`: read-only open, keyboard, explicit choices, the
   confirmation, retry argv, partial and lost answers, the recheck, answers after the set was
   saved again (before the recheck and before *Retry*), *Review Again*, the recheck failing after
-  a retry (no answer, unreadable), Escape or Close during a retry and opening again (the same set,
-  another set, the late answer), the scroll bar clear of every row (short and narrow screens,
+  a retry (no answer, unreadable), the warning after no answer or an answer about other apps
+  kept through failed reviews, *Review Again* and opening again until a review arrives, why a
+  review could not be made (each reason, never that nothing changed), a held window's reason
+  and answer, each app's heading in the Tab order with its accessible name and scrolled into
+  view (also with nothing to choose and after expiry), Escape or Close during a retry and opening
+  again (another set, the late answer), the same set chosen again while its window is open
+  (loading, retrying, ready: to the front, nothing asked again, only the confirmation taken
+  back), another set chosen during a retry, each row below the one before and each heading
+  around its status and answer, the scroll bar clear of every row and heading (short and narrow
+  screens,
   touch, large text), the window inside the free area with a bottom, top or left panel, a delayed
   launch, expiry, Escape and late answers, an activity switch through the private activity
-  manager, 44 px touch targets, a narrow screen, large text and a dark colour scheme in their own processes with WCAG
-  AA text, also as drawn: the window rendered over a white and a black desktop, text, text on a
-  hovered row, boxes and the focus ring on its most common pixel; the window's height from a
-  fresh window's first open through loading, the review and
+  manager, 44 px touch targets, a narrow screen, large text and a dark colour scheme in their
+  own processes with WCAG AA text, also as drawn: the window rendered over a white and a black
+  desktop, text, text on a hovered row, boxes and the focus ring on its most common pixel; the
+  window's height from a fresh window's first open through loading, the review and
   the confirmation row coming and going, on a short screen and in the cases above, each also after
   the Dialog's write of the previous height, emulated with its own slots; the real window given
   its loading height back after the review arrived (a small set, a list capped by a bottom panel,

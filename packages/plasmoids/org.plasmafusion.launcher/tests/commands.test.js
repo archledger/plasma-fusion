@@ -914,8 +914,14 @@ exit 1
     assert.strictEqual(parseWorkspaceReview(1, raw), null, "exit status must match the reply");
     assert.strictEqual(parseWorkspaceReview(0, JSON.stringify({ available: false, reason: "timeout" })), null);
     assert.strictEqual(parseWorkspaceReview(1, JSON.stringify({ available: false, reason: "busy" })), null);
-    assert.strictEqual(parseWorkspaceReview(2, ""), null);
-    assert.strictEqual(parseWorkspaceReview(127, ""), null);
+    // No output: why the helper could not review, for a reason the window can act on (fix round:
+    // M1). 127 is the launcher's own "no helper in HELPER_DIRS"; 1 is a set the helper could not
+    // find or read; 2 is a request the installed helper does not take.
+    assert.deepStrictEqual(parseWorkspaceReview(127, ""), { available: false, reason: "no-helper" });
+    assert.deepStrictEqual(parseWorkspaceReview(1, ""), { available: false, reason: "no-set" });
+    assert.deepStrictEqual(parseWorkspaceReview(2, "\n"), { available: false, reason: "refused" });
+    assert.strictEqual(parseWorkspaceReview(0, ""), null);
+    assert.strictEqual(parseWorkspaceReview(1, "Traceback (most recent call last)"), null, "unreadable stays unreadable");
     const mutate = (fn) => {
         const copy = JSON.parse(raw);
         fn(copy);
@@ -1085,6 +1091,88 @@ exit 1
         null, "with an unknown reason it is unreadable");
     assert.deepStrictEqual(parseWorkspaceRetry(1, reply(declined), review, selection),
         { available: true, complete: false, results: declined }, "the same apps declined: read as usual");
+
+    // The helper's own lists (statuses, window states, retry outcomes and reasons, why KWin could
+    // not answer), fed through the parsers as the helper prints them, and each with its words in
+    // the review window: the three lists cannot drift apart unnoticed.
+    const helperFile = path.join(__dirname, "..", "..", "..", "workspacesets", "plasma-fusion-workspace-set");
+    const dump = spawnSync("python3", ["-I", "-B", "-c", [
+        "import importlib.machinery, importlib.util, json, sys",
+        "loader = importlib.machinery.SourceFileLoader('pf_workspace_set', sys.argv[1])",
+        "m = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))",
+        "sys.modules[loader.name] = m",
+        "loader.exec_module(m)",
+        "print(json.dumps({'statuses': sorted(m.REVIEW_STATUSES), 'states': sorted(m.CANDIDATE_STATES),",
+        "    'selectable': sorted(m.SELECTABLE_STATES), 'unavailable': sorted(m.REVIEW_UNAVAILABLE),",
+        "    'retryUnavailable': sorted(m.RETRY_UNAVAILABLE),",
+        "    'outcomes': {k: sorted(v) for k, v in m.RETRY_OUTCOMES.items()},",
+        "    'reasons': {k: sorted(v) for k, v in m.RETRY_REASONS.items()}}))",
+    ].join("\n"), helperFile], { encoding: "utf8" });
+    assert.strictEqual(dump.status, 0, String(dump.stderr));
+    const helper = JSON.parse(dump.stdout);
+    const sorted = (list) => list.slice().sort();
+    assert.deepStrictEqual(sorted(WORKSPACE_REVIEW_STATUSES), helper.statuses, "review statuses as the helper's");
+    assert.deepStrictEqual(sorted(WORKSPACE_REVIEW_STATES), helper.states, "window states as the helper's");
+    assert.deepStrictEqual(sorted(WORKSPACE_REVIEW_UNAVAILABLE), helper.unavailable, "why KWin could not answer");
+    assert.deepStrictEqual(helper.retryUnavailable, helper.unavailable, "a retry fails for the same reasons");
+    assert.deepStrictEqual(sorted(WORKSPACE_RETRY_OUTCOMES.move), helper.outcomes.move, "move outcomes");
+    // The helper turns KWin's launch approval into requested or failed.
+    assert.deepStrictEqual(sorted(WORKSPACE_RETRY_OUTCOMES.launch),
+        sorted(helper.outcomes.launch.filter((o) => o !== "approved").concat(["requested", "failed"])), "launch outcomes");
+    for (const action of ["move", "launch"]) {
+        assert.deepStrictEqual(sorted(WORKSPACE_RETRY_REASONS[action]), helper.reasons[action], `${action} reasons`);
+    }
+    const slotFor = {
+        placed: { ...fixture.slots[5] },
+        elsewhere: { ...fixture.slots[0] },
+        waiting: { ...fixture.slots[4] },
+        missing: { ...fixture.slots[2] },
+        unavailable: { ...fixture.slots[3] },
+    };
+    for (const status of helper.statuses) {
+        assert.ok(slotFor[status], `an example slot for the helper's status ${status}`);
+        const r = parseWorkspaceReview(0, JSON.stringify({ ...fixture, slots: [{ ...slotFor[status], index: 0 }] }));
+        assert.ok(r && r.slots[0].status === status, `the helper's status ${status} is read`);
+    }
+    for (const state of helper.states) {
+        const handle = helper.selectable.includes(state) ? H1 : null;
+        const r = parseWorkspaceReview(0, JSON.stringify({ ...fixture, slots: [{ ...fixture.slots[0], candidates: [cand({ state, handle })] }] }));
+        assert.ok(r && r.slots[0].candidates[0].state === state, `the helper's window state ${state} is read`);
+    }
+    for (const reason of helper.unavailable) {
+        assert.deepStrictEqual(parseWorkspaceReview(1, JSON.stringify({ available: false, reason })), { available: false, reason },
+            `the helper's ${reason} is read`);
+    }
+    for (const action of ["move", "launch"]) {
+        const index = action === "move" ? 0 : 2;
+        const asked = [{ index, handle: action === "move" ? H1 : "" }];
+        for (const reason of helper.reasons[action]) {
+            const out = JSON.stringify({ available: true, set: "coding", results: [result(index, action, "declined", reason)] });
+            const r = parseWorkspaceRetry(1, out, review, asked);
+            assert.ok(r && r.available && r.results[0].reason === reason, `the helper's ${action} reason ${reason} is read`);
+        }
+    }
+    // Each of them in words in the window (WorkspaceReview.qml): why a window cannot be chosen,
+    // why a retry was not done, why the review could not be made.
+    const qml = fs.readFileSync(path.join(__dirname, "..", "contents", "ui", "WorkspaceReview.qml"), "utf8");
+    const body = (name) => {
+        const m = qml.match(new RegExp("function " + name + "\\([^)]*\\)[^{]*\\{([\\s\\S]*?)\\n    \\}\\n"));
+        assert.ok(m, `WorkspaceReview.qml has ${name}()`);
+        return m[1];
+    };
+    const cases = (name) => new Set(Array.from(body(name).matchAll(/case "([a-z-]+)":/g), (m) => m[1]));
+    const reasonWords = cases("reasonText");
+    for (const state of helper.states.filter((st) => !helper.selectable.includes(st))) {
+        assert.ok(reasonWords.has(state), `reasonText() says why a ${state} window cannot be chosen`);
+    }
+    const declinedWords = cases("declinedText");
+    for (const reason of new Set(helper.reasons.move.concat(helper.reasons.launch))) {
+        assert.ok(declinedWords.has(reason), `declinedText() says why a retry was not done: ${reason}`);
+    }
+    const failureWords = cases("failureText");
+    for (const reason of helper.unavailable.concat(["no-helper", "no-set", "refused"])) {
+        assert.ok(failureWords.has(reason), `failureText() says why the review could not be made: ${reason}`);
+    }
 }
 
 console.log("commands: all checks passed");
