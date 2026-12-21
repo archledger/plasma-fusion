@@ -886,6 +886,19 @@ write("export-layout-late.js", script(late))
 # Over 8 MiB only through a dock pin that opens the set: a copy without the sets is small.
 write("export-layout-big.js", script(base(), 'L.panels[1].widgets[0].config[0].keys.launchers += ",applications:'
                                      + fx.SHARE_SET_DESKTOP + '?" + "x".repeat(9 * 1024 * 1024);\n'))
+# Quick Keys at the edges of what Qt's JSON parser reads, then panel and widget settings named
+# after a set or holding personal text: each taken or refused by both tools alike, and no refusal
+# repeats a name (share-check.py names). The last one is refused.
+names = []
+for raw in fx.SHARE_READABLE_QUICK_KEYS + fx.SHARE_MALFORMED_QUICK_KEYS:
+    layout = base()
+    layout["panels"][0]["widgets"][0]["config"][0]["keys"]["quickKeys"] = raw
+    names.append(layout)
+names += fx._share_private_name_layouts()
+for index, layout in enumerate(names):
+    write(f"names-{index}.js", script(layout))
+json.dump({"layouts": names, "readable": len(fx.SHARE_READABLE_QUICK_KEYS), "malformed": len(fx.SHARE_MALFORMED_QUICK_KEYS),
+           "markers": list(fx.SHARE_PRIVATE_NAME_MARKERS)}, open(f"{share}/names-cases.json", "w"))
 general = dict(LOCAL, sharedRevision="5", tileOrder="wifi,bluetooth,vpn", clipboardSnippets=fx._share_snippets_json())
 json.dump({"knownWidgetTypes": ["org.plasmafusion.launcher", "org.plasmafusion.quicksettings", "org.plasmafusion.dock"],
            "desktops": [{"id": 1, "widgets": []}],
@@ -1097,6 +1110,50 @@ elif case == "refused":
     require(gets("share-refused", "errorText")[0] != "", "saving the refused copy says why")
     require(not leaks(module_output("share-refused"), [work, "/home/demo"]), "the refusal shows no private text or path")
     require(json.load(open(f"{share}/refused-included.json"))["workspaceSets"][0]["id"] == "wsslugq7x", "with the sets, the copy is saved")
+elif case == "names":
+    data = json.load(open(f"{share}/names-cases.json"))
+    count, readable, malformed = len(data["layouts"]), data["readable"], data["malformed"]
+    problems = gets("share-names", "sharingProblem")
+    errors = gets("share-names", "errorText")
+    require(len(problems) == count and len(errors) == count + 2, f"each case previewed: {len(problems)} {len(errors)}")
+    wrong = []
+    for index, layout in enumerate(data["layouts"]):
+        try:
+            cli.filter_workspace_set_references(layout)
+            cli_problem = ""
+        except ValueError as exc:
+            cli_problem = str(exc)
+        module = problems[index] or errors[index]
+        refused = index >= readable
+        quick_keys = readable <= index < readable + malformed
+        if bool(module) != refused or bool(cli_problem) != refused:
+            wrong.append(f"case {index}: expected {'refused' if refused else 'taken'}: module {module!r}, CLI {cli_problem!r}")
+        elif quick_keys and not ("quickKeys" in module and "quickKeys" in cli_problem):
+            wrong.append(f"case {index}: the Quick Keys are not named: {module!r} {cli_problem!r}")
+        elif not refused:
+            # The saved copy's Quick Keys and the CLI's: the same value, UTF-8, and the text as it
+            # was when no Quick Key opened a set.
+            def quick(doc):
+                return doc["panels"][0]["widgets"][0]["config"][0]["keys"]["quickKeys"]
+            raw, theirs = quick(layout), quick(cli.filter_workspace_set_references(layout)[0])
+            ours = quick(json.load(open(f"{share}/names-{index}-copy.json", encoding="utf-8"))["layout"])
+            try:
+                same = json.loads(ours) == json.loads(theirs)
+            except ValueError:
+                same = ours == theirs
+            try:
+                theirs.encode("utf-8")
+            except UnicodeEncodeError:
+                same = False
+            if not same or ("workspace-set:" not in raw and not ours == theirs == raw):
+                wrong.append(f"case {index}: the Quick Keys differ: module {ours!r}, CLI {theirs!r}, panels {raw!r}")
+        found = leaks(module + "\n" + cli_problem, data["markers"])
+        if found:
+            wrong.append(f"case {index}: a refusal repeats {found}: module {module!r}, CLI {cli_problem!r}")
+    require(not wrong, "\n  ".join(wrong))
+    require(not leaks(module_output("share-names"), data["markers"] + [work]), "nothing the module said repeats a name from the panels")
+    require(errors[count] != "" and open(f"{share}/names-copy.json").read() == "earlier export\n",
+            "the refused copy is not saved, and the destination stays as it was")
 elif case == "pair":
     problems = gets("share-pair", "sharingProblem")
     require(len(problems) == 1 and "App Pairs" in problems[0], f"an App Pair that opens a set is refused: {problems}")
@@ -1158,6 +1215,17 @@ LAYOUT=$share/layout-shell.json session share-refused "call previewSharingExport
   "call exportForSharing $share/refused.json" "get errorText" \
   "call previewSharingExport" "set sharingIncludeWorkspaceSets true" "get sharingProblem" "call exportForSharing $share/refused-included.json"
 check "sharing: a set named where it cannot be removed is refused" python3 "$share/share-check.py" "$top" refused
+names=()
+read -r count readable < <(python3 -c 'import json, sys; d = json.load(open(sys.argv[1])); print(len(d["layouts"]), d["readable"])' \
+  "$share/names-cases.json")
+for ((i = 0; i < count; i++)); do
+  names+=("sh cp $share/names-$i.js $layouts/export-layout.js" "call previewSharingExport" "get sharingProblem" "get errorText")
+  if ((i < readable)); then names+=("call exportForSharing $share/names-$i-copy.json"); fi
+done
+printf 'earlier export\n' >"$share/names-copy.json"
+LAYOUT=$share/layout-shell.json session share-names "${names[@]}" "call exportForSharing $share/names-copy.json" "get errorText"
+check "sharing: both tools take the same Quick Keys, and no refusal repeats a name from the panels" \
+  python3 "$share/share-check.py" "$top" names
 cp "$share/export-layout.js" "$layouts/export-layout.js"
 printf '[Desktop Entry]\nType=Application\nName=Set pair\nX-PlasmaFusion-PairLeft=%s\nX-PlasmaFusion-PairRight=org.kde.kate.desktop\n' \
   org.plasmafusion.workspaceset-wsslugq7x.desktop >"$work/data/applications/org.plasmafusion.pair-5e75e75e75e7.desktop"

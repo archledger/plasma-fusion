@@ -3859,6 +3859,57 @@ def _share_layout():
     ]}
 
 
+# Setting names and widget types are text from the panels too: one that names a set, or holds
+# personal text, must not reach a refusal's reason (the settings module's test uses these too).
+SHARE_PRIVATE_NAME_MARKERS = ("private-marker-q71", "workspace-set:", "workspaceset-", "wsslugq7x", "/home/demo")
+
+
+def _share_private_name_layouts():
+    """Layouts the sharing filter refuses, each through a panel or widget setting whose name or
+    widget type holds private text."""
+    def widget(wtype, keys):
+        return {"type": wtype, "shortcut": "", "config": [{"group": ["General"], "keys": keys}]}
+
+    pin = f"applications:{SHARE_SET_DESKTOP}"
+    path = f"file:///home/demo/.local/share/applications/{SHARE_SET_DESKTOP}"
+    layouts = []
+    for group, panel_keys in ((["General"], {"workspace-set:private-marker-q71": pin}),
+                              (["General"], {"note-private-marker-q71": "workspace-set:wsslugq7x"}),
+                              (["workspace-set:private-marker-q71"], {"note": pin})):
+        layout = _share_layout()
+        layout["panels"][0]["config"] = [{"group": group, "keys": panel_keys}]
+        layouts.append(layout)
+    for extra in (widget("org.kde.plasma.icon", {"workspace-set:private-marker-q71": pin}),
+                  dict(widget("org.kde.plasma.icon", {"url": pin}), config=[{"group": ["private-marker-q71"], "keys": {"url": pin}}]),
+                  widget("org.example.private-marker-q71", {"url": path}),
+                  widget("workspace-set:private-marker-q71", {"url": "workspace-set:wsslugq7x"}),
+                  widget("org.kde.plasma.icon", {"workspace-set:private-marker-q71": "plain text"})):
+        layout = _share_layout()
+        layout["panels"][1]["widgets"].append(extra)
+        layouts.append(layout)
+    layout = _share_layout()
+    layout["panels"][1]["widgets"][0]["config"][0]["keys"]["private-marker-q71"] = "workspace-set:wsslugq7x"
+    layouts.append(layout)
+    return layouts
+
+
+# Quick Keys the settings module's filter cannot read (Qt's JSON parser): NaN or Infinity, a
+# number beyond a double's range either way, or U+001C to U+001F with nothing else but blanks.
+# Both tools refuse them for sharing.
+SHARE_MALFORMED_QUICK_KEYS = (
+    "\x1c", " \x1d\t", "\x1e\x1f", "[NaN]", "[Infinity]", "[-Infinity]",
+    '[{"key":"ed","target":"app:org.kde.kate.desktop","n":1e400}]', "[" + "9" * 400 + "]",
+    '[{"key":"ws","target":"workspace-set:wsslugq7x","n":-1e999}]', "[1e-400]", "[2e-324]",
+)
+# Quick Keys both read: blank (kept as it is), the edges of a double, a surrogate pair, and a lone
+# surrogate escape kept next to a Quick Key that opens a set (written back as the escape).
+SHARE_READABLE_QUICK_KEYS = (
+    "", " \t\n", '[{"key":"ed","target":"app:org.kde.kate.desktop","label":"Ed","n":1.5e300}]',
+    '[{"key":"ed","target":"app:org.kde.kate.desktop","label":"\\ud83d\\ude00","n":3e-324,"z":0e-400}]',
+    '[{"key":"ed","label":"\\ud800"},{"key":"ws","target":"workspace-set:wsslugq7x"}]',
+)
+
+
 def _assert_no_share_markers(test, data, markers, what):
     text = data.decode("utf-8") if isinstance(data, bytes) else data
     folded = text.casefold()
@@ -3944,6 +3995,53 @@ class SharingFilterUnitTests(unittest.TestCase):
             with self.subTest(raw=raw), self.assertRaises(ValueError) as ctx:
                 self.mod.filter_workspace_set_references(layout)
             self.assertIn("quickKeys", str(ctx.exception))
+
+    def test_refusals_never_echo_setting_names_or_widget_types(self):
+        # Setting names and widget types are text from the panels: a reason names only the
+        # fixed labels this tool knows (org.kde.plasma.icon's url above), never what it read.
+        for index, layout in enumerate(_share_private_name_layouts()):
+            with self.subTest(layout=index):
+                with self.assertRaises(ValueError) as ctx:
+                    self.mod.filter_workspace_set_references(layout)
+                message = str(ctx.exception)
+                self.assertTrue(message)
+                _assert_no_share_markers(self, message, SHARE_PRIVATE_NAME_MARKERS, "error message")
+
+    def test_malformed_quick_keys_are_refused_as_the_settings_module_refuses_them(self):
+        # Qt's JSON parser (the settings module's filter) takes no NaN or Infinity, no number
+        # beyond a double's range, no lone surrogate escape, and no U+001C to U+001F around an empty
+        # value.
+        for raw in SHARE_MALFORMED_QUICK_KEYS:
+            layout = _share_layout()
+            self._keys(layout, 0, 0)["quickKeys"] = raw
+            with self.subTest(raw=raw):
+                with self.assertRaises(ValueError) as ctx:
+                    self.mod.filter_workspace_set_references(layout)
+                self.assertIn("quickKeys", str(ctx.exception))
+        # Still taken: blank values and those without a set's Quick Key as they are, the others
+        # without it, as UTF-8 text. The other references are removed as before.
+        _filtered, all_removed = self.mod.filter_workspace_set_references(_share_layout())
+        for raw in SHARE_READABLE_QUICK_KEYS:
+            layout = _share_layout()
+            self._keys(layout, 0, 0)["quickKeys"] = raw
+            with self.subTest(raw=raw):
+                filtered, removed = self.mod.filter_workspace_set_references(layout)
+                text = self._keys(filtered, 0, 0)["quickKeys"]
+                text.encode("utf-8")
+                if "workspace-set:" not in raw:
+                    self.assertEqual(text, raw)
+                    self.assertEqual(removed, all_removed - 1)
+                else:
+                    self.assertEqual(json.loads(text), [e for e in json.loads(raw) if "workspace-set:" not in json.dumps(e)])
+                    self.assertEqual(removed, all_removed)
+
+    def test_a_lone_surrogate_escape_is_written_back_as_the_escape(self):
+        # As the launcher (JSON.stringify) and the settings module (Qt) write it: a lone surrogate
+        # has no UTF-8 form, so the copy could not be written with it as a character.
+        layout = _share_layout()
+        self._keys(layout, 0, 0)["quickKeys"] = '[{"key":"ed","label":"\\ud800 \\uDC00"},{"key":"ws","target":"workspace-set:x"}]'
+        filtered, _removed = self.mod.filter_workspace_set_references(layout)
+        self.assertEqual(self._keys(filtered, 0, 0)["quickKeys"], '[{"key":"ed","label":"\\ud800 \\udc00"}]')
 
     def test_kconfig_list_split_matches_kconfig_escapes(self):
         # KConfigGroupPrivate::deserializeList (KF 6.33) splits at commas a backslash does not escape.
@@ -4426,6 +4524,40 @@ bash "{cli}" export "{included}" --for-sharing --include-workspace-sets
         _assert_no_share_markers(self, err, SHARE_SET_MARKERS, "error output")
         with open(included, encoding="utf-8") as f:
             self.assertEqual(json.load(f)["workspaceSets"][0]["id"], "wsslugq7x")
+
+    def test_refusal_and_preview_repeat_no_setting_name_or_widget_type_from_the_panels(self):
+        # A panel or widget setting named after a set (or with personal text) that names one:
+        # --dry-run and the export are refused, nothing is written, no name is repeated.
+        cli = os.path.join(self.pkg, "bin", "plasma-fusion")
+        stub = os.path.join(self.pkg, "share", "plasma", "look-and-feel", "org.plasmafusion.dark.desktop",
+                            "contents", "layouts", "export-layout.js")
+        share = os.path.join(self.tmp, "share.json")
+        layouts = _share_private_name_layouts()
+        lines = [f"printf 'earlier export\\n' >\"{share}\""]
+        for index, layout in enumerate(layouts):
+            source = os.path.join(self.tmp, f"export-layout-{index}.js")
+            with open(source, "w", encoding="utf-8") as f:
+                f.write(f"print(JSON.stringify({json.dumps(layout)}));\n")
+            out = os.path.join(self.tmp, f"names-{index}")
+            lines += [
+                f'cp "{source}" "{stub}"',
+                f'rc=0; bash "{cli}" export --for-sharing --dry-run >"{out}.preview" 2>&1 || rc=$?; echo "$rc" >"{out}.rc"',
+                f'rc=0; bash "{cli}" export "{share}" --for-sharing >"{out}.export" 2>&1 || rc=$?; echo "$rc" >>"{out}.rc"',
+            ]
+        proc, _lay, _kga, _calls = self._run_on_private_bus(self.mock_layout, {"components": {}}, "\n".join(lines) + "\n")
+        self.assertEqual(proc.returncode, 0, f"STDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}")
+        for index in range(len(layouts)):
+            out = os.path.join(self.tmp, f"names-{index}")
+            with self.subTest(layout=index):
+                with open(f"{out}.rc", encoding="utf-8") as f:
+                    self.assertEqual(f.read().split(), ["1", "1"], "the preview and the export are refused")
+                for kind in ("preview", "export"):
+                    with open(f"{out}.{kind}", encoding="utf-8") as f:
+                        text = f.read()
+                    self.assertIn("cannot export for sharing", text)
+                    _assert_no_share_markers(self, text, SHARE_PRIVATE_NAME_MARKERS, f"{kind} output")
+        with open(share, "rb") as f:
+            self.assertEqual(f.read(), b"earlier export\n", "a refused export leaves the destination unchanged")
 
 
 if __name__ == "__main__":

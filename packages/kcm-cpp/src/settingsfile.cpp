@@ -2129,6 +2129,25 @@ bool workspaceSetJsonKey(const QString &type, const QString &key)
     return type == u"org.plasmafusion.launcher"_s && key == u"quickKeys"_s;
 }
 
+// Why a widget setting that opens a set in another way stops the copy. It names the widget type
+// and setting only when these rules know them (the ones above, and the stock Icon widget's link,
+// the usual way to put a set's desktop entry on a panel): any other name is text from the panels,
+// which can hold personal details or a set's name.
+QString unremovableWorkspaceSetProblem(const QString &type, const QString &key)
+{
+    const QString icon = u"org.kde.plasma.icon"_s;
+    if (workspaceSetListKey(type, key) || workspaceSetJsonKey(type, key) || (type == icon && key == u"url"_s)) {
+        return i18nc("@info %1 widget type, %2 setting name",
+                     "The %1 widget's %2 setting opens a Workspace Set in a way that cannot be removed safely.",
+                     type,
+                     key);
+    }
+    if (type == u"org.plasmafusion.dock"_s || type == u"org.plasmafusion.launcher"_s || type == icon) {
+        return i18nc("@info %1 widget type", "A setting of the %1 widget opens a Workspace Set in a way that cannot be removed safely.", type);
+    }
+    return i18nc("@info", "A widget setting opens a Workspace Set in a way that cannot be removed safely.");
+}
+
 // A set's desktop entry (org.plasmafusion.workspaceset-ID.desktop) or a Quick Key target
 // (workspace-set:ID), in any letter case, and also without backslashes so that a KConfig escape
 // cannot hide one.
@@ -2221,7 +2240,7 @@ bool dropWorkspaceSetQuickKeys(QString *raw, int *removed)
 
 // LAYOUT (export-layout.js's, valid) without its Workspace Set references; REMOVED counts the
 // entries dropped. The reason when a setting names a set in a form that cannot be removed safely,
-// naming the widget type and key, never the value; LAYOUT is then left half filtered.
+// never naming the value (unremovableWorkspaceSetProblem); LAYOUT is then left half filtered.
 QString filterWorkspaceSetReferences(QJsonObject *layout, int *removed)
 {
     *removed = 0;
@@ -2232,7 +2251,7 @@ QString filterWorkspaceSetReferences(QJsonObject *layout, int *removed)
             const QJsonObject keys = group.toObject().value(u"keys"_s).toObject();
             for (auto it = keys.constBegin(); it != keys.constEnd(); ++it) {
                 if (namesWorkspaceSet(it.value().toString())) {
-                    return i18nc("@info %1 setting name", "The panel setting %1 opens a Workspace Set.", it.key());
+                    return i18nc("@info", "A panel setting opens a Workspace Set.");
                 }
             }
         }
@@ -2256,10 +2275,7 @@ QString filterWorkspaceSetReferences(QJsonObject *layout, int *removed)
                     } else if (workspaceSetListKey(type, it.key())) {
                         value = dropWorkspaceSetEntries(value, removed);
                     } else if (namesWorkspaceSet(value)) {
-                        return i18nc("@info %1 widget type, %2 setting name",
-                                     "The %1 widget's %2 setting opens a Workspace Set in a way that cannot be removed safely.",
-                                     type,
-                                     it.key());
+                        return unremovableWorkspaceSetProblem(type, it.key());
                     } else {
                         continue;
                     }

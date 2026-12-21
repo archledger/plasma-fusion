@@ -862,9 +862,11 @@ desktop entry (`org.plasmafusion.workspaceset-*`) in the dock's `launchers` and
 `launcherFallbacks` and the launcher's `favorites` and `hiddenApplications` (KConfig lists whose
 other entries keep their text), and the launcher's Quick Keys that open `workspace-set:*`, in any
 letter case and through KConfig escapes. The preview counts them. A set named anywhere else (another
-widget or panel setting, an App Pair, any other section) cannot be removed safely: the dialog says
-where (the widget type and setting, or the section, never the value), and Save Copy… stays off
-until the box is checked or the reference is gone. Workspace Sets that cannot be read are left out
+widget or panel setting, an App Pair, any other section), or Quick Keys Qt's JSON parser cannot
+read, cannot be removed safely: the dialog says where, naming the section, or the widget type and
+setting only for those these rules know (the dock's and launcher's above, and the Icon widget's
+`url`), since another setting name or widget type is text from the panels; never a value. Save
+Copy… stays off until the box is checked or the reference is gone. Workspace Sets that cannot be read are left out
 uncounted and cannot be added (a full export still refuses them). The 8 MiB limit applies to the
 copy chosen. The messages of a copy for sharing name no file. Device-local Quick Settings state
 (`airplaneRestore`, `lockedA2dpDevices`, `lastVpnConnection`) is in no export.
@@ -969,7 +971,7 @@ Tests:
   left as they were; without `export-layout.js` the action is not offered and an export says why.
   Each of the module's steps fails a check when taken out (the escape too: the stand-in shell
   refuses an unescaped U+2028 as QJSEngine does).
-- `tests/run-settings-file.sh`, Export for sharing (eleven checks, with the CLI's fixtures from
+- `tests/run-settings-file.sh`, Export for sharing (twelve checks, with the CLI's fixtures from
   `tools/device/tests/profile_io_test.py` on the same stand-in shell): the preview's sections,
   counts and defaults, each box alone and both, a new preview unchecked again; the preview writes
   no file; each saved copy holds what its preview showed (`saved_sections == previewed_sections`),
@@ -977,7 +979,11 @@ Tests:
   other pins and the Quick Keys without a set as they were; the module's copy and `plasma-fusion
   export --for-sharing`'s the same (layout, App Pairs, desktop layouts, Quick Settings; the counts
   of `--dry-run`); a set named by an icon widget's `url` or by an App Pair refused, naming only the
-  widget type and key or the section; a 9 MiB dock pin that opens a set: too large for a full
+  widget type and key or the section; panel and widget settings named after a set, a widget type
+  holding personal text, and Quick Keys at the edges of what Qt reads (NaN, out of a double's
+  range, U+001C to U+001F, a lone surrogate escape), each taken or refused by the module and the
+  CLI's filter alike, the copies' Quick Keys the same, no name repeated, the refused copy not
+  written; a 9 MiB dock pin that opens a set: too large for a full
   export, the copy without the sets saved; Workspace Sets that cannot be read; a missing folder and
   a symbolic link refused without a path; cancelling; a second copy without a new preview refused;
   changes after the preview (a snippet, a set, the panels, a setting) not in the copy; the copy

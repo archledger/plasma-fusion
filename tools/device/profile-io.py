@@ -3265,6 +3265,13 @@ WORKSPACE_SET_JSON_KEYS = {
 # How a setting names a set: its desktop entry (org.plasmafusion.workspaceset-ID.desktop) or a
 # Quick Key target (workspace-set:ID).
 WORKSPACE_SET_MARKERS = ("org.plasmafusion.workspaceset-", "workspace-set:")
+# A refusal names a widget type and setting only when these rules know them: the ones above, and
+# the stock Icon widget's link, the usual way to put a set's desktop entry on a panel. Any other
+# name is text from the panels, which can hold personal details or a set's name.
+WORKSPACE_SET_NAMED_KEYS = {
+    "org.kde.plasma.icon": frozenset({"url"}),
+}
+_LONE_SURROGATE = re.compile("[\ud800-\udfff]")
 
 
 def _names_workspace_set(text):
@@ -3305,36 +3312,71 @@ def _drop_set_list_entries(raw):
     return ",".join(kept), len(items) - len(kept)
 
 
+def _sharing_setting_name(wtype, key):
+    tables = (WORKSPACE_SET_LIST_KEYS, WORKSPACE_SET_JSON_KEYS, WORKSPACE_SET_NAMED_KEYS)
+    if not any(wtype in table for table in tables):
+        return "a widget's setting"
+    if any(key in table.get(wtype, ()) for table in tables):
+        return f"the {wtype} widget's {key} setting"
+    return f"a setting of the {wtype} widget"
+
+
+# Python's json takes what Qt's JSON parser (the settings module's copy for sharing) refuses: NaN
+# and Infinity, and numbers beyond a double's range, too large or a non-zero one that rounds to 0.
+def _refuse_json_constant(name):
+    raise ValueError(f"{name} is not a JSON number")
+
+
+def _json_float_in_range(text):
+    value = float(text)
+    mantissa = re.split("[eE]", text)[0]
+    if not math.isfinite(value) or (value == 0 and any(digit in mantissa for digit in "123456789")):
+        raise ValueError("number out of range")
+    return value
+
+
+def _json_int_in_range(text):
+    value = int(text)
+    try:
+        float(value)
+    except OverflowError:
+        raise ValueError("number out of range") from None
+    return value
+
+
 def _drop_set_quick_keys(raw, where):
-    if not raw.strip():
+    # Blank as Qt's trimmed() sees it: Python's strip() also takes U+001C to U+001F.
+    if not raw.strip() and not any("\x1c" <= ch <= "\x1f" for ch in raw):
         return raw, 0
     try:
-        entries = json.loads(raw)
+        entries = json.loads(raw, parse_constant=_refuse_json_constant, parse_float=_json_float_in_range,
+                             parse_int=_json_int_in_range)
     except ValueError:
         entries = None
     if not isinstance(entries, list):
-        raise ValueError(f"{where} is not a JSON array, so the Workspace Sets it opens cannot be removed")
+        raise ValueError(f"{where} cannot be read, so the Workspace Sets it opens cannot be removed")
     kept = [entry for entry in entries if not _names_workspace_set(json.dumps(entry, ensure_ascii=False))]
     if len(kept) == len(entries):
         return raw, 0
-    # As the launcher writes them (JSON.stringify).
-    return json.dumps(kept, ensure_ascii=False, separators=(",", ":")), len(entries) - len(kept)
+    # As the launcher writes them (JSON.stringify), a lone surrogate as its escape.
+    text = json.dumps(kept, ensure_ascii=False, separators=(",", ":"))
+    return _LONE_SURROGATE.sub(lambda m: f"\\u{ord(m.group()):04x}", text), len(entries) - len(kept)
 
 
 def filter_workspace_set_references(layout):
     """Return (a copy of layout without its Workspace Set references, how many were removed).
 
     Raises ValueError when a setting names a set in a form that cannot be removed safely: another
-    key, or Quick Keys that are not a JSON array. The message names the widget type and key, never
-    the value.
+    key, or Quick Keys the settings module cannot read either. The message names the widget type
+    and key only when these rules know them (_sharing_setting_name), and never the value.
     """
     cloned = json.loads(json.dumps(layout))
     removed = 0
     for panel in cloned.get("panels") or []:
         for grp in panel.get("config") or []:
-            for key, value in (grp.get("keys") or {}).items():
+            for value in (grp.get("keys") or {}).values():
                 if _names_workspace_set(value):
-                    raise ValueError(f"the panel setting {key} names a Workspace Set")
+                    raise ValueError("a panel setting names a Workspace Set")
         for widget in panel.get("widgets") or []:
             wtype = widget.get("type") if isinstance(widget.get("type"), str) else ""
             list_keys = WORKSPACE_SET_LIST_KEYS.get(wtype, frozenset())
@@ -3342,7 +3384,7 @@ def filter_workspace_set_references(layout):
             for grp in widget.get("config") or []:
                 keys = grp.get("keys") or {}
                 for key, value in keys.items():
-                    where = f"the {wtype} widget's {key} setting"
+                    where = _sharing_setting_name(wtype, key)
                     if key in json_keys:
                         kept, dropped = _drop_set_quick_keys(value, where)
                     elif key in list_keys:
