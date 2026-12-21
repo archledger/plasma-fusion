@@ -40,7 +40,9 @@ PlasmaCore.Dialog {
     property var selection: []
     // The selection the user confirmed the moves for (Commands.workspaceConsentKey).
     property string consentKey: ""
-    // The last retry's answers by slot index, and how it ended: complete, partial, lost or not-sent.
+    // The last retry's answers by slot index, each with the saved place it was asked for, and how
+    // it ended: complete, partial, lost, not-sent, mismatch (an answer about other apps) or
+    // changed (answers dropped because the set changed since).
     property var results: ({})
     property string notice: ""
     property var apps: ({})
@@ -95,6 +97,13 @@ PlasmaCore.Dialog {
         }
     }
 
+    // Review Again: a new review without the last retry's answers.
+    function reviewAgain(): void {
+        results = ({});
+        notice = "";
+        runReview();
+    }
+
     // A read-only review. While it runs nothing can be chosen; the last retry's answers stay.
     function runReview(): void {
         const s = ++serial;
@@ -134,6 +143,23 @@ PlasmaCore.Dialog {
         const ids = [];
         for (const slot of r.slots) {
             ids.push(slot.app);
+        }
+        // An answer stays only beside the app and saved place it was asked for: the set may have
+        // been saved again since the retry.
+        const kept = {};
+        let dropped = false;
+        for (const key of Object.keys(results)) {
+            const x = results[key];
+            const now = r.slots[x.index];
+            if (now && now.app === x.app && now.target.display === x.target.display && now.target.desktop === x.target.desktop) {
+                kept[key] = x;
+            } else {
+                dropped = true;
+            }
+        }
+        results = kept;
+        if (dropped) {
+            notice = "changed";
         }
         apps = launcher.appInfos(ids) || ({});
         review = r;
@@ -198,7 +224,7 @@ PlasmaCore.Dialog {
         const byIndex = {};
         if (r && r.available) {
             for (const x of r.results) {
-                byIndex[x.index] = x;
+                byIndex[x.index] = Object.assign({ target: asked.review.slots[x.index].target }, x);
             }
             notice = r.complete ? "complete" : "partial";
         } else {
@@ -311,6 +337,10 @@ PlasmaCore.Dialog {
             return i18nc("@info after a retry", "No answer came back, so some moves may have been made. Review again to see where things are.");
         case "not-sent":
             return i18nc("@info after a retry", "Nothing was sent, so nothing changed.");
+        case "mismatch":
+            return i18nc("@info after a retry", "The answer was about other apps than you chose, so what was done is not confirmed. Some moves may have been made. Review again to see where things are.");
+        case "changed":
+            return i18nc("@info after a retry", "Your choices were sent, but the set has changed since. Apps that changed show no answer; the list shows where things are now.");
         }
         return "";
     }
@@ -855,7 +885,7 @@ PlasmaCore.Dialog {
                     metrics: fusionMetrics
                     enabled: window.phase !== "loading" && window.phase !== "retrying"
                     text: i18nc("@action:button", "Review Again")
-                    onClicked: window.runReview()
+                    onClicked: window.reviewAgain()
                 }
 
                 ActionButton {

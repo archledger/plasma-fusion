@@ -977,6 +977,74 @@ def run_review_checks(launcher_window):
     shot(h_review, "review-short-screen.png")
     h_review.hide()
 
+    # The last retry's answers belong to the apps and places they were asked for. The recheck after
+    # a retry keeps an answer only beside the same app with the same saved place (the set can be
+    # saved again in between); Review Again starts afresh; an answer naming other apps is not shown.
+    def answers(host):
+        s = st(host)
+        c = s["controls"]
+        shown = {i: c[f"reviewSlotResult-{i}"]["text"] for i in range(8) if f"reviewSlotResult-{i}" in c}
+        return s, shown, c["reviewNotice"]["text"] if "reviewNotice" in c else ""
+
+    r_host, r_review = make()
+    call(r_host, "start", "coding", "Coding Studio")
+    r_review.requestActivate()
+    QTest.qWaitForWindowActive(r_review)
+    finish(r_host, 0, 0, review_reply(now_ms() + 120000))
+    for slot, candidate in ((0, 0), (1, 1), (2, -1)):
+        call(r_host, "toggle", slot, candidate)
+    QTest.qWait(80)
+    click(r_host, r_review, "reviewConsent")
+    click(r_host, r_review, "reviewRetry")
+    s = st(r_host)
+    check(s["phase"] == "retrying", "review: a retry of two moves and a start is sent (%s, %s chosen, consent %s)"
+          % (s["phase"], s["selected"], s["consent"]))
+    finish(r_host, 1, 0, json.dumps({"available": True, "set": "coding", "results": [
+        {"index": 0, "app": "org.kde.kate.desktop", "action": "move", "outcome": "moved", "reason": None},
+        {"index": 1, "app": "org.kde.kate.desktop", "action": "move", "outcome": "requested", "reason": None},
+        {"index": 2, "app": "org.kde.dolphin.desktop", "action": "launch", "outcome": "requested", "reason": None}]}))
+    s, shown, notice = answers(r_host)
+    check(s["phase"] == "loading" and len(shown) == 3 and "Each app shows the answer" in notice,
+          "review: the retry's answers show while the recheck runs (%r, %r)" % (shown, notice))
+    # Saved again before the recheck: KCharSelect in Kate's first place, Kate's second place now on
+    # desktop 3, Dolphin unchanged.
+    resaved = json.loads(review_reply(now_ms() + 120000, {0: "placed", 2: "waiting"}))
+    resaved["slots"][0].update(app="org.kde.kcharselect.desktop", status="missing", candidates=[])
+    resaved["slots"][1]["target"]["desktop"] = 3
+    finish(r_host, 2, 0, json.dumps(resaved))
+    s, shown, notice = answers(r_host)
+    check(s["phase"] == "ready" and shown == {2: "Last retry: start requested"},
+          "review: after the set changed, only the unchanged app keeps its answer (%r)" % shown)
+    check("changed" in notice and "Each app shows the answer" not in notice,
+          "review: the notice says the set changed since (%r)" % notice)
+    shot(r_review, "review-set-changed.png")
+    click(r_host, r_review, "reviewAgain")
+    s, shown, notice = answers(r_host)
+    check(s["phase"] == "loading" and not shown and notice == "",
+          "review: Review Again drops the last retry's answers and its notice (%r, %r)" % (shown, notice))
+    finish(r_host, 3, 0, json.dumps(resaved))
+    s, shown, notice = answers(r_host)
+    check(s["phase"] == "ready" and not shown and notice == "", "review: and the new review shows none (%r, %r)" % (shown, notice))
+    # Saved again between the review and Retry: the helper declines both choices ("set-changed")
+    # and names the apps now in those places. Not taken for KCharSelect and Kate, not "no answer",
+    # and not "nothing changed": what was done is not confirmed.
+    call(r_host, "toggle", 1, 0)
+    call(r_host, "toggle", 0, -1)
+    QTest.qWait(80)
+    click(r_host, r_review, "reviewConsent")
+    click(r_host, r_review, "reviewRetry")
+    finish(r_host, 4, 1, json.dumps({"available": True, "set": "coding", "results": [
+        {"index": 1, "app": "org.kde.kcalc.desktop", "action": "move", "outcome": "declined", "reason": "set-changed"},
+        {"index": 0, "app": "org.kde.gwenview.desktop", "action": "launch", "outcome": "declined", "reason": "set-changed"}]}))
+    s, shown, notice = answers(r_host)
+    check(not shown and "not confirmed" in notice and "No answer" not in notice and "nothing changed" not in notice.lower(),
+          "review: an answer naming other apps is not shown, and nothing is claimed (%r, %r)" % (shown, notice))
+    finish(r_host, 5, 0, json.dumps(resaved))
+    s, shown, notice = answers(r_host)
+    check(s["phase"] == "ready" and not shown and "not confirmed" in notice,
+          "review: the recheck keeps that notice (%r, %r)" % (shown, notice))
+    r_review.hide()
+
     host, review = make()
     call(host, "start", "coding", "Coding Studio")
     QTest.qWait(80)
@@ -1103,6 +1171,9 @@ def run_review_checks(launcher_window):
     s = st(host)
     check(s["calls"] == 4 and commands(host)[3] == first and s["selected"] == 0, "review: Review Again asks again")
     finish(host, 3, 0, review_reply(now_ms() + 4200))
+    c = st(host)["controls"]
+    check(not any(n.startswith("reviewSlotResult") or n == "reviewNotice" for n in c),
+          "review: Review Again shows no answer of the earlier retry")
     click(host, review, "reviewLaunch-2")
     check(st(host)["selected"] == 1, "review: chosen before the review expires")
     wait_for(lambda: st(host)["phase"] == "expired", "the review did not expire", seconds=5)

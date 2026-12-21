@@ -1072,6 +1072,19 @@ exit 1
         assert.strictEqual(parseWorkspaceRetry(1, reply(results), review, selection), null, `retry result rejects ${why}`);
     }
     assert.strictEqual(parseWorkspaceRetry(0, JSON.stringify({ available: true, set: "writing", results: done }), review, selection), null);
+    // The set saved again between the review and Retry: the helper declines every choice and names
+    // the apps now in those places. Its answers are not taken for the apps that were chosen, and
+    // the caller is told that an answer came back, not that none did.
+    const declined = done.map((x) => ({ ...x, outcome: "declined", reason: "set-changed" }));
+    const renamed = [{ ...declined[0], app: "org.kde.gwenview.desktop" }, declined[1],
+        { ...declined[2], app: "org.kde.kcalc.desktop" }];
+    assert.deepStrictEqual(parseWorkspaceRetry(1, reply(renamed), review, selection), { available: false, reason: "mismatch" },
+        "an answer for other apps is a mismatch");
+    assert.strictEqual(parseWorkspaceRetry(0, reply(renamed), review, selection), null, "with a wrong exit status it is unreadable");
+    assert.strictEqual(parseWorkspaceRetry(1, reply([renamed[0], renamed[1], { ...renamed[2], reason: "busy" }]), review, selection),
+        null, "with an unknown reason it is unreadable");
+    assert.deepStrictEqual(parseWorkspaceRetry(1, reply(declined), review, selection),
+        { available: true, complete: false, results: declined }, "the same apps declined: read as usual");
 }
 
 console.log("commands: all checks passed");

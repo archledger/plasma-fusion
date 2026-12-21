@@ -1076,7 +1076,9 @@ function workspaceRetryCommand(review, selection, confirmed, nowMs) {
 // { available: true, complete, results } on exit 0 (all moved or requested) or 1 (some not);
 // { available: false, reason: "lost" } when KWin did not answer, so moves may stand;
 // { available: false, reason: "not-sent" } when the helper refused before asking KWin (exit 2)
-// or was not found (127); null for anything unreadable, which the caller treats as lost.
+// or was not found (127); { available: false, reason: "mismatch" } for a well-formed answer
+// that names other apps than were chosen, so what was done is not confirmed; null for anything
+// unreadable, which the caller treats as lost.
 function parseWorkspaceRetry(code, raw, review, selection) {
     var checked = checkedWorkspaceChoices(review, selection);
     if (!checked || typeof raw !== "string" || raw.length > MAX_WORKSPACE_REVIEW_RESULT) {
@@ -1103,20 +1105,27 @@ function parseWorkspaceRetry(code, raw, review, selection) {
     }
     var results = [];
     var complete = true;
+    var sameApps = true;
     for (var i = 0; i < asked.length; ++i) {
         var x = r.results[i];
         if (!hasExactKeys(x, ["index", "app", "action", "outcome", "reason"]) || x.index !== asked[i].index
-                || x.action !== asked[i].action || x.app !== review.slots[x.index].app
+                || x.action !== asked[i].action || typeof x.app !== "string"
                 || WORKSPACE_RETRY_OUTCOMES[x.action].indexOf(x.outcome) < 0) {
             return null;
         }
         if (x.outcome === "declined" ? WORKSPACE_RETRY_REASONS[x.action].indexOf(x.reason) < 0 : x.reason !== null) {
             return null;
         }
+        sameApps = sameApps && x.app === review.slots[x.index].app;
         complete = complete && (x.outcome === "moved" || x.outcome === "requested");
         results.push({ index: x.index, app: x.app, action: x.action, outcome: x.outcome, reason: x.reason });
     }
-    return code === (complete ? 0 : 1) ? { available: true, complete: complete, results: results } : null;
+    if (code !== (complete ? 0 : 1)) {
+        return null;
+    }
+    // An answer about other apps (the set was saved again before the retry) is not taken for the
+    // chosen ones, but it is an answer: what was done is not confirmed.
+    return sameApps ? { available: true, complete: complete, results: results } : { available: false, reason: "mismatch" };
 }
 
 function cleanWorkspaceSetsSequence(seq) {

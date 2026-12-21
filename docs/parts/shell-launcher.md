@@ -624,9 +624,14 @@ packages or background daemons:
   answer is read on exit 0 and on exit 1, checked against what was asked, and kept per slot
   (*Last retry: moved, move requested, start requested, could not start* or *not done* with the
   reason) next to the status a fresh review then shows: an answer is never taken for placement,
-  and a requested launch shows as starting until its window appears. No answer from KWin, or an
-  unreadable one, says that some moves may have been made; exit 2 or a missing helper says that
-  nothing was sent. Nothing is retried or sent without the user pressing *Retry*.
+  and a requested launch shows as starting until its window appears. The review that follows a
+  retry keeps an answer only beside the same app with the same saved display and desktop (the
+  set may have been saved again in between) and otherwise says that the set has changed since;
+  *Review Again* starts without the earlier answers. No answer from KWin, or an unreadable one,
+  says that some moves may have been made; so does an answer that names other apps than were
+  chosen (the helper's *set-changed* after the set was saved again), which is not shown and
+  leaves what was done unconfirmed. Exit 2 or a missing helper says that nothing was sent.
+  Nothing is retried or sent without the user pressing *Retry*.
 - **Expiry and activity:** the review stops taking choices 3 s before KWin's 2 minutes end and
   offers *Review Again*. When the current activity changes, the shown review is dropped (its
   windows belong to the other activity) and an answer for it is ignored. The token and handles
@@ -644,12 +649,13 @@ packages or background daemons:
 - **Verification:** `tests/commands.test.js` (crowded searches keep the primary rows and their
   order as before, with built-ins and pinned set, action and unsaved-set Quick Keys; review
   rows after the cap, one per saved set, the sixth included; the commands and their
-  argv through a stand-in helper, strict review and retry parsing, the choice rules, the
-  confirmation key); `tests/opening_test.py` (the deferred start, the window built on first use,
-  no helper call by `main.qml`, the review left open after the launcher closes, a posture
-  change, `expanded` and the sheet);
+  argv through a stand-in helper, strict review and retry parsing (an answer about other apps
+  is a mismatch), the choice rules, the confirmation key); `tests/opening_test.py` (the
+  deferred start, the window built on first use, no helper call by `main.qml`, the review left
+  open after the launcher closes, a posture change, `expanded` and the sheet);
   `tests/views_test.py` (a stand-in `runExec`: read-only open, keyboard, explicit choices, the
-  confirmation, retry argv, partial and lost answers, the recheck, a delayed launch, expiry,
+  confirmation, retry argv, partial and lost answers, the recheck, answers after the set was
+  saved again (before the recheck and before *Retry*), *Review Again*, a delayed launch, expiry,
   Escape and late answers, an activity switch through the private activity manager, 44 px touch
   targets, a narrow screen, large text and a dark colour scheme in their own processes with WCAG
   AA text; the window's height from a fresh window's first open through loading, the review and
