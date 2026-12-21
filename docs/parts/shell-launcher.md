@@ -25,6 +25,7 @@ file manager's places, the removable drives and the recent folders. Plasma 6 app
 | `.../contents/ui/FusionText.qml` | text in CSS px and CSS weight (see "Manrope weights") |
 | `.../contents/ui/Glyph.qml`, `FusionLogo.qml`, `code/launcher.js` | the boards' stroke glyphs and logo, category/file-type/design-name tables, and local KRunner groups |
 | `.../contents/ui/BuiltinActionText.qml`, `code/commands.js`, `code/context-actions.js` | localized built-in Quick Action titles/descriptions (`i18nc`), search scopes (`All`, `Apps`, `Files`, `Actions`, `Windows`), 14 built-in offline OS Quick Actions, bounded Quick Keys (`quickKeys`), safe `file://` decoding, and multi-GPU action deduplication/launch lookup |
+| `.../contents/ui/WorkspaceReview.qml` | Review and Retry of a saved workspace set: its own window (see "Review and Retry" below); the review and retry rules are pure functions in `code/commands.js` |
 | `packages/gpu-launch/plasma-fusion-gpu-launch`, `tools/build.d/66-gpu-launch.sh` | resolves validated `.desktop` entries and launches `Exec=` directly under `switcherooctl launch` or NVIDIA/Mesa GPU offload vars via `kstart --` (preserving GPU selection for `DBusActivatable=true` apps) |
 | `.../contents/icons/fusion-logo.svg` | the three-circle logo (24 x 24), usable by other parts |
 | `tools/build.d/72-launcher.sh` | copies the package to `$STAGE/.local/share/plasma/plasmoids/org.plasmafusion.launcher` |
@@ -583,3 +584,61 @@ packages or background daemons:
   typing, opt-in `browsertabs`, built-in Quick Actions + i18n, Quick Keys, unified keyboard
   navigation, and settings), `tests/opening_test.py`, and
   `quicksettings/tests/pages_test.py` (verifying direct OS toggle hooks while closed).
+
+## Review and Retry of a saved workspace set (2026-12-21)
+
+- **Entry:** every saved set found in `All` or `Actions` (and a Quick Key that opens one) gets a
+  second row, *Review and Retry: NAME*, directly after its unchanged *Open Workspace Set* row,
+  in the card and in the tablet sheet alike (`commands.js` `workspaceReviewItem()`, title from
+  `BuiltinActionText.qml`). Choosing it closes the launcher and, 120 ms later, opens
+  `WorkspaceReview.qml` centred on the screen the card was on. It is its own window (a normal
+  `PlasmaCore.Dialog` that does not hide on deactivation, built the first time a review is
+  asked for), so closing the card or the sheet, their deactivation and a posture change leave
+  it open. Choosing the row again starts a new review in the same window; during a retry it
+  says that moves may have been made, since that answer is dropped. Escape, Close and
+  minimizing close it and drop everything shown.
+- **Review:** opening runs only `plasma-fusion-workspace-set review <id> --json` (the helper
+  found through `HELPER_DIRS`, the validated ID as a positional argument; formats in
+  [`apppairs.md`](apppairs.md)). `parseWorkspaceReview()` accepts exactly the helper's fields
+  and values, so no title, window ID or activity ID can be shown. Each slot shows its app (name
+  and icon from Kicker's all-apps model), its saved display and desktop, and its status in words
+  (in its saved place, open elsewhere, starting, not open, saved display or desktop missing),
+  never by colour alone. Nothing is chosen at first.
+- **Choices:** a listed window can be moved into its slot, and an app the review shows missing
+  can be started. Each slot takes one choice and each window one slot. A choice KWin would
+  refuse is shown but cannot be made, with the reason and the way back beside it, also as its
+  accessible description: full screen, tiled (there is no way to untile from here), into a
+  desktop that tiles, on all desktops, kept above, busy, minimized, indistinguishable or
+  ambiguous windows, a saved display or desktop that is missing, an app already starting. Moves
+  also need *Move the chosen windows* ticked, which says that a moved window shows on its saved
+  display, also when that display is shared in a meeting or recorded. Any change of the selection
+  or a new review takes that confirmation back. Launches alone need none.
+- **Retry:** *Retry* sends `retry <id> --token T --move N=H ... --confirm-moves --launch N ...
+  --json`, slots counted from 1 as the CLI counts them (the JSON's `index` counts from 0). The
+  answer is read on exit 0 and on exit 1, checked against what was asked, and kept per slot
+  (*Last retry: moved, move requested, start requested, could not start* or *not done* with the
+  reason) next to the status a fresh review then shows: an answer is never taken for placement,
+  and a requested launch shows as starting until its window appears. No answer from KWin, or an
+  unreadable one, says that some moves may have been made; exit 2 or a missing helper says that
+  nothing was sent. Nothing is retried or sent without the user pressing *Retry*.
+- **Expiry and activity:** the review stops taking choices 3 s before KWin's 2 minutes end and
+  offers *Review Again*. When the current activity changes, the shown review is dropped (its
+  windows belong to the other activity) and an answer for it is ignored. The token and handles
+  stay in the window's memory and the helper's arguments; nothing is logged.
+- **Look:** the launcher's palette, type, focus ring and pills; slots are separated by hairlines,
+  not cards. With touch input every target is at least 44 x 44 px; on a narrow screen the
+  status moves under the app.
+- **Verification:** `tests/commands.test.js` (rows after the Open rows, the commands and their
+  argv through a stand-in helper, strict review and retry parsing, the choice rules, the
+  confirmation key); `tests/opening_test.py` (the deferred start, the window built on first use,
+  no helper call by `main.qml`, the review left open after the launcher closes, a posture
+  change, `expanded` and the sheet);
+  `tests/views_test.py` (a stand-in `runExec`: read-only open, keyboard, explicit choices, the
+  confirmation, retry argv, partial and lost answers, the recheck, a delayed launch, expiry,
+  Escape and late answers, an activity switch through the private activity manager, 44 px touch
+  targets, a narrow screen, large text and a dark colour scheme in their own processes with WCAG
+  AA text, no token or handle in any text, accessible name or log line). `PF_REVIEW_SHOTS=DIR`
+  saves screenshots. On a host whose menu file is only `plasma-applications.menu`, Kicker's
+  all-apps model in `views_test.py` needs `XDG_MENU_PREFIX=plasma-`, and a long
+  `XDG_RUNTIME_DIR` breaks KIO's worker sockets, which stops the run at a modal error.
+  The window's real KWin round trip is a VM scenario.

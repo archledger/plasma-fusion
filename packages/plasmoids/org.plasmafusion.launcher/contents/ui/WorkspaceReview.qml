@@ -1,0 +1,1030 @@
+/*
+    SPDX-FileCopyrightText: 2026 Wisbendji Fimerlus <archledger236@gmail.com>
+    SPDX-License-Identifier: GPL-2.0-or-later
+*/
+
+import QtQuick
+import QtQuick.Layouts
+import QtQuick.Templates as T
+import org.kde.plasma.core as PlasmaCore
+import org.kde.kirigami as Kirigami
+import org.kde.activities as Activities
+
+import "../code/commands.js" as Commands
+
+// Review and Retry of a saved workspace set (docs/parts/shell-launcher.md, "Review and Retry"):
+// its own window, opened from the set's row in the launcher and left open when the launcher
+// closes. It asks the helper for a read-only review, shows where each saved app is, and lets the
+// user choose what to do again. Nothing is chosen at first, and nothing starts or moves before
+// Retry. Retry sends only the chosen slots, and a fresh review then shows where things are now.
+// The review's token and window handles stay in this window's memory and the helper's
+// arguments: no text, accessible name or log line carries them.
+PlasmaCore.Dialog {
+    id: window
+
+    // main.qml: runExec(command, handler) and appInfos(desktopIds).
+    property var launcher
+    // The screen to centre on (logical px).
+    property rect area: Qt.rect(0, 0, 1440, 900)
+    property bool tablet: false
+    readonly property alias pal: colors
+    readonly property alias metrics: fusionMetrics
+    // The colour scheme's window background that the text is drawn for.
+    readonly property alias themeBackground: holder.themeBackground
+
+    property string setId: ""
+    property string setName: ""
+    // idle, loading, ready, retrying, expired, error (no review) or activity (another activity).
+    property string phase: "idle"
+    property var review: null
+    property var selection: []
+    // The selection the user confirmed the moves for (Commands.workspaceConsentKey).
+    property string consentKey: ""
+    // The last retry's answers by slot index, and how it ended: complete, partial, lost or not-sent.
+    property var results: ({})
+    property string notice: ""
+    property var apps: ({})
+    // Every review and retry has its own number; an answer for an older one is dropped.
+    property int serial: 0
+    // The activity the shown review belongs to.
+    property string reviewActivity: ""
+    // Put the keyboard on the first choice when the next review arrives.
+    property bool focusOnReady: false
+
+    readonly property string selectionKey: Commands.workspaceConsentKey(review, selection)
+    readonly property bool movesChosen: selectionKey !== ""
+    readonly property bool consentGiven: movesChosen && consentKey === selectionKey
+    readonly property bool canRetry: phase === "ready" && selection.length > 0 && (!movesChosen || consentGiven)
+
+    title: i18nc("@title:window", "Review and Retry")
+    type: PlasmaCore.Dialog.Normal
+    location: PlasmaCore.Types.Floating
+    hideOnWindowDeactivate: false
+    backgroundHints: PlasmaCore.Dialog.StandardBackground
+    x: Math.round(area.x + (area.width - width) / 2)
+    y: Math.round(area.y + (area.height - height) / 2)
+
+    function start(id: string, name: string): void {
+        // Opened again while a retry runs: its answer is dropped, and moves may have been made.
+        const wasRetrying = phase === "retrying";
+        setId = id;
+        setName = name;
+        review = null;
+        results = ({});
+        notice = wasRetrying ? "lost" : "";
+        focusOnReady = true;
+        visible = true;
+        requestActivate();
+        runReview();
+    }
+
+    function closeReview(): void {
+        visible = false;
+    }
+
+    onVisibleChanged: {
+        if (!visible) {
+            ++serial;
+            expiry.stop();
+            phase = "idle";
+            review = null;
+            selection = [];
+            consentKey = "";
+            results = ({});
+            notice = "";
+        }
+    }
+
+    // A read-only review. While it runs nothing can be chosen; the last retry's answers stay.
+    function runReview(): void {
+        const s = ++serial;
+        expiry.stop();
+        selection = [];
+        consentKey = "";
+        reviewActivity = activityNow();
+        const command = Commands.workspaceReviewCommand(setId);
+        if (!launcher || command === "") {
+            review = null;
+            phase = "error";
+            return;
+        }
+        phase = "loading";
+        launcher.runExec(command, (code, out) => {
+            if (s === window.serial) {
+                window.reviewArrived(code, out);
+            }
+        });
+    }
+
+    function reviewArrived(code: int, out: string): void {
+        if (reviewActivity === "") {
+            // The activity service had not answered when the review started (KWin's retry still
+            // refuses a review from another activity: activity-changed).
+            reviewActivity = activityNow();
+        } else if (activityNow() !== reviewActivity) {
+            leaveActivity();
+            return;
+        }
+        const r = Commands.parseWorkspaceReview(code, out);
+        if (!r || !r.available || r.set !== setId) {
+            review = null;
+            phase = "error";
+            return;
+        }
+        const ids = [];
+        for (const slot of r.slots) {
+            ids.push(slot.app);
+        }
+        apps = launcher.appInfos(ids) || ({});
+        review = r;
+        const left = r.expiresAtMs - Commands.WORKSPACE_REVIEW_MARGIN_MS - Date.now();
+        if (left <= 0) {
+            expire();
+            return;
+        }
+        phase = "ready";
+        expiry.interval = left;
+        expiry.restart();
+        if (focusOnReady) {
+            focusOnReady = false;
+            Qt.callLater(focusFirstChoice);
+        }
+    }
+
+    function toggle(slotIndex: int, candidateIndex: int): void {
+        if (phase !== "ready") {
+            return;
+        }
+        if (Commands.workspaceReviewExpired(review, Date.now())) {
+            expire();
+            return;
+        }
+        const next = Commands.toggleWorkspaceChoice(review, selection, slotIndex, candidateIndex);
+        if (JSON.stringify(next) !== JSON.stringify(selection)) {
+            // A confirmation is for one selection: choosing the same again later needs a new one.
+            consentKey = "";
+        }
+        selection = next;
+    }
+
+    function confirmMoves(on: bool): void {
+        consentKey = on && movesChosen ? selectionKey : "";
+    }
+
+    function retry(): void {
+        if (!canRetry) {
+            return;
+        }
+        const command = Commands.workspaceRetryCommand(review, selection, consentGiven, Date.now());
+        if (command === "") {
+            expire();
+            return;
+        }
+        const asked = { "review": review, "selection": selection };
+        const s = ++serial;
+        expiry.stop();
+        phase = "retrying";
+        focusOnReady = true;
+        launcher.runExec(command, (code, out) => {
+            if (s === window.serial) {
+                window.retryArrived(code, out, asked);
+            }
+        });
+    }
+
+    // An answer is never taken for placement: a fresh review shows where things are now.
+    function retryArrived(code: int, out: string, asked: var): void {
+        const r = Commands.parseWorkspaceRetry(code, out, asked.review, asked.selection);
+        const byIndex = {};
+        if (r && r.available) {
+            for (const x of r.results) {
+                byIndex[x.index] = x;
+            }
+            notice = r.complete ? "complete" : "partial";
+        } else {
+            // Unreadable counts as no answer: moves may stand.
+            notice = r ? r.reason : "lost";
+        }
+        results = byIndex;
+        runReview();
+    }
+
+    function expire(): void {
+        expiry.stop();
+        selection = [];
+        consentKey = "";
+        phase = "expired";
+    }
+
+    // Another activity's windows are not shown, and an answer for the old one is dropped.
+    function leaveActivity(): void {
+        const wasRetrying = phase === "retrying";
+        ++serial;
+        expiry.stop();
+        review = null;
+        selection = [];
+        consentKey = "";
+        results = ({});
+        notice = wasRetrying ? "lost" : "";
+        phase = "activity";
+    }
+
+    // The current activity, or "" while the activity service has not answered (KActivities then
+    // reports the null UUID).
+    function activityNow(): string {
+        const id = String(currentActivity.activityId || "");
+        return /^0{8}-0{4}-0{4}-0{4}-0{12}$/.test(id) ? "" : id;
+    }
+
+    function focusFirstChoice(): void {
+        if (phase !== "ready") {
+            return;
+        }
+        flick.contentY = 0;
+        for (let i = 0; i < slotRepeater.count; ++i) {
+            const block = slotRepeater.itemAt(i);
+            const row = block ? block.firstAvailable() : null;
+            if (row) {
+                row.forceActiveFocus(Qt.TabFocusReason);
+                return;
+            }
+        }
+        againButton.forceActiveFocus(Qt.TabFocusReason);
+    }
+
+    // Scrolls the list so that a focused choice in it is in view (not before the list has its size,
+    // and never past either end).
+    function reveal(item: Item): void {
+        let inList = false;
+        for (let it = item; it && !inList; it = it.parent) {
+            inList = it === slotColumn;
+        }
+        if (!inList || flick.height <= 0 || !flick.visible) {
+            return;
+        }
+        const p = item.mapToItem(slotColumn, 0, 0);
+        let y = flick.contentY;
+        if (p.y < y) {
+            y = p.y;
+        } else if (p.y + item.height > y + flick.height) {
+            y = p.y + item.height - flick.height;
+        }
+        flick.contentY = Math.max(0, Math.min(y, slotColumn.implicitHeight - flick.height));
+    }
+
+    function choiceFor(slotIndex: int, candidateIndex: int): var {
+        return candidateIndex === -1 ? Commands.workspaceLaunchChoice(review, selection, slotIndex)
+                                     : Commands.workspaceMoveChoice(review, selection, slotIndex, candidateIndex);
+    }
+
+    function appName(slot: var): string {
+        const info = apps[slot.app];
+        return info && info.name ? String(info.name) : slot.app.replace(/\.desktop$/, "");
+    }
+
+    function phaseText(): string {
+        switch (phase) {
+        case "loading":
+            return notice !== "" ? i18nc("@info review status", "Checking again to show where things are now.")
+                                 : i18nc("@info review status", "Checking where each app is. Nothing changes until you choose.");
+        case "ready":
+            return i18nc("@info review status", "Choose what to retry. Nothing changes until you press Retry.");
+        case "retrying":
+            return i18nc("@info review status", "Sending your choices.");
+        case "expired":
+            return i18nc("@info review status", "This review has expired. Review again to choose.");
+        case "error":
+            return i18nc("@info review status", "Could not check where the apps are. Nothing changed. Try Review Again.");
+        case "activity":
+            return i18nc("@info review status", "The activity changed. Review again to see this activity's windows.");
+        }
+        return "";
+    }
+
+    function noticeText(): string {
+        switch (notice) {
+        case "complete":
+            return i18nc("@info after a retry", "Your choices were sent. Each app shows the answer; the list shows where things are now.");
+        case "partial":
+            return i18nc("@info after a retry", "Some choices were not done. Each app shows what happened.");
+        case "lost":
+            return i18nc("@info after a retry", "No answer came back, so some moves may have been made. Review again to see where things are.");
+        case "not-sent":
+            return i18nc("@info after a retry", "Nothing was sent, so nothing changed.");
+        }
+        return "";
+    }
+
+    function statusText(slot: var): string {
+        if (phase === "loading" || phase === "retrying") {
+            return i18nc("@info a saved app's status", "Checking");
+        }
+        switch (slot.status) {
+        case "placed":
+            return i18nc("@info a saved app's status", "In its saved place");
+        case "elsewhere":
+            return i18nc("@info a saved app's status", "Open, not in its saved place");
+        case "waiting":
+            return i18nc("@info a saved app's status", "Starting, no window yet");
+        case "missing":
+            return i18nc("@info a saved app's status", "Not open");
+        }
+        return slot.target.displayAvailable ? i18nc("@info a saved app's status", "Saved desktop missing")
+                                            : i18nc("@info a saved app's status", "Saved display not connected");
+    }
+
+    function targetText(target: var): string {
+        return target.display !== "" ? i18nc("@info %1 a display, %2 a desktop number", "Saved place: %1, desktop %2", target.display, target.desktop)
+                                     : i18nc("@info %1 a desktop number", "Saved place: desktop %1", target.desktop);
+    }
+
+    // Where a listed window is now, in words: never its title.
+    function windowPlace(c: var): string {
+        const middle = c.x + c.width / 2;
+        const side = c.width >= 90 ? i18nc("@info window position", "fills the display")
+                   : middle < 40 ? i18nc("@info window position", "left side")
+                   : middle > 60 ? i18nc("@info window position", "right side")
+                   : i18nc("@info window position", "middle");
+        return c.desktop === null ? i18nc("@info %1 a window position", "All desktops, %1", side)
+                                  : i18nc("@info %1 a desktop number, %2 a window position", "Desktop %1, %2", c.desktop, side);
+    }
+
+    // Why a choice cannot be made, and how to get it back.
+    function reasonText(reason: string): string {
+        switch (reason) {
+        case "fullscreen":
+            return i18nc("@info why a window cannot be moved", "Full screen. Leave full screen, then review again.");
+        case "tiled":
+            return i18nc("@info why a window cannot be moved", "Tiled. Untile it, then review again.");
+        case "target-tiled":
+            return i18nc("@info why a window cannot be moved", "Its saved desktop tiles windows. Turn tiling off there, then review again.");
+        case "multi-desktop":
+            return i18nc("@info why a window cannot be moved", "On all desktops. Put it on one desktop, then review again.");
+        case "keep-above":
+            return i18nc("@info why a window cannot be moved", "Kept above others. Turn that off, then review again.");
+        case "held":
+            return i18nc("@info why a window cannot be moved", "Busy with another change. Wait a moment, then review again.");
+        case "minimized":
+            return i18nc("@info why a window cannot be moved", "Minimized. Restore it, then review again.");
+        case "indistinguishable":
+            return i18nc("@info why a window cannot be moved", "Looks the same as another window of this app. Move it yourself.");
+        case "ambiguous":
+            return i18nc("@info why a window cannot be moved", "Not clear which app it belongs to. Move it yourself.");
+        case "chosen-elsewhere":
+            return i18nc("@info why a window cannot be moved", "Already chosen for another place of this app.");
+        case "not-offered":
+            return i18nc("@info why a window cannot be moved", "Not offered by this review.");
+        case "display-missing":
+            return i18nc("@info why an app cannot be started", "Its saved display is not connected. Connect it, then review again.");
+        case "desktop-missing":
+            return i18nc("@info why an app cannot be started", "Its saved desktop no longer exists. Add it back, then review again.");
+        case "waiting":
+            return i18nc("@info why an app cannot be started", "Already starting. Review again in a minute if no window appears.");
+        case "placed":
+            return i18nc("@info why an app cannot be started", "Already in its saved place.");
+        case "not-missing":
+            return i18nc("@info why an app cannot be started", "Already open.");
+        }
+        return "";
+    }
+
+    function declinedText(reason: string): string {
+        switch (reason) {
+        case "expired":
+            return i18nc("@info why a retry was not done", "the review expired");
+        case "set-changed":
+            return i18nc("@info why a retry was not done", "the set changed");
+        case "activity-changed":
+            return i18nc("@info why a retry was not done", "the activity changed");
+        case "not-offered":
+            return i18nc("@info why a retry was not done", "not offered by the review");
+        case "placed":
+            return i18nc("@info why a retry was not done", "already in its saved place");
+        case "waiting":
+            return i18nc("@info why a retry was not done", "already starting");
+        case "unavailable":
+            return i18nc("@info why a retry was not done", "its saved display or desktop is missing");
+        case "window-gone":
+            return i18nc("@info why a retry was not done", "the window closed");
+        case "window-changed":
+            return i18nc("@info why a retry was not done", "the window changed");
+        case "tiling":
+            return i18nc("@info why a retry was not done", "tiling");
+        case "minimized":
+            return i18nc("@info why a retry was not done", "minimized");
+        case "fullscreen":
+            return i18nc("@info why a retry was not done", "full screen");
+        case "multi-desktop":
+            return i18nc("@info why a retry was not done", "on all desktops");
+        case "keep-above":
+            return i18nc("@info why a retry was not done", "kept above others");
+        case "held":
+            return i18nc("@info why a retry was not done", "busy with another change");
+        case "indistinguishable":
+            return i18nc("@info why a retry was not done", "looks the same as another window");
+        case "ambiguous":
+            return i18nc("@info why a retry was not done", "not clear which app it belongs to");
+        case "not-missing":
+            return i18nc("@info why a retry was not done", "already open");
+        }
+        return "";
+    }
+
+    // What the last retry answered for a slot (what was asked, not where it is now).
+    function resultText(result: var): string {
+        if (!result) {
+            return "";
+        }
+        if (result.outcome === "moved") {
+            return i18nc("@info the last retry's answer for an app", "Last retry: moved");
+        }
+        if (result.outcome === "requested") {
+            return result.action === "move" ? i18nc("@info the last retry's answer for an app", "Last retry: move requested")
+                                            : i18nc("@info the last retry's answer for an app", "Last retry: start requested");
+        }
+        if (result.outcome === "failed") {
+            return i18nc("@info the last retry's answer for an app", "Last retry: could not start");
+        }
+        return i18nc("@info the last retry's answer for an app, %1 is why", "Last retry: not done, %1", declinedText(result.reason));
+    }
+
+    mainItem: FocusScope {
+        id: holder
+
+        readonly property real maxHeight: Math.max(fusionMetrics.px(240), window.area.height - fusionMetrics.px(32))
+        readonly property color themeBackground: Kirigami.Theme.backgroundColor
+        width: fusionMetrics.windowSize(Math.min(fusionMetrics.px(520), window.area.width - 32)) - window.margins.left - window.margins.right
+        height: Math.min(layout.implicitHeight, maxHeight - window.margins.top - window.margins.bottom)
+        Layout.minimumWidth: width
+        Layout.maximumWidth: width
+        Layout.minimumHeight: height
+        Layout.maximumHeight: height
+        focus: true
+
+        Kirigami.Theme.colorSet: Kirigami.Theme.Window
+        Kirigami.Theme.inherit: false
+
+        Keys.onEscapePressed: window.closeReview()
+
+        // Not at the window's root: a Dialog's children are its main item.
+        Activities.ActivityInfo {
+            id: currentActivity
+            activityId: ":current"
+            // A switch of the current activity comes as nameChanged (ActivityInfo::setCurrentActivity).
+            onNameChanged: {
+                const now = window.activityNow();
+                if (window.reviewActivity === "") {
+                    // The activity service answered after the review started.
+                    window.reviewActivity = now;
+                } else if (window.phase !== "idle" && window.phase !== "activity" && now !== window.reviewActivity) {
+                    window.leaveActivity();
+                }
+            }
+        }
+
+        Timer {
+            id: expiry
+            onTriggered: {
+                if (window.phase === "ready") {
+                    window.expire();
+                }
+            }
+        }
+
+        FusionMetrics {
+            id: fusionMetrics
+            area: window.area
+            tablet: window.tablet
+        }
+
+        FusionColors {
+            id: colors
+            dark: {
+                const c = holder.themeBackground;
+                return (0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b) < 0.5;
+            }
+            accent: Kirigami.Theme.highlightColor
+        }
+
+        ColumnLayout {
+            id: layout
+            anchors.fill: parent
+            spacing: fusionMetrics.px(12)
+
+            RowLayout {
+                Layout.fillWidth: true
+                Layout.topMargin: fusionMetrics.px(4)
+                spacing: fusionMetrics.px(12)
+
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: fusionMetrics.px(2)
+
+                    FusionText {
+                        Layout.fillWidth: true
+                        text: i18nc("@title", "Review and Retry")
+                        color: colors.text
+                        metrics: fusionMetrics
+                        px: 17
+                        weight: 800
+                        wrapMode: Text.Wrap
+                        Accessible.role: Accessible.Heading
+                        Accessible.name: text
+                    }
+                    FusionText {
+                        Layout.fillWidth: true
+                        text: window.setName
+                        color: colors.muted
+                        metrics: fusionMetrics
+                        px: 13
+                        weight: 700
+                        elide: Text.ElideRight
+                    }
+                }
+
+                RoundButton {
+                    objectName: "reviewClose"
+                    Layout.alignment: Qt.AlignTop
+                    pal: colors
+                    glyph: "clear"
+                    // Touch: 44 px whatever the text size (as Chip).
+                    size: Math.max(fusionMetrics.touch ? 44 : 0, fusionMetrics.hit(fusionMetrics.px(32)))
+                    text: i18nc("@action:button", "Close")
+                    onClicked: window.closeReview()
+                }
+            }
+
+            FusionText {
+                objectName: "reviewStatus"
+                Layout.fillWidth: true
+                text: window.phaseText()
+                color: colors.textSecondary
+                metrics: fusionMetrics
+                px: 13
+                wrapMode: Text.Wrap
+                Accessible.role: Accessible.StaticText
+                Accessible.name: text
+            }
+
+            FusionText {
+                objectName: "reviewNotice"
+                Layout.fillWidth: true
+                visible: text.length > 0
+                text: window.noticeText()
+                color: colors.text
+                metrics: fusionMetrics
+                px: 13
+                weight: 700
+                wrapMode: Text.Wrap
+                Accessible.role: Accessible.StaticText
+                Accessible.name: text
+            }
+
+            Flickable {
+                id: flick
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                Layout.preferredHeight: slotColumn.implicitHeight
+                Layout.minimumHeight: Math.min(fusionMetrics.px(120), slotColumn.implicitHeight)
+                visible: slotRepeater.count > 0
+                contentWidth: width
+                contentHeight: slotColumn.implicitHeight
+                boundsBehavior: Flickable.StopAtBounds
+                clip: true
+
+                T.ScrollBar.vertical: ThinScrollBar {
+                    pal: colors
+                    visible: size < 1.0
+                }
+
+                ColumnLayout {
+                    id: slotColumn
+                    width: flick.width
+                    spacing: fusionMetrics.px(10)
+
+                    Repeater {
+                        id: slotRepeater
+                        model: window.review ? window.review.slots : []
+
+                        delegate: ColumnLayout {
+                            id: block
+
+                            required property var modelData
+                            required property int index
+                            readonly property var slot: modelData
+                            readonly property var result: window.results[slot.index] || null
+                            readonly property bool launchable: slot.status === "missing" || slot.status === "unavailable"
+                                                               || slot.status === "waiting"
+
+                            Layout.fillWidth: true
+                            spacing: fusionMetrics.px(6)
+
+                            function firstAvailable(): Item {
+                                for (let i = 0; i < candidateRepeater.count; ++i) {
+                                    const row = candidateRepeater.itemAt(i);
+                                    if (row && row.choiceRow.enabled) {
+                                        return row.choiceRow;
+                                    }
+                                }
+                                return launchRow.visible && launchRow.enabled ? launchRow : null;
+                            }
+
+                            Rectangle {
+                                Layout.fillWidth: true
+                                Layout.bottomMargin: fusionMetrics.px(4)
+                                implicitHeight: fusionMetrics.hairline
+                                visible: block.index > 0
+                                color: colors.footerEdge
+                            }
+
+                            // The status beside the app, or under it on a narrow window.
+                            GridLayout {
+                                id: slotHead
+                                readonly property bool narrow: slotColumn.width < fusionMetrics.px(400)
+                                Layout.fillWidth: true
+                                columns: narrow ? 2 : 3
+                                columnSpacing: fusionMetrics.px(10)
+                                rowSpacing: fusionMetrics.px(2)
+
+                                Kirigami.Icon {
+                                    Layout.row: 0
+                                    Layout.column: 0
+                                    Layout.rowSpan: slotHead.narrow ? 2 : 1
+                                    Layout.alignment: Qt.AlignTop
+                                    Layout.preferredWidth: fusionMetrics.px(28)
+                                    Layout.preferredHeight: fusionMetrics.px(28)
+                                    source: {
+                                        const info = window.apps[block.slot.app];
+                                        return info && info.icon ? info.icon : "application-x-executable";
+                                    }
+                                }
+
+                                ColumnLayout {
+                                    Layout.row: 0
+                                    Layout.column: 1
+                                    Layout.fillWidth: true
+                                    spacing: fusionMetrics.px(2)
+
+                                    FusionText {
+                                        Layout.fillWidth: true
+                                        text: window.appName(block.slot)
+                                        color: colors.text
+                                        metrics: fusionMetrics
+                                        px: 14
+                                        weight: 800
+                                        elide: Text.ElideRight
+                                    }
+                                    FusionText {
+                                        Layout.fillWidth: true
+                                        text: window.targetText(block.slot.target)
+                                        color: colors.muted
+                                        metrics: fusionMetrics
+                                        px: 12
+                                        wrapMode: Text.Wrap
+                                    }
+                                }
+
+                                FusionText {
+                                    objectName: "reviewSlotStatus-" + block.slot.index
+                                    Layout.row: slotHead.narrow ? 1 : 0
+                                    Layout.column: slotHead.narrow ? 1 : 2
+                                    Layout.fillWidth: slotHead.narrow
+                                    Layout.alignment: Qt.AlignTop
+                                    Layout.maximumWidth: slotHead.narrow ? Number.POSITIVE_INFINITY : slotColumn.width * 0.42
+                                    text: window.statusText(block.slot)
+                                    color: colors.textSecondary
+                                    metrics: fusionMetrics
+                                    px: 12
+                                    weight: 700
+                                    wrapMode: Text.Wrap
+                                    horizontalAlignment: slotHead.narrow ? Text.AlignLeft : Text.AlignRight
+                                }
+                            }
+
+                            FusionText {
+                                objectName: "reviewSlotResult-" + block.slot.index
+                                Layout.fillWidth: true
+                                visible: block.result !== null
+                                text: window.resultText(block.result)
+                                color: colors.text
+                                metrics: fusionMetrics
+                                px: 12
+                                weight: 700
+                                wrapMode: Text.Wrap
+                            }
+
+                            Repeater {
+                                id: candidateRepeater
+                                model: block.slot.candidates
+
+                                delegate: ColumnLayout {
+                                    id: candidateBlock
+
+                                    required property var modelData
+                                    required property int index
+                                    readonly property var choice: window.choiceFor(block.slot.index, index)
+                                    readonly property alias choiceRow: moveRow
+
+                                    Layout.fillWidth: true
+                                    spacing: fusionMetrics.px(2)
+
+                                    ChoiceRow {
+                                        id: moveRow
+                                        objectName: "reviewChoice-" + block.slot.index + "-" + candidateBlock.index
+                                        Layout.fillWidth: true
+                                        pal: colors
+                                        metrics: fusionMetrics
+                                        enabled: window.phase === "ready" && candidateBlock.choice.available
+                                        checked: candidateBlock.choice.chosen
+                                        text: candidateBlock.modelData.display !== ""
+                                              ? i18nc("@option:check %1 a display", "Move the window from %1", candidateBlock.modelData.display)
+                                              : i18nc("@option:check", "Move this window")
+                                        detail: window.windowPlace(candidateBlock.modelData)
+                                        reason: window.phase === "ready" ? window.reasonText(candidateBlock.choice.reason) : ""
+                                        Accessible.name: i18nc("@info:accessible %1 an app, %2 a display, %3 where on it",
+                                                               "Move the %1 window from %2, %3, to its saved place",
+                                                               window.appName(block.slot), candidateBlock.modelData.display,
+                                                               moveRow.detail)
+                                        onClicked: window.toggle(block.slot.index, candidateBlock.index)
+                                        onActiveFocusChanged: if (activeFocus) window.reveal(moveRow)
+                                    }
+
+                                    FusionText {
+                                        objectName: "reviewReason-" + block.slot.index + "-" + candidateBlock.index
+                                        Layout.fillWidth: true
+                                        Layout.leftMargin: moveRow.textInset
+                                        visible: text.length > 0
+                                        text: moveRow.reason
+                                        color: colors.textSecondary
+                                        metrics: fusionMetrics
+                                        px: 12
+                                        wrapMode: Text.Wrap
+                                    }
+                                }
+                            }
+
+                            ChoiceRow {
+                                id: launchRow
+                                readonly property var choice: window.choiceFor(block.slot.index, -1)
+                                objectName: "reviewLaunch-" + block.slot.index
+                                Layout.fillWidth: true
+                                visible: block.launchable
+                                pal: colors
+                                metrics: fusionMetrics
+                                enabled: window.phase === "ready" && launchRow.choice.available
+                                checked: launchRow.choice.chosen
+                                text: i18nc("@option:check %1 an app", "Start %1", window.appName(block.slot))
+                                detail: ""
+                                reason: window.phase === "ready" ? window.reasonText(launchRow.choice.reason) : ""
+                                Accessible.name: launchRow.text
+                                onClicked: window.toggle(block.slot.index, -1)
+                                onActiveFocusChanged: if (activeFocus) window.reveal(launchRow)
+                            }
+
+                            FusionText {
+                                objectName: "reviewReason-" + block.slot.index + "--1"
+                                Layout.fillWidth: true
+                                Layout.leftMargin: launchRow.textInset
+                                visible: launchRow.visible && text.length > 0
+                                text: launchRow.reason
+                                color: colors.textSecondary
+                                metrics: fusionMetrics
+                                px: 12
+                                wrapMode: Text.Wrap
+                            }
+
+                            FusionText {
+                                Layout.fillWidth: true
+                                visible: block.slot.omitted > 0
+                                text: i18ncp("@info", "%1 more window of this app is not listed", "%1 more windows of this app are not listed",
+                                             block.slot.omitted)
+                                color: colors.muted
+                                metrics: fusionMetrics
+                                px: 12
+                                wrapMode: Text.Wrap
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Moves need a confirmation for this selection: a moved window can land on a display
+            // that others are watching.
+            ChoiceRow {
+                id: consentRow
+                objectName: "reviewConsent"
+                Layout.fillWidth: true
+                visible: window.movesChosen && (window.phase === "ready" || window.phase === "retrying")
+                pal: colors
+                metrics: fusionMetrics
+                enabled: window.phase === "ready"
+                checked: window.consentGiven
+                text: i18nc("@option:check", "Move the chosen windows")
+                detail: i18nc("@info", "Each moved window goes to its saved display. If that display is shared in a meeting or recorded, others will see the window.")
+                Accessible.name: consentRow.text
+                onClicked: window.confirmMoves(!window.consentGiven)
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                Layout.bottomMargin: fusionMetrics.px(4)
+                spacing: fusionMetrics.px(8)
+
+                FusionText {
+                    Layout.fillWidth: true
+                    text: window.selection.length === 0 ? i18nc("@info", "Nothing chosen")
+                                                        : i18ncp("@info", "%1 chosen", "%1 chosen", window.selection.length)
+                    color: colors.muted
+                    metrics: fusionMetrics
+                    px: 12
+                    weight: 700
+                    elide: Text.ElideRight
+                }
+
+                ActionButton {
+                    id: againButton
+                    objectName: "reviewAgain"
+                    pal: colors
+                    metrics: fusionMetrics
+                    enabled: window.phase !== "loading" && window.phase !== "retrying"
+                    text: i18nc("@action:button", "Review Again")
+                    onClicked: window.runReview()
+                }
+
+                ActionButton {
+                    objectName: "reviewRetry"
+                    pal: colors
+                    metrics: fusionMetrics
+                    primary: true
+                    enabled: window.canRetry
+                    text: i18nc("@action:button", "Retry")
+                    onClicked: window.retry()
+                }
+            }
+        }
+    }
+
+    // A choice: a check box row with a second line, and why it cannot be chosen (shown below it by
+    // the caller, so that the reason keeps full contrast while the row is dimmed).
+    component ChoiceRow: T.CheckBox {
+        id: row
+
+        property FusionColors pal
+        property FusionMetrics metrics
+        property string detail: ""
+        property string reason: ""
+        readonly property real textInset: box.width + metrics.px(10) + horizontalPadding
+
+        // Touch: 44 px whatever the text size (as Chip). The text is centred in the row, and the
+        // box beside its first line.
+        implicitHeight: Math.max(metrics.touch ? 44 : 0, metrics.hit(metrics.px(36)), labels.implicitHeight + 2 * metrics.px(8))
+        horizontalPadding: metrics.px(8)
+        verticalPadding: (implicitHeight - labels.implicitHeight) / 2
+        hoverEnabled: true
+        focusPolicy: Qt.StrongFocus
+        // The window owns the choice: a press asks it, and `checked` follows its answer.
+        nextCheckState: () => row.checkState
+
+        Accessible.role: Accessible.CheckBox
+        Accessible.name: text
+        Accessible.checkable: true
+        Accessible.checked: row.checked
+        Accessible.description: reason !== "" ? reason : detail
+
+        Keys.onReturnPressed: clicked()
+        Keys.onEnterPressed: clicked()
+
+        background: Rectangle {
+            radius: row.metrics.px(10)
+            color: row.hovered && row.enabled ? row.pal.rowHover : "transparent"
+
+            // The keyboard ring on the row's own edge: a ring outside it would cover the next row.
+            Rectangle {
+                visible: row.visualFocus
+                anchors.fill: parent
+                radius: parent.radius
+                color: "transparent"
+                border.width: 2
+                border.color: row.pal.focusRing
+            }
+        }
+
+        contentItem: RowLayout {
+            spacing: row.metrics.px(10)
+            opacity: row.enabled ? 1 : 0.55
+
+            Rectangle {
+                id: box
+                Layout.alignment: Qt.AlignTop
+                Layout.topMargin: row.metrics.px(1)
+                implicitWidth: row.metrics.px(18)
+                implicitHeight: row.metrics.px(18)
+                radius: row.metrics.px(5)
+                color: row.checked ? row.pal.accentFill : row.pal.field
+                border.width: row.checked ? 0 : Math.max(1, row.metrics.hairline)
+                border.color: row.pal.muted
+
+                Glyph {
+                    anchors.centerIn: parent
+                    visible: row.checked
+                    name: "check"
+                    size: row.metrics.px(14)
+                    strokeWidth: 2.4
+                    color: "#ffffff"
+                }
+            }
+
+            ColumnLayout {
+                id: labels
+                Layout.fillWidth: true
+                spacing: row.metrics.px(2)
+
+                FusionText {
+                    Layout.fillWidth: true
+                    text: row.text
+                    color: row.pal.text
+                    metrics: row.metrics
+                    px: 13
+                    weight: 700
+                    wrapMode: Text.Wrap
+                }
+                FusionText {
+                    Layout.fillWidth: true
+                    visible: text.length > 0
+                    text: row.detail
+                    color: row.pal.muted
+                    metrics: row.metrics
+                    px: 12
+                    wrapMode: Text.Wrap
+                }
+            }
+        }
+    }
+
+    // A footer action as a pill: the accent gradient for the main one, the pill colours otherwise.
+    component ActionButton: T.AbstractButton {
+        id: action
+
+        property FusionColors pal
+        property FusionMetrics metrics
+        property bool primary: false
+
+        implicitWidth: Math.max(label.implicitWidth + metrics.px(32), implicitHeight)
+        // Touch: 44 px whatever the text size (as Chip).
+        implicitHeight: Math.max(metrics.touch ? 44 : 0, metrics.hit(metrics.px(34)))
+        hoverEnabled: true
+        focusPolicy: Qt.TabFocus
+
+        Accessible.role: Accessible.Button
+        Accessible.name: text
+
+        Keys.onReturnPressed: clicked()
+        Keys.onEnterPressed: clicked()
+
+        background: Rectangle {
+            radius: height / 2
+            opacity: action.enabled ? 1 : 0.45
+            border.width: action.primary || action.pal.dark ? 0 : action.metrics.hairline
+            border.color: action.pal.chipBorder
+            antialiasing: true
+            gradient: Gradient {
+                GradientStop {
+                    position: 0.0
+                    color: action.primary ? action.pal.accentTop
+                         : (action.hovered || action.down ? action.pal.pillHoverTop : action.pal.pillTop)
+                }
+                GradientStop {
+                    position: 1.0
+                    color: action.primary ? action.pal.accentBottom
+                         : (action.hovered || action.down ? action.pal.pillHoverBottom : action.pal.pillBottom)
+                }
+            }
+
+            FusionSpecularRim {
+                anchors.fill: parent
+                radius: parent.radius
+                inset: parent.border.width
+                color: action.primary ? Qt.rgba(1, 1, 1, 0.24) : action.pal.chipRim
+                visible: !action.down
+            }
+
+            FocusRing {
+                visible: action.visualFocus
+                baseRadius: action.height / 2
+                ringColor: action.pal.focusRing
+            }
+        }
+
+        contentItem: FusionText {
+            id: label
+            text: action.text
+            color: action.primary ? "#ffffff" : action.pal.textSecondary
+            opacity: action.enabled ? 1 : 0.7
+            metrics: action.metrics
+            px: 13
+            weight: 700
+            horizontalAlignment: Text.AlignHCenter
+            verticalAlignment: Text.AlignVCenter
+        }
+    }
+}

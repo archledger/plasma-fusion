@@ -58,6 +58,16 @@ const {
     workspaceSetListCommand,
     workspaceSetCommand,
     matchCommands,
+    workspaceReviewCommand,
+    parseWorkspaceReview,
+    MAX_WORKSPACE_REVIEW_RESULT,
+    workspaceReviewExpired,
+    workspaceLaunchChoice,
+    workspaceMoveChoice,
+    toggleWorkspaceChoice,
+    workspaceConsentKey,
+    workspaceRetryCommand,
+    parseWorkspaceRetry,
 } = globalThis;
 
 // 1. Constants and bounded limits.
@@ -655,16 +665,21 @@ assert.strictEqual(parsedWs.length, 2, "invalid workspace sets dropped during pa
 assert.strictEqual(parsedWs[0].name, "Coding Studio", "BiDi stripped from workspace set name");
 assert.strictEqual(parsedWs[0].appCount, 3);
 
+// Open stays the set's first row, exactly as before; Review and Retry is a separate row after it.
 const wsAllMatches = matchCommands("coding", "all", [], null, parsedWs);
-assert.strictEqual(wsAllMatches.length, 1);
-assert.strictEqual(wsAllMatches[0].title, "Open Workspace Set: Coding Studio");
-assert.deepStrictEqual(wsAllMatches[0].dispatch, { kind: "workspace-set", value: "coding" });
-assert.strictEqual(wsAllMatches[0].icon, "preferences-desktop-virtualdesktops");
+assert.strictEqual(wsAllMatches.length, 2);
+assert.deepStrictEqual(wsAllMatches[0], {
+    id: "ws:coding", quickKey: "", title: "Open Workspace Set: Coding Studio", description: "3 apps · coding",
+    icon: "preferences-desktop-virtualdesktops", target: "workspace-set:coding",
+    dispatch: { kind: "workspace-set", value: "coding" }, isQuickKey: false, pinnedTop: false,
+});
+assert.deepStrictEqual(wsAllMatches[1].dispatch, { kind: "workspace-review", value: "coding" });
 
 const wsActionMatches = matchCommands("cafe notes", "actions", [], null, parsedWs);
-assert.strictEqual(wsActionMatches.length, 1);
+assert.strictEqual(wsActionMatches.length, 2);
 assert.strictEqual(wsActionMatches[0].title, "Open Workspace Set: Café Notes");
 assert.deepStrictEqual(wsActionMatches[0].dispatch, { kind: "workspace-set", value: "writing" });
+assert.deepStrictEqual(wsActionMatches[1].dispatch, { kind: "workspace-review", value: "writing" });
 
 assert.deepStrictEqual(matchCommands("coding", "apps", [], null, parsedWs), [], "workspace sets hidden in apps scope");
 assert.deepStrictEqual(matchCommands("coding", "files", [], null, parsedWs), [], "workspace sets hidden in files scope");
@@ -751,6 +766,251 @@ exit 1
     }
 } finally {
     fs.rmSync(home, { recursive: true, force: true });
+}
+
+// 9. Workspace Set Review and Retry: a separate row, a read-only review, explicit choices and
+// a retry that carries only them.
+{
+    const sets = parseWorkspaceSets(sampleWsJson);
+    for (const [query, scope, id] of [["coding", "all", "coding"], ["cafe notes", "actions", "writing"]]) {
+        const rows = matchCommands(query, scope, [], null, sets);
+        const review = rows[1];
+        assert.deepStrictEqual(review, {
+            id: "ws-review:" + id, quickKey: "", title: "Review and Retry: " + sets.find((s) => s.id === id).name,
+            description: "See where each app is first; nothing changes until you choose",
+            icon: "view-preview", target: "workspace-review:" + id,
+            dispatch: { kind: "workspace-review", value: id }, isQuickKey: false, pinnedTop: false,
+        });
+        assert.strictEqual(rows[0].dispatch.kind, "workspace-set", "Open stays the first row of the set");
+    }
+    for (const scope of ["apps", "files", "windows"]) {
+        assert.deepStrictEqual(matchCommands("coding", scope, [], null, sets), [], `no review row in ${scope}`);
+    }
+    // Localized through BuiltinActionText: the template's %1 takes the name once, literally.
+    const localized = { "workspace-review": { title: "Prüfen: %1", description: "Erst ansehen" } };
+    const odd = [{ id: "odd", name: "Dollar $& %1 set", appCount: 1 }];
+    const loc = matchCommands("dollar", "all", [], localized, odd);
+    assert.strictEqual(loc[1].title, "Prüfen: Dollar $& %1 set");
+    assert.strictEqual(loc[1].description, "Erst ansehen");
+    // A Quick Key that opens a set is a set result too: its review row follows it.
+    const pinned = matchCommands("cs", "all", [{ key: "cs", target: "workspace-set:coding", label: "Code" }], null, sets);
+    assert.deepStrictEqual(pinned.slice(0, 2).map((r) => r.dispatch),
+        [{ kind: "workspace-set", value: "coding" }, { kind: "workspace-review", value: "coding" }]);
+    // Several sets: each review row directly after its own Open row, within the six-row cap.
+    const many = Array.from({ length: 5 }, (_, i) => ({ id: "desk" + i, name: "Desk " + i, appCount: 2 }));
+    const manyRows = matchCommands("desk", "all", [], null, many);
+    assert.strictEqual(manyRows.length, MAX_COMMAND_RESULTS);
+    for (let i = 0; i < manyRows.length; i += 2) {
+        assert.strictEqual(manyRows[i].dispatch.kind, "workspace-set");
+        assert.deepStrictEqual(manyRows[i + 1].dispatch, { kind: "workspace-review", value: manyRows[i].dispatch.value });
+    }
+
+    // The review command: the validated slug as a positional argument, nothing else from outside.
+    const reviewCmd = workspaceReviewCommand("coding");
+    assert.ok(reviewCmd.includes("'coding'") && reviewCmd.includes("--json"));
+    for (const bad of ["../evil", "a;id", "Coding", "", 3, null]) {
+        assert.strictEqual(workspaceReviewCommand(bad), "", `review command rejects ${bad}`);
+    }
+
+    const NOW = 1_800_000_000_000;
+    const H1 = "1111111111111111";
+    const H2 = "2222222222222222";
+    const H3 = "3333333333333333";
+    const H4 = "4444444444444444";
+    const target = (over) => ({ display: "DP-1", desktop: 1, displayAvailable: true, desktopAvailable: true, tiling: false, ...over });
+    const cand = (over) => ({ handle: null, display: "eDP-1", desktop: 2, x: 0, y: 0, width: 50, height: 100, state: "movable", ...over });
+    const fixture = {
+        available: true, set: "coding", token: "a".repeat(24), expiresAtMs: NOW + 120000,
+        slots: [
+            { index: 0, app: "org.kde.kate.desktop", status: "elsewhere", target: target(), omitted: 0, candidates: [
+                cand({ handle: H1 }),
+                cand({ state: "fullscreen", x: 10 }),
+                cand({ handle: H2, state: "tiled", x: 50 }),
+            ] },
+            // The same window can be listed for both editor slots: one window, one slot.
+            { index: 1, app: "org.kde.kate.desktop", status: "elsewhere", target: target({ desktop: 2 }), omitted: 3, candidates: [
+                cand({ handle: H1 }),
+                cand({ handle: H3, desktop: null, state: "movable", x: 20 }),
+            ] },
+            { index: 2, app: "org.kde.dolphin.desktop", status: "missing", target: target({ display: "" }), omitted: 0, candidates: [] },
+            { index: 3, app: "org.kde.konsole.desktop", status: "unavailable",
+              target: target({ display: "HDMI-A-1", displayAvailable: false }), omitted: 0, candidates: [] },
+            { index: 4, app: "org.kde.okular.desktop", status: "waiting", target: target(), omitted: 0, candidates: [] },
+            { index: 5, app: "org.kde.gwenview.desktop", status: "placed", target: target(), omitted: 0, candidates: [] },
+            // A slot whose desktop tiles: never a move into it, even for a movable window with a handle.
+            { index: 6, app: "org.kde.kcalc.desktop", status: "elsewhere", target: target({ tiling: true }), omitted: 0, candidates: [
+                cand({ handle: H4 }),
+            ] },
+            { index: 7, app: "org.kde.ark.desktop", status: "unavailable",
+              target: target({ desktop: 9, desktopAvailable: false }), omitted: 0, candidates: [] },
+        ],
+    };
+    const raw = JSON.stringify(fixture);
+    const review = parseWorkspaceReview(0, raw);
+    assert.deepStrictEqual(review, fixture, "a valid review is read whole");
+    assert.deepStrictEqual(parseWorkspaceReview(1, JSON.stringify({ available: false, reason: "timeout" })),
+        { available: false, reason: "timeout" });
+    assert.strictEqual(parseWorkspaceReview(1, raw), null, "exit status must match the reply");
+    assert.strictEqual(parseWorkspaceReview(0, JSON.stringify({ available: false, reason: "timeout" })), null);
+    assert.strictEqual(parseWorkspaceReview(1, JSON.stringify({ available: false, reason: "busy" })), null);
+    assert.strictEqual(parseWorkspaceReview(2, ""), null);
+    assert.strictEqual(parseWorkspaceReview(127, ""), null);
+    const mutate = (fn) => {
+        const copy = JSON.parse(raw);
+        fn(copy);
+        return parseWorkspaceReview(0, JSON.stringify(copy));
+    };
+    for (const [why, fn] of [
+        ["a window title", (r) => { r.slots[0].candidates[0].title = "Secret plan"; }],
+        ["a native window id as handle", (r) => { r.slots[0].candidates[0].handle = "{0c5b8f2e-5c7d}"; }],
+        ["a handle on an unselectable window", (r) => { r.slots[0].candidates[1].handle = H2.replace(/2/g, "5"); }],
+        ["a handle outside an elsewhere slot", (r) => { r.slots[2].candidates = [cand({ handle: H1 })]; }],
+        ["a placed slot listing windows", (r) => { r.slots[5].candidates = [cand({})]; }],
+        ["a repeated handle in one slot", (r) => { r.slots[1].candidates[1].handle = H1; }],
+        ["an unknown status", (r) => { r.slots[0].status = "lost"; }],
+        ["an unknown state", (r) => { r.slots[0].candidates[0].state = "shaded"; }],
+        ["availability against the status", (r) => { r.slots[3].status = "missing"; }],
+        ["slots out of order", (r) => { r.slots[1].index = 5; }],
+        ["more than 8 windows", (r) => { r.slots[0].candidates = Array.from({ length: 9 }, () => cand({})); }],
+        ["a position outside 0..100", (r) => { r.slots[0].candidates[0].width = 101; }],
+        ["a desktop outside 1..25", (r) => { r.slots[0].target.desktop = 26; }],
+        ["a display name with BiDi controls", (r) => { r.slots[0].candidates[0].display = "DP-1\u202e"; }],
+        ["an unsafe app id", (r) => { r.slots[0].app = "../kate.desktop"; }],
+        ["a malformed token", (r) => { r.token = "A".repeat(24); }],
+        ["another set", (r) => { r.set = "../x"; }],
+        ["no slots", (r) => { r.slots = []; }],
+        ["an extra field", (r) => { r.activity = "1f2e"; }],
+    ]) {
+        assert.strictEqual(mutate(fn), null, `review rejects ${why}`);
+    }
+    assert.strictEqual(MAX_WORKSPACE_REVIEW_RESULT, 256 * 1024);
+    assert.strictEqual(parseWorkspaceReview(0, "{".repeat(MAX_WORKSPACE_REVIEW_RESULT + 1)), null);
+
+    // A review is used only well before KWin's 2 minute expiry.
+    assert.strictEqual(workspaceReviewExpired(review, NOW), false);
+    assert.strictEqual(workspaceReviewExpired(review, NOW + 116999), false);
+    assert.strictEqual(workspaceReviewExpired(review, NOW + 117000), true);
+    assert.strictEqual(workspaceReviewExpired(null, NOW), true);
+
+    // Nothing is selected at first, and each unsafe or impossible choice says why.
+    let selection = [];
+    assert.strictEqual(selection.length, 0);
+    const move = (slot, candidate) => workspaceMoveChoice(review, selection, slot, candidate);
+    const launch = (slot) => workspaceLaunchChoice(review, selection, slot);
+    assert.deepStrictEqual(move(0, 0), { available: true, reason: "", chosen: false });
+    assert.deepStrictEqual(move(0, 1), { available: false, reason: "fullscreen", chosen: false });
+    assert.deepStrictEqual(move(0, 2), { available: false, reason: "tiled", chosen: false }, "a tiled window, even with a handle");
+    assert.deepStrictEqual(move(6, 0), { available: false, reason: "target-tiled", chosen: false }, "into a tiling slot, even with a handle");
+    assert.deepStrictEqual(launch(2), { available: true, reason: "", chosen: false });
+    assert.deepStrictEqual(launch(0), { available: false, reason: "not-missing", chosen: false });
+    assert.deepStrictEqual(launch(3), { available: false, reason: "display-missing", chosen: false });
+    assert.deepStrictEqual(launch(7), { available: false, reason: "desktop-missing", chosen: false });
+    assert.deepStrictEqual(launch(4), { available: false, reason: "waiting", chosen: false });
+    assert.deepStrictEqual(launch(5), { available: false, reason: "placed", chosen: false });
+    for (const state of ["multi-desktop", "keep-above", "held", "minimized", "indistinguishable", "ambiguous"]) {
+        const r = parseWorkspaceReview(0, JSON.stringify({ ...fixture, slots: [{ ...fixture.slots[0], candidates: [cand({ state })] }] }));
+        assert.deepStrictEqual(workspaceMoveChoice(r, [], 0, 0), { available: false, reason: state, chosen: false });
+    }
+    assert.deepStrictEqual(move(9, 0), { available: false, reason: "unknown", chosen: false });
+    assert.deepStrictEqual(move(0, 7), { available: false, reason: "unknown", chosen: false });
+
+    // Choosing: one choice per slot, one slot per window, and unavailable choices change nothing.
+    selection = toggleWorkspaceChoice(review, selection, 0, 0);
+    assert.deepStrictEqual(selection, [{ index: 0, handle: H1 }]);
+    assert.deepStrictEqual(move(0, 0), { available: true, reason: "", chosen: true });
+    assert.deepStrictEqual(move(1, 0), { available: false, reason: "chosen-elsewhere", chosen: false });
+    assert.deepStrictEqual(toggleWorkspaceChoice(review, selection, 1, 0), selection, "no duplicate handle");
+    assert.deepStrictEqual(toggleWorkspaceChoice(review, selection, 0, 2), selection, "a tiled window stays unchosen");
+    assert.deepStrictEqual(toggleWorkspaceChoice(review, selection, 6, 0), selection, "no move into a tiling slot");
+    assert.deepStrictEqual(toggleWorkspaceChoice(review, selection, 3, -1), selection, "no launch on a missing display");
+    selection = toggleWorkspaceChoice(review, selection, 1, 1);
+    selection = toggleWorkspaceChoice(review, selection, 2, -1);
+    assert.deepStrictEqual(selection, [{ index: 0, handle: H1 }, { index: 1, handle: H3 }, { index: 2, handle: "" }]);
+    // Another window for slot 1 replaces its choice; choosing a chosen one again clears it.
+    let changed = toggleWorkspaceChoice(review, selection, 0, 0);
+    assert.deepStrictEqual(changed, [{ index: 1, handle: H3 }, { index: 2, handle: "" }]);
+    changed = toggleWorkspaceChoice(review, changed, 1, 0);
+    assert.deepStrictEqual(changed, [{ index: 1, handle: H1 }, { index: 2, handle: "" }]);
+
+    // Consent belongs to one set of moves from one review; launches alone need none.
+    assert.strictEqual(workspaceConsentKey(review, []), "");
+    assert.strictEqual(workspaceConsentKey(review, [{ index: 2, handle: "" }]), "");
+    const consent = workspaceConsentKey(review, selection);
+    assert.ok(consent.length > 0);
+    assert.notStrictEqual(workspaceConsentKey(review, changed), consent, "another selection, another consent");
+    assert.notStrictEqual(workspaceConsentKey(review, selection.slice(0, 2)), consent, "a launch less is another selection");
+    assert.strictEqual(workspaceConsentKey(review, selection.slice().reverse()), consent, "the same choices in any order");
+    assert.notStrictEqual(workspaceConsentKey({ ...review, token: "b".repeat(24) }, selection), consent, "another review");
+
+    // The retry carries the chosen slots counted from 1, as the helper's CLI numbers them.
+    assert.strictEqual(workspaceRetryCommand(review, selection, false, NOW), "", "moves need explicit confirmation");
+    assert.strictEqual(workspaceRetryCommand(review, [], true, NOW), "", "nothing chosen, nothing sent");
+    assert.strictEqual(workspaceRetryCommand(review, selection, true, NOW + 117000), "", "an expired review sends nothing");
+    for (const forged of [
+        [{ index: 0, handle: H1 }, { index: 1, handle: H1 }],
+        [{ index: 0, handle: H2 }],
+        [{ index: 6, handle: H4 }],
+        [{ index: 0, handle: "" }],
+        [{ index: 3, handle: "" }],
+        [{ index: 0, handle: H1 }, { index: 0, handle: H1 }],
+        [{ index: 12, handle: "" }],
+        [{ index: 0, handle: "1111;id" }],
+    ]) {
+        assert.strictEqual(workspaceRetryCommand(review, forged, true, NOW), "", `retry refuses ${JSON.stringify(forged)}`);
+    }
+    const launchOnly = workspaceRetryCommand(review, [{ index: 2, handle: "" }], false, NOW);
+    const both = workspaceRetryCommand(review, selection, true, NOW);
+    assert.ok(launchOnly.length > 0 && both.length > 0);
+    const retryHome = fs.mkdtempSync(path.join(os.tmpdir(), "pf-workspace-retry-"));
+    try {
+        const dir = path.join(retryHome, ".local/libexec/plasma-fusion");
+        fs.mkdirSync(dir, { recursive: true });
+        fs.writeFileSync(path.join(dir, "plasma-fusion-workspace-set"),
+            "#!/bin/sh\nfor a in \"$@\"; do printf '%s\\n' \"$a\"; done > \"$HOME/argv\"\nexit 0\n", { mode: 0o755 });
+        const argv = (cmd) => {
+            const run = spawnSync("sh", ["-c", cmd], { env: { ...process.env, HOME: retryHome } });
+            assert.strictEqual(run.status, 0, String(run.stderr));
+            return fs.readFileSync(path.join(retryHome, "argv"), "utf8").trim().split("\n");
+        };
+        assert.deepStrictEqual(argv(reviewCmd), ["review", "coding", "--json"]);
+        assert.deepStrictEqual(argv(launchOnly), ["retry", "coding", "--token", "a".repeat(24), "--launch", "3", "--json"]);
+        assert.deepStrictEqual(argv(both), ["retry", "coding", "--token", "a".repeat(24), "--move", "1=" + H1,
+            "--move", "2=" + H3, "--confirm-moves", "--launch", "3", "--json"]);
+    } finally {
+        fs.rmSync(retryHome, { recursive: true, force: true });
+    }
+
+    // Results: read whole on exit 0 or 1, checked against what was asked.
+    const result = (index, action, outcome, reason = null) =>
+        ({ index, app: fixture.slots[index].app, action, outcome, reason });
+    const reply = (results) => JSON.stringify({ available: true, set: "coding", results });
+    const done = [result(0, "move", "moved"), result(1, "move", "requested"), result(2, "launch", "requested")];
+    assert.deepStrictEqual(parseWorkspaceRetry(0, reply(done), review, selection), { available: true, complete: true, results: done });
+    const partial = [result(0, "move", "moved"), result(1, "move", "declined", "window-changed"),
+        result(2, "launch", "failed")];
+    assert.deepStrictEqual(parseWorkspaceRetry(1, reply(partial), review, selection),
+        { available: true, complete: false, results: partial }, "a partial result on exit 1 is read");
+    assert.strictEqual(parseWorkspaceRetry(0, reply(partial), review, selection), null);
+    assert.strictEqual(parseWorkspaceRetry(1, reply(done), review, selection), null);
+    // No answer from KWin: moves may stand. Refused before KWin, or no helper: nothing was sent.
+    assert.deepStrictEqual(parseWorkspaceRetry(1, JSON.stringify({ available: false, reason: "timeout" }), review, selection),
+        { available: false, reason: "lost" });
+    assert.deepStrictEqual(parseWorkspaceRetry(2, "", review, selection), { available: false, reason: "not-sent" });
+    assert.deepStrictEqual(parseWorkspaceRetry(127, "", review, selection), { available: false, reason: "not-sent" });
+    assert.strictEqual(parseWorkspaceRetry(1, "Traceback", review, selection), null, "unreadable: treated as lost by the caller");
+    for (const [why, results] of [
+        ["another order", [done[1], done[0], done[2]]],
+        ["a missing result", done.slice(0, 2)],
+        ["a launch outcome for a move", [result(0, "move", "failed"), done[1], done[2]]],
+        ["a reason without a decline", [result(0, "move", "moved", "placed"), done[1], done[2]]],
+        ["an unknown reason", [result(0, "move", "declined", "busy"), done[1], done[2]]],
+        ["a launch reason for a move", [result(0, "move", "declined", "not-missing"), done[1], done[2]]],
+        ["another app", [{ ...done[0], app: "org.kde.dolphin.desktop" }, done[1], done[2]]],
+        ["an approval", [done[0], done[1], result(2, "launch", "approved")]],
+    ]) {
+        assert.strictEqual(parseWorkspaceRetry(1, reply(results), review, selection), null, `retry result rejects ${why}`);
+    }
+    assert.strictEqual(parseWorkspaceRetry(0, JSON.stringify({ available: true, set: "writing", results: done }), review, selection), null);
 }
 
 console.log("commands: all checks passed");

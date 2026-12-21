@@ -34,7 +34,7 @@ package = here.parent
 root = package.parents[2]
 
 # Everything below runs in a throw-away HOME, before Qt reads any of it.
-_LUXURY_MODE = len(sys.argv) >= 4 and sys.argv[1] == "--luxury-factor"
+_LUXURY_MODE = len(sys.argv) >= 4 and sys.argv[1] in ("--luxury-factor", "--review-visual")
 home = None
 if not _LUXURY_MODE:
     home = Path(tempfile.mkdtemp(prefix="pf-launcher-views-"))
@@ -95,6 +95,7 @@ class I18n(QObject):
     @Slot(str, str, result=str)
     @Slot(str, str, "QVariant", result=str)
     @Slot(str, str, "QVariant", "QVariant", result=str)
+    @Slot(str, str, "QVariant", "QVariant", "QVariant", result=str)
     def i18nc(self, context, text, *args):
         return subst(text, args)
 
@@ -649,8 +650,568 @@ def run_luxury_factor(factor, stage_dir):
     return 0
 
 
+# Review and Retry (WorkspaceReview.qml) with a stand-in launcher: every helper command it asks
+# for is kept, and the test answers it (code, stdout) as the helper would.
+REVIEW_HARNESS = b"""
+import QtQuick
+Item {
+    id: host
+    property var calls: []
+    property var handlers: []
+    property bool tablet: false
+    property rect area: Qt.rect(0, 0, 1440, 900)
+    readonly property var names: ({ "org.kde.kate.desktop": "Kate", "org.kde.dolphin.desktop": "Dolphin",
+                                    "org.kde.konsole.desktop": "Konsole", "org.kde.okular.desktop": "Okular",
+                                    "org.kde.gwenview.desktop": "Gwenview", "org.kde.kcalc.desktop": "KCalc" })
+    QtObject {
+        id: stub
+        function runExec(command, handler) {
+            host.calls = host.calls.concat([command]);
+            host.handlers.push(handler);
+        }
+        function appInfos(ids) {
+            const out = {};
+            for (const id of ids) {
+                out[id] = { name: host.names[id] || id.replace(/\\.desktop$/, ""), icon: "utilities-terminal" };
+            }
+            return out;
+        }
+    }
+    property WorkspaceReview review: WorkspaceReview {
+        launcher: stub
+        tablet: host.tablet
+        area: host.area
+    }
+    function start(id, name) { review.start(id, name); }
+    function finish(i, code, out) { handlers[i](code, out); }
+    function commands() { return JSON.stringify(calls); }
+    // The colours the review draws with, and the theme's window background under them.
+    function palette() {
+        return JSON.stringify({ dark: review.pal.dark, background: String(review.themeBackground),
+                                text: String(review.pal.text), secondary: String(review.pal.textSecondary),
+                                muted: String(review.pal.muted), accent: String(review.pal.accentFill) });
+    }
+    // A move, a start and the confirmation, as the keyboard and pointer make them.
+    function choose() {
+        review.toggle(1, 1);
+        review.toggle(2, -1);
+        review.confirmMoves(true);
+        return review.canRetry;
+    }
+    function find(item, name) {
+        if (!item) return null;
+        if (item.objectName === name) return item;
+        const kids = item.children || [];
+        for (let i = 0; i < kids.length; ++i) {
+            const hit = find(kids[i], name);
+            if (hit) return hit;
+        }
+        return null;
+    }
+    function all(item, out) {
+        if (!item) return out;
+        out.push(item);
+        const kids = item.children || [];
+        for (let i = 0; i < kids.length; ++i) all(kids[i], out);
+        return out;
+    }
+    function shown(item) {
+        for (let it = item; it; it = it.parent) {
+            if (!it.visible || it.opacity === 0) return false;
+        }
+        return true;
+    }
+    // Where an item is in the review window, for a click there (scrolled into view first, as a
+    // user would).
+    function centerOf(name) {
+        const item = find(review.contentItem, name);
+        if (!item) return "[-1, -1]";
+        review.reveal(item);
+        const p = item.mapToItem(null, item.width / 2, item.height / 2);
+        return JSON.stringify([Math.round(p.x), Math.round(p.y)]);
+    }
+    function control(name) {
+        const item = find(review.contentItem, name);
+        if (!item) return null;
+        return { shown: shown(item), enabled: item.enabled, checked: item.checked === true,
+                 width: item.width, height: item.height, focus: item.activeFocus,
+                 role: item.Accessible.role, accName: item.Accessible.name, accDescription: item.Accessible.description,
+                 text: String(item.text || "") };
+    }
+    function state() {
+        const texts = [];
+        const controls = {};
+        for (const item of all(review.contentItem, [])) {
+            if (!shown(item)) continue;
+            if (item.text !== undefined && typeof item.text === "string" && item.text.length > 0
+                    && item.font !== undefined) {
+                texts.push(item.text);
+            }
+            if (/^review(Choice|Launch|Consent|Retry|Again|Close|SlotStatus|SlotResult|Status|Notice|Reason)/.test(item.objectName)) {
+                controls[item.objectName] = control(item.objectName);
+            }
+        }
+        const focused = review.activeFocusItem;
+        let focusName = "";
+        for (let it = focused; it; it = it.parent) {
+            if (it.objectName && /^review/.test(it.objectName)) { focusName = it.objectName; break; }
+        }
+        return JSON.stringify({
+            visible: review.visible, phase: review.phase, selected: review.selection.length,
+            selection: review.selection, consent: review.consentGiven, canRetry: review.canRetry,
+            calls: calls.length, texts: texts, controls: controls, focus: focusName,
+            width: review.width, height: review.height, x: review.x, y: review.y, ts: review.metrics.ts,
+        });
+    }
+}
+"""
+
+
+REVIEW_TOKEN = "a" * 24
+H1, H2, H3, H4 = ("1" * 16, "2" * 16, "3" * 16, "4" * 16)
+
+
+def review_reply(expires_ms, status=None):
+    """The helper's `review --json` for the set "coding"; `status` turns slots to another status."""
+    def target(**o):
+        return dict({"display": "DP-1", "desktop": 1, "displayAvailable": True, "desktopAvailable": True,
+                     "tiling": False}, **o)
+
+    def cand(**o):
+        return dict({"handle": None, "display": "eDP-1", "desktop": 2, "x": 0, "y": 0, "width": 50, "height": 100,
+                     "state": "movable"}, **o)
+    slots = [
+        {"index": 0, "app": "org.kde.kate.desktop", "status": "elsewhere", "target": target(), "omitted": 0,
+         "candidates": [cand(handle=H1), cand(state="fullscreen", x=10), cand(handle=H2, state="tiled", x=50)]},
+        {"index": 1, "app": "org.kde.kate.desktop", "status": "elsewhere", "target": target(desktop=2), "omitted": 3,
+         "candidates": [cand(handle=H1), cand(handle=H3, x=60, width=40)]},
+        {"index": 2, "app": "org.kde.dolphin.desktop", "status": "missing", "target": target(display=""), "omitted": 0,
+         "candidates": []},
+        {"index": 3, "app": "org.kde.konsole.desktop", "status": "unavailable",
+         "target": target(display="HDMI-A-1", displayAvailable=False), "omitted": 0, "candidates": []},
+        {"index": 4, "app": "org.kde.okular.desktop", "status": "waiting", "target": target(), "omitted": 0,
+         "candidates": []},
+        {"index": 5, "app": "org.kde.gwenview.desktop", "status": "placed", "target": target(), "omitted": 0,
+         "candidates": []},
+        {"index": 6, "app": "org.kde.kcalc.desktop", "status": "elsewhere", "target": target(tiling=True), "omitted": 0,
+         "candidates": [cand(handle=H4)]},
+    ]
+    for index, new in (status or {}).items():
+        slots[index]["status"] = new
+        if new != "elsewhere":
+            slots[index]["candidates"] = []
+    return json.dumps({"available": True, "set": "coding", "token": REVIEW_TOKEN, "expiresAtMs": expires_ms,
+                       "slots": slots})
+
+
+def run_review_checks(launcher_window):
+    """WorkspaceReview.qml: a read-only review, explicit choices, consent, retry and recheck."""
+    from PySide6.QtCore import QPoint, QRectF, qInstallMessageHandler
+    from PySide6.QtGui import QAccessible, QGuiApplication, QIcon
+
+    shots = os.environ.get("PF_REVIEW_SHOTS", "")
+    QIcon.setThemeName("breeze")
+    messages = []
+    previous_handler = qInstallMessageHandler(lambda mode, context, text: messages.append(text))
+    review_engine = QQmlEngine()
+    review_engine.rootContext().setContextObject(I18n(review_engine))
+    warnings_seen = []
+    review_engine.warnings.connect(lambda errs: warnings_seen.extend(e.toString() for e in errs))
+    component = QQmlComponent(review_engine)
+    component.setData(REVIEW_HARNESS, QUrl.fromLocalFile(str(stage / "contents/ui/ReviewHarness.qml")))
+    hosts = []
+
+    def make(tablet=False, area=(0, 0, 1440, 900)):
+        # PySide has no converter for the QML window types: the new top-level window is the review.
+        before = set(id(w) for w in QGuiApplication.topLevelWindows())
+        host = component.create()
+        if host is None:
+            raise AssertionError("review harness did not load: " + "; ".join(e.toString() for e in component.errors()))
+        host.setProperty("tablet", tablet)
+        host.setProperty("area", QRectF(*area))
+        new = [w for w in QGuiApplication.topLevelWindows() if id(w) not in before and w.title() == "Review and Retry"]
+        assert len(new) == 1, f"one review window per harness ({len(new)})"
+        hosts.append((host, new[0]))
+        return host, new[0]
+
+    def st(host):
+        return json.loads(call(host, "state"))
+
+    def commands(host):
+        return json.loads(call(host, "commands"))
+
+    def finish(host, i, code, out):
+        call(host, "finish", i, code, out)
+        QTest.qWait(80)
+
+    def click(host, window, name):
+        x, y = json.loads(call(host, "centerOf", name))
+        assert x >= 0, f"no {name} in the review window"
+        QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier, QPoint(x, y))
+        QTest.qWait(80)
+
+    def shot(window, name):
+        if shots:
+            image = window.grabWindow()
+            check(not image.isNull() and image.save(os.path.join(shots, name)), f"review screenshot {name}")
+
+    def private_free(s):
+        blob = json.dumps(s["texts"]) + json.dumps(s["controls"])
+        return not any(secret in blob for secret in (REVIEW_TOKEN, H1, H2, H3, H4))
+
+    def now_ms():
+        return int(time.time() * 1000)
+
+    host, review = make()
+    call(host, "start", "coding", "Coding Studio")
+    QTest.qWait(80)
+    s = st(host)
+    check(s["visible"] and s["phase"] == "loading" and s["calls"] == 1,
+          "review: the window opens at once and asks the helper for one read-only review (%s)" % s["phase"])
+    first = commands(host)[0]
+    check("exec \"$h\" review \"$@\"" in first and first.endswith("'coding' '--json'"),
+          "review: the only command is `review coding --json`")
+    check(s["selected"] == 0 and not s["canRetry"], "review: nothing chosen and no retry while it loads")
+    review.requestActivate()
+    QTest.qWaitForWindowActive(review)
+
+    finish(host, 0, 0, review_reply(now_ms() + 120000))
+    s = st(host)
+    selected_count = s["selected"]
+    assert selected_count == 0
+    check(s["phase"] == "ready" and selected_count == 0 and s["calls"] == 1,
+          "review: read-only open: the review arrives, nothing is chosen, nothing is sent")
+    c = s["controls"]
+    check(all(not ctl["checked"] for name, ctl in c.items() if name.startswith(("reviewChoice", "reviewLaunch"))),
+          "review: every choice starts unchosen")
+    check(c["reviewChoice-0-0"]["enabled"] and c["reviewLaunch-2"]["enabled"],
+          "review: a movable window elsewhere and a missing app are offered")
+    def says_why(c, name, words):
+        reason = name.replace("Choice", "Reason").replace("Launch", "Reason") + ("" if "Choice" in name else "--1")
+        check(not c[name]["enabled"] and words in c[name]["accDescription"]
+              and c.get(reason, {"text": ""})["text"] == c[name]["accDescription"] and c[reason]["shown"],
+              f"review: {name} is unavailable and says why, on screen and to a screen reader ({c[name]['accDescription']!r})")
+
+    for name, words in (("reviewChoice-0-1", "Leave full screen"), ("reviewChoice-0-2", "Untile it"),
+                        ("reviewChoice-6-0", "tiles windows"), ("reviewLaunch-3", "Connect it"),
+                        ("reviewLaunch-4", "Already starting")):
+        says_why(c, name, words)
+    statuses = [c[f"reviewSlotStatus-{i}"]["text"] for i in range(7)]
+    check(statuses == ["Open, not in its saved place", "Open, not in its saved place", "Not open",
+                       "Saved display not connected", "Starting, no window yet", "In its saved place",
+                       "Open, not in its saved place"],
+          "review: each slot's status is spelled out (%r)" % statuses)
+    check(not c["reviewRetry"]["enabled"] and c["reviewAgain"]["enabled"] and c["reviewClose"]["enabled"],
+          "review: Retry waits for a choice; Review Again and Close are there")
+    check("Kate" in s["texts"] and "Dolphin" in s["texts"], "review: apps by name")
+    check(private_free(s), "review: no token or window handle on screen or for a screen reader")
+    check(c["reviewChoice-0-0"]["role"] == QAccessible.Role.CheckBox.value
+          and "Kate" in c["reviewChoice-0-0"]["accName"] and c["reviewRetry"]["role"] == QAccessible.Role.Button.value,
+          "review: choices are check boxes named for their app, actions are buttons")
+    check(s["focus"] == "reviewChoice-0-0", "review: the keyboard starts on the first choice (%r)" % s["focus"])
+    shot(review, "review-desktop-light-ready.png")
+    check(review_contrast(json.loads(call(host, "palette")), dark=False), "review: light text and the primary button pass WCAG AA")
+
+    # Keyboard: Space chooses, Tab skips what cannot be chosen; moves need the confirmation.
+    QTest.keyClick(review, Qt.Key_Space)
+    QTest.qWait(80)
+    s = st(host)
+    check(s["selection"] == [{"index": 0, "handle": H1}] and s["controls"]["reviewConsent"]["shown"]
+          and not s["consent"] and not s["canRetry"],
+          "review: Space chooses a move, which asks for the confirmation first")
+    check("shared" in s["controls"]["reviewConsent"]["accDescription"]
+          and "meeting" in s["controls"]["reviewConsent"]["accDescription"],
+          "review: the confirmation explains the meeting-sharing risk")
+    says_why(s["controls"], "reviewChoice-1-0", "another place")
+    QTest.keyClick(review, Qt.Key_Tab)
+    QTest.qWait(80)
+    check(st(host)["focus"] == "reviewChoice-1-1", "review: Tab skips the unavailable choices")
+    QTest.keyClick(review, Qt.Key_Space)
+    QTest.keyClick(review, Qt.Key_Tab)
+    QTest.qWait(80)
+    check(st(host)["focus"] == "reviewLaunch-2", "review: Tab reaches the missing app's start")
+    QTest.keyClick(review, Qt.Key_Space)
+    QTest.keyClick(review, Qt.Key_Tab)
+    QTest.qWait(80)
+    s = st(host)
+    check(s["focus"] == "reviewConsent" and s["selected"] == 3, "review: then the confirmation (%r)" % s["focus"])
+    QTest.keyClick(review, Qt.Key_Space)
+    QTest.qWait(80)
+    s = st(host)
+    check(s["consent"] and s["canRetry"] and s["calls"] == 1, "review: confirmed, Retry can send; nothing is sent yet")
+    shot(review, "review-desktop-light-chosen.png")
+    # Another selection is another confirmation.
+    click(host, review, "reviewLaunch-2")
+    s = st(host)
+    check(s["selected"] == 2 and not s["consent"] and not s["canRetry"],
+          "review: changing the selection takes the confirmation back")
+    click(host, review, "reviewLaunch-2")
+    click(host, review, "reviewConsent")
+    check(st(host)["canRetry"], "review: confirmed again for this selection")
+
+    click(host, review, "reviewRetry")
+    s = st(host)
+    cmds = commands(host)
+    check(s["phase"] == "retrying" and len(cmds) == 2
+          and cmds[1].endswith("'coding' '--token' '%s' '--move' '1=%s' '--move' '2=%s' '--confirm-moves' "
+                               "'--launch' '3' '--json'" % (REVIEW_TOKEN, H1, H3)),
+          "review: Retry sends exactly the choices, slots counted from 1")
+    check(not any(ctl["enabled"] for name, ctl in s["controls"].items() if name.startswith(("reviewChoice", "reviewLaunch")))
+          and not s["controls"]["reviewRetry"]["enabled"], "review: nothing can be chosen while the retry runs")
+    partial = {"available": True, "set": "coding", "results": [
+        {"index": 0, "app": "org.kde.kate.desktop", "action": "move", "outcome": "moved", "reason": None},
+        {"index": 1, "app": "org.kde.kate.desktop", "action": "move", "outcome": "declined", "reason": "window-changed"},
+        {"index": 2, "app": "org.kde.dolphin.desktop", "action": "launch", "outcome": "requested", "reason": None}]}
+    finish(host, 1, 1, json.dumps(partial))
+    s = st(host)
+    cmds = commands(host)
+    check(len(cmds) == 3 and cmds[2] == first and s["phase"] == "loading" and s["selected"] == 0 and not s["consent"],
+          "review: a partial result on exit 1 is read, then a fresh review checks where things are")
+    results = [s["controls"][f"reviewSlotResult-{i}"]["text"] for i in range(3)]
+    check(results == ["Last retry: moved", "Last retry: not done, the window changed", "Last retry: start requested"],
+          "review: what was asked and what came back, per slot (%r)" % results)
+    check("Some choices were not done" in s["controls"]["reviewNotice"]["text"], "review: a partial result says so")
+    # Delayed launch: the start was requested, but its window is not there yet.
+    finish(host, 2, 0, review_reply(now_ms() + 120000, {0: "placed", 2: "waiting"}))
+    s = st(host)
+    c = s["controls"]
+    check(s["phase"] == "ready" and c["reviewSlotStatus-0"]["text"] == "In its saved place"
+          and c["reviewSlotResult-0"]["text"] == "Last retry: moved",
+          "review: the observed status and the retry's answer stay separate")
+    check(c["reviewSlotStatus-2"]["text"] == "Starting, no window yet" and not c["reviewLaunch-2"]["enabled"]
+          and "Already starting" in c["reviewLaunch-2"]["accDescription"]
+          and c["reviewSlotResult-2"]["text"] == "Last retry: start requested",
+          "review: a delayed launch shows as starting, and is not offered again")
+
+    # Review Again: a new review, nothing chosen. A review about to expire takes its choices back.
+    click(host, review, "reviewAgain")
+    s = st(host)
+    check(s["calls"] == 4 and commands(host)[3] == first and s["selected"] == 0, "review: Review Again asks again")
+    finish(host, 3, 0, review_reply(now_ms() + 4200))
+    click(host, review, "reviewLaunch-2")
+    check(st(host)["selected"] == 1, "review: chosen before the review expires")
+    wait_for(lambda: st(host)["phase"] == "expired", "the review did not expire", seconds=5)
+    s = st(host)
+    check(s["selected"] == 0 and not s["canRetry"] and s["controls"]["reviewAgain"]["enabled"]
+          and "expired" in s["controls"]["reviewStatus"]["text"],
+          "review: an expired review drops its choices and offers Review Again")
+    click(host, review, "reviewLaunch-2")
+    check(st(host)["selected"] == 0 and st(host)["calls"] == 4, "review: an expired review takes no choice")
+
+    def ready_again(i):
+        click(host, review, "reviewAgain")
+        finish(host, i, 0, review_reply(now_ms() + 120000))
+        click(host, review, "reviewLaunch-2")
+        click(host, review, "reviewRetry")
+
+    # No answer from KWin, an unreadable answer, and a refusal before KWin.
+    for i, (code, out, words) in enumerate(((1, json.dumps({"available": False, "reason": "timeout"}), "may have been made"),
+                                            (1, "Traceback (most recent call last)", "may have been made"),
+                                            (2, "", "Nothing was sent"))):
+        base = 4 + 3 * i
+        ready_again(base)
+        cmds = commands(host)
+        check(len(cmds) == base + 2 and cmds[-1].endswith("'--launch' '3' '--json'") and "confirm-moves" not in cmds[-1],
+              "review: a launch alone needs no confirmation")
+        finish(host, base + 1, code, out)
+        s = st(host)
+        check(words in s["controls"]["reviewNotice"]["text"] and s["calls"] == base + 3 and commands(host)[-1] == first,
+              f"review: retry exit {code} ({out[:20]!r}): {words!r}, then a fresh review")
+        finish(host, base + 2, 0, review_reply(now_ms() + 120000))
+
+    # The helper could not review: nothing changed, try again.
+    click(host, review, "reviewAgain")
+    finish(host, 13, 1, json.dumps({"available": False, "reason": "kwin"}))
+    s = st(host)
+    check(s["phase"] == "error" and "Nothing changed" in s["controls"]["reviewStatus"]["text"] and not s["canRetry"]
+          and s["controls"]["reviewAgain"]["enabled"], "review: an unavailable review offers Review Again")
+    check(private_free(s), "review: still no token or handle anywhere")
+
+    # Cancel: Escape closes and forgets, a late answer is ignored, and nothing is sent.
+    click(host, review, "reviewAgain")
+    finish(host, 14, 0, review_reply(now_ms() + 120000))
+    click(host, review, "reviewLaunch-2")
+    click(host, review, "reviewAgain")
+    QTest.keyClick(review, Qt.Key_Escape)
+    QTest.qWait(80)
+    s = st(host)
+    check(not s["visible"] and s["phase"] == "idle" and s["selected"] == 0 and s["calls"] == 16,
+          "review: Escape closes the window and sends nothing")
+    finish(host, 15, 0, review_reply(now_ms() + 120000))
+    s = st(host)
+    check(not s["visible"] and s["phase"] == "idle" and s["calls"] == 16, "review: an answer after closing is ignored")
+    # Opened again (from the launcher) while a review runs: only the newest answer counts.
+    call(host, "start", "coding", "Coding Studio")
+    call(host, "start", "coding", "Coding Studio")
+    QTest.qWait(80)
+    review.requestActivate()
+    QTest.qWaitForWindowActive(review)
+    finish(host, 16, 0, review_reply(now_ms() + 120000))
+    check(st(host)["phase"] == "loading", "review: an older review's answer is ignored")
+    finish(host, 17, 0, review_reply(now_ms() + 120000))
+    check(st(host)["phase"] == "ready" and st(host)["selected"] == 0, "review: the newest review is shown, nothing chosen")
+    # Opened again while a retry runs: the retry's answer is dropped, and the window says that
+    # moves may have been made.
+    click(host, review, "reviewLaunch-2")
+    click(host, review, "reviewRetry")
+    call(host, "start", "coding", "Coding Studio")
+    QTest.qWait(80)
+    s = st(host)
+    check(s["phase"] == "loading" and s["calls"] == 20
+          and "may have been made" in s["controls"].get("reviewNotice", {"text": ""})["text"],
+          "review: opened again during a retry, it says moves may have been made")
+    finish(host, 18, 0, json.dumps({"available": True, "set": "coding", "results": [
+        {"index": 2, "app": "org.kde.dolphin.desktop", "action": "launch", "outcome": "requested", "reason": None}]}))
+    check(st(host)["phase"] == "loading" and "reviewSlotResult-2" not in st(host)["controls"],
+          "review: the dropped retry's answer is not shown")
+    finish(host, 19, 0, review_reply(now_ms() + 120000))
+    check(st(host)["phase"] == "ready", "review: then the new review is shown")
+    # The launcher going away leaves the review alone.
+    launcher_window.hide()
+    QTest.qWait(80)
+    check(st(host)["visible"], "review: closing the launcher leaves the review window open")
+    shot(review, "review-after-launcher-closed.png")
+    launcher_window.show()
+    click(host, review, "reviewClose")
+    check(not st(host)["visible"], "review: Close closes it")
+
+    # Another activity: the review's windows are not shown there, and its answer is dropped.
+    activities = dbus.Interface(dbus.SessionBus().get_object("org.kde.ActivityManager", "/ActivityManager/Activities"),
+                                "org.kde.ActivityManager.Activities")
+    original = str(activities.CurrentActivity())
+    other = str(activities.AddActivity("Review elsewhere"))
+    call(host, "start", "coding", "Coding Studio")
+    finish(host, 20, 0, review_reply(now_ms() + 120000))
+    click(host, review, "reviewLaunch-2")
+    activities.SetCurrentActivity(other)
+    wait_for(lambda: st(host)["phase"] == "activity", "the review ignored the activity switch")
+    s = st(host)
+    check(s["selected"] == 0 and not s["canRetry"] and "Kate" not in s["texts"]
+          and "activity" in s["controls"]["reviewStatus"]["text"],
+          "review: another activity clears the review and asks for a new one")
+    click(host, review, "reviewAgain")
+    activities.SetCurrentActivity(original)
+    wait_for(lambda: str(activities.CurrentActivity()) == original, "the activity did not switch back")
+    QTest.qWait(150)
+    finish(host, 21, 0, review_reply(now_ms() + 120000))
+    s = st(host)
+    check(s["phase"] == "activity" and "Kate" not in s["texts"], "review: an answer from another activity is dropped")
+    click(host, review, "reviewClose")
+
+    # Touch: every target at least 44 px. Narrow screens and large text keep the window on screen.
+    t_host, t_review = make(tablet=True)
+    call(t_host, "start", "coding", "Coding Studio")
+    finish(t_host, 0, 0, review_reply(now_ms() + 120000))
+    s = st(t_host)
+    small = {n: (ctl["width"], ctl["height"]) for n, ctl in s["controls"].items()
+             if ctl["shown"] and n.startswith(("reviewChoice", "reviewLaunch", "reviewRetry", "reviewAgain", "reviewClose"))
+             and (ctl["width"] < 44 or ctl["height"] < 44)}
+    check(not small, "review: tablet targets reach 44 x 44 (%r)" % small)
+    shot(t_review, "review-tablet-light.png")
+    t_review.hide()
+
+    n_host, n_review = make(area=(0, 0, 360, 640))
+    call(n_host, "start", "coding", "Coding Studio")
+    finish(n_host, 0, 0, review_reply(now_ms() + 120000))
+    s = st(n_host)
+    check(s["width"] <= 360 - 16 and s["height"] <= 640 and s["x"] >= 0 and s["y"] >= 0,
+          "review: a narrow screen keeps the window on it (%sx%s at %s,%s)" % (s["width"], s["height"], s["x"], s["y"]))
+    shot(n_review, "review-narrow-light.png")
+    n_review.hide()
+
+    # Large text and a dark colour scheme: Kirigami reads the font and the colours once, so each
+    # runs in its own process (as the luxury checks).
+    proc = subprocess.run([sys.executable, __file__, "--review-visual", "large-text", str(stage), shots or "-"], check=False)
+    check(proc.returncode == 0, "review: large text keeps the window on the screen (own process)")
+    cfg = tempfile.mkdtemp(prefix="pf-review-dark-")
+    try:
+        scheme = Path("/usr/share/color-schemes/BreezeDark.colors")
+        colours = scheme.read_text() if scheme.exists() else (
+            "[Colors:Window]\nBackgroundNormal=32,35,38\nForegroundNormal=252,252,252\n"
+            "[Colors:View]\nBackgroundNormal=20,22,24\nForegroundNormal=252,252,252\n")
+        (Path(cfg) / "kdeglobals").write_text(colours + "\n[General]\nColorScheme=BreezeDark\n", encoding="utf-8")
+        env = dict(os.environ, XDG_CONFIG_HOME=cfg, QT_QUICK_CONTROLS_STYLE="org.kde.desktop")
+        proc = subprocess.run([sys.executable, __file__, "--review-visual", "dark", str(stage), shots or "-"],
+                              env=env, check=False)
+        check(proc.returncode == 0, "review: a dark colour scheme gives the dark palette with WCAG AA text (own process)")
+    finally:
+        shutil.rmtree(cfg, ignore_errors=True)
+
+    qInstallMessageHandler(previous_handler)
+    check(not any(secret in m for m in messages + warnings_seen for secret in (REVIEW_TOKEN, H1, H2, H3, H4)),
+          "review: no token or window handle in any log line")
+    check(not warnings_seen, "review: zero QML warnings (%r)" % warnings_seen[:5])
+    for h, w in hosts:
+        w.hide()
+        h.deleteLater()
+    app.processEvents()
+
+
+def review_contrast(colours, dark):
+    """WCAG AA (4.5:1) for the review's text on the window background, and white on the accent."""
+    background = colours["background"]
+    ok = colours["dark"] == dark
+    for name in ("text", "secondary", "muted"):
+        ratio = _contrast(colours[name], background)
+        print(("PASS" if ratio >= 4.5 else "FAIL"), f"review contrast {name} {colours[name]} on {background}: {ratio:.2f}")
+        ok = ok and ratio >= 4.5
+    ratio = _contrast("#ffffff", colours["accent"])
+    print(("PASS" if ratio >= 4.5 else "FAIL"), f"review contrast white on {colours['accent']}: {ratio:.2f}")
+    return ok and ratio >= 4.5
+
+
+def run_review_visual(variant, stage_dir, shots):
+    """The review window at 1.6 times the text size (15.6 pt, set before anything reads the font),
+    or under a dark colour scheme (XDG_CONFIG_HOME from the caller), desktop and tablet."""
+    from PySide6.QtGui import QIcon
+    app = QApplication.instance() or QApplication(sys.argv[:1])
+    QIcon.setThemeName("breeze")
+    if variant == "large-text":
+        font = app.font()
+        font.setPointSizeF(15.6)
+        app.setFont(font)
+    engine = QQmlEngine()
+    engine.rootContext().setContextObject(I18n(engine))
+    component = QQmlComponent(engine)
+    component.setData(REVIEW_HARNESS, QUrl.fromLocalFile(str(Path(stage_dir) / "contents/ui/ReviewHarness.qml")))
+    ok = True
+    for tablet in ((False, True) if variant == "dark" else (False,)):
+        before = set(id(w) for w in app.topLevelWindows())
+        host = component.create()
+        if host is None:
+            raise AssertionError("review harness did not load: " + "; ".join(e.toString() for e in component.errors()))
+        host.setProperty("tablet", tablet)
+        window = next(w for w in app.topLevelWindows() if id(w) not in before and w.title() == "Review and Retry")
+
+        def jcall(name, *args):
+            return QMetaObject.invokeMethod(host, name, Q_RETURN_ARG("QVariant"), *[Q_ARG("QVariant", a) for a in args])
+        jcall("start", "coding", "Coding Studio")
+        jcall("finish", 0, 0, review_reply(int(time.time() * 1000) + 120000))
+        QTest.qWait(200)
+        s = json.loads(jcall("state"))
+        name = f"review-{'tablet' if tablet else 'desktop'}-{variant}"
+        if variant == "large-text":
+            good = s["ts"] >= 1.5 and s["width"] <= 1440 - 16 and s["height"] <= 900 and s["phase"] == "ready"
+            print(("PASS" if good else "FAIL"), "review: large text (ts %.2f) fits the screen (%sx%s, %s)"
+                  % (s["ts"], s["width"], s["height"], s["phase"]))
+        else:
+            good = review_contrast(json.loads(jcall("palette")), dark=True) and jcall("choose") is True
+            QTest.qWait(100)
+            print(("PASS" if good else "FAIL"), f"review: {name}: dark palette, AA text, a confirmed choice")
+        ok = ok and good
+        if shots != "-":
+            image = window.grabWindow()
+            saved = not image.isNull() and image.save(os.path.join(shots, name + ".png"))
+            print(("PASS" if saved else "FAIL"), f"review screenshot {name}.png")
+            ok = ok and saved
+        window.hide()
+    return 0 if ok else 1
+
+
 if __name__ == "__main__" and len(sys.argv) >= 4 and sys.argv[1] == "--luxury-factor":
     sys.exit(run_luxury_factor(int(sys.argv[2]), sys.argv[3]))
+if __name__ == "__main__" and len(sys.argv) >= 5 and sys.argv[1] == "--review-visual":
+    sys.exit(run_review_visual(sys.argv[2], sys.argv[3], sys.argv[4]))
 
 
 # The test apps, known to KService (Kicker drops history entries of apps it cannot find).
@@ -1619,6 +2180,9 @@ QtObject {
     chips = json.loads(call(win, "chipSizes"))
     check(len(chips) >= 3 and all(w >= 44 and h >= 44 for w, h in chips),
           "touch mode: the category chips reach 44 x 44 (%r)" % (chips,))
+
+    # Review and Retry of a saved workspace set: its own window (WorkspaceReview.qml).
+    run_review_checks(win)
 
     # Task 6 luxury surfaces, Light WCAG contrast, unclipped reveal, view slide, and 0.95 press scale
     # tested under both AnimationDurationFactor=1 and AnimationDurationFactor=0.

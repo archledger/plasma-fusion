@@ -62,7 +62,40 @@ Item {
     property var completion
     property var messages: []
     readonly property bool dispatchPending: deferredActionTimer.running
-    function runExec(command, handler) { completion = handler; }
+    property var execs: []
+    property var workspaceSets: [{id: "desk", name: "Desk", appCount: 2}]
+    function runExec(command, handler) { completion = handler; execs = execs.concat([command]); }
+    // The review window (WorkspaceReview.qml) behind its Loader: only what main.qml asks of it.
+    Item {
+        id: workspaceReview
+        visible: false
+        property rect area
+        property var started: []
+        function start(id, name) { started = started.concat([[id, name]]); visible = true; }
+    }
+    QtObject {
+        id: workspaceReviewLoader
+        property bool active: false
+        readonly property var item: active ? workspaceReview : null
+    }
+    function reviewSet(id: string): string {
+        execs = [];
+        launcherWindow.visible = true;
+        runCommand({dispatch: {kind: "workspace-review", value: id}});
+        return JSON.stringify({card: launcherWindow.visible, started: workspaceReview.started, execs: execs,
+                               loaded: workspaceReviewLoader.active});
+    }
+    function reviewState(): string {
+        return JSON.stringify({review: workspaceReview.visible, started: workspaceReview.started, execs: execs,
+                               area: [workspaceReview.area.width, workspaceReview.area.height],
+                               card: launcherWindow.visible, sheet: sheetWindow.visible});
+    }
+    function dismissLauncher(how: string): void {
+        if (how === "close") close();
+        else if (how === "posture") tablet = !tablet;
+        else if (how === "expanded") { expanded = true; expanded = false; }
+        else if (how === "sheet") { tablet = true; readySheet(); open("home", ""); sheetWindow.active = true; sheetWindow.active = false; }
+    }
     function i18nc(context, text, value) { return text.replace("%1", value); }
     function i18ncp(context, one, many, n) { return (n === 1 ? one : many).replace("%1", n); }
     function showOsd(icon, text) { messages.push(text); }
@@ -261,6 +294,37 @@ Item {
     generic, = reopen(127, "")
     assert generic and "private" not in reopen(1, "private path")[0]
     print("Workspace Set feedback: quiet success, combined warnings, missing display and helper failures passed")
+    root.deleteLater()
+    app.processEvents()
+
+    # Review and Retry: the launcher closes, then the review window starts on its own; nothing
+    # runs before the review asks, and closing or dismissing the launcher leaves the review open.
+    def review_call(name, *args):
+        return json.loads(QMetaObject.invokeMethod(root, name, Qt.DirectConnection, Q_RETURN_ARG(str),
+                                                   *[Q_ARG(str, a) for a in args]))
+
+    for how in ("close", "posture", "expanded", "sheet"):
+        root = component.create()
+        state = review_call("reviewSet", "desk")
+        assert not state["card"], "the launcher closes for the review"
+        assert state["started"] == [] and state["execs"] == [], "the review waits for the launcher to go"
+        assert not state["loaded"], "the review window is built only when a review is asked for"
+        QTest.qWait(160)
+        state = review_call("reviewState")
+        assert state["review"] and state["started"] == [["desk", "Desk"]], state
+        assert state["execs"] == [], "main.qml runs no helper command for a review: the window does"
+        assert state["area"] == [1440, 900], state
+        QMetaObject.invokeMethod(root, "dismissLauncher", Qt.DirectConnection, Q_ARG(str, how))
+        QTest.qWait(50)
+        state = review_call("reviewState")
+        assert state["review"] and state["started"] == [["desk", "Desk"]], f"launcher {how} keeps the review: {state}"
+        root.deleteLater()
+        app.processEvents()
+    root = component.create()
+    review_call("reviewSet", "../desk")
+    QTest.qWait(160)
+    assert review_call("reviewState")["started"] == [], "an invalid set id starts nothing"
+    print("Workspace Set review: deferred start, no helper call, survives launcher close, posture and sheet dismissal")
     root.deleteLater()
     app.processEvents()
     del component

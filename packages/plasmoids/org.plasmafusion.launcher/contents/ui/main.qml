@@ -189,6 +189,8 @@ PlasmoidItem {
         delegate: QtObject {
             required property string favoriteId
             required property int index
+            required property string display
+            required property var decoration
         }
     }
     // An app's desktop file id for a split ("" for anything else).
@@ -249,6 +251,28 @@ PlasmoidItem {
         }
         appIndex.active = false;
         return row >= 0 && model.trigger(row, "", null);
+    }
+    // Names and icons of installed apps by desktop file id, for the review window; an app that is
+    // not installed keeps its id (without ".desktop") and an icon of that name.
+    function appInfos(appIds: var): var {
+        const out = {};
+        for (const appId of appIds) {
+            const stem = String(appId).replace(/\.desktop$/, "");
+            out[appId] = { "name": stem, "icon": stem };
+        }
+        if (!allAppsModel()) {
+            return out;
+        }
+        appIndex.active = true;
+        for (let i = 0; i < appIndex.count; ++i) {
+            const entry = appIndex.objectAt(i);
+            const appId = entry ? Launcher.appId(entry.favoriteId) : "";
+            if (appId !== "" && Object.prototype.hasOwnProperty.call(out, appId)) {
+                out[appId] = { "name": entry.display || out[appId].name, "icon": entry.decoration || out[appId].icon };
+            }
+        }
+        appIndex.active = false;
+        return out;
     }
 
     function rebuildChips() {
@@ -462,6 +486,8 @@ PlasmoidItem {
 
     // The card is built on idle; an open request before that waits for it.
     property var pendingOpen: null
+    // The screen the card last opened on (null: the applet's own), where a review opens.
+    property var lastOpenArea: null
     property int openingSerial: 0
     property real openStarted: 0
     property bool firstShown: false
@@ -543,6 +569,7 @@ PlasmoidItem {
             }
         }
         // qmllint enable missing-property
+        lastOpenArea = area;
         placeWindows(area);
         launcherWindow.card.openMode(mode || "home", argument || "");
         if (Plasmoid.configuration.dimBackground) {
@@ -1043,6 +1070,8 @@ PlasmoidItem {
                 }, () => {}, () => {
                     root.runExec("spectacle --region >/dev/null 2>&1 &", null);
                 });
+            } else if (k === "workspace-review") {
+                root.startWorkspaceReview(v);
             }
         }
     }
@@ -1091,7 +1120,33 @@ PlasmoidItem {
             if (wsCmd.length > 0) {
                 runExec(wsCmd, (code, out) => root.showWorkspaceSetResult(code, out));
             }
+        } else if (kind === "workspace-review" && Commands.workspaceReviewCommand(value).length > 0) {
+            // After the launcher has gone, so that the review window takes the focus from it.
+            deferredActionTimer.kind = kind;
+            deferredActionTimer.value = value;
+            deferredActionTimer.interval = 120;
+            deferredActionTimer.restart();
         }
+    }
+
+    // Review and Retry of a saved set (WorkspaceReview.qml): its own window, on the screen the
+    // launcher was on. Closing the launcher, the sheet or the tablet posture leaves it open.
+    function startWorkspaceReview(id: string): void {
+        let name = id;
+        for (const ws of Commands.parseWorkspaceSets(root.workspaceSets)) {
+            if (ws.id === id) {
+                name = ws.name;
+                break;
+            }
+        }
+        const a = (!tablet && lastOpenArea) || screenArea();
+        workspaceReviewLoader.active = true;
+        const review = workspaceReviewLoader.item;
+        if (!review) {
+            return;
+        }
+        review.area = Qt.rect(a.x, a.y, a.width, a.height);
+        review.start(id, name);
     }
 
     function showWorkspaceSetResult(code: int, out: string): void {
@@ -1121,6 +1176,16 @@ PlasmoidItem {
         id: backdrop
         visible: false
         onClicked: root.close()
+    }
+
+    // Built the first time a review is asked for, then kept.
+    Loader {
+        id: workspaceReviewLoader
+        active: false
+        sourceComponent: WorkspaceReview {
+            launcher: root
+            tablet: root.tablet
+        }
     }
 
     // The app-open zoom from the tablet sheet's tiles (TABLET2 M1).
