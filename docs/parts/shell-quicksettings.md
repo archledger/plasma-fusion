@@ -271,7 +271,9 @@ bars at a time. If the target disappears, the command retains its reservation un
 returns or the deadline expires. Success requires both command success and Plasma reporting
 the same live sink as its default. Plasma's `audioshortcutsservice` handles the notification and honors
 the user's preference to hide it. Without that service, Quick Settings shows a single
-confirmation if the same output is still current.
+confirmation if the same output is still current and no bar has confirmed a later switch.
+The shared `Instances.outputSwitchSequence` counts confirmed switches, so a confirmation that
+waits for the service check cannot announce after another bar's newer switch.
 Missing tools, device removal or no confirmation within three seconds send
 the user to Sound. Test `tests/favorite_outputs_test.py` with `PF_AUDIO_TEST=1` and an explicit
 disposable `PULSE_SERVER` with `pf_test_speakers` as default, `pf_test_headset`, `pf_test_hdmi`

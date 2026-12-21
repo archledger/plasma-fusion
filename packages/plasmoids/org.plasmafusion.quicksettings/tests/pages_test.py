@@ -1747,10 +1747,14 @@ daemon = dbus.service.BusName("org.kde.kded6", bus, do_not_queue=True)
 shell = dbus.service.BusName("org.kde.plasmashell", bus, do_not_queue=True)
 modules = ["audioshortcutsservice"]
 notices = []
+held = None
 class Daemon(dbus.service.Object):
-    @dbus.service.method("org.kde.kded6", out_signature="as")
-    def loadedModules(self):
-        return modules
+    @dbus.service.method("org.kde.kded6", out_signature="as", async_callbacks=("reply", "error"))
+    def loadedModules(self, reply, error):
+        if held is None:
+            reply(modules)
+        else:
+            held.append(reply)
 class Osd(dbus.service.Object):
     @dbus.service.method("org.kde.osdService", in_signature="ss")
     def showText(self, icon, text):
@@ -1783,6 +1787,45 @@ assert not expression.hasError(), expression.error().toString()
 QTest.qWait(150)
 assert len(notices) == 2 and notices[-1] and "4819" not in notices[-1], "serial in fallback OSD"
 print("OUTPUT_FEEDBACK_OK")
+
+# Each top bar has its own backend. Bar A confirms B, then bar B switches to C and back to B
+# before the audio service's reply reaches bar A.
+other = comp.create()
+assert other is not None, [e.toString() for e in comp.errors()]
+other_loader = other.findChild(QObject, "clipboardLoader")
+if other_loader is not None:
+    other_loader.setProperty("active", False)
+engine.rootContext().setContextProperty("otherBar", other)
+latest = []
+for loaded in ([], ["audioshortcutsservice"]):
+    modules[:] = loaded
+    held = []
+    del notices[:]
+    expression = QQmlExpression(bctx, backend, '''
+        const b = {{ name: "sink_b", description: "B" }};
+        const c = {{ name: "sink_c", description: "C" }};
+        const bars = [backend.favoriteOutputs, otherBar.favoriteOutputs];
+        const confirm = (bar, device) => {{
+            for (const each of bars) {{
+                each.current = device;
+            }}
+            bar.target = {{ device: device }};
+            bar.finish(true, false);
+        }};
+        confirm(bars[0], b);
+        confirm(bars[1], c);
+        confirm(bars[1], b);
+    ''')
+    expression.evaluate()
+    assert not expression.hasError(), expression.error().toString()
+    QTest.qWait(150)
+    waiting, held = held, None
+    for reply in waiting:
+        reply(modules)
+    QTest.qWait(150)
+    latest.append((len(waiting), list(notices)))
+expected = [(3, ["Audio output: B"]), (3, [])]
+print("OUTPUT_LATEST_OK" if latest == expected else f"OUTPUT_LATEST_FAILED {{latest!r}}")
 print("BACKEND_TOGGLES_OK")
 """,
         ],
@@ -1797,6 +1840,9 @@ check(
     f"(rc={backend_probe.returncode}, stderr={backend_probe.stderr.strip()[-240:]!r})",
 )
 check("OUTPUT_FEEDBACK_OK" in backend_probe.stdout, "Only announce confirmed switches without native output feedback")
+latest_line = next((line for line in backend_probe.stdout.splitlines() if line.startswith("OUTPUT_LATEST")), "")
+check(latest_line == "OUTPUT_LATEST_OK",
+      f"Across bars only the latest confirmed switch announces its output, never beside Plasma's ({latest_line!r})")
 
 # Verify main.xml documents the four openRequest toggle modes.
 main_xml_root = ET.parse(UI.parent / "config/main.xml").getroot()

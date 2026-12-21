@@ -21,6 +21,9 @@ QtObject {
     }
     property string favoriteOutputs: audioSettings.value("outputs", "[]")
     property QtObject outputSwitchOwner: null
+    // Counts confirmed switches in every bar, so an older confirmation cannot announce after a
+    // newer one.
+    property int outputSwitchSequence: 0
     // A second bar can finish resolving its screen after the first switch has completed.
     // Keep more nonces than the 16 requests a settling bar can queue.
     property var outputRequests: []

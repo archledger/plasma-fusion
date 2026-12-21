@@ -112,6 +112,7 @@ Item {
         }
         target = null;
         if (success) {
+            ++Instances.outputSwitchSequence;
             confirmed(Favorites.outputLabel(current, objects(cardRows)));
         } else {
             message = i18nc("@info:status", "Could not confirm the switch. Choose an output below.");

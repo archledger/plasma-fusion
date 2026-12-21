@@ -746,11 +746,11 @@ Item {
         onConfirmed: label => {
             // Plasma's audio service owns the output OSD and the user's choice to hide it.
             const device = outputSelector.current;
-            const request = outputSelector.generation;
+            const request = Instances.outputSwitchSequence;
             const token = outputSelector.life;
             const announce = () => {
                 if (!token || !token.alive || !device || outputSelector.current !== device
-                        || outputSelector.generation !== request) {
+                        || Instances.outputSwitchSequence !== request) {
                     return;
                 }
                 const text = label ? i18nc("@info:osd", "Audio output: %1", label)
