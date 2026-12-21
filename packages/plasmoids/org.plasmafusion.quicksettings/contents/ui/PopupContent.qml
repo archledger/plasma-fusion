@@ -57,13 +57,6 @@ Item {
         // what it showed is drawn, named or reachable on the way out (ClipboardPage.qml).
         if (name !== "clipboard" && clipboardPage.item) {
             clipboardPage.item.conceal();
-            // A focus still in the leaving sheet, or fallen back to its loader, goes to the page
-            // that follows it, unless the sheet's own back or opener gives it (they do, after this).
-            Qt.callLater(() => {
-                if (content.focusInside(clipboardPage)) {
-                    content.focusFirst();
-                }
-            });
         }
         if (name === "quiet-session" && name !== _shownPage) {
             scroller.contentY = 0;
@@ -101,6 +94,15 @@ Item {
         }
         const prev = _shownPage;
         _shownPage = name;
+        if (prev === "clipboard" && name !== "clipboard") {
+            // A focus still in the leaving sheet, or fallen back to its loader, goes to the page
+            // that follows it, unless the sheet's own back or opener gives it (they do, after this).
+            Qt.callLater(() => {
+                if (content.focusInside(clipboardPage)) {
+                    content.focusFirst();
+                }
+            });
+        }
         const dir = (name === "main" && prev !== "main") ? -1 : 1;
         const shift = content.metrics.px(14);
         const slot = targetName => targetName === "main" ? 0 : (targetName === "clipboard" ? 1 : 2);
@@ -177,8 +179,18 @@ Item {
         Qt.callLater(() => opener.forceActiveFocus(keyboard ? Qt.TabFocusReason : Qt.OtherFocusReason));
         pageOpener = null;
     }
+    // The owner is opening the pop-up on the page backend.page names (main.qml, setPopupOpen).
+    // The kept clipboard sheet starts every opening reset: a page that did not change since the
+    // pop-up closed ran no syncPage, and the reset has to come before the focus that the pop-up's
+    // visibility gives, which follows popupOpen after this. For a page that just changed, syncPage
+    // reset it already, and a second reset changes nothing more.
+    function opening(): void {
+        if (content.backend.page === "clipboard" && clipboardPage.item) {
+            clipboardPage.item.reset();
+        }
+    }
     // Whether the keyboard focus is in `item` or below it.
-    function focusInside(item: Item): boolean {
+    function focusInside(item: Item): bool {
         for (let at = content.Window.activeFocusItem; at; at = at.parent) {
             if (at === item) {
                 return true;
@@ -249,11 +261,6 @@ Item {
     onOpenChanged: {
         if (open) {
             scroller.contentY = 0;
-            // Opened again on the clipboard sheet before its page went back to the quick settings:
-            // a new opening as well (ClipboardPage.reset()), so the sheet starts covered.
-            if (clipboardPage.isCurrent && clipboardPage.item) {
-                clipboardPage.item.reset();
-            }
         } else if (clipboardPage.item) {
             // The clipboard sheet's reveal is for one opening (ClipboardPage.qml).
             clipboardPage.item.conceal();

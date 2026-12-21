@@ -1717,7 +1717,8 @@ Show notifications off, the bell's empty list, the clipboard page).
   sheet and shows the plain-text OSD hint), Save snippet (text entries: opens the inline snippet
   editor pre-filled with the entry's text), Edit (text: an editor in the sheet; Enter or Save
   keeps it and puts it on the clipboard, Shift+Enter starts a new line, as the stock editor), QR
-  code (text, Prison as in the stock widget, on a white card so it scans in both styles), Actions
+  code (text, Prison as in the stock widget, on a white card so it scans in both styles; without
+  Prison's QML module a note stands in its place and the page's back button takes the focus), Actions
   (Klipper's own actions menu for the entry at the pointer, `invokeAction`; the sheet closes) and
   Remove. Removing a starred entry and "Clear all" ask first: Klipper's own confirmations ("This
   item is starred...", "Do you really want to clear and delete the entire clipboard history?"), run
@@ -1762,9 +1763,9 @@ Show notifications off, the bell's empty list, the clipboard page).
   the snippet editor,
   the QR code or the open actions, then clears the search, then closes the sheet (opened on its own)
   or goes back to quick settings (opened from the sheet's row). Every button and the list have
-  accessible names; the rows are list items named by their text. While the sheet is covered (next
-  bullet) only Back and Reveal once are controls: Tab goes between them, and Escape is the sheet's
-  own.
+  accessible names; the rows are list items named by their text. While the sheet is covered (see
+  "Covered during Presentation" below) only Back and Reveal once are controls: Tab goes between
+  them, and Escape is the sheet's own.
 - **Touch and tablet posture:** the sheet's tablet width (400 px; portrait up to 560 px), rows of
   56 px, star and "⋯" always shown (without tooltips, which a tap would leave over the actions),
   every target at least 44 px (the header's buttons, Clear all, the search field, the tabs, the row
@@ -1809,12 +1810,17 @@ Show notifications off, the bell's empty list, the clipboard page).
     period it was given in (`Backend.clipboardProtection`). The reveal ends when a start is asked
     for on any bar, before the helper answers, when a check sees another session, and when a check
     fails after Presentation was known off; a check that fails during the session, or sees the same
-    session again, keeps it. It ends with the opening as well: when the sheet closes or leaves its
-    page, in that same turn and before the page fades out (`PopupContent.syncPage()` calls
-    `conceal()`). The page on its way out then shows the cover, takes no reveal (from its button or
-    from `revealOnce()`) and keeps no focus: a focus still in it goes to the page that follows,
-    unless the sheet's own back or opener gives it. Opened again before its page went back to the
-    quick settings, the sheet is reset like a new opening and starts covered. Another bar's sheet
+    session again, keeps it. It ends with the opening as well. Leaving the page ends it in that
+    same turn, before the page fades out (`PopupContent.syncPage()` calls `conceal()`). Closing the
+    sheet ends it through `PopupContent.onOpenChanged`, which runs when `popupOpen` turns false: at
+    once for the sheet's own closes, and up to 150 ms later for a close by window deactivation,
+    which `main.qml` follows with its `closeSync` timer while the window is already hidden. The
+    page on its way out shows the cover, takes no reveal (from its button or from `revealOnce()`)
+    and keeps no focus: a focus still in it goes to the page that follows, unless the sheet's own
+    back or opener gives it. Opened again before its page went back to the quick settings, the
+    sheet is reset like a new opening and starts covered: the page does not change then, so
+    `main.qml`'s `setPopupOpen` tells the content (`PopupContent.opening()`), which resets the
+    sheet before `popupOpen` moves the focus with the pop-up's visibility. Another bar's sheet
     stays covered, and nothing reveals a view by itself: a reply that Presentation is off shows the
     content because nothing is protected then.
   - An unsaved edit or snippet stays with the page while it is covered, not drawn and not in the
@@ -1837,7 +1843,7 @@ Show notifications off, the bell's empty list, the clipboard page).
   expansion), `packages/clipboard-plain/tests/clipboard_plain_test.py` (synthetic Wayland
   `ext_data_control_manager_v1` / `zwlr_data_control_manager_v1` protocol suite covering rich text,
   images, file lists, primary selection isolation, password-manager secrets, size caps, and
-  timeouts) and `tests/clipboard_sheet_test.py` (189 checks, plus 2 when Klipper prompts: the
+  timeouts) and `tests/clipboard_sheet_test.py` (192 checks, plus 2 when Klipper prompts: the
   service on Klipper's model, newest first, search, image entries with their pictures, stars shared
   with a second view and kept in Klipper's storage across processes, choose, the on-screen hint,
   Klipper D-Bus `copyText` and live Wayland `stripFormatting` across both `services/Clipboard.qml`
@@ -1857,14 +1863,15 @@ Show notifications off, the bell's empty list, the clipboard page).
   Back and Reveal once as controls, the explanation and the button drawn and nothing below them,
   no row made, the Starred tab gone, the search text gone, Reveal once focused with its ring and
   reported as a focused button, the hidden list taking no focus, arrows, Delete, Menu, Ctrl+F,
-  Backspace, typing, `Alt+1` and `Alt+9` and Escape changing nothing, Tab between Back and Reveal
+  Backspace, typing, `Alt+1` and `Alt+2` and Escape changing nothing, Tab between Back and Reveal
   once, Return on Reveal once, a new period covering again at once, Off showing without a reveal,
   an unsaved edit in the editor and one in the snippet editor kept to the page across a cover and
   back with their editors and the focus, Escape and Back leaving them as they are, Save after the
   reveal, the QR code of an entry and of a snippet gone and back, open row actions not made, a
   cold open covered in its first frame, the reset of a new opening covered, the history unchanged
-  but for the one Save, a paste getting what was saved, Enter picking after a reveal, and the
-  cover at 240 px in both palettes). Both
+  but for the one Save, a paste getting what was saved, Enter picking after a reveal, the QR page
+  without its view (Prison's module missing) giving the focus to the back button, also after a
+  cover, and the cover at 240 px in both palettes). Both
   fail without the sheet (the files do not exist on 0.4.1); the file preview check fails on 2a872e3
   (0x0 picture).
   The test confirms the specific "Remove Starred Item" dialog when Klipper shows it despite
@@ -2210,21 +2217,39 @@ adds a new `plasma5support` `executable` DataSource: both reuse `Backend.execSer
     reaches it with its ring and the focused state, Space reveals with the Starred tab back, a new
     period covers again with the focus on Reveal once and the Starred tab gone, and Tab from Reveal
     once reaches no covered control.
-  - The real sheet (13 checks in each of two processes, one with the animations on and one with
+  - The real sheet (14 checks in each of two processes, one with the animations on and one with
     them off, and the suite's check of each) loads the real `Backend.qml` and `PopupContent.qml`
     with the helper's answers in place of the command runner: the sheet opens covered before the
     helper answered, explains the cover and takes Reveal once as its first focus item; the opening
     check asks the helper and an Off answer shows the content without a reveal; a check that sees a
     session covers; Reveal once gives the period; closing the sheet ends the reveal at once and
-    reopening starts covered; leaving the page ends it in the turn of the change, before the page
-    fades (the search text cleared, its field disabled and unfocused, the accessible tree without
-    it; the page still fading with the animations on, gone at once without them); on the way out
-    the sheet stays covered, takes no reveal from its button or from `revealOnce()` and no focus,
-    and is gone after the fade; coming straight back, in one turn with the departure, starts
-    covered with Reveal once first; a reveal and the departure in one turn leave the focus to the
-    other page; a start asked for covers the revealed sheet before the helper answers and its Off
+    reopening, as `main.qml` does it, starts covered, shown, and takes a reveal again by name;
+    leaving the page ends it in the turn of the change, before the page fades (the search text
+    cleared, its field disabled and unfocused, the accessible tree without it; the page still
+    fading with the animations on, gone at once without them); on the way out the sheet stays
+    covered, takes no reveal from its button or from `revealOnce()` and no focus, and is gone after
+    the fade, with the focus on the quick settings page's first focus item; coming straight back,
+    in one turn with the departure, starts covered with Reveal once first; a reveal and the
+    departure in one turn leave the focus to the quick settings page's first focus item; a start
+    asked for covers the revealed sheet before the helper answers and its Off
     answer shows the content; the activation's answer keeps it covered and a check of the same
     session keeps a new reveal; a check that sees another session covers it, a failed check in the
     period does not, and a failed check after Off covers until a reply shows Off; with a missing
     helper the sheet stays covered and explained, Reveal once works and Hide clipboard previews
     stays locked.
+  - The quick reopen (4 checks and the suite's check of the probe) goes through `main.qml`'s own
+    code: `main_block` takes `setPopupOpen`, `showClipboard`, `clipboardLoaded` with its
+    `Connections`, `onPopupOpenChanged`, the `resetPage` and `closeSync` timers and the pop-up's
+    `onVisibleChanged` from `main.qml` as the file has them, and a stand-in gives
+    `PlasmaCore.AppletPopup` its visibility and its content loader, declared after it as in
+    `main.qml`. The backend keeps its clipboard service (the history is the probe process's
+    clipboard), and an `org.kde.klipper` stand-in on the private bus writes down any plain-text
+    copy. With Presentation off and two entries in the history, the sheet is closed on the
+    Snippets tab (and once with the editor open) and reopened at once, before `resetPage` puts the
+    page back: `backend.page` stays "clipboard". The probe asserts which ran first when
+    `popupOpen` flipped, then that the focus is in the history list (the sheet's first focus item,
+    visible) and that Enter chooses the newest entry from the history, with nothing copied to
+    Klipper as plain text. In main.qml's order the pop-up's visibility moves the focus before the
+    content's `open` is set (Qt 6.12.1: recorded "visible", then "open"); the probe runs the other
+    order too. Before the fix, in main.qml's order, the focus was on an invisible snippet row and
+    Enter copied that snippet to Klipper as plain text.

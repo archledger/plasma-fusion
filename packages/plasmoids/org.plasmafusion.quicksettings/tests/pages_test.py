@@ -514,7 +514,7 @@ context = Context()
 PROBE_PREAMBLE = r"""
 import json, sys
 from pathlib import Path
-from PySide6.QtCore import Q_ARG, QMetaObject, QObject, QPointF, Qt, Q_RETURN_ARG, QUrl, Slot
+from PySide6.QtCore import Property, Q_ARG, QMetaObject, QObject, QPointF, Qt, Q_RETURN_ARG, QUrl, Slot
 from PySide6.QtGui import QAccessible, QCursor, QFont, QGuiApplication, QImage
 from PySide6.QtQml import QQmlExpression, qmlContext
 from PySide6.QtQuick import QQuickItem, QQuickView
@@ -536,6 +536,28 @@ class Context(QObject):
         return text
 
 
+class Configuration(QObject):
+    # main.qml reads Plasmoid.configuration.startPage: the quick settings.
+    def __init__(self):
+        super().__init__()
+
+    def startPage(self):
+        return "main"
+
+    startPage = Property(str, startPage)
+
+
+class Plasmoid(QObject):
+    def __init__(self):
+        super().__init__()
+        self._configuration = Configuration()
+
+    def configuration(self):
+        return self._configuration
+
+    configuration = Property(QObject, configuration)
+
+
 qml, width, points, palette, mode, what, animated = sys.argv[1:8]
 width, points, animated = int(width), int(points), animated == "animated"
 dark, touch = palette == "dark", mode == "touch"
@@ -545,17 +567,20 @@ app.setFont(QFont(app.font().family(), points))
 if QGuiApplication.platformName() == "offscreen":
     QCursor.setPos(5000, 5000)
 translations = Context()
+plasmoid = Plasmoid()
 view = QQuickView()
 view.rootContext().setContextObject(translations)
+view.rootContext().setContextProperty("Plasmoid", plasmoid)
 view.setSource(QUrl.fromLocalFile(qml))
 if view.status() == QQuickView.Error:
     raise SystemExit("the view failed to load: " + "; ".join(e.toString() for e in view.errors()))
 root = view.rootObject()
 root.setProperty("dark", dark)
 root.setProperty("touch", touch)
-# A harness with a Backend gets no clipboard service: there is none on this bus.
+# A harness with a Backend gets no clipboard service unless it asks for one (the history is then
+# this process's clipboard): there is none on this bus.
 loader = root.findChild(QObject, "clipboardLoader")
-if loader is not None:
+if loader is not None and root.property("keepClipboardService") is not True:
     loader.setProperty("active", False)
 view.resize(round(root.width()), round(root.height()))
 view.show()
@@ -3062,13 +3087,20 @@ reveal()
 assert page.property("covered") is False and page.property("revealPeriod") == backend.property("clipboardProtection")
 passed("Reveal once shows the real sheet's content for the protection period")
 
-# Closing the sheet ends the reveal at once, and reopening starts covered.
+# Closing the sheet ends the reveal at once. Reopened the way main.qml does it (setPopupOpen: the
+# page stays, the content is told of the opening, then popupOpen), the sheet starts covered, is
+# shown again and takes a reveal again.
 root.setProperty("popupOpen", False)
 assert page.property("revealPeriod") == -1 and page.property("covered") is True, "closing must end the reveal at once"
+QMetaObject.invokeMethod(popup, "opening")
 root.setProperty("popupOpen", True)
 QTest.qWait(60)
-assert page.property("covered") is True and page.property("firstFocusItem").objectName() == "clipboardReveal"
+assert page.property("covered") is True and page.property("shown") is True, "a reopened sheet is shown and covered"
+assert page.property("firstFocusItem").objectName() == "clipboardReveal"
 passed("closing the sheet ends the reveal at once, and reopening starts covered")
+reveal()
+assert page.property("covered") is False and find("clipboardSearch") is not None, "Reveal once must work after the reopening"
+passed("after the reopening the sheet takes a reveal again by name")
 
 # Leaving the page ends the reveal in the turn of the change, before the page fades: nothing of
 # the content is drawn, named or reachable on the way out, the fading page takes no reveal and no
@@ -3124,7 +3156,12 @@ for wait in (22, 48, 650):
     assert still_covered(), "a reveal asked for on the way out is not one (%d ms after leaving)" % wait
 QTest.qWait(60)
 assert not layer.isVisible() and backend.property("page") == "main" and not focus_in_sheet()
-passed("on the way out the sheet stays covered, takes no reveal and no focus, and is gone after the fade (%s)" % kind)
+# The page that follows has the focus: positively, on its first focus item.
+main_first = evaluated(layer, "mainPage.firstFocusItem")  # the id lives where the loader does
+assert main_first is not None and same_item(view.activeFocusItem(), main_first), (
+    "after the sheet's own back, the quick settings page has the focus")
+passed("on the way out the sheet stays covered, takes no reveal and no focus, and is gone after the fade; "
+       "then the quick settings page has the focus (%s)" % kind)
 
 # Straight back, in one turn with the departure: the new opening is covered, and nothing of the
 # old reveal is left.
@@ -3146,7 +3183,10 @@ backend.setProperty("page", "main")
 QTest.qWait(30)
 assert page.property("covered") is True and page.property("revealPeriod") == -1, "leaving must end the reveal"
 assert not focus_in_sheet(), "the focus the reveal queued must not reach the fading sheet"
-passed("a reveal and the departure in one turn leave the focus to the other page")
+main_first = evaluated(layer, "mainPage.firstFocusItem")  # the id lives where the loader does
+assert main_first is not None and same_item(view.activeFocusItem(), main_first), (
+    "after a direct page change, the quick settings page has the focus")
+passed("a reveal and the departure in one turn leave the focus to the quick settings page")
 backend.setProperty("page", "clipboard")
 QTest.qWait(120)
 assert page.property("covered") is True
@@ -3217,6 +3257,315 @@ def test_clipboard_cover_sheet():
 
 
 test_clipboard_cover_sheet()
+
+# The quick reopen, through main.qml's own code. What main.qml does around the pop-up's content
+# is taken from main.qml at run time, verbatim (main_block): setPopupOpen, showClipboard,
+# clipboardLoaded and its Connections, onPopupOpenChanged, the resetPage and closeSync timers and
+# the pop-up's onVisibleChanged. PlasmaCore.AppletPopup is an Item here with only its visibility,
+# and the content loader stands after it as the pop-up's main item does in main.qml. So the pop-up's
+# visibility and the content's `open` follow popupOpen the way they do there, and `order` records
+# which of the two ran first. With `followPopupOpen` off, `opened` drives the content instead, the
+# other way round. The backend keeps its clipboard service: the history is this process's clipboard.
+
+
+def main_block(marker, after=None):
+    """The text of main.qml from `marker` (or after `after`) to where its braces balance."""
+    text = (UI / "main.qml").read_text(encoding="utf-8")
+    start = text.index(marker, text.index(after) if after else 0)
+    depth, opened = 0, text.index("{", start)
+    for at in range(opened, len(text)):
+        if text[at] == "{":
+            depth += 1
+        elif text[at] == "}":
+            depth -= 1
+            if depth == 0:
+                return text[start:at + 1].rstrip()
+    raise AssertionError("main.qml: unbalanced block at " + marker)
+
+
+SHEET_POPUP = """
+import QtQuick
+import "%(ui)s"
+import "%(ui)s/components"
+import "%(ui)s/../code/clipboard.js" as Clip
+
+Item {
+    id: root
+    width: 420
+    height: 780
+    property bool keepClipboardService: true
+    property bool popupOpen: false
+    property bool contentWanted: false
+    property string requestedPage: ""
+    property bool clipboardWaiting: false
+    property bool notificationsSeen: false
+    property bool centreOpen: false
+    property double openStarted: 0
+    // Which ran first when popupOpen last flipped: "visible" (the pop-up's visibility moved the
+    // focus) or "open" (the content's open changed).
+    property var order: []
+    // main.qml binds the content's open to popupOpen. The other order: `opened` drives it.
+    property bool followPopupOpen: true
+    property bool opened: false
+    readonly property PopupContent popupContent: contentLoader.item as PopupContent
+    readonly property Backend qsBackend: backend
+    readonly property var replies: []
+    property int requests: 0
+    function reply(code: int, output: string): void { root.replies.shift()(code, output); }
+    function checkAgain(): void { backend.presentation.refresh(); }
+    function closeNotificationCentre(): void {}
+    function placeAnchor(): void {}
+    function fitWindow(): void {}
+    QtObject {
+        id: runner
+        function run(command, callback): void { root.requests += 1; root.replies.push(callback); }
+    }
+    Backend {
+        id: backend
+        objectName: "backend"
+        leader: false
+        popupOpen: root.popupOpen
+        // The probe scripts the helper's answers, so the command runner is never asked.
+        Component.onCompleted: presentation.execService = runner
+        onCloseRequested: root.setPopupOpen(false)
+    }
+    Timer { id: policyRefresh }
+
+%(on_popup_open_changed)s
+%(reset_page)s
+%(close_sync)s
+%(set_popup_open)s
+%(show_clipboard)s
+%(clipboard_loaded)s
+%(clipboard_connections)s
+
+    // The pop-up comes first, as in main.qml: its visibility is bound to popupOpen before the
+    // content's open is.
+    Item {
+        id: popup
+        objectName: "popup"
+        visible: root.popupOpen && contentLoader.status === Loader.Ready
+        function requestActivate(): void {}
+%(popup_visible_changed)s
+    }
+    Loader {
+        id: contentLoader
+        active: root.contentWanted
+        asynchronous: true
+        focus: true
+        sourceComponent: PopupContent {
+            id: sheet
+            objectName: "popupContent"
+            backend: root.qsBackend
+            open: root.followPopupOpen ? root.popupOpen : root.opened
+            outerWidth: 356
+            maxOuterHeight: 760
+            Connections {
+                target: popup
+                function onVisibleChanged() { root.order.push("visible") }
+            }
+            Connections {
+                target: sheet
+                function onOpenChanged() { root.order.push("open") }
+            }
+        }
+    }
+}
+"""
+
+QUICK_REOPEN_PROBE = r"""
+import atexit
+import os
+import subprocess
+import time
+QTest.qWait(200)
+backend = root.findChild(QObject, "backend")
+clipboard = backend.property("clipboard")
+# A plain-text copy from the sheet (a snippet, a row's Plain text) goes to Klipper over D-Bus: a
+# stand-in on the private bus writes down what it is asked to put on the clipboard.
+copies = Path(os.environ["HOME"], "klipper-copies.txt")
+klipper = subprocess.Popen([sys.executable, "-c", '''
+import dbus, dbus.service
+from dbus.mainloop.glib import DBusGMainLoop
+from gi.repository import GLib
+DBusGMainLoop(set_as_default=True)
+bus = dbus.SessionBus()
+name = dbus.service.BusName("org.kde.klipper", bus)
+class Klipper(dbus.service.Object):
+    @dbus.service.method("org.kde.klipper.klipper", in_signature="s")
+    def setClipboardContents(self, text):
+        open(%r, "a").write(text + "\\n")
+Klipper(bus, "/klipper")
+print("ready", flush=True)
+GLib.MainLoop().run()
+''' % str(copies)], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+assert klipper.stdout.readline().strip() == "ready"
+atexit.register(klipper.terminate)
+import dbus
+session = dbus.SessionBus()
+
+
+def wait_until(predicate, message, seconds=5.0):
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        QTest.qWait(20)
+        if predicate():
+            return
+    raise AssertionError(message)
+
+
+def reply(data, code=0):
+    QMetaObject.invokeMethod(root, "reply", Q_ARG(int, code), Q_ARG(str, json.dumps(data)))
+    QTest.qWait(30)
+
+
+def order_steps():
+    # What ran when popupOpen last flipped, as text.
+    value = root.property("order")
+    return [str(step) for step in (value.toVariant() if hasattr(value, "toVariant") else value)]
+
+
+def focus_within(item):
+    # The focus is in `item` or below it (a list gives it to its current row).
+    at = view.activeFocusItem()
+    while at is not None and not same_item(at, item):
+        at = at.parentItem()
+    return at is not None
+
+
+def open_sheet():
+    before = int(root.property("requests"))
+    QMetaObject.invokeMethod(root, "showClipboard", Q_ARG(bool, True))
+    wait_until(lambda: bool(root.property("popupOpen")) and root.findChild(QQuickItem, "popupContent") is not None
+               and root.findChild(QQuickItem, "popupContent").property("pageItem") is not None,
+               "the sheet did not open")
+    # Presentation is off for all of this: each opening asks, and each answer says Off.
+    wait_until(lambda: int(root.property("requests")) > before, "the opening check was not asked")
+    reply({"active": False})
+
+
+wait_until(lambda: clipboard.property("available") is True, "the backend's clipboard service did not load")
+wait_until(lambda: session.name_has_owner("org.kde.klipper"), "the Klipper stand-in did not take its name")
+newest, older = "SYNTHETIC newest entry 4f2c", "SYNTHETIC older entry"
+for text in (older, newest):
+    app.clipboard().setText(text)
+    QTest.qWait(150)
+service = clipboard.property("service")
+wait_until(lambda: service.property("sourceCount") >= 2, "the history did not take the entries")
+backend.setProperty("clipboardSnippets", json.dumps([{"id": "s1", "title": "Synthetic snippet", "tags": [],
+                                                      "body": "snippet body 9a"}]))
+open_sheet()
+# Looked up through the object tree, not by walking the items: inside the sheet's search field
+# (Plasma's SearchField) there is an item whose wrapper aborts the process here (PySide 6.12.1).
+page = root.findChild(QQuickItem, "popupContent").property("pageItem")
+find = lambda name: next((i for i in page.findChildren(QQuickItem, name) if i.isVisible()), None)
+assert backend.property("clipboardProtected") is False and page.property("covered") is False
+history = find("clipboardList")
+assert history is not None and history.property("count") >= 2
+passed("with Presentation off, the sheet opened through main.qml's code shows the history")
+
+
+def quick_reopen(arrange, reset_first, what):
+    # Closes the sheet on what `arrange` left it, and opens it again at once: before resetPage
+    # (300 ms) puts the page back, so backend.page stays "clipboard" and no page change resets it.
+    if not bool(root.property("popupOpen")):
+        open_sheet()
+    arrange()
+    if reset_first:
+        root.setProperty("followPopupOpen", False)
+        root.setProperty("opened", False)
+    QMetaObject.invokeMethod(root, "showClipboard", Q_ARG(bool, False))
+    QTest.qWait(30)
+    assert not bool(root.property("popupOpen")) and backend.property("page") == "clipboard", "the sheet closed on its page"
+    root.setProperty("order", [])
+    if reset_first:
+        root.setProperty("opened", True)
+    asked = int(root.property("requests"))
+    QMetaObject.invokeMethod(root, "showClipboard", Q_ARG(bool, True))
+    QTest.qWait(40)
+    # The opening check, as every opening asks it, answered Off at once: the state was Off already.
+    if int(root.property("requests")) > asked:
+        reply({"active": False})
+    assert backend.property("page") == "clipboard", "the quick reopen found the page put back (resetPage ran)"
+    order = order_steps()
+    expected = ["open", "visible"] if reset_first else ["visible", "open"]
+    assert order == expected, "the stand-in must give the %s order first (%r)" % (expected[0], order)
+    # The sheet's first focus item is the history list, visible, and the focus is in it.
+    first = page.property("firstFocusItem")
+    same = focus_within(first)
+    focused_visible = first is not None and first.isVisible() and same_item(first, find("clipboardList"))
+    copies.write_text("")
+    QTest.keyClick(view, Qt.Key_Return)
+    QTest.qWait(150)
+    copied_plain = copies.read_text()
+    assert same and focused_visible and page.property("activeTab") == "all" and page.property("mode") == "list", (
+        "after the quick reopen the focus must be on the visible history of the reset sheet (%s: "
+        "activeTab %r, mode %r, focus in the first focus item %r, that item is the visible history %r)"
+        % (what, page.property("activeTab"), page.property("mode"), same, focused_visible))
+    # Choosing from the history moves the entry in Klipper's own model; a hidden snippet would
+    # go out as a plain-text copy instead.
+    assert app.clipboard().text() == newest and copied_plain == "", (
+        "after the quick reopen Enter must choose what was copied last from the history, not copy "
+        "something hidden as plain text (%s: clipboard %r, plain-text copy %r)"
+        % (what, app.clipboard().text(), copied_plain))
+    assert not bool(root.property("popupOpen")), "... and close the sheet (%s)" % what
+
+
+def on_snippets():
+    QMetaObject.invokeMethod(find("clipboardTab-snippets"), "clicked")
+    QTest.qWait(60)
+    find("snippetsList").forceActiveFocus()
+    QTest.qWait(30)
+    assert page.property("activeTab") == "snippets" and find("snippetsList").property("activeFocus")
+
+
+def in_editor():
+    QMetaObject.invokeMethod(page, "openMode", Q_ARG(str, "edit"), Q_ARG(int, 0))
+    QTest.qWait(80)
+    assert find("clipboardEditor") is not None and find("clipboardEditor").property("activeFocus")
+
+
+# main.qml's order, as the stand-in gives it: the pop-up's visibility moves the focus, then the
+# content's open is set.
+quick_reopen(on_snippets, False, "Snippets tab active, main.qml's order")
+passed("in main.qml's order (the pop-up's visibility moves the focus, then the content's open is set), "
+       "a quick reopen from the Snippets tab puts the focus on the visible history, and Enter chooses the newest entry")
+quick_reopen(in_editor, False, "editor open, main.qml's order")
+passed("in main.qml's order, a quick reopen from the editor puts the focus on the visible history, "
+       "and Enter chooses the newest entry")
+# The other order: the content's open is set, then the pop-up's visibility moves the focus.
+quick_reopen(on_snippets, True, "Snippets tab active, the other order")
+quick_reopen(in_editor, True, "editor open, the other order")
+passed("with the content's open set before the pop-up's visibility, the same holds")
+assert klipper.poll() is None, "the Klipper stand-in left before the probe ended"
+view.close()
+print("PROBE_OK")
+"""
+
+
+def test_clipboard_quick_reopen():
+    """The sheet reopened by Meta+V within the 300 ms before resetPage puts its page back: the page
+    does not change, so the content's own page sync does not run; the sheet still starts reset,
+    with the focus on what it shows, in main.qml's order and in the other one."""
+    blocks = {
+        name: main_block(marker, after)
+        for name, marker, after in (
+            ("set_popup_open", "function setPopupOpen(open: bool)", None),
+            ("show_clipboard", "function showClipboard(open: bool)", None),
+            ("clipboard_loaded", "function clipboardLoaded(): void", None),
+            ("clipboard_connections", "Connections {\n        target: backend.clipboard", None),
+            ("on_popup_open_changed", "onPopupOpenChanged: {", None),
+            ("reset_page", "Timer {\n        id: resetPage", None),
+            ("close_sync", "Timer {\n        id: closeSync", None),
+            ("popup_visible_changed", "onVisibleChanged: {", "id: popup\n"),
+        )
+    }
+    result = run_probe(SHEET_POPUP % dict(blocks, ui=UI.as_uri()), 420, 8, True, False, "the real sheet",
+                       QUICK_REOPEN_PROBE)
+    probe_passed(result, "the quick reopen through main.qml's own code passes")
+
+
+test_clipboard_quick_reopen()
 
 # Verify the real staged Backend.qml exposes callable toggle() on every toggle target called by
 # performRequest(), immediately with popupOpen === false (before any popup is ever created).

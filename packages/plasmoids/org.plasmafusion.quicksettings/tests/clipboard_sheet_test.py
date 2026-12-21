@@ -1227,9 +1227,8 @@ for key, modifiers in ((Qt.Key_Up, Qt.NoModifier), (Qt.Key_Down, Qt.NoModifier),
 type_text("secret")
 QTest.qWait(50)
 check(root.property("closes") == closes_shown and rows() == history_shown and app.clipboard().text() == MARK
-      and page.property("mode") == "list" and search.property("text") == "" and page.property("covered") is True
-      and page.property("covered") is True,
-      "covered: arrows, Delete, Menu, Ctrl+F, Backspace, typing, Alt+1 and Alt+9 and Escape do nothing "
+      and page.property("mode") == "list" and search.property("text") == "" and page.property("covered") is True,
+      "covered: arrows, Delete, Menu, Ctrl+F, Backspace, typing, Alt+1 and Alt+2 and Escape do nothing "
       "(closes %r, rows %s, clipboard %r, mode %r, search %r, covered %r)"
       % (root.property("closes") - closes_shown, "same" if rows() == history_shown else "changed",
          app.clipboard().text()[:40], page.property("mode"), search.property("text"), page.property("covered")))
@@ -1247,7 +1246,6 @@ QTest.keyClick(view, Qt.Key_Tab)
 check(same_item(view.activeFocusItem(), back), "covered: Tab from outside the controls reaches Back, and no covered control")
 QTest.keyClick(view, Qt.Key_Tab)
 check(same_item(view.activeFocusItem(), reveal), "covered: ... then Reveal once")
-
 
 
 def reveal_now():
@@ -1385,11 +1383,35 @@ cover_is_complete("covered actions", first)
 check(row_at(0) is None and "Klipper's actions" not in sheet_text() and root.property("closes") == closes_before,
       "covered: the row with its open actions is not made, and so is the way to Klipper's actions menu")
 
+# The QR page where the QR view cannot load (Prison's module missing): there is no view to
+# focus, so the page's back button has the focus, also after a cover; Escape returns to the list.
+reveal_now()
+QTest.keyClick(view, Qt.Key_Escape)
+QTest.qWait(80)
+qr_loader = root.findChild(QQuickItem, "clipboardQrLoader")
+qr_loader.setProperty("source", "NoQrViewHere.qml")
+call(page, "openMode", "qr", 0)
+QTest.qWait(150)
+back = visible_buttons()[0]
+# (The loader's status enum does not reach Python; an unloaded view has no item.)
+check(qr_loader.property("item") is None and page.property("mode") == "qr" and back.isVisible()
+      and same_item(page.property("modeFocus"), back) and back.property("activeFocus"),
+      "the QR page without its view gives the focus to the back button")
+root.setProperty("protection", 9)
+first = frame()
+reveal_now()
+back = visible_buttons()[0]
+check(same_item(page.property("modeFocus"), back) and back.property("activeFocus") and back.isVisible(),
+      "... also when the QR page comes back from a cover")
+QTest.keyClick(view, Qt.Key_Escape)
+QTest.qWait(80)
+check(page.property("mode") == "list" and lst.property("activeFocus"), "... and Escape returns to the list with the focus")
+
 # A cold open while covered: the first frame is the cover. The page is new, as at the sheet's
 # first opening, so the items are looked up again.
 root.setProperty("pageShown", False)
 QTest.qWait(60)
-root.setProperty("protection", 9)
+root.setProperty("protection", 10)
 root.setProperty("pageShown", True)
 page = root.findChild(QQuickItem, "clipboardPage")
 lst = root.findChild(QQuickItem, "clipboardList")

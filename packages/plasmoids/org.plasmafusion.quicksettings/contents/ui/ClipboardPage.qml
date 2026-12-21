@@ -1531,12 +1531,20 @@ ColumnLayout {
     // ClipboardQrView.qml needs Prison's QML module; without it the Loader fails and a note says so.
     Loader {
         id: qrLoader
+        objectName: "clipboardQrLoader"
         Layout.fillWidth: true
         Layout.fillHeight: true
         Layout.preferredHeight: page.metrics.px(280)
         active: page.mode === "qr" && !page.covered
         visible: active
         source: "ClipboardQrView.qml"
+        // Without the module there is no QR view to focus: the page shows its back button first.
+        onStatusChanged: {
+            if (status === Loader.Error) {
+                page.modeFocus = header.backButton;
+                Qt.callLater(() => page.refocus());
+            }
+        }
         onLoaded: {
             item.pal = Qt.binding(() => page.pal);
             item.metrics = Qt.binding(() => page.metrics);
