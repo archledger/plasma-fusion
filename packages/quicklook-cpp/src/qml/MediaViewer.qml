@@ -192,7 +192,8 @@ Item {
         const preserveSeekTarget = (elapsedSinceSeek >= 0 && elapsedSinceSeek <= 150)
             ? pendingSeekTarget
             : -1;
-        pendingSeekTarget = -1;
+        // Keep the target until its window expires: the seek restored below is still pending, so a
+        // further switch inside the window must restore it again.
         // Qt's Linux FFmpeg and GStreamer backends update activeAudioTrack synchronously without
         // emitting activeTracksChanged, so read back the real index immediately.
         player.activeAudioTrack = index;

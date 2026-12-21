@@ -667,6 +667,20 @@ private Q_SLOTS:
         QVERIFY2(span.reached, "Preserved seek failed to advance to >= 2000 ms within 1000 ms");
         QCOMPARE(playbackState(player), QStringLiteral("PlayingState"));
 
+        // A second switch inside the seek's 150 ms window: the seek restored by the first switch is
+        // still pending, so the second switch can snap back to the pre-seek position as well.
+        QVERIFY(sliderSeek(slider, 1800.0));
+        player->setProperty("position", 300);
+        QVERIFY(QMetaObject::invokeMethod(viewer, "selectAudioTrack", Q_ARG(int, 0)));
+        player->setProperty("position", 300);
+        QVERIFY(QMetaObject::invokeMethod(viewer, "selectAudioTrack", Q_ARG(int, 2)));
+        QCOMPARE(viewer->property("selectedAudioTrack").toInt(), 2);
+        span = observePlaying(player, 2000.0, 0, 1000);
+        QVERIFY2(span.lowest >= 1750.0,
+                 qPrintable(QStringLiteral("User seek was not preserved after a second switch in the seek window: observed=%1").arg(span.lowest)));
+        QVERIFY2(span.reached, "Seek restored by the second switch failed to advance to >= 2000 ms within 1000 ms");
+        QCOMPARE(playbackState(player), QStringLiteral("PlayingState"));
+
         // Settled switch (> 150 ms after any user seek) must not issue an unconditional second seek.
         QTest::qWait(200);
         player->setProperty("position", 500);

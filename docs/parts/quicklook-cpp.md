@@ -144,8 +144,9 @@ properties without external probing tools or custom container parsers:
   position. `MediaViewer.qml` routes slider seeks through `seekTo()` and re-applies only a
   just-requested user seek within an observed 150 ms short-seek window (`Date.now()`, cleared on
   playback state or item changes; a backward wall-clock step or longer gap falls back to normal
-  switching with no extra seek) after a successful track change, leaving settled playing and paused
-  switches with no extra seek and no forced playback. A track change more than 150 ms after a seek
+  switching with no extra seek) after a successful track change, and again after a further switch
+  inside the window because the restored seek is still pending. Settled playing and paused
+  switches get no extra seek and no forced playback. A track change more than 150 ms after a seek
   that is still pending does not go back to it.
 
 ## Build
@@ -209,9 +210,10 @@ wrapped with its QML modules). The main package recommends it (Arch: optdepends)
   switches tracks in the same turn. It samples for 500 to 1200 ms, requiring at least 200 ms
   of progress from the position measured just after seeking. No sample may fall more than
   50 ms behind that position, and the last must be below 2900 ms. A separate test forces
-  a jump back to 300 ms to check that the switch restores a fresh seek. A paused switch
-  to the silent track keeps the exact position and state, an out-of-range index keeps the
-  selection, and the next file starts on its first track. Other checks cover real
+  a jump back to 300 ms to check that the switch restores a fresh seek, and again after a
+  second switch inside the 150 ms window. A paused switch to the silent track keeps the
+  exact position and state, an out-of-range index keeps the selection, and the next file
+  starts on its first track. Other checks cover real
   `bad-track.mka` codec-rejection handling without false selection and its recovery after moving
   away and back, open-menu model stability and in-place item reset, supplementary-Unicode title
   truncation in `recording-unicode.mka`, the selector's accessible name and current track through
