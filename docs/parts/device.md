@@ -83,6 +83,12 @@ start, every widget counted), the panel's edge, and Plasma's screen number count
 need not match the order Display Configuration shows. A panel whose edge or screen is not one the
 export gives gets the message without a place. A kept Quick Key with a lone surrogate escape gets
 the escape back, as the launcher writes it.
+
+Quick Keys nested up to that limit of 1024 are read on Python 3.12 or later, which counts the JSON
+module's nesting against a limit of its own (1500 in CPython 3.12.0, 10000 in later 3.12 and in
+3.13 release builds on Linux), not against `sys.getrecursionlimit()`. An earlier interpreter raises
+`RecursionError` near its recursion limit of 1000, and the copy is refused the same way, never
+shared with a set's reference kept. Every packaged target ships Python 3.12 or later.
 `--include-snippets` and `--include-workspace-sets` keep either section. They need
 `--for-sharing`, and with `--section` they need that section named too; `--for-sharing --section
 snippets` or `--section workspace-sets` without them also exits 2 before anything is read or

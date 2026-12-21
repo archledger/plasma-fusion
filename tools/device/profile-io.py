@@ -3340,7 +3340,10 @@ def _sharing_setting_name(wtype, key, place=None):
 
 # Python's json takes what Qt's JSON parser (the settings module's copy for sharing) refuses: NaN
 # and Infinity, numbers beyond a double's range, too large or a non-zero one that rounds to 0, and
-# nesting deeper than QT_JSON_NESTING_LIMIT (far deeper, it raises RecursionError).
+# nesting deeper than QT_JSON_NESTING_LIMIT. CPython 3.12 and later read up to that limit, counting
+# the parser's nesting against a limit of its own, far above it. An earlier interpreter counts the
+# nesting against sys.getrecursionlimit() (1000), raises RecursionError near Qt's limit and so
+# fails closed: the copy is refused, never shared with a Workspace Set's reference kept.
 def _refuse_json_constant(name):
     raise ValueError(f"{name} is not a JSON number")
 
