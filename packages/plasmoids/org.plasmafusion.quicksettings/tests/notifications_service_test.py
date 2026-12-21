@@ -240,6 +240,27 @@ check(quiet.property("active") and quiet.property("untimed"), "Until I end it ha
 call(root, "cancelQuiet")
 wait_for(lambda: not quiet.property("active"), "Manual cancellation left a running session")
 check(not quiet.property("paused") and not service.property("inhibitedByApp"), "Manual cancellation stays off")
+# A paused session holds no request, so global Off leaves the remaining time and never resumes it,
+# also when Off revokes the request while Pause's UnInhibit is still in flight.
+session("start", 60)
+wait_for(lambda: quiet.property("active"), "Quiet Session did not start before Pause")
+call(quiet, "pause")
+pending = quiet.property("busy")
+call(root, "cancelQuiet")
+wait_for(lambda: not quiet.property("busy"), "Pause never finished after global Off")
+QTest.qWait(200)
+check(pending and quiet.property("paused") and not quiet.property("active") and quiet.property("remainingMs") > 0
+      and not service.property("inhibitedByApp"), "Global Off during a pending Pause keeps the paused remainder")
+session("end")
+session("start", 60)
+wait_for(lambda: quiet.property("active"), "Quiet Session did not start before Pause")
+session("pause")
+left = quiet.property("remainingMs")
+call(root, "cancelQuiet")
+QTest.qWait(200)
+check(quiet.property("paused") and not quiet.property("active") and quiet.property("remainingMs") == left
+      and not service.property("inhibitedByApp"), "Global Off after Pause keeps the remainder without resuming")
+session("end")
 session("start", 60)
 actual_owner = quiet.property("owner")
 quiet.setProperty("owner", ":99999.99999")
