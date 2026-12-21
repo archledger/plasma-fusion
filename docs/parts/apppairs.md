@@ -284,10 +284,11 @@ dock-pinned pairs stay completely untouched and continue to run through `plasma-
   never through Apply: a placement script from before reviews would place every window a
   request sent to Apply names. The helper writes the request to
   `$XDG_RUNTIME_DIR/plasmafusion-workspacesets-review.ini` and refuses a runtime directory that
-  is unset, relative, owned by someone else or open to group or others. KWin answers in the
-  same file, and the helper deletes it once it has the reply or gives up after 1 s. KWin
-  answers only an unexpired request whose payload repeats its nonce. It reads windows,
-  displays, desktops, desktop layouts and pending Opens, and changes none of them. The
+  is unset, relative, owned by someone else or open to group or others. The request is made
+  under the review lock and expires 1 s after it is written; the helper waits that long and
+  0.25 s more for KWin's answer in the same file, then deletes the file. KWin answers only an
+  unexpired request whose payload repeats its nonce. It reads windows, displays, desktops,
+  desktop layouts and pending Opens, and changes none of them. The
   handles and the windows they stand for stay in KWin's memory: the newest 4 reviews, for
   2 minutes each. The helper checks every field of the reply before printing it.
 - On apply, `plasmafusion-placement` ensures target virtual desktops (`1..25`), resolves target
@@ -325,8 +326,9 @@ dock-pinned pairs stay completely untouched and continue to run through `plasma-
   `--new` launch + shell-free `.desktop` `Exec=` fallback (including an entry moved during
   `kstart`), mixed launch outcomes, twelve over-long IDs, missing displays, stale and legacy
   replies, reviews (the review action alone, no apply file, launch or leftover request, a
-  private runtime directory, a KWin without reviews, and replies outside the format), and
-  `--help` / unknown-flag guards.
+  private runtime directory, a KWin without reviews, replies outside the format, a request
+  that expires with the wait from when it is written, late replies and replies to another
+  request), and `--help` / unknown-flag guards.
 - `packages/kwin/tests/workspace-sets.test.js` (build `80-kwin.sh` & CI `build`): pure JS tests for
   plan parsing/expiry, multi-identity 1-to-1 window matching, clamped slot geometry, eligible
   window capture, and reviews (slot statuses, window states, bounded lists, unique handles,

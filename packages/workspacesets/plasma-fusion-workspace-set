@@ -95,7 +95,10 @@ SHORTCUT_REVIEW = "Plasma Fusion: Review Workspace Set"
 
 REVIEW_FILE = "plasmafusion-workspacesets-review.ini"
 REVIEW_LOCK = "plasmafusion-workspacesets-review.lock"
-REVIEW_REQUEST_TTL_MS = 5000
+# KWin answers a request until it expires, this long after it is written; the helper waits a
+# little longer, so a reply is never written after the request is gone.
+REVIEW_WAIT_MS = 1000
+REVIEW_GRACE_S = 0.25
 # KWin's reply: at most 12 slots of 8 windows each, well inside this.
 REVIEW_REPLY_RESERVE = 64 * 1024
 MAX_REVIEW_TTL_MS = 10 * 60 * 1000
@@ -104,7 +107,8 @@ MAX_REVIEW_OMITTED = 10000
 REVIEW_TOKEN_RE = re.compile(r"^[0-9a-f]{24}$")
 REVIEW_HANDLE_RE = re.compile(r"^[0-9a-f]{16}$")
 REVIEW_STATUSES = frozenset({"placed", "elsewhere", "waiting", "missing", "unavailable"})
-CANDIDATE_STATES = frozenset({"movable", "tiled", "fullscreen", "multi-desktop", "held", "indistinguishable"})
+CANDIDATE_STATES = frozenset({"movable", "tiled", "fullscreen", "multi-desktop", "keep-above", "held",
+                              "indistinguishable", "ambiguous"})
 SELECTABLE_STATES = frozenset({"movable", "tiled"})
 REVIEW_UNAVAILABLE = {
     "transport": "no private runtime directory (XDG_RUNTIME_DIR) for KWin's reply",
@@ -1332,48 +1336,60 @@ def validate_review_reply(raw: object, ws: dict[str, object], now_ms: int) -> di
     return {"token": reply["token"], "expiresAtMs": expires, "slots": slots}
 
 
+def review_payload(ws: dict[str, object], apps: list[dict[str, object]], nonce: str, expires_ms: int) -> str:
+    """The review request as KWin reads it: Apply's plan format, without reuse."""
+    request = json.dumps(
+        {"nonce": nonce, "id": ws["id"], "expiresAtMs": expires_ms, "apps": apps},
+        separators=(",", ":"),
+        ensure_ascii=True,
+    )
+    return encode_qsettings_value(request)
+
+
+def review_apps(ws: dict[str, object], env_map: dict[str, str]) -> list[dict[str, object]]:
+    apps = ws["apps"]
+    assert isinstance(apps, list)
+    out: list[dict[str, object]] = []
+    for app in apps:
+        entry = dict(app)
+        wm_class = _desktop_startup_wm_class(str(app["desktopId"]), env_map)
+        if wm_class:
+            entry["wmClass"] = wm_class
+        out.append(entry)
+    return out
+
+
 def review_in_kwin(ws: dict[str, object], env: dict[str, str] | None = None) -> tuple[dict[str, object] | None, str]:
     """Ask the placement script how the set stands now. Returns (review, "") or (None, reason)."""
     env_map = dict(os.environ) if env is None else dict(env)
     runtime = private_runtime_dir(env_map)
     if runtime is None:
         return None, "transport"
-    apps = ws["apps"]
-    assert isinstance(apps, list)
-    ipc_apps: list[dict[str, object]] = []
-    for app in apps:
-        entry = dict(app)
-        wm_class = _desktop_startup_wm_class(str(app["desktopId"]), env_map)
-        if wm_class:
-            entry["wmClass"] = wm_class
-        ipc_apps.append(entry)
-    nonce = secrets.token_hex(12)
-    request = json.dumps(
-        {"nonce": nonce, "id": ws["id"], "expiresAtMs": int(time.time() * 1000) + REVIEW_REQUEST_TTL_MS,
-         "apps": ipc_apps},
-        separators=(",", ":"),
-        ensure_ascii=True,
-    )
-    payload = encode_qsettings_value(request)
-    if len(payload) + REVIEW_REPLY_RESERVE > MAX_IPC_BYTES:
+    apps = review_apps(ws, env_map)
+    # The nonce and the time have fixed widths, so this is the size of the real request.
+    if len(review_payload(ws, apps, "0" * 24, int(time.time() * 1000))) + REVIEW_REPLY_RESERVE > MAX_IPC_BYTES:
         raise ValueError("workspace set is too large to review; shorten its desktop IDs")
     try:
         with _ipc_lock(runtime / REVIEW_LOCK):
-            return _review_exchange(runtime / REVIEW_FILE, nonce, payload, ws, env_map)
+            return _review_exchange(runtime / REVIEW_FILE, ws, apps, env_map)
     except (OSError, ValueError):
         return None, "transport"
 
 
-def _review_exchange(ipc: Path, nonce: str, payload: str, ws: dict[str, object],
+def _review_exchange(ipc: Path, ws: dict[str, object], apps: list[dict[str, object]],
                      env_map: dict[str, str]) -> tuple[dict[str, object] | None, str]:
     try:
+        # Made only now, under the lock: a request that waited for another review is not stale.
+        nonce = secrets.token_hex(12)
+        written = time.monotonic()
+        payload = review_payload(ws, apps, nonce, int(time.time() * 1000) + REVIEW_WAIT_MS)
         try:
             write_ipc_section(ipc, "Review", {"Nonce": nonce, "Payload": payload})
         except (OSError, ValueError):
             return None, "transport"
         if not invoke_kwin_shortcut(SHORTCUT_REVIEW, env_map):
             return None, "kwin"
-        deadline = time.monotonic() + APPLY_ACK_TIMEOUT_S
+        deadline = written + REVIEW_WAIT_MS / 1000 + REVIEW_GRACE_S
         while True:
             try:
                 section = read_ipc_sections(ipc).get("Review", {})

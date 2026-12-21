@@ -886,15 +886,37 @@ with ini.open("a") as f:
 
     REVIEW_ACTION = "Plasma Fusion: Review Workspace Set"
 
-    def fake_review_kwin(self, reply: dict | None) -> Path:
-        """busctl standing in for a KWin whose script answers reviews (reply) or predates them (None)."""
+    # Appends KWin's late reply only while the request is still there: KWin answers only
+    # unexpired requests, and the helper removes its request when it stops waiting.
+    REPLY_WRITER = """
+import os, sys, time
+from pathlib import Path
+ini, line, delay, done = sys.argv[1], sys.argv[2], float(sys.argv[3]), Path(sys.argv[4])
+time.sleep(delay)
+try:
+    fd = os.open(ini, os.O_WRONLY | os.O_APPEND)
+    try:
+        os.write(fd, line.encode("utf-8"))
+    finally:
+        os.close(fd)
+except FileNotFoundError:
+    pass
+finally:
+    done.write_text("", encoding="utf-8")
+"""
+
+    def fake_review_kwin(self, reply: dict | None, delay: float = 0.0, reply_nonce: str = "") -> Path:
+        """busctl standing in for a KWin whose script answers reviews (reply) or predates them
+        (None). With delay, the answer comes that many seconds later; with reply_nonce, it
+        answers some other request."""
         calls = self.root / "busctl.log"
         canned = self.root / "review-reply.json"
         if reply is not None:
             canned.write_text(json.dumps(reply), encoding="utf-8")
         make_executable(self.bin_dir / "busctl", f"""#!{sys.executable}
-import json, sys, time
+import json, subprocess, sys, time
 from pathlib import Path
+invoked = int(time.time() * 1000)
 with open({str(calls)!r}, "a", encoding="utf-8") as log:
     log.write(json.dumps(sys.argv[1:]) + "\\n")
 canned = Path({str(canned)!r})
@@ -903,14 +925,34 @@ if sys.argv[-1] != {self.REVIEW_ACTION!r} or not canned.exists():
 ini = Path({str(self.runtime_dir / "plasmafusion-workspacesets-review.ini")!r})
 text = ini.read_text(encoding="utf-8")
 Path({str(self.root / "review-request.ini")!r}).write_text(text, encoding="utf-8")
-nonce = next(line[6:] for line in text.splitlines() if line.startswith("Nonce="))
+Path({str(self.root / "busctl-invoked-ms")!r}).write_text(str(invoked), encoding="utf-8")
+nonce = {reply_nonce!r} or next(line[6:] for line in text.splitlines() if line.startswith("Nonce="))
 reply = json.loads(canned.read_text(encoding="utf-8"))
 if reply.get("expiresAtMs") is None:
-    reply["expiresAtMs"] = int(time.time() * 1000) + 60000
-with ini.open("a", encoding="utf-8") as f:
-    f.write("Reply=" + json.dumps(json.dumps(reply, separators=(",", ":"))) + "\\nReplyNonce=" + nonce + "\\n")
+    reply["expiresAtMs"] = invoked + 60000
+line = "Reply=" + json.dumps(json.dumps(reply, separators=(",", ":"))) + "\\nReplyNonce=" + nonce + "\\n"
+if {delay!r} <= 0:
+    with ini.open("a", encoding="utf-8") as f:
+        f.write(line)
+else:
+    subprocess.Popen([sys.executable, "-c", {self.REPLY_WRITER!r}, str(ini), line, {str(delay)!r},
+                      {str(self.root / "reply-writer.done")!r}],
+                     start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                     stderr=subprocess.DEVNULL)
 """)
         return calls
+
+    def wait_for_reply_writer(self) -> None:
+        done = self.root / "reply-writer.done"
+        deadline = time.monotonic() + 10
+        while not done.exists():
+            self.assertLess(time.monotonic(), deadline, "the late reply writer never finished")
+            time.sleep(0.05)
+
+    def sent_review_request(self) -> dict:
+        helper = load_helper()
+        request = helper.read_ipc_sections(self.root / "review-request.ini")["Review"]
+        return json.loads(helper.decode_qsettings_value(request["Payload"]))
 
     def save_two_editors(self) -> None:
         self.install_entry("org.kde.kate.desktop")
@@ -925,8 +967,11 @@ with ini.open("a", encoding="utf-8") as f:
                    "x": 0, "y": 0, "width": 50, "height": 100, "state": "movable"}
         pinned = {"handle": None, "display": "eDP-1", "desktop": None,
                   "x": 50, "y": 0, "width": 50, "height": 100, "state": "multi-desktop"}
+        on_top = dict(movable, handle=None, display="DP-1", state="keep-above")
+        unsure = dict(movable, handle=None, x=25, state="ambiguous")
         return {"token": "a" * 24, "expiresAtMs": None, "slots": [
-            {"index": 0, "status": "elsewhere", "target": target, "candidates": [movable, pinned], "omitted": 0},
+            {"index": 0, "status": "elsewhere", "target": target, "candidates": [movable, pinned, on_top, unsure],
+             "omitted": 0},
             {"index": 1, "status": "waiting", "target": dict(target), "candidates": [dict(movable, handle=None)],
              "omitted": 0},
         ]}
@@ -973,6 +1018,8 @@ with ini.open("a", encoding="utf-8") as f:
         self.assertIn("1. org.kde.kate.desktop on DP-1, desktop 1: elsewhere", plain.stdout)
         self.assertIn("eDP-1, desktop 1, at 0,0 50x100%: movable [0123456789abcdef]", plain.stdout)
         self.assertIn("eDP-1, several desktops, at 50,0 50x100%: multi-desktop", plain.stdout)
+        self.assertIn("DP-1, desktop 1, at 0,0 50x100%: keep-above\n", plain.stdout)
+        self.assertIn("eDP-1, desktop 1, at 25,0 50x100%: ambiguous\n", plain.stdout)
         self.assertIn("2. org.kde.kate.desktop on DP-1, desktop 1: waiting", plain.stdout)
 
     def test_review_is_unavailable_when_kwin_has_no_review_action(self) -> None:
@@ -1032,6 +1079,8 @@ with ini.open("a", encoding="utf-8") as f:
             ("a list as display", changed(lambda r: r["slots"][0]["target"].update(display=[]))),
             ("a handle while waiting", changed(lambda r: r["slots"][1]["candidates"][0].update(handle="fedcba9876543210"))),
             ("a handle for a blocked window", changed(lambda r: r["slots"][0]["candidates"][1].update(handle="fedcba9876543210"))),
+            ("a handle for a window kept above", changed(lambda r: r["slots"][0]["candidates"][2].update(handle="fedcba9876543210"))),
+            ("a handle for an ambiguous window", changed(lambda r: r["slots"][0]["candidates"][3].update(handle="fedcba9876543210"))),
             ("a short token", changed(lambda r: r.update(token="abc"))),
             ("an expired review", changed(lambda r: r.update(expiresAtMs=now_ms - 1))),
             ("another target display", changed(lambda r: r["slots"][0]["target"].update(display="HDMI-9"))),
@@ -1044,6 +1093,60 @@ with ini.open("a", encoding="utf-8") as f:
                 self.assertEqual(result.returncode, 1, result.stdout)
                 self.assertEqual(json.loads(result.stdout), {"available": False, "reason": "reply"})
                 self.assertNotIn("secret", result.stdout + result.stderr)
+
+    def test_review_request_lives_as_long_as_the_wait_from_when_it_is_written(self) -> None:
+        # KWin answers until the request expires; the helper waits that long and a little more.
+        # Another review holds the lock first, so a request made before the lock would be stale.
+        self.save_two_editors()
+        self.fake_review_kwin(self.two_editor_reply())
+        lock = self.runtime_dir / "plasmafusion-workspacesets-review.lock"
+        fd = os.open(lock, os.O_CREAT | os.O_RDWR, 0o600)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            env = dict(self.env)
+            proc = subprocess.Popen([str(HELPER_PATH), "review", "dock", "--json"], env=env, stdin=subprocess.DEVNULL,
+                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            time.sleep(1.2)
+            fcntl.flock(fd, fcntl.LOCK_UN)
+            out, err = proc.communicate(timeout=15)
+        finally:
+            os.close(fd)
+        self.assertEqual(proc.returncode, 0, err)
+        self.assertTrue(json.loads(out)["available"])
+        invoked = int((self.root / "busctl-invoked-ms").read_text(encoding="utf-8"))
+        expires = self.sent_review_request()["expiresAtMs"]
+        self.assertGreater(expires, invoked, "the request is still valid when KWin is asked")
+        self.assertLessEqual(expires - invoked, 1000, "KWin may not answer after the helper stops waiting")
+
+    def test_review_takes_a_late_reply_before_its_request_expires(self) -> None:
+        self.save_two_editors()
+        self.fake_review_kwin(self.two_editor_reply(), delay=0.8)
+        result = self.run_cli("review", "dock", "--json")
+        self.wait_for_reply_writer()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(json.loads(result.stdout)["available"])
+        self.assertFalse((self.runtime_dir / "plasmafusion-workspacesets-review.ini").exists())
+
+    def test_review_stops_waiting_once_its_request_expired(self) -> None:
+        self.save_two_editors()
+        self.fake_review_kwin(self.two_editor_reply(), delay=2.0)
+        started = time.monotonic()
+        result = self.run_cli("review", "dock", "--json")
+        elapsed = time.monotonic() - started
+        self.wait_for_reply_writer()
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(json.loads(result.stdout), {"available": False, "reason": "timeout"})
+        self.assertLess(elapsed, 2.0, "the helper does not wait for a reply KWin may no longer send")
+        self.assertFalse((self.runtime_dir / "plasmafusion-workspacesets-review.ini").exists(),
+                         "a reply that comes too late finds no request and leaves nothing behind")
+
+    def test_review_ignores_a_reply_to_another_request(self) -> None:
+        self.save_two_editors()
+        self.fake_review_kwin(self.two_editor_reply(), reply_nonce="f" * 24)
+        result = self.run_cli("review", "dock", "--json")
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(json.loads(result.stdout), {"available": False, "reason": "timeout"})
+        self.assertFalse((self.runtime_dir / "plasmafusion-workspacesets-review.ini").exists())
 
     def test_review_of_an_unknown_set_asks_nothing(self) -> None:
         calls = self.fake_review_kwin(self.two_editor_reply())
