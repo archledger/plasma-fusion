@@ -97,11 +97,16 @@ Item {
             property bool desktopWindow: false
             property bool skipTaskbar: false
             property bool skipSwitcher: false
+            // KWin's Window.moveableAcrossScreens; a var, so the driver can make it unknown.
+            property var moveableAcrossScreens: true
             signal interactiveMoveResizeStarted()
             signal interactiveMoveResizeFinished()
             signal transientRestorationCompleted(rect restoredFrame)
             signal maximizedAboutToChange(int mode)
             signal maximizedChanged()
+            function setMaximize(vertically, horizontally) {
+                maximizeMode = (vertically ? 1 : 0) | (horizontally ? 2 : 0);
+            }
         }
     }
 
@@ -280,6 +285,9 @@ Item {
             w.moveable = extra.moveable !== false;
             w.keepAbove = !!extra.keepAbove;
             w.minimized = !!extra.minimized;
+            w.maximizeMode = 0;
+            w.moveableAcrossScreens = true;
+            w.activities = [];
             w.tile = extra.tile === undefined ? null : extra.tile;
             w.frameGeometry = Qt.rect(x, y, width, height);
         }
@@ -393,6 +401,7 @@ Item {
                 output: w.output ? w.output.name : null,
                 desktops: (w.desktops || []).map(d => d.id),
                 onAllDesktops: w.onAllDesktops,
+                activities: Array.from(w.activities || []),
                 fullScreen: w.fullScreen,
                 minimized: w.minimized,
                 maximizeMode: w.maximizeMode,

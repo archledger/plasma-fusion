@@ -605,12 +605,15 @@ A fourth sequence-less action, `Plasma Fusion: Retry Workspace Set`, carries out
 launches chosen from such a review, through
 `$XDG_RUNTIME_DIR/plasmafusion-workspacesets-retry.ini`. `WorkspaceSets.checkMove` and
 `checkLaunch` check each choice against a fresh reading of the windows just before it: the
-review's token and set, the slot the handle was offered for, the window as the review described
-it, and the slot's current status and tiling. A move puts that one window on the saved display
-and desktop as they are, with Open's placement guards and none of its tiling changes; a launch is
-only approved, for the helper to start, and held (`WorkspaceSets.holdLaunch`) so the slot shows
-`waiting` and gets no second launch. It answers each request once and only while it is
-unexpired ([`apppairs.md`](apppairs.md#kwin-coordination-and-non-qt-wayland-app-behavior)).
+review's token, expiry, activity and set, the slot the handle was offered for, the window as the
+review described it and its activities, and the slot's current status and tiling. A move puts
+that one window on the saved display and desktop as they are, with Open's placement guards and
+none of its tiling changes, and is declined before anything changes when the window must leave
+its display and its `moveableAcrossScreens` is not true. A launch is only approved, for the
+helper to start, and held in the current activity (`WorkspaceSets.holdLaunch`) so the slot shows
+`waiting` there and gets no second launch; one new window ends one hold. It answers each request
+once and only while it is unexpired
+([`apppairs.md`](apppairs.md#kwin-coordination-and-non-qt-wayland-app-behavior)).
 
 For XWayland Chromium-family PWAs
 (`resourceName = crx_<id>` with an empty or parent-browser `desktopFileName`), `WorkspaceSets.js`

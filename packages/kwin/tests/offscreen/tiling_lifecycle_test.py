@@ -853,10 +853,16 @@ if len(sys.argv) == 3 and sys.argv[2] in RETRY_LANES:
              "org.kde.dolphin.desktop@left:1:eDP-1", "org.kde.kate.desktop@left:2:DP-1")
     rws = helper.validate_workspace_set({"name": "Desk", "id": "desk", "apps": [helper.parse_app_spec(s) for s in specs]})
 
-    def review():
-        result, reason = helper.review_in_kwin(rws, env)
+    def review(which=rws):
+        result, reason = helper.review_in_kwin(which, env)
         check(result is not None, f"{scenario}: the review is answered, got {reason}")
+        check("act-1" not in json.dumps(result) and "act-2" not in json.dumps(result),
+              f"{scenario}: no activity leaves KWin")
         return result or {"token": "", "slots": []}
+
+    def switch_activity(name):
+        harness.setProperty("activity", name)
+        settle(200)
 
     def handles():
         call("takeReviews")
@@ -893,8 +899,8 @@ if len(sys.argv) == 3 and sys.argv[2] in RETRY_LANES:
         check(config_after == config_files, f"{scenario} {label}: the retry changed no config file")
         check(runtime_after == runtime_files, f"{scenario} {label}: the retry left nothing in the runtime directory")
         text = json.dumps(results).encode() + b"".join(raw_replies)
-        check(b"secret-notes" not in text and b"0b9d8c1e" not in text,
-              f"{scenario} {label}: no window title or id leaves KWin")
+        check(b"secret-notes" not in text and b"0b9d8c1e" not in text and b"act-1" not in text and b"act-2" not in text,
+              f"{scenario} {label}: no window title, window id or activity leaves KWin")
         return results, reason
 
     settle(1300)
@@ -918,11 +924,24 @@ if len(sys.argv) == 3 and sys.argv[2] in RETRY_LANES:
         ("held by a rule", {"moveable": False}, "held"),
         ("on every desktop", {"onAllDesktops": True}, "window-changed"),
         ("taken by tiling", {"tile": {"transient": True}}, "tiling"),
+        # It is on eDP-1 and its slot on DP-1: KWin must say it may leave its display.
+        ("cannot leave its display", {"moveableAcrossScreens": False}, "held"),
+        ("may or may not leave its display", {"moveableAcrossScreens": None}, "held"),
+        ("maximized, cannot leave its display", {"maximizeMode": 3, "moveableAcrossScreens": False}, "held"),
+        ("joined another activity", {"activities": ["act-1", "act-2"]}, "window-changed"),
     ):
         edit(window=0, set=change)
         results, why = retry(label, token, [first_move])
         check(results == [outcome(0, "move", "declined", reason)], f"{scenario} {label}: got {results or why}")
         restore()
+
+    # In another activity the choices made in this one apply to nothing: windows on every
+    # activity stay, and the missing app does not start.
+    switch_activity("act-2")
+    results, why = retry("another activity", token, [first_move], [2])
+    check(results == [outcome(0, "move", "declined", "activity-changed"), outcome(2, "launch", "declined", "activity-changed")],
+          f"{scenario}: a review from another activity, got {results or why}")
+    switch_activity("act-1")
 
     results, why = retry("a tiled window", token, [(0, h.get(7, ""))])
     check(results == [outcome(0, "move", "declined", "tiling")], f"{scenario}: a tiled window stays, got {results or why}")
@@ -973,6 +992,9 @@ if len(sys.argv) == 3 and sys.argv[2] in RETRY_LANES:
     launch_count_for_pending = sum(r == [outcome(2, "launch", "approved")] for r in approved[1:])
     check(launch_count_for_pending == 0, f"{scenario}: launch_count_for_pending == 0")
     check([s["status"] for s in review()["slots"]][2] == "waiting", f"{scenario}: the slot waits for its app")
+    switch_activity("act-2")
+    check([s["status"] for s in review()["slots"]][2] == "missing", f"{scenario}: the launch is held in its own activity only")
+    switch_activity("act-1")
     edit(add=["org.kde.dolphin", 9, "eDP-1", 1, 2000, 100, 500, 400])
     settle(300)
     check(frame_of(9) == [[2000, 100, 500, 400], "eDP-1", ["desk-1"]], f"{scenario}: the app's window stays where it opened")
@@ -992,11 +1014,28 @@ if len(sys.argv) == 3 and sys.argv[2] in RETRY_LANES:
           f"{scenario}: a repeated request moves nothing more, got {results or why}")
     check([s["status"] for s in review()["slots"]][:2] == ["placed", "placed"], f"{scenario}: both slots placed")
 
+    # Minimized in its slot, a window neither places it nor can be chosen.
+    edit(window=0, set={"minimized": True})
+    hidden = review()["slots"][0]
+    check(hidden["status"] == "elsewhere" and 1 not in handles()
+          and any(c["state"] == "minimized" and c["handle"] is None for c in hidden["candidates"]),
+          f"{scenario}: a minimized window is listed without a handle, got {hidden}")
+    edit(window=0, set={"minimized": False})
+    check([s["status"] for s in review()["slots"]][:2] == ["placed", "placed"], f"{scenario}: placed again once restored")
+
     # A closed window's handle passes to no other window, not even one in the same place.
     edit(add=["org.kde.kate", 11, "DP-1", 1, 100, 100, 500, 500])
     fresh = review()
     late = handles().get(11, "")
     check(late != "", f"{scenario}: the new editor is offered for desktop 2's slot")
+    if lane == "stock":
+        # A window that may not leave its display still moves on it, here to desktop 2.
+        edit(window=9, set={"moveableAcrossScreens": False})
+        fresh = review()
+        late = handles().get(11, "")
+        results, why = retry("stays on its display", fresh["token"], [(3, late)], changes=(11,))
+        check(results == [outcome(3, "move", "moved")], f"{scenario}: a move on the window's own display, got {results or why}")
+        check(frame_of(11) == [[0, 0, 960, 1044], "DP-1", ["desk-2"]], f"{scenario}: in its slot, got {frame_of(11)}")
     # The harness's ninth and tenth windows are the dolphin and this editor.
     edit(close=9)
     edit(add=["org.kde.kate", 12, "DP-1", 1, 100, 100, 500, 500])
@@ -1022,6 +1061,41 @@ if len(sys.argv) == 3 and sys.argv[2] in RETRY_LANES:
     kept = json.loads(harness.property("lastRetries") or "{}")
     check(0 < len(kept.get("answered", [])) <= 4 and len(kept.get("launches", [])) == 1,
           f"{scenario}: KWin keeps a few answered requests and the one launch it held, got {kept}")
+
+    # Two slots of one app, both launched: the first window to arrive ends one wait, and once
+    # it is moved into the left slot the right one still waits, so no third launch is approved.
+    edit(close=8)  # the dolphin that arrived earlier
+    pair = helper.validate_workspace_set({"name": "Pair", "id": "pair", "apps": [helper.parse_app_spec(s) for s in (
+        "org.kde.dolphin.desktop@left:1:eDP-1", "org.kde.dolphin.desktop@right:1:eDP-1")]})
+
+    def pair_statuses():
+        return [s["status"] for s in review(pair)["slots"]]
+
+    # KWin keeps the newest 4 reviews: this one stays among them until the third launch.
+    first_pair = review(pair)
+    pair_token = first_pair["token"]
+    check([s["status"] for s in first_pair["slots"]] == ["missing", "missing"], f"{scenario}: both of the pair's slots are missing")
+    results, why = retry("the pair launched", pair_token, [], [0, 1], which=pair)
+    check(results == [outcome(0, "launch", "approved"), outcome(1, "launch", "approved")], f"{scenario}: got {results or why}")
+    now_pair = pair_statuses()
+    check(now_pair == ["waiting", "waiting"], f"{scenario}: both wait, got {now_pair}")
+    edit(add=["org.kde.dolphin", 13, "eDP-1", 1, 2600, 100, 400, 300])
+    arrived = review(pair)
+    check([s["status"] for s in arrived["slots"]] == ["elsewhere", "waiting"],
+          f"{scenario}: one arrival ends one wait, got {[s['status'] for s in arrived['slots']]}")
+    results, why = retry("the arrival moved", arrived["token"], [(0, handles().get(13, ""))], which=pair, changes=(13,))
+    check(results == [outcome(0, "move", "moved")], f"{scenario}: got {results or why}")
+    now_pair = pair_statuses()
+    check(now_pair == ["placed", "waiting"], f"{scenario}: placed on the left, the right still waits, got {now_pair}")
+    results, why = retry("a third launch", pair_token, [], [0, 1], which=pair)
+    check(results == [outcome(0, "launch", "declined", "placed"), outcome(1, "launch", "declined", "waiting")],
+          f"{scenario}: no third launch, got {results or why}")
+    edit(add=["org.kde.dolphin", 14, "eDP-1", 1, 2600, 100, 400, 300])
+    now_pair = pair_statuses()
+    check(now_pair == ["placed", "elsewhere"], f"{scenario}: the second arrival ends the other wait, got {now_pair}")
+    call("takeRetries")
+    check(len(json.loads(harness.property("lastRetries") or "{}").get("launches", [])) == 3,
+          f"{scenario}: three launches held in all")
 
     # A script from before retries never answers, and nothing changes.
     kwin["answering"] = False

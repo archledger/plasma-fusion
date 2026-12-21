@@ -591,6 +591,7 @@ assert.deepStrictEqual(actFiltered.map((x) => x.desktopId), ["org.kde.konsole.de
         fullScreen: false,
         held: false,
         tiled: false,
+        acrossScreens: true,
         frame: frame,
         area: areas[display],
     }, extra || {});
@@ -799,7 +800,7 @@ assert.deepStrictEqual(actFiltered.map((x) => x.desktopId), ["org.kde.konsole.de
     }, extra || {});
     const win = (key, ids, display, frame, extra) => Object.assign({
         key: key, identities: ids, display: display, desktops: [1], allDesktops: false, fullScreen: false,
-        keepAbove: false, held: false, tiled: false, frame: frame, area: areas[display],
+        keepAbove: false, held: false, tiled: false, acrossScreens: true, frame: frame, area: areas[display],
     }, extra || {});
     let n = 0;
     const hex = len => (++n).toString(16).padStart(len, "0");
@@ -908,7 +909,8 @@ assert.deepStrictEqual(actFiltered.map((x) => x.desktopId), ["org.kde.konsole.de
     const konsoleIds = windowIdentities("konsole", "org.kde.konsole");
     const win = (key, display, frame, extra) => Object.assign({
         key: key, identities: kateIds, display: display, desktops: [1], allDesktops: false, fullScreen: false,
-        keepAbove: false, held: false, tiled: false, minimized: false, frame: frame, area: areas[display],
+        keepAbove: false, held: false, tiled: false, minimized: false, acrossScreens: true, frame: frame,
+        area: areas[display],
     }, extra || {});
     let n = 0;
     const hex = len => (++n).toString(16).padStart(len, "0");
@@ -1052,7 +1054,8 @@ assert.deepStrictEqual(actFiltered.map((x) => x.desktopId), ["org.kde.konsole.de
         assert.strictEqual(reason([a, b], 2), "");
         assert.strictEqual(reason([a, b], 0), "not-offered", "a slot that was not missing");
         const late = { key: "{k}", identities: konsoleIds, display: "eDP-1", desktops: [2], allDesktops: false,
-            fullScreen: false, keepAbove: false, held: false, tiled: false, minimized: false, frame: edpLeft, area: areas["eDP-1"] };
+            fullScreen: false, keepAbove: false, held: false, tiled: false, minimized: false, acrossScreens: true,
+            frame: edpLeft, area: areas["eDP-1"] };
         assert.strictEqual(reason([a, b, late], 2), "not-missing", "the app started meanwhile");
         assert.strictEqual(reason([a, b, { ...late, frame: { x: 0, y: 0, width: 500, height: 800 }, display: "DP-1" }], 2), "placed");
         assert.strictEqual(reason([a, b], 2, { desktopCount: 1 }), "unavailable");
@@ -1087,6 +1090,154 @@ assert.deepStrictEqual(actFiltered.map((x) => x.desktopId), ["org.kde.konsole.de
         const windowsBefore = clone([a, b]);
         reviewSet(plan, view([a, b], { launches: held }), NOW, hex);
         assert.deepStrictEqual(clone([a, b]), windowsBefore);
+    }
+}
+
+// ---- 9. Retry fix round 1: the activity, one arrival per held slot, minimized windows, windows
+// that cannot leave their display, and the review's expiry at each choice
+{
+    const NOW = 4000000;
+    const areas = { "DP-1": { x: 0, y: 0, width: 1000, height: 800 }, "eDP-1": { x: 1000, y: 0, width: 1280, height: 720 } };
+    const view = (windows, extra) => Object.assign({
+        activity: "act-1", displays: ["DP-1", "eDP-1"], desktopCount: 2, tilingFor: () => false, pending: [], launches: [],
+        areaFor: (display, desktop) => (desktop >= 1 && desktop <= 2 ? areas[display] || null : null),
+        windows: windows,
+    }, extra || {});
+    const kateIds = windowIdentities("kate", "org.kde.kate");
+    const konsoleIds = windowIdentities("konsole", "org.kde.konsole");
+    const win = (key, display, frame, extra) => Object.assign({
+        key: key, identities: kateIds, display: display, desktops: [1], allDesktops: false, activities: [],
+        fullScreen: false, keepAbove: false, held: false, tiled: false, minimized: false, acrossScreens: true,
+        frame: frame, area: areas[display],
+    }, extra || {});
+    let n = 0;
+    const hex = len => (++n).toString(16).padStart(len, "0");
+    const left = { desktopId: "org.kde.kate.desktop", desktop: 1, screen: "DP-1", x: 0, y: 0, width: 0.5, height: 1 };
+    const right = { ...left, x: 0.5 };
+    const konsole = { ...left, desktopId: "org.kde.konsole.desktop", desktop: 2 };
+    const apps = [left, right, konsole];
+    const plan = parsePlan({ nonce: "rt", id: "desk", expiresAtMs: NOW + 1000, apps: apps });
+    const dpLeft = { x: 0, y: 0, width: 500, height: 800 };
+    const edpLeft = { x: 1000, y: 0, width: 640, height: 720 };
+    const edpRight = { x: 1640, y: 0, width: 640, height: 720 };
+    const a = win("{a}", "eDP-1", edpLeft);
+    const b = win("{b}", "eDP-1", edpRight);
+    const review = (windows, extra) => reviewSet(plan, view(windows, extra), NOW, hex);
+    const move = (index, handle) => ({ index: index, handle: handle });
+
+    // A review belongs to the activity it was made in: in another one neither a move nor a launch
+    // happens, though windows on every activity are still there. No activity leaves KWin.
+    {
+        const r = review([a, b]);
+        const hA = r.reply.slots[0].candidates[0].handle;
+        assert.ok(!JSON.stringify(r.reply).includes("act-"), "the reply names no activity");
+        assert.strictEqual(checkMove(r.session, plan, view([a, b]), move(0, hA), NOW).reason, "");
+        assert.strictEqual(checkLaunch(r.session, plan, view([a, b]), 2, NOW).reason, "");
+        const elsewhere = { activity: "act-2" };
+        assert.strictEqual(checkMove(r.session, plan, view([a, b], elsewhere), move(0, hA), NOW).reason, "activity-changed");
+        assert.strictEqual(checkLaunch(r.session, plan, view([a, b], elsewhere), 2, NOW).reason, "activity-changed");
+        // The chosen window joined or left an activity since: it is not the window as reviewed.
+        for (const activities of [["act-1"], ["act-1", "act-2"]]) {
+            assert.strictEqual(checkMove(r.session, plan, view([win("{a}", "eDP-1", edpLeft, { activities: activities }), b]),
+                move(0, hA), NOW).reason, "window-changed", JSON.stringify(activities));
+        }
+        const both = review([win("{a}", "eDP-1", edpLeft, { activities: ["act-2", "act-1"] }), b]);
+        assert.strictEqual(checkMove(both.session, plan, view([win("{a}", "eDP-1", edpLeft, { activities: ["act-1", "act-2"] }), b]),
+            move(0, both.reply.slots[0].candidates[0].handle), NOW).reason, "", "the same activities in another order");
+        // A launch is held on its own activity only.
+        const held = holdLaunch([], plan, 2, view([a, b]), NOW);
+        assert.deepStrictEqual(review([a, b], { launches: held }).reply.slots.map(s => s.status), ["elsewhere", "elsewhere", "waiting"]);
+        assert.deepStrictEqual(review([a, b], { launches: held, activity: "act-2" }).reply.slots.map(s => s.status),
+            ["elsewhere", "elsewhere", "missing"], "another activity's hold is not this one's");
+        assert.strictEqual(checkLaunch(r.session, plan, view([a, b], { launches: held }), 2, NOW).reason, "waiting");
+    }
+
+    // Two slots of one app, each with a launch held: one arrival ends one wait, and a window
+    // placed in one slot ends none, so no third launch is approved.
+    {
+        const pairApps = [{ ...konsole, desktop: 1, screen: "eDP-1" }, { ...konsole, desktop: 1, screen: "eDP-1", x: 0.5 }];
+        const pair = parsePlan({ nonce: "pair", id: "pair", expiresAtMs: NOW + 1000, apps: pairApps });
+        const before = reviewSet(pair, view([]), NOW, hex);
+        assert.deepStrictEqual(before.reply.slots.map(s => s.status), ["missing", "missing"]);
+        assert.deepStrictEqual([0, 1].map(i => checkLaunch(before.session, pair, view([]), i, NOW).reason), ["", ""]);
+        const holds = holdLaunch(holdLaunch([], pair, 0, view([]), NOW), pair, 1, view([]), NOW);
+        const k = (key, frame) => win(key, "eDP-1", frame, { identities: konsoleIds });
+        const aside = { x: 1200, y: 100, width: 400, height: 300 };
+        const statuses = windows => reviewSet(pair, view(windows, { launches: holds }), NOW, hex).reply.slots.map(s => s.status);
+        const launch = (windows, index) => checkLaunch(before.session, pair, view(windows, { launches: holds }), index, NOW).reason;
+        assert.deepStrictEqual(statuses([]), ["waiting", "waiting"]);
+        assert.deepStrictEqual(statuses([k("{k1}", edpLeft)]), ["placed", "waiting"], "placed on the left, the right still waits");
+        assert.deepStrictEqual(statuses([k("{k1}", edpRight)]), ["waiting", "placed"]);
+        assert.deepStrictEqual(statuses([k("{k1}", aside)]), ["elsewhere", "waiting"], "one arrival ends one wait");
+        assert.deepStrictEqual(statuses([k("{k1}", edpLeft), k("{k2}", aside)]), ["placed", "elsewhere"]);
+        assert.deepStrictEqual(statuses([k("{k1}", aside), k("{k2}", { ...aside, x: 1300 })]), ["elsewhere", "elsewhere"]);
+        assert.deepStrictEqual([launch([k("{k1}", edpLeft)], 0), launch([k("{k1}", edpLeft)], 1)], ["placed", "waiting"]);
+        assert.deepStrictEqual([launch([k("{k1}", aside)], 0), launch([k("{k1}", aside)], 1)], ["not-missing", "waiting"],
+            "no third launch");
+        // A window open before both launches were approved ends neither.
+        const old = k("{old}", { ...aside, y: 300 });
+        const oldHolds = holdLaunch(holdLaunch([], pair, 0, view([old]), NOW), pair, 1, view([old]), NOW);
+        assert.deepStrictEqual(reviewSet(pair, view([old], { launches: oldHolds }), NOW, hex).reply.slots.map(s => s.status),
+            ["waiting", "waiting"]);
+    }
+
+    // A minimized window is listed, never placed and never offered: its slot is no longer missing.
+    {
+        const hidden = win("{m}", "DP-1", dpLeft, { minimized: true });
+        let r = review([hidden]);
+        assert.deepStrictEqual(r.reply.slots.map(s => s.status), ["elsewhere", "elsewhere", "missing"]);
+        assert.deepStrictEqual(r.reply.slots.map(s => s.candidates.map(c => [c.state, c.handle])),
+            [[["minimized", null]], [["minimized", null]], []]);
+        assert.deepStrictEqual(Object.keys(r.session.handles), []);
+        r = review([win("{m}", "eDP-1", edpLeft, { minimized: true }), b]);
+        assert.deepStrictEqual(r.reply.slots[0].candidates.map(c => [c.state, c.handle !== null]),
+            [["minimized", false], ["movable", true]]);
+        assert.strictEqual(review([win("{m}", "DP-1", dpLeft, { minimized: true, fullScreen: true })]).reply.slots[0].candidates[0].state,
+            "fullscreen", "full screen is named first");
+        // Nor does a minimized window of a missing app allow a launch.
+        const missingKonsole = review([]);
+        const hiddenKonsole = win("{mk}", "DP-1", dpLeft, { identities: konsoleIds, desktops: [2], minimized: true });
+        assert.strictEqual(checkLaunch(missingKonsole.session, plan, view([hiddenKonsole]), 2, NOW).reason, "not-missing");
+        assert.strictEqual(checkLaunch(missingKonsole.session, plan, view([{ ...hiddenKonsole, minimized: false }]), 2, NOW).reason,
+            "placed");
+    }
+
+    // A move to another display only for a window KWin says may leave its own; unknown is no.
+    {
+        for (const across of [false, undefined, null, "yes", 1]) {
+            const stuck = win("{s}", "eDP-1", edpLeft, { acrossScreens: across });
+            const r = review([stuck]);
+            assert.deepStrictEqual(r.reply.slots[0].candidates.map(c => [c.state, c.handle]), [["held", null]], String(across));
+            assert.deepStrictEqual(Object.keys(r.session.handles), [], String(across));
+        }
+        // On its own display it may still move.
+        const stuck = win("{s}", "DP-1", { x: 100, y: 100, width: 400, height: 300 }, { acrossScreens: false });
+        const own = review([stuck]);
+        const handle = own.reply.slots[0].candidates[0].handle;
+        assert.strictEqual(own.reply.slots[0].candidates[0].state, "movable");
+        assert.deepStrictEqual(JSON.parse(JSON.stringify(checkMove(own.session, plan, view([stuck]), move(0, handle), NOW))),
+            { key: "{s}", display: "DP-1", desktop: 1, rect: { x: 0, y: 0, width: 500, height: 800 }, reason: "" });
+        // A slot without a display keeps the window on its own.
+        const anyPlan = parsePlan({ nonce: "any", id: "desk", expiresAtMs: NOW + 1000, apps: [{ ...left, screen: "" }, right, konsole] });
+        const onLaptop = win("{s}", "eDP-1", { x: 1100, y: 100, width: 400, height: 300 }, { acrossScreens: false });
+        const any = reviewSet(anyPlan, view([onLaptop]), NOW, hex);
+        assert.deepStrictEqual(any.reply.slots.map(s => s.candidates.map(c => c.state)), [["movable"], ["held"], []]);
+        assert.strictEqual(checkMove(any.session, anyPlan, view([onLaptop]), move(0, any.reply.slots[0].candidates[0].handle), NOW).reason, "");
+        // Reviewed as free to leave, then no longer: declined before anything changes.
+        const r = review([a, b]);
+        assert.strictEqual(checkMove(r.session, plan, view([win("{a}", "eDP-1", edpLeft, { acrossScreens: false }), b]),
+            move(0, r.reply.slots[0].candidates[0].handle), NOW).reason, "held");
+    }
+
+    // The review's expiry holds at every choice, not only when the request arrives.
+    {
+        const r = review([a, b]);
+        const hA = r.reply.slots[0].candidates[0].handle;
+        const at = r.session.expiresAtMs;
+        assert.strictEqual(checkMove(r.session, plan, view([a, b]), move(0, hA), at - 1).reason, "");
+        assert.strictEqual(checkMove(r.session, plan, view([a, b]), move(0, hA), at).reason, "expired");
+        assert.strictEqual(checkLaunch(r.session, plan, view([a, b]), 2, at - 1).reason, "");
+        assert.strictEqual(checkLaunch(r.session, plan, view([a, b]), 2, at).reason, "expired");
     }
 }
 

@@ -452,9 +452,13 @@ Item {
                 display: w.output ? String(w.output.name || "") : "",
                 desktops: (w.desktops || []).map(desktopIndex).filter(n => n > 0),
                 allDesktops: !!w.onAllDesktops,
+                // Compared by a retry only; never part of a reply.
+                activities: Array.from(w.activities || [], a => String(a)),
                 fullScreen: !!w.fullScreen,
                 keepAbove: !!w.keepAbove,
                 held: !w.moveable || !w.resizeable,
+                // Whether KWin lets it go to another display; unknown counts as no.
+                acrossScreens: w.moveableAcrossScreens === true,
                 tiled: !!w.tile || tiler.manages(w) || tiler.workspaceDwindleOwns(w),
                 minimized: !!w.minimized,
                 frame: frameRect(w),
@@ -462,6 +466,7 @@ Item {
             });
         }
         return {
+            activity: curActivity,
             displays: screens.map(s => String(s.name)),
             desktopCount: desktops.length,
             // Whether windows placed there now would be tiled: the desktop's saved layout, when
@@ -536,13 +541,21 @@ Item {
 
     // Moves the one window a retry chose (WorkspaceSets.checkMove) into its slot, on the saved
     // display and desktop as they are: never another display or a new desktop, and no change to
-    // tiling or to any other window. Returns "moved" once the window is seen in the slot,
-    // "requested" while its client has yet to follow, "" when the display or desktop is gone.
+    // tiling or to any other window. Returns {outcome, reason}: "moved" once the window is seen
+    // in the slot, "requested" while its client has yet to follow, or "declined" with the reason,
+    // before anything changes, when the display or desktop is gone or KWin does not say the
+    // window may leave its display for the slot's.
     function wsRetryMove(w, rule, check) {
         const output = WorkspaceSets.namedScreen(Workspace.screens || [], check.display);
         const desktop = (Workspace.desktops || [])[check.desktop - 1];
         if (!output || !desktop) {
-            return "";
+            return { outcome: "declined", reason: "unavailable" };
+        }
+        // Read live, as checkMove's view did: a window KWin does not say may leave its display
+        // (or on no known display) goes to no other one, and nothing about it changes.
+        const crossing = !w.output || String(w.output.name || "") !== check.display;
+        if (crossing && w.moveableAcrossScreens !== true) {
+            return { outcome: "declined", reason: "held" };
         }
         // As Open places a window: memory and automatic tiling leave the new geometry alone
         // while it settles, and one late resize by the client is put back.
@@ -568,7 +581,8 @@ Item {
         w.frameGeometry = Qt.rect(check.rect.x, check.rect.y, check.rect.width, check.rect.height);
         const view = wsReviewView();
         const seen = view.windows.find(v => v.key === key);
-        return seen && WorkspaceSets.isPlacedAt(seen, rule, check.display, view) ? "moved" : "requested";
+        const placed = seen && WorkspaceSets.isPlacedAt(seen, rule, check.display, view);
+        return { outcome: placed ? "moved" : "requested", reason: "" };
     }
 
     // A fourth action: a script with reviews alone ignores a retry. Carries out only the moves
@@ -595,19 +609,29 @@ Item {
         workspaceSetLaunches = WorkspaceSets.keepLaunches(workspaceSetLaunches, now);
         const plan = request.plan;
         const found = WorkspaceSets.retrySession(workspaceSetReviews, request, now);
-        // A choice made after the helper stopped waiting would be one it never hears of.
-        const refusal = () => found.reason || (WorkspaceSets.isExpired(plan, Date.now()) ? "expired" : "");
+        // A choice made after the helper stopped waiting would be one it never hears of, and one
+        // made after the review expired one it no longer stands for.
+        const refusal = () => {
+            const at = Date.now();
+            return found.reason
+                || (WorkspaceSets.isExpired(plan, at) || !(found.session.expiresAtMs > at) ? "expired" : "");
+        };
         const results = [];
         for (const move of request.moves) {
             let reason = refusal();
-            let outcome = "";
+            let outcome = "declined";
             if (reason === "") {
                 const check = WorkspaceSets.checkMove(found.session, plan, wsReviewView(), move, Date.now());
                 // Reading the windows can take a while: the request must still be current after.
-                const late = check.reason === "" ? refusal() : "";
-                const w = check.reason === "" && late === "" ? wsWindowByKey(check.key) : null;
-                outcome = w ? wsRetryMove(w, plan.rules[move.index], check) : "";
-                reason = check.reason || late || (w ? (outcome === "" ? "unavailable" : "") : "window-gone");
+                reason = check.reason || refusal();
+                const w = reason === "" ? wsWindowByKey(check.key) : null;
+                if (w) {
+                    const done = wsRetryMove(w, plan.rules[move.index], check);
+                    outcome = done.outcome;
+                    reason = done.reason;
+                } else if (reason === "") {
+                    reason = "window-gone";
+                }
             }
             results.push({ index: move.index, action: "move", outcome: reason === "" ? outcome : "declined",
                            reason: reason === "" ? null : reason });

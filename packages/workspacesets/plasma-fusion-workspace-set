@@ -111,7 +111,7 @@ REVIEW_TOKEN_RE = re.compile(r"^[0-9a-f]{24}$")
 REVIEW_HANDLE_RE = re.compile(r"^[0-9a-f]{16}$")
 REVIEW_STATUSES = frozenset({"placed", "elsewhere", "waiting", "missing", "unavailable"})
 CANDIDATE_STATES = frozenset({"movable", "tiled", "fullscreen", "multi-desktop", "keep-above", "held",
-                              "indistinguishable", "ambiguous"})
+                              "minimized", "indistinguishable", "ambiguous"})
 SELECTABLE_STATES = frozenset({"movable", "tiled"})
 REVIEW_UNAVAILABLE = {
     "transport": "no private runtime directory (XDG_RUNTIME_DIR) for KWin's reply",
@@ -133,7 +133,8 @@ RETRY_OUTCOMES = {
     "move": frozenset({"moved", "requested", "declined"}),
     "launch": frozenset({"approved", "declined"}),
 }
-COMMON_RETRY_REASONS = frozenset({"expired", "set-changed", "not-offered", "placed", "waiting", "unavailable"})
+COMMON_RETRY_REASONS = frozenset({"expired", "set-changed", "activity-changed", "not-offered", "placed", "waiting",
+                                  "unavailable"})
 RETRY_REASONS = {
     "move": COMMON_RETRY_REASONS | frozenset({"window-gone", "window-changed", "tiling", "minimized", "fullscreen",
                                               "multi-desktop", "keep-above", "held", "indistinguishable",

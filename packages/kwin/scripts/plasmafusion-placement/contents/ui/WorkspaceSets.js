@@ -676,8 +676,9 @@ function onSeveralDesktops(win) {
     return !!win.allDesktops || !Array.isArray(win.desktops) || win.desktops.length !== 1;
 }
 
-// Only movable and tiled windows can be chosen; every other state says why not.
-function windowState(win, ambiguous) {
+// Only movable and tiled windows can be chosen; every other state says why not. `crossing`: the
+// slot is on another display, which the window may leave only when KWin says so (acrossScreens).
+function windowState(win, ambiguous, crossing) {
     if (ambiguous) {
         return "ambiguous";
     }
@@ -690,14 +691,18 @@ function windowState(win, ambiguous) {
     if (win.keepAbove) {
         return "keep-above";
     }
-    if (win.held) {
+    if (win.held || (crossing && win.acrossScreens !== true)) {
         return "held";
+    }
+    if (win.minimized) {
+        return "minimized";
     }
     return win.tiled ? "tiled" : "movable";
 }
 
 function isPlacedAt(win, rule, display, view) {
-    if (win.fullScreen || onSeveralDesktops(win) || win.desktops[0] !== rule.desktop || win.display !== display) {
+    if (win.fullScreen || win.minimized || onSeveralDesktops(win) || win.desktops[0] !== rule.desktop
+            || win.display !== display) {
         return false;
     }
     const rect = slotRect(view.areaFor(display, rule.desktop), rule);
@@ -714,16 +719,54 @@ function waitsForLaunch(pending, plan, index, nowMs) {
         && p.rules[index].desktopId === rule.desktopId);
 }
 
-// A launch a retry approved for this slot (holdLaunch) whose window has yet to appear: a window
-// that fits the slot and was not open when the launch was approved ends the wait.
-function launchHeld(launches, plan, index, windows, fits, nowMs) {
-    const rule = plan.rules[index];
-    return (launches || []).some(h => h && h.id === plan.id && h.count === plan.rules.length && h.index === index
-        && h.desktopId === rule.desktopId && h.expiresAtMs > nowMs
-        && !windows.some((win, j) => fits[j].fits[index] && !h.known[win.key]));
+// As many rows as possible matched to one column each where edges[row][column], rows tried in
+// order and columns in order, so the same edges give the same answer.
+function matchOneToOne(edges, columns) {
+    const rowOf = [];
+    for (let j = 0; j < columns; ++j) {
+        rowOf.push(-1);
+    }
+    const columnOf = edges.map(() => -1);
+    const augment = (r, seen) => {
+        for (let j = 0; j < columns; ++j) {
+            if (!edges[r][j] || seen[j]) {
+                continue;
+            }
+            seen[j] = true;
+            if (rowOf[j] < 0 || augment(rowOf[j], seen)) {
+                rowOf[j] = r;
+                columnOf[r] = j;
+                return true;
+            }
+        }
+        return false;
+    };
+    edges.forEach((row, r) => augment(r, rowOf.map(() => false)));
+    return { rowOf: rowOf, columnOf: columnOf };
 }
 
-function describeCandidate(win, ambiguous) {
+// The slots that still wait for a launch a retry approved in this activity (holdLaunch). A
+// window of the slot that was not open at the approval and fills no slot ends one wait only,
+// so one arrival cannot clear two slots of the same app.
+function heldSlots(plan, view, windows, fits, placed, available, nowMs) {
+    const activity = String(view.activity || "");
+    const rules = plan.rules;
+    const holds = rules.map((rule, index) => (view.launches || []).filter(h => h && h.id === plan.id
+        && h.count === rules.length && h.index === index && h.desktopId === rule.desktopId
+        && h.activity === activity && h.expiresAtMs > nowMs));
+    const edges = holds.map((held, index) => windows.map((win, j) => held.length > 0 && available[index]
+        && placed.windowOf[index] < 0 && placed.slotOf[j] < 0 && fits[j].fits[index]
+        && held.every(h => !h.known[win.key])));
+    const ended = matchOneToOne(edges, windows.length);
+    return holds.map((held, index) => held.length > 0 && ended.columnOf[index] < 0);
+}
+
+// The activities a window is on, to compare: never part of a reply.
+function membershipOf(win) {
+    return Array.from(win.activities || [], String).sort().join("\n");
+}
+
+function describeCandidate(win, ambiguous, crossing) {
     const a = win.area || { x: 0, y: 0, width: 0, height: 0 };
     return {
         handle: null,
@@ -733,7 +776,7 @@ function describeCandidate(win, ambiguous) {
         y: percent(win.frame.y - a.y, a.height),
         width: percent(win.frame.width, a.width),
         height: percent(win.frame.height, a.height),
-        state: windowState(win, ambiguous),
+        state: windowState(win, ambiguous, crossing),
     };
 }
 
@@ -743,24 +786,8 @@ function describeCandidate(win, ambiguous) {
 function assignPlaced(rules, windows, fits, available, view) {
     const edges = rules.map((rule, r) => windows.map((win, j) => available[r] && fits[j].fits[r] && !fits[j].ambiguous
         && isPlacedAt(win, rule, rule.screen !== "" ? rule.screen : win.display, view)));
-    const slotOf = windows.map(() => -1);
-    const windowOf = rules.map(() => -1);
-    const augment = (r, seen) => {
-        for (let j = 0; j < windows.length; ++j) {
-            if (!edges[r][j] || seen[j]) {
-                continue;
-            }
-            seen[j] = true;
-            if (slotOf[j] < 0 || augment(slotOf[j], seen)) {
-                slotOf[j] = r;
-                windowOf[r] = j;
-                return true;
-            }
-        }
-        return false;
-    };
-    rules.forEach((rule, r) => augment(r, windows.map(() => false)));
-    return { slotOf: slotOf, windowOf: windowOf };
+    const matched = matchOneToOne(edges, windows.length);
+    return { slotOf: matched.rowOf, windowOf: matched.columnOf };
 }
 
 function selectable(candidate) {
@@ -772,8 +799,13 @@ function describe(candidate) {
     return [candidate.display, candidate.desktop, candidate.x, candidate.y, candidate.width, candidate.height].join("|");
 }
 
+// What a retry compares with the review: the window as described and the activities it is on.
+function offerOf(entry) {
+    return JSON.stringify([describe(entry.candidate), entry.membership]);
+}
+
 // How each slot of `plan` stands in `view`: {status, target, entries}, the entries being the
-// slot's windows that no slot holds, {key, candidate} in stacking order. Reads only.
+// slot's windows that no slot holds, {key, membership, candidate} in stacking order. Reads only.
 function assessSet(plan, view, nowMs) {
     const windows = view.windows || [];
     const rules = plan.rules;
@@ -787,6 +819,7 @@ function assessSet(plan, view, nowMs) {
     const available = targets.map(t => t.displayAvailable && t.desktopAvailable);
     const fits = windows.map(win => windowFit(rules, win.identities));
     const placed = assignPlaced(rules, windows, fits, available, view);
+    const held = heldSlots(plan, view, windows, fits, placed, available, nowMs);
     return rules.map((rule, index) => {
         const target = targets[index];
         if (placed.windowOf[index] >= 0) {
@@ -801,7 +834,8 @@ function assessSet(plan, view, nowMs) {
             }
         });
         const seen = Object.create(null);
-        const described = belonging.map(j => describeCandidate(windows[j], fits[j].ambiguous));
+        const described = belonging.map(j => describeCandidate(windows[j], fits[j].ambiguous,
+                                                               rule.screen !== "" && windows[j].display !== rule.screen));
         described.forEach(c => {
             seen[describe(c)] = (seen[describe(c)] || 0) + 1;
         });
@@ -814,13 +848,12 @@ function assessSet(plan, view, nowMs) {
             if (selectable(c) && seen[describe(c)] > 1) {
                 c.state = "indistinguishable";
             }
-            entries.push({ key: windows[j].key, candidate: c });
+            entries.push({ key: windows[j].key, membership: membershipOf(windows[j]), candidate: c });
         });
         let status = "missing";
         if (!available[index]) {
             status = "unavailable";
-        } else if (waitsForLaunch(view.pending, plan, index, nowMs)
-                || launchHeld(view.launches, plan, index, windows, fits, nowMs)) {
+        } else if (waitsForLaunch(view.pending, plan, index, nowMs) || held[index]) {
             status = "waiting";
         } else if (entries.length > 0) {
             status = "elsewhere";
@@ -830,11 +863,12 @@ function assessSet(plan, view, nowMs) {
 }
 
 // A read-only look at `plan` (parsePlan) against `view`, the live state main.qml reads:
-// {displays, desktopCount, tilingFor(display, desktop), pending, launches, areaFor(display,
-// desktop), windows: [{key, identities, display, desktops, allDesktops, fullScreen, keepAbove,
-// held, tiled, minimized, frame, area}]}. Nothing is matched, moved or queued. The reply names
-// windows by display, desktop and position only; the session maps its opaque handles to window
-// keys, remembers what each slot offered and stays in KWin.
+// {activity, displays, desktopCount, tilingFor(display, desktop), pending, launches,
+// areaFor(display, desktop), windows: [{key, identities, display, desktops, allDesktops,
+// activities, fullScreen, keepAbove, held, acrossScreens, tiled, minimized, frame, area}]}.
+// Nothing is matched, moved or queued. The reply names windows by display, desktop and position
+// only; the session maps its opaque handles to window keys, remembers the activity and what each
+// slot offered, and stays in KWin.
 function reviewSet(plan, view, nowMs, makeHex) {
     if (!plan || !view) {
         return null;
@@ -861,7 +895,7 @@ function reviewSet(plan, view, nowMs, makeHex) {
                     handleFor[entry.key] = handle;
                 }
                 c.handle = handleFor[entry.key];
-                offers[index][c.handle] = describe(c);
+                offers[index][c.handle] = offerOf(entry);
             });
         }
         return {
@@ -874,7 +908,8 @@ function reviewSet(plan, view, nowMs, makeHex) {
         reply: { token: token, expiresAtMs: expiresAtMs, slots: slots },
         session: {
             token: token, nonce: plan.nonce, setId: plan.id, signature: planSignature(plan),
-            expiresAtMs: expiresAtMs, handles: handles, offers: offers, statuses: slots.map(s => s.status),
+            activity: String(view.activity || ""), expiresAtMs: expiresAtMs, handles: handles, offers: offers,
+            statuses: slots.map(s => s.status),
         },
     };
 }
@@ -958,11 +993,25 @@ function retrySession(reviews, request, nowMs) {
     return { session: session, reason: "" };
 }
 
-// Whether the chosen window may move into its slot now: the review offered that handle for that
-// slot, the window is still there as the review described it and safe to move, and the slot
-// still waits for it on its own display and desktop, without tiling. Returns {key, display,
-// desktop, rect, reason: ""} or {reason}. Reads only.
+// What every choice needs at the moment it is carried out: a review that has not expired, made
+// in the activity that is current now. "" when both hold.
+function sessionRefusal(session, view, nowMs) {
+    if (!(session.expiresAtMs > nowMs)) {
+        return "expired";
+    }
+    return String(view.activity || "") === session.activity ? "" : "activity-changed";
+}
+
+// Whether the chosen window may move into its slot now: the review is still current, it
+// offered that handle for that slot, the window is still there as the review described it, on
+// the same activities, and safe to move, and the slot still waits for it on its own display and
+// desktop, without tiling. Returns {key, display, desktop, rect, reason: ""} or {reason}. Reads
+// only.
 function checkMove(session, plan, view, move, nowMs) {
+    const refused = sessionRefusal(session, view, nowMs);
+    if (refused !== "") {
+        return { reason: refused };
+    }
     const offered = session.offers[move.index];
     const key = session.handles[move.handle];
     if (!offered || offered[move.handle] === undefined || key === undefined) {
@@ -977,18 +1026,16 @@ function checkMove(session, plan, view, move, nowMs) {
         return { reason: slot.status };
     }
     const entry = slot.entries.find(e => e.key === key);
-    if (!entry || describe(entry.candidate) !== offered[move.handle]) {
+    if (!entry || offerOf(entry) !== offered[move.handle]) {
         return { reason: "window-changed" };
     }
+    // Minimized, or unable to leave its display for the slot's, among the others.
     const state = entry.candidate.state;
     if (state === "tiled" || (state === "movable" && slot.target.tiling)) {
         return { reason: "tiling" };
     }
     if (state !== "movable") {
         return { reason: state };
-    }
-    if (win.minimized) {
-        return { reason: "minimized" };
     }
     const rule = plan.rules[move.index];
     const display = rule.screen !== "" ? rule.screen : win.display;
@@ -999,9 +1046,14 @@ function checkMove(session, plan, view, move, nowMs) {
     return { key: key, display: display, desktop: rule.desktop, rect: rect, reason: "" };
 }
 
-// Whether the slot's app may start: the review showed the slot missing and it still is, with
-// no Open or earlier retry waiting for it. Returns {reason}, "" when it may. Reads only.
+// Whether the slot's app may start: the review is still current, it showed the slot missing and
+// it still is, with no Open or earlier retry in this activity waiting for it. Returns {reason},
+// "" when it may. Reads only.
 function checkLaunch(session, plan, view, index, nowMs) {
+    const refused = sessionRefusal(session, view, nowMs);
+    if (refused !== "") {
+        return { reason: refused };
+    }
     if (session.statuses[index] !== "missing") {
         return { reason: "not-offered" };
     }
@@ -1017,9 +1069,9 @@ function keepLaunches(launches, nowMs) {
     return (launches || []).filter(h => h && h.expiresAtMs > nowMs);
 }
 
-// Holds an approved launch of slot `index`, so the slot waits and no second launch is
-// approved. The windows of the slot open now are remembered: only another one ends the wait.
-// Nothing is armed to move that window when it arrives.
+// Holds an approved launch of slot `index` in the current activity, so the slot waits there and
+// no second launch is approved. The windows of the slot open now are remembered: only another
+// one ends the wait (heldSlots). Nothing is armed to move that window when it arrives.
 function holdLaunch(launches, plan, index, view, nowMs) {
     const known = Object.create(null);
     (view.windows || []).forEach(win => {
@@ -1030,7 +1082,7 @@ function holdLaunch(launches, plan, index, view, nowMs) {
     const out = keepLaunches(launches, nowMs);
     out.push({
         id: plan.id, count: plan.rules.length, index: index, desktopId: plan.rules[index].desktopId,
-        expiresAtMs: nowMs + LAUNCH_HOLD_MS, known: known,
+        activity: String(view.activity || ""), expiresAtMs: nowMs + LAUNCH_HOLD_MS, known: known,
     });
     return out.slice(-MAX_LAUNCH_HOLDS);
 }

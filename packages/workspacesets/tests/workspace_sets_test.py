@@ -971,9 +971,10 @@ else:
                   "x": 50, "y": 0, "width": 50, "height": 100, "state": "multi-desktop"}
         on_top = dict(movable, handle=None, display="DP-1", state="keep-above")
         unsure = dict(movable, handle=None, x=25, state="ambiguous")
+        hidden = dict(movable, handle=None, x=75, state="minimized")
         return {"token": "a" * 24, "expiresAtMs": None, "slots": [
-            {"index": 0, "status": "elsewhere", "target": target, "candidates": [movable, pinned, on_top, unsure],
-             "omitted": 0},
+            {"index": 0, "status": "elsewhere", "target": target,
+             "candidates": [movable, pinned, on_top, unsure, hidden], "omitted": 0},
             {"index": 1, "status": "waiting", "target": dict(target), "candidates": [dict(movable, handle=None)],
              "omitted": 0},
         ]}
@@ -1022,6 +1023,7 @@ else:
         self.assertIn("eDP-1, several desktops, at 50,0 50x100%: multi-desktop", plain.stdout)
         self.assertIn("DP-1, desktop 1, at 0,0 50x100%: keep-above\n", plain.stdout)
         self.assertIn("eDP-1, desktop 1, at 25,0 50x100%: ambiguous\n", plain.stdout)
+        self.assertIn("eDP-1, desktop 1, at 75,0 50x100%: minimized\n", plain.stdout)
         self.assertIn("2. org.kde.kate.desktop on DP-1, desktop 1: waiting", plain.stdout)
 
     def test_review_is_unavailable_when_kwin_has_no_review_action(self) -> None:
@@ -1083,6 +1085,7 @@ else:
             ("a handle for a blocked window", changed(lambda r: r["slots"][0]["candidates"][1].update(handle="fedcba9876543210"))),
             ("a handle for a window kept above", changed(lambda r: r["slots"][0]["candidates"][2].update(handle="fedcba9876543210"))),
             ("a handle for an ambiguous window", changed(lambda r: r["slots"][0]["candidates"][3].update(handle="fedcba9876543210"))),
+            ("a handle for a minimized window", changed(lambda r: r["slots"][0]["candidates"][4].update(handle="fedcba9876543210"))),
             ("a short token", changed(lambda r: r.update(token="abc"))),
             ("an expired review", changed(lambda r: r.update(expiresAtMs=now_ms - 1))),
             ("another target display", changed(lambda r: r["slots"][0]["target"].update(display="HDMI-9"))),
@@ -1309,17 +1312,20 @@ else:
     def test_retry_launches_nothing_kwin_declines(self) -> None:
         self.save_retry_set()
         self.install_logging_kstart()
-        for reason in ("waiting", "not-missing", "not-offered", "expired", "set-changed", "unavailable", "placed"):
+        for reason in ("waiting", "not-missing", "not-offered", "expired", "set-changed", "unavailable", "placed",
+                       "activity-changed"):
             with self.subTest(reason=reason):
+                # A review from another activity declines both kinds of choice alike.
+                move_reason = "activity-changed" if reason == "activity-changed" else "window-changed"
                 calls = self.fake_retry_kwin({"results": [
-                    self.retry_result(0, "move", "declined", "window-changed"),
+                    self.retry_result(0, "move", "declined", move_reason),
                     self.retry_result(2, "launch", "declined", reason),
                 ]})
                 result = self.run_cli("retry", "desk", "--token", self.TOKEN, "--confirm-moves", "--move", f"1={self.H1}",
                                       "--launch", "3", "--json")
                 self.assertEqual(result.returncode, 1, result.stderr)
                 self.assertEqual(json.loads(result.stdout)["results"], [
-                    dict(self.retry_result(0, "move", "declined", "window-changed"), app="org.kde.kate.desktop"),
+                    dict(self.retry_result(0, "move", "declined", move_reason), app="org.kde.kate.desktop"),
                     dict(self.retry_result(2, "launch", "declined", reason), app="org.kde.konsole.desktop"),
                 ])
                 self.assertEqual(self.retry_side_effects(calls)[2], [], "launch_count_for_pending == 0")

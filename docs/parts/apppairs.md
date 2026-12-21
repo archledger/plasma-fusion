@@ -250,9 +250,10 @@ dock-pinned pairs stay completely untouched and continue to run through `plasma-
     plan exceeds 255 KiB is refused the same way, even when KWin is not running: `open`
     returns 1 with a diagnostic, launches nothing and prints no result.
   - `plasma-fusion workspace-sets review <id> [--json]`: report how each slot of a saved set
-    stands now, without launching, moving or queueing anything. A slot is `placed` (a matching
-    window is on its display and desktop at its position, within 4 px), `elsewhere`, `waiting`
-    (an Open of the same set still waits for that launch), `missing`, or `unavailable` when its
+    stands now in the current activity, without launching, moving or queueing anything. A slot
+    is `placed` (a matching window, not minimized, is on its display and desktop at its
+    position, within 4 px), `elsewhere`, `waiting` (an Open of the same set, or a launch a retry
+    approved in this activity, still waits for that app), `missing`, or `unavailable` when its
     display or desktop is gone; no desktop is created for it. A window places one slot at most,
     and a slot that names a display takes only a window there; as many slots as possible are
     placed. A window matches the slots its identities name most closely across the set, so an
@@ -263,10 +264,11 @@ dock-pinned pairs stay completely untouched and continue to run through `plasma-
     own display in the current activity; a slot without a display counts every display.
     Matching windows are described only by display, desktop, position and size in percent of
     that display's work area, and a state: `movable`, `tiled`, `fullscreen`, `multi-desktop`,
-    `keep-above` (always on top), `held` (KWin will not move or resize it), `indistinguishable`
+    `keep-above` (always on top), `held` (KWin will not move or resize it, or, for a slot on
+    another display, does not say it may leave its own), `minimized`, `indistinguishable`
     (another window of the slot, placed or not, has the same display, desktop and position) or
-    `ambiguous` (it matches another app's slots as closely). No title or window ID leaves
-    KWin, and a slot lists at most 8 windows with a count of the rest.
+    `ambiguous` (it matches another app's slots as closely). No title, window ID or activity
+    leaves KWin, and a slot lists at most 8 windows with a count of the rest.
     Movable and tiled windows in an `elsewhere` slot get an opaque 16-hex-digit handle, one per
     window per review, that KWin resolves for 2 minutes. `--json` prints `available: true`
     with `set`, `token`, `expiresAtMs` and `slots`, and returns 0. When KWin cannot answer, it
@@ -281,21 +283,26 @@ dock-pinned pairs stay completely untouched and continue to run through `plasma-
     at least one choice is needed, and moves need `--confirm-moves`, because KWin cannot tell
     which window a meeting is sharing. Usage errors return 2 without asking KWin, and an
     unknown set ID returns 1. KWin checks each choice against the windows as they are just
-    before acting on it and declines it with a reason: the review is gone or older than 2
-    minutes (`expired`), the set was saved again since (`set-changed`), the review did not
-    offer that handle for that slot or did not show the slot missing (`not-offered`), the
-    window has closed (`window-gone`) or is no longer where and how the review described it
-    (`window-changed`), the slot is now `placed`, `waiting` or `unavailable`, the window or the
-    slot tiles (`tiling`; Retry never detaches a window or changes a layout), or the window is
-    `minimized`, `fullscreen`, `multi-desktop`, `keep-above`, `held`, `indistinguishable` or
-    `ambiguous`. A move goes only to the saved display and desktop as they are (a slot without
-    a display stays on the window's display): no other display stands in, and no desktop is
-    created. It reports `moved` once the window is seen in its slot (within 4 px), otherwise
-    `move requested, not yet seen in its slot`. A launch is approved only while the slot is
-    still missing (`not-missing` once a window of its app appears) and no Open or earlier retry
-    waits for it; KWin then keeps the slot `waiting` for 60 s or until a new window of the app
-    appears, so a repeated retry does not start it twice. Nothing is armed to move that window
-    when it arrives; review the set again and move it. The helper starts the saved desktop ID
+    before acting on it and declines it with a reason: the review is gone or has passed its 2
+    minutes, checked again at each choice (`expired`), it was made in another activity than the
+    current one (`activity-changed`), the set was saved again since (`set-changed`), the review
+    did not offer that handle for that slot or did not show the slot missing (`not-offered`),
+    the window has closed (`window-gone`) or is no longer where and how the review described it,
+    or on other activities (`window-changed`), the slot is now `placed`, `waiting` or
+    `unavailable`, the window or the slot tiles (`tiling`; Retry never detaches a window or
+    changes a layout), or the window is `minimized`, `fullscreen`, `multi-desktop`,
+    `keep-above`, `held` (including a move to another display KWin does not say it may make,
+    refused before anything changes), `indistinguishable` or `ambiguous`. A move goes only to
+    the saved display and desktop as they are (a slot without a display stays on the window's
+    display): no other display stands in, and no desktop is created. It reports `moved` once
+    the window is seen in its slot (within 4 px), otherwise `move requested, not yet seen in its
+    slot`. A launch is approved only while the slot is still missing (`not-missing` once a
+    window of its app appears, minimized or not) and no Open or earlier retry waits for it;
+    KWin then keeps the slot `waiting` in that activity for 60 s or until a new window of the
+    app appears, so a repeated retry does not start it twice. One new window ends one such wait
+    only, and a window already in another slot of the set ends none, so two slots of one app
+    each wait for a window of their own. Nothing is armed to move that window when it arrives;
+    review the set again and move it. The helper starts the saved desktop ID
     of an approved slot itself and never a command it is given. `--json` prints
     `available: true` with `set` and `results`, one `{index, app, action, outcome, reason}` per
     choice, moves first, where `outcome` is `moved`, `requested`, `declined` or `failed` (an
@@ -338,8 +345,12 @@ dock-pinned pairs stay completely untouched and continue to run through `plasma-
   reviews but without retries never sees a retry. The request is the review request plus the
   review's token, the chosen moves (slot index and handle) and launches (slot index). KWin
   remembers the request before acting on it, so invoking the action again for it changes
-  nothing more; it reads the live state afresh before each choice and checks the request is
-  still unexpired, and once it has expired KWin neither answers nor holds a launch. A moved
+  nothing more; it reads the live state afresh before each choice and checks the request and
+  the review are still unexpired and the activity is the review's, and once the request has
+  expired KWin neither answers nor holds a launch. Reviews and launch holds keep the activity
+  they were made in, and a review the activities of each window it offered, in KWin's memory
+  only. Before it changes anything for a move to another display, KWin reads the window's
+  `moveableAcrossScreens` and declines unless it is true. A moved
   window gets Open's guards against placement memory, automatic tiling and one late resize,
   but none of Open's tiling changes (detaching, switching the desktop to Floating, marking it
   floating) or desktop creation. KWin keeps the newest 4 answered requests and at most 24
@@ -394,7 +405,9 @@ dock-pinned pairs stay completely untouched and continue to run through `plasma-
   on which engine, one window per slot with display constraints, exact IDs over shared
   StartupWMClass aliases, and answering a request once), and retries (request parsing, the
   live review of the same set, each reason a move or launch is declined, a slot without a
-  display, and bounded launch holds that end when a new window of the app appears).
+  display, and bounded launch holds that end when a new window of the app appears), and the
+  activity a review and a hold belong to, one arrival per held slot, minimized windows, windows
+  that may or may not leave their display, and the review's expiry at each choice.
 - `packages/kwin/tests/offscreen/tiling_lifecycle_test.py` scenarios `workspace-set-review`,
   `workspace-set-review-transient` and `workspace-set-review-full`
   (`workspace-sets-review-harness.qml`): the real helper and the real script on a stock KWin,
@@ -410,15 +423,20 @@ dock-pinned pairs stay completely untouched and continue to run through `plasma-
   an answer the helper is no longer waiting for.
 - The same driver's scenarios `workspace-set-retry`, `workspace-set-retry-transient` and
   `workspace-set-retry-full` run real retries on the same three lanes. A window moved,
-  made full screen, minimized, kept above, held, put on every desktop or tiled since the
-  review, a tiled window, a handle for another slot, a display that left, a slot that tiles,
-  a set saved again, an unknown review, a pending Open and a request KWin reaches too late
-  each move nothing. A launch is approved once, then held, and its late window stays where it
-  opened and is offered for a move instead. Two editors move into their own slots with
-  nothing else changed, the same request again moves nothing more, a closed window's handle
-  passes to no other window, and a script without the retry action leaves the retry
-  unavailable. Every retry leaves the other windows, tiling, files and runtime directory
-  as they were, and no title or window ID leaves KWin.
+  made full screen, minimized, kept above, held, put on every desktop or on another activity
+  too, tiled, or no longer known (or not) to be allowed to leave its display since the
+  review, maximized or not, a tiled window, a handle for another slot, a display that left,
+  a slot that tiles, a set saved again, an unknown review, a switch to another activity, a
+  pending Open and a request KWin reaches too late each move and start nothing. A launch is
+  approved once, then held in its own activity only, and its late window stays where it
+  opened and is offered for a move instead. Two slots of one app both launched wait each for
+  a window of their own, and no third launch is approved. Two editors move into their own
+  slots with nothing else changed, a window that may not leave its display still moves on it
+  (stock lane), a minimized window in its slot is listed without a handle and places nothing,
+  the same request again moves nothing more, a closed window's handle passes to no other
+  window, and a script without the retry action leaves the retry unavailable. Every retry
+  leaves the other windows, tiling, files and runtime directory as they were, and no title,
+  window ID or activity leaves KWin.
 - `packages/plasmoids/org.plasmafusion.launcher/tests/commands.test.js` (build `72-launcher.sh`):
   `workspace-set:<slug>` Quick Keys, search-scope matching, and CWE-78-safe `HELPER_DIRS` dispatch.
 - `tools/device/tests/profile_io_test.py` and `packages/kcm-cpp/tests/run-settings-file.sh`: v2
