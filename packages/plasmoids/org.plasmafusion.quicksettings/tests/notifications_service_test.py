@@ -240,26 +240,44 @@ check(quiet.property("active") and quiet.property("untimed"), "Until I end it ha
 call(root, "cancelQuiet")
 wait_for(lambda: not quiet.property("active"), "Manual cancellation left a running session")
 check(not quiet.property("paused") and not service.property("inhibitedByApp"), "Manual cancellation stays off")
-# A paused session holds no request, so global Off leaves the remaining time and never resumes it,
-# also when Off revokes the request while Pause's UnInhibit is still in flight.
+# A paused session holds no request, so global Off leaves the remaining time and never resumes it.
+# Off can also come after pause() but before its UnInhibit reply is handled. busy shows only that
+# the reply is still unhandled; the server may already have released the request.
 session("start", 60)
 wait_for(lambda: quiet.property("active"), "Quiet Session did not start before Pause")
+call(root, "untilAt", time.time() * 1000 + 3600000)
+wait_for(lambda: call_ms() > 0, "The global schedule did not start before Pause")
 call(quiet, "pause")
-pending = quiet.property("busy")
+at_pause = quiet.property("remainingMs")
+unhandled = quiet.property("busy")
 call(root, "cancelQuiet")
 wait_for(lambda: not quiet.property("busy"), "Pause never finished after global Off")
-QTest.qWait(200)
-check(pending and quiet.property("paused") and not quiet.property("active") and quiet.property("remainingMs") > 0
-      and not service.property("inhibitedByApp"), "Global Off during a pending Pause keeps the paused remainder")
+wait_for(lambda: call_ms() == -1 and not service.property("dndActive"), "Global Off left the schedule")
+QTest.qWait(500)
+check(unhandled and at_pause > 0 and quiet.property("paused") and not quiet.property("active")
+      and not quiet.property("held") and quiet.property("remainingMs") == at_pause,
+      "Global Off before Pause's reply is handled clears the schedule and keeps the paused remainder")
 session("end")
 session("start", 60)
 wait_for(lambda: quiet.property("active"), "Quiet Session did not start before Pause")
 session("pause")
-left = quiet.property("remainingMs")
-call(root, "cancelQuiet")
-QTest.qWait(200)
-check(quiet.property("paused") and not quiet.property("active") and quiet.property("remainingMs") == left
-      and not service.property("inhibitedByApp"), "Global Off after Pause keeps the remainder without resuming")
+at_pause = quiet.property("remainingMs")
+other = client("inhibit", "org.kde.kdenlive", "Rendering")
+try:
+    wait_for(lambda: service.property("inhibitedByApp"), "The other app did not inhibit")
+    call(root, "untilAt", time.time() * 1000 + 3600000)
+    wait_for(lambda: call_ms() > 0, "The global schedule did not start after Pause")
+    call(root, "cancelQuiet")
+    wait_for(lambda: not service.property("inhibitedByApp") and call_ms() == -1 and not service.property("dndActive"),
+             "Global Off left the other app's request or the schedule")
+    QTest.qWait(500)
+    check(at_pause > 0 and quiet.property("paused") and not quiet.property("active") and not quiet.property("busy")
+          and not quiet.property("held") and quiet.property("remainingMs") == at_pause
+          and not service.property("dndActive"),
+          "Global Off after Pause clears another hold and the schedule without resuming the session")
+finally:
+    other.stdin.close()
+    wait_for(lambda: other.poll() is not None, "Other app did not exit")
 session("end")
 session("start", 60)
 actual_owner = quiet.property("owner")

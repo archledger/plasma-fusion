@@ -1423,8 +1423,8 @@ Resume leaves the session paused. A running session checks its deadline on wake 
 adjusts it if the clock moves back. Untimed sessions have no deadline. Neither
 kind is restored across shell restarts. Plasma's global Off revokes applications' requests
 and cancels a running or starting session. A paused session holds no request, so Off keeps
-its remaining time and never resumes it, also when Off arrives while Pause is still releasing
-the request. Only Resume asks again. A failed release keeps the controls available for another
+its exact remaining time and never resumes it, also when Off arrives before the reply to Pause
+is handled. Only Resume asks again. A failed release keeps the controls available for another
 attempt. `tests/notifications_service_test.py` uses a private bus and Plasma's own server.
 
 When an application holds Do Not Disturb (`org.freedesktop.Notifications.Inhibit`, for example a
