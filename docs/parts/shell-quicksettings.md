@@ -265,6 +265,9 @@ there. It can still be selected, and its saved favorite stays. A Bluetooth outpu
 without a card (`PA_INVALID_INDEX`) get their star at once.
 When all 32 slots are used and some favorites have no output in the list, Sound offers to
 remove those. The button and its confirmation show only the count, and Cancel keeps the list.
+Cancel returns keyboard focus to the offer, or to the Output tab once the missing outputs are
+back. Focus also moves to the Output tab when the focused offer disappears, but not while another
+tab is shown. A hidden offer or a closed confirmation ignores Return.
 A favorite stays while a listed output has its key. A sink key also stays while an output
 with its name is listed, unless that is the only output with the name, its card details have
 arrived (or it has no card) and its serial differs from the saved one. So an unavailable port,

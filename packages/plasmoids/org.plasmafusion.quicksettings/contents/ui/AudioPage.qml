@@ -27,6 +27,15 @@ ColumnLayout {
     // The unavailable favorites a pending confirmation would remove. Only their count is shown.
     property var cleanupOffer: null
 
+    // Moves keyboard focus after the cleanup controls change, unless another tab or page is shown.
+    // A hidden control keeps its focus, and Return would still press it.
+    function focusCleanup(target: Item): void {
+        if (page.visible && tabs.currentIndex === 0) {
+            const shown = target.visible && target.enabled;
+            (shown ? target : outputTab).forceActiveFocus(Qt.TabFocusReason);
+        }
+    }
+
     Connections {
         target: page.favorites
         function onShowSound() { tabs.currentIndex = 0; }
@@ -96,8 +105,22 @@ ColumnLayout {
         text: i18ncp("@action:button", "Remove %1 unavailable favorite", "Remove %1 unavailable favorites",
                      page.favorites ? page.favorites.unavailable.length : 0)
         onClicked: {
+            // Return still reaches a hidden button that kept its focus.
+            if (!visible) {
+                return;
+            }
             page.cleanupOffer = page.favorites.unavailable.slice();
-            Qt.callLater(() => cleanupCancel.forceActiveFocus(Qt.TabFocusReason));
+            Qt.callLater(() => page.focusCleanup(cleanupCancel));
+        }
+        // The last unavailable output came back while the offer had focus.
+        onVisibleChanged: {
+            if (!visible && activeFocus && !page.cleanupOffer) {
+                Qt.callLater(() => {
+                    if (cleanupButton.activeFocus && !cleanupButton.visible) {
+                        page.focusCleanup(outputTab);
+                    }
+                });
+            }
         }
     }
     FText {
@@ -137,7 +160,7 @@ ColumnLayout {
             text: i18nc("@action:button", "Cancel")
             onClicked: {
                 page.cleanupOffer = null;
-                Qt.callLater(() => cleanupButton.forceActiveFocus(Qt.TabFocusReason));
+                Qt.callLater(() => page.focusCleanup(cleanupButton));
             }
         }
         TextButton {
@@ -150,9 +173,12 @@ ColumnLayout {
             text: i18nc("@action:button remove the unavailable favorite outputs", "Remove")
             onClicked: {
                 const offered = page.cleanupOffer;
+                if (!offered) {
+                    return;
+                }
                 page.cleanupOffer = null;
                 page.favorites.removeUnavailable(offered);
-                Qt.callLater(() => outputTab.forceActiveFocus(Qt.TabFocusReason));
+                Qt.callLater(() => page.focusCleanup(outputTab));
             }
         }
     }

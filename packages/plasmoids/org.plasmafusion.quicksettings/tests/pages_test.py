@@ -1132,6 +1132,14 @@ Rectangle {
     function useOldDefault() { current = oldSpeakers; }
     function becomeSpeakers() { current = speakers; }
     function listBothSpeakers() { outputs = [hdmi, headset, speakers, oldSpeakers]; }
+    // Lists the speakers and the first n outputs that fill(false) saved.
+    function connectGone(n: int) {
+        const listed = [speakers];
+        for (let i = 0; i < n; ++i) {
+            listed.push({ name: "gone_" + i, description: "Gone" });
+        }
+        outputs = listed;
+    }
 }
 """
 
@@ -1249,6 +1257,7 @@ def test_favorite_outputs():
     test_card_pending_star(translator)
     test_redacted_label(translator)
     test_unlisted_default(translator)
+    test_cleanup_focus(translator)
 
 
 def test_card_pending_star(translator):
@@ -1341,6 +1350,76 @@ def test_unlisted_default(translator):
     act("cycle")
     check(len(calls()) == 1 and root.property("fallbacks") == 2,
           "A listed default that shares its name with another listed output opens Sound")
+    view.close()
+
+
+def test_cleanup_focus(translator):
+    view, root = load(FAVORITE_OUTPUTS, translator)
+    sound = find(root, "sound")
+    tabs = next(i for i in items(sound) if "QQuickTabBar" in classes(i))
+    # Keyboard only. A pointer left over the header's back button opens its tooltip, a separate
+    # window that takes window focus in the offscreen platform.
+    QTest.mouseMove(view, QPoint(round(view.width()) + 20, round(view.height()) + 20))
+
+    def act(name, *args):
+        assert QMetaObject.invokeMethod(root, name, *args)
+        QTest.qWait(60)
+
+    def press_return():
+        assert QGuiApplication.focusWindow() == view, "another window took focus from the page"
+        QTest.keyClick(view, Qt.Key_Return)
+        QTest.qWait(80)
+
+    def named(name):
+        return next(i for i in items(root) if i.objectName() == name)
+
+    def on_output_tab():
+        focused = view.activeFocusItem()
+        return (focused is not None and focused.isVisible() and focused.property("text") == "Output"
+                and any("TabButton" in c for c in classes(focused)))
+
+    def nothing_offered():
+        return (evaluated(sound, "cleanupOffer === null") is True
+                and len(json.loads(QMetaObject.invokeMethod(root, "saved", Qt.DirectConnection, Q_RETURN_ARG(str)))) == 32)
+
+    def focus_offer():
+        act("connectGone", Q_ARG(int, 31))
+        offer = find(root, "favorite-output-cleanup")
+        assert offer is not None and offer.property("text") == "Remove 1 unavailable favorite"
+        offer.forceActiveFocus(Qt.TabFocusReason)
+
+    act("fill", Q_ARG(bool, False))
+    focus_offer()
+    press_return()
+    act("connectGone", Q_ARG(int, 32))
+    press_return()
+    check(on_output_tab(), "When the last unavailable output returns during confirmation, Cancel focuses the Output tab")
+    press_return()
+    check(nothing_offered(), "Return there opens no empty confirmation")
+    focus_offer()
+    act("connectGone", Q_ARG(int, 32))
+    check(on_output_tab(), "When the focused offer disappears, focus moves to the Output tab")
+    press_return()
+    check(nothing_offered(), "Return on the vanished offer removes and asks nothing")
+    focus_offer()
+    # Emitting the click runs no queued calls, so moving focus to Cancel is still pending.
+    QMetaObject.invokeMethod(find(root, "favorite-output-cleanup"), "clicked")
+    assert not named("favorite-output-cleanup-cancel").hasActiveFocus()
+    tabs.setProperty("currentIndex", 1)
+    QTest.qWait(80)
+    check(not named("favorite-output-cleanup-cancel").hasActiveFocus() and not on_output_tab(),
+          "A tab change before the deferred focus neither focuses hidden Cancel nor returns to Output")
+    press_return()
+    check(nothing_offered() and tabs.property("currentIndex") == 1, "Return on another tab opens no cleanup")
+    tabs.setProperty("currentIndex", 0)
+    focus_offer()
+    press_return()
+    named("favorite-output-cleanup-remove").forceActiveFocus(Qt.TabFocusReason)
+    tabs.setProperty("currentIndex", 1)
+    act("connectGone", Q_ARG(int, 32))
+    press_return()
+    check(nothing_offered() and evaluated(root, "favorites.message") == "",
+          "Return on Remove after its confirmation closed does nothing")
     view.close()
 
 
