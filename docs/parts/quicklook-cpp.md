@@ -207,7 +207,9 @@ wrapped with its QML modules). The main package recommends it (Arch: optdepends)
   Space and Enter actions, seeking with Left/Right and the 150 ms expiry of a pending seek).
   On `recording.mkv` (video) and `recording-edge.mka` (audio only), the test seeks and
   switches tracks in the same turn. It samples for 500 to 1200 ms, requiring at least 200 ms
-  of progress and no sample more than 50 ms behind the requested position. A paused switch
+  of progress from the position measured just after seeking. No sample may fall more than
+  50 ms behind that position, and the last must be below 2900 ms. A separate test forces
+  a jump back to 300 ms to check that the switch restores a fresh seek. A paused switch
   to the silent track keeps the exact position and state, an out-of-range index keeps the
   selection, and the next file starts on its first track. Other checks cover real
   `bad-track.mka` codec-rejection handling without false selection and its recovery after moving
@@ -221,10 +223,11 @@ wrapped with its QML modules). The main package recommends it (Arch: optdepends)
   UndefinedBehaviorSanitizer with leak detection (`tools/sanitizers/run.sh`), and
   `packaging/build-rpm.sh --compiled` built the package with rpmlint at 0 errors (Fedora 44
   container). That result predates `quicklook-fuzz`, the later viewers and `quicklookviewertest`.
-- On Arch Linux with Qt 6.12.1, the instrumented desktop and tablet interaction tests passed
-  separately after the fixture took ownership of its simulated touchscreen. The full local
-  suite still reported leaks during the scaled picture test with software decoding. The same
-  picture test also reported leaks on the unchanged base. CI runs the suite on Fedora 44.
+- Sanitizers, 2026-12-21 (Arch Linux, Qt 6.12.1): the full local run stopped at the 4/3
+  fractional-scale picture test. LeakSanitizer reported 898 bytes in Qt Quick image loading
+  there and in the same test on `b6d35aa6`. The later desktop and tablet interaction tests
+  passed when run separately after the fixture took ownership of its simulated touchscreen.
+  CI's `sanitizers` workflow runs the suite on Fedora 44.
 - The setup's step: `tools/device/tests/quicklook-keys-unit.sh` (CI `build`, docs/parts/device.md).
 - `tests/vsession/scenario-quicklook.sh`: real Dolphin in a private session (KWin's emulated keys),
   Quick Look installed below `~/.local` (a service menu there needs the executable bit, as KIO asks
