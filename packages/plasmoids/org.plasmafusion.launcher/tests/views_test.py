@@ -1242,6 +1242,57 @@ if kamd_path is None:
     raise SystemExit("kactivitymanagerd is not installed")
 kamd = subprocess.Popen([kamd_path], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
+# The command rows of a ResultsList (its header) in order, for the card's and the sheet's harness:
+# what each runs, where it is in the list's view and what assistive technology is told. Each
+# harness defines commandList(), mock.lastCommand and mock.closed.
+COMMAND_ROWS_QML = b"""
+    function commandRowItems() {
+        const rows = [];
+        (function walk(item) {
+            for (const child of item.children) {
+                if (child.modelData !== undefined && child.isCurrent !== undefined) {
+                    rows.push(child);
+                } else {
+                    walk(child);
+                }
+            }
+        })(commandList().headerItem);
+        return rows.sort((a, b) => a.index - b.index);
+    }
+    function commandState() {
+        const list = commandList();
+        const rows = commandRowItems().map(row => {
+            const top = row.mapToItem(list, 0, 0).y;
+            row.objectName = "commandRow-" + row.index;
+            return {
+                target: String(row.modelData.target || ""), title: String(row.modelData.title || ""),
+                role: row.Accessible.role, name: String(row.Accessible.name || ""),
+                description: String(row.Accessible.description || ""), top: top, height: row.height,
+                inView: top >= -0.5 && top + row.height <= list.height + 0.5, current: row.isCurrent,
+            };
+        });
+        const last = mock.lastCommand;
+        return JSON.stringify({
+            primary: Array.from(list.commandMatches || []).map(r => String(r.target)),
+            rows: rows, index: list.commandIndex, count: list.commandCount, focus: list.activeFocus,
+            contentHeight: list.contentHeight, height: list.height, modelRows: list.count,
+            handoff: list.handoffCurrent,
+            handoffInView: (function () {
+                const footer = list.footerItem;
+                const top = footer ? footer.mapToItem(list, 0, 0).y : -1;
+                return footer !== null && footer.height > 0 && top >= -0.5 && top + footer.height <= list.height + 0.5;
+            })(),
+            lastCommand: last ? { id: last.id, kind: last.dispatch.kind, value: last.dispatch.value } : null,
+            closed: mock.closed,
+        });
+    }
+    function commandCenter(i) {
+        const row = commandRowItems()[i];
+        const p = row.mapToItem(null, row.width / 2, row.height / 2);
+        return JSON.stringify([Math.round(p.x), Math.round(p.y)]);
+    }
+"""
+
 HARNESS = b"""
 import QtQuick
 import QtQuick.Window
@@ -1277,6 +1328,7 @@ Window {
         property bool showSearchWindows: true
         property bool showSearchBrowserTabs: false
         property var parsedQuickKeys: []
+        property var workspaceSets: []
         property var lastCommand: null
         property var runnerModel: Kicker.RunnerModel {
             mergeResults: true
@@ -1427,6 +1479,9 @@ Window {
         });
     }
     function setQuickKeys(rawJson) { mock.parsedQuickKeys = Commands.parseQuickKeys(rawJson); }
+    function setWorkspaceSets(json) { mock.workspaceSets = JSON.parse(json); }
+    function commandList() { return find(card, "searchResults"); }
+    // @COMMAND_ROWS@
     function setBrowserTabs(on) { mock.showSearchBrowserTabs = on; }
     function clearLastCommand() { mock.lastCommand = null; }
     function selectSearchScope(index) {
@@ -1482,7 +1537,87 @@ Window {
         });
     }
 }
-"""
+""".replace(b"    // @COMMAND_ROWS@\n", COMMAND_ROWS_QML)
+
+# The tablet sheet (TabletSheet.qml) with the same ResultsList, in tablet posture (touch sizes).
+SHEET_HARNESS = b"""
+import QtQuick
+import QtQuick.Window
+
+Window {
+    id: win
+    width: 900
+    height: 760
+    visible: true
+
+    ListModel {
+        id: empty
+        function trigger(i, a, b) { return false }
+        function isFavorite(id) { return false }
+    }
+    QtObject {
+        id: mock
+        property var favoritesModel: empty
+        property string searchScope: "all"
+        property string searchText: ""
+        property var parsedQuickKeys: []
+        property var workspaceSets: []
+        property var lastCommand: null
+        property int closed: 0
+        property var runnerModel: QtObject {
+            property int count: 0
+            property bool querying: false
+            function modelForRow(i) { return null }
+        }
+        function allAppsModel() { return null }
+        function runCommand(cmd) { lastCommand = cmd; close(); }
+        function close() { closed++ }
+        function noteResults(n) {}
+        function openActionMenu() {}
+        function playLaunchZoom() {}
+    }
+    FusionColors {
+        id: colors
+    }
+    FusionMetrics {
+        id: metrics
+        tablet: true
+    }
+    Motion {
+        id: motion
+    }
+    TabletSheet {
+        id: sheet
+        anchors.fill: parent
+        focus: true
+        launcher: mock
+        pal: colors
+        metrics: metrics
+        motion: motion
+        shown: true
+    }
+
+    function commandList() {
+        return (function walk(item) {
+            for (const child of item.children) {
+                if (child.normalizedCommands !== undefined) {
+                    return child;
+                }
+                const found = walk(child);
+                if (found) {
+                    return found;
+                }
+            }
+            return null;
+        })(sheet);
+    }
+    function setWorkspaceSets(json) { mock.workspaceSets = JSON.parse(json); }
+    function clearLastCommand() { mock.lastCommand = null; }
+    function focusSearch() { sheet.focusSearch(""); }
+    function touchTarget() { return metrics.touch; }
+    // @COMMAND_ROWS@
+}
+""".replace(b"    // @COMMAND_ROWS@\n", COMMAND_ROWS_QML)
 
 
 def items(item):
@@ -1501,6 +1636,125 @@ def type_text(window, text):
 
 def call(obj, name, *args):
     return QMetaObject.invokeMethod(obj, name, Q_RETURN_ARG("QVariant"), *[Q_ARG("QVariant", a) for a in args])
+
+
+SIX_SETS = [{"id": "studio%d" % i, "name": "Studio %d" % i, "appCount": 2} for i in range(6)]
+
+
+def check_crowded_results(where, win, start, touch=False):
+    """Six saved sets match the search (progress.md, Task 3 ruling): the six primary rows are the
+    Open rows 053f4c69 shows, and each set has its own Review and Retry row after its Open row,
+    the sixth included. The keyboard, the pointer, touch and assistive technology reach every
+    row, the list scrolls to the last Open and Review rows, and choosing a row runs nothing."""
+    from PySide6.QtCore import QPoint
+    from PySide6.QtGui import QAccessible, QAccessibleActionInterface
+
+    def state():
+        return json.loads(call(win, "commandState"))
+
+    def key(k, times=1):
+        for _ in range(times):
+            QTest.keyClick(win, k)
+            QTest.qWait(30)
+
+    # Nothing run before (an earlier check's command is cleared), so typing the search runs nothing.
+    call(win, "clearLastCommand")
+    start()
+    s = state()
+    check(s["lastCommand"] is None, f"{where}: typing the search runs nothing ({s['lastCommand']})")
+    opens = ["workspace-set:studio%d" % i for i in range(6)]
+    check(s["primary"] == opens, f"{where}: the six primary rows are the six Open rows, in order ({s['primary']})")
+    targets = [r["target"] for r in s["rows"]]
+    check(targets == [t for i in range(6) for t in (opens[i], "workspace-review:studio%d" % i)],
+          f"{where}: each set's Review and Retry row follows its own Open row, the sixth included ({targets})")
+    reviews = s["rows"][1::2]
+    check(all(r["role"] == QAccessible.Role.Button.value and r["name"] == "Review and Retry: Studio %d" % i
+              and r["description"] and s["rows"][2 * i]["name"] == "Open Workspace Set: Studio %d" % i
+              for i, r in enumerate(reviews)),
+          f"{where}: every Review and Retry row is its own button, named for its set")
+    check(s["contentHeight"] > s["height"] and not s["rows"][11]["inView"],
+          f"{where}: twelve rows do not fit, so the list scrolls ({s['contentHeight']} > {s['height']})")
+    if touch:
+        check(all(r["height"] >= 44 for r in s["rows"]), f"{where}: every row is a 44 px touch target")
+    closed = s["closed"]
+
+    # The keyboard: Down from the search field goes to row 1, here the first set's review row,
+    # then on to the sixth Open and the sixth review row, each scrolled into view.
+    key(Qt.Key_Down)
+    s = state()
+    check(s["focus"] and s["index"] == 1 and s["rows"][1]["current"] and s["rows"][1]["inView"],
+          f"{where}: Down from the search field chooses the first Review and Retry row")
+    key(Qt.Key_Down, 9)
+    s = state()
+    check(s["index"] == 10 and s["rows"][10]["current"] and s["rows"][10]["inView"],
+          f"{where}: the keyboard reaches the sixth Open row, scrolled into view ({s['rows'][10]})")
+    key(Qt.Key_Down)
+    s = state()
+    check(s["index"] == 11 and s["rows"][11]["current"] and s["rows"][11]["inView"] and not s["rows"][0]["inView"],
+          f"{where}: and the sixth Review and Retry row, scrolled into view ({s['rows'][11]})")
+    check(s["lastCommand"] is None and s["closed"] == closed,
+          f"{where}: choosing rows, a review row included, runs nothing and keeps the launcher "
+          f"({s['lastCommand']}, closed {closed} -> {s['closed']})")
+    if s["modelRows"] == 0:
+        # No KRunner rows: past the last review row is the KRunner hand-off row, also in view;
+        # End goes there too, Home back to the first row.
+        key(Qt.Key_Down)
+        s = state()
+        check(s["handoff"] and s["handoffInView"], f"{where}: Down past the sixth review row shows the hand-off row")
+        key(Qt.Key_Home)
+        s = state()
+        check(s["index"] == 0 and not s["handoff"] and s["rows"][0]["inView"],
+              f"{where}: Home goes back to the first row, scrolled back ({s['rows'][0]})")
+        key(Qt.Key_End)
+        s = state()
+        check(s["handoff"] and s["handoffInView"], f"{where}: End shows the hand-off row")
+        key(Qt.Key_Up)
+        s = state()
+        check(s["index"] == 11 and s["rows"][11]["inView"], f"{where}: Up from it goes to the sixth review row")
+    key(Qt.Key_Up, 11)
+    s = state()
+    check(s["index"] == 0 and s["rows"][0]["inView"],
+          f"{where}: Up goes back to the first row, scrolled back ({s['index']}, {s['rows'][0]}, focus {s['focus']})")
+    key(Qt.Key_Down, 11)
+    key(Qt.Key_Return)
+    s = state()
+    check(s["lastCommand"] == {"id": "ws-review:studio5", "kind": "workspace-review", "value": "studio5"}
+          and s["closed"] == closed + 1,
+          f"{where}: Enter on the sixth review row runs that review alone ({s['lastCommand']})")
+
+    # The pointer (or a finger): moving over the review row chooses it only; a click or a tap runs it.
+    key(Qt.Key_Up)
+    call(win, "clearLastCommand")
+    x, y = json.loads(call(win, "commandCenter", 11))
+    QTest.mouseMove(win, QPoint(x, y - 3))
+    QTest.mouseMove(win, QPoint(x, y))
+    QTest.qWait(50)
+    s = state()
+    check(s["index"] == 11 and s["lastCommand"] is None, f"{where}: the pointer on the sixth review row chooses it only")
+    if touch:
+        device = QTest.createTouchDevice()
+        QTest.touchEvent(win, device).press(0, QPoint(x, y), win).commit()
+        QTest.qWait(30)
+        QTest.touchEvent(win, device).release(0, QPoint(x, y), win).commit()
+    else:
+        QTest.mouseClick(win, Qt.LeftButton, Qt.NoModifier, QPoint(x, y))
+    QTest.qWait(50)
+    s = state()
+    check(s["lastCommand"] == {"id": "ws-review:studio5", "kind": "workspace-review", "value": "studio5"},
+          f"{where}: a {'tap' if touch else 'click'} on the sixth review row runs that review ({s['lastCommand']})")
+
+    # Assistive technology: each row's press action runs that row alone.
+    for row, expected in ((11, {"id": "ws-review:studio5", "kind": "workspace-review", "value": "studio5"}),
+                          (10, {"id": "ws:studio5", "kind": "workspace-set", "value": "studio5"})):
+        call(win, "clearLastCommand")
+        item = next(i for i in items(win.contentItem()) if i.objectName() == "commandRow-%d" % row)
+        iface = QAccessible.queryAccessibleInterface(item)
+        actions = iface.actionInterface() if iface is not None else None
+        check(actions is not None and QAccessibleActionInterface.pressAction() in actions.actionNames(),
+              f"{where}: row {row} offers a press action")
+        actions.doAction(QAccessibleActionInterface.pressAction())
+        QTest.qWait(50)
+        check(state()["lastCommand"] == expected, f"{where}: the press action of row {row} runs {expected['id']} alone")
 
 
 try:
@@ -1795,6 +2049,19 @@ try:
           "Ctrl+2 switches search scope even while ResultsList holds focus")
     call(win, "setQuickKeys", "[]")
 
+    # Crowded results in the card: six saved sets match.
+    def card_crowded():
+        call(win, "setWorkspaceSets", json.dumps(SIX_SETS))
+        call(win, "openMode", "home")
+        QTest.qWait(100)
+        type_text(win, "studio")
+        QTest.qWait(150)
+
+    check_crowded_results("card", win, card_crowded)
+    call(win, "setWorkspaceSets", "[]")
+    call(win, "openMode", "home")
+    QTest.qWait(100)
+
     # Switching scope without editing searchText re-runs the active query against the new runners:
     # start in Files scope for "alpha" (0 app rows), switch to Apps via Ctrl+2 (Alpha Test appears),
     # then switch back to Files via Ctrl+3 (stale app result disappears).
@@ -1819,6 +2086,28 @@ try:
     r_files_again = json.loads(call(win, "results"))
     check(r_files_again["count"] == 0,
           "switching Apps -> Files without editing 'alpha' clears stale application matches (%s)" % r_files_again)
+
+    # Crowded results in the tablet sheet: the same ResultsList, at touch sizes.
+    sheet_component = QQmlComponent(engine)
+    sheet_component.setData(SHEET_HARNESS, QUrl.fromLocalFile(str(stage / "contents/ui/SheetHarness.qml")))
+    sheet_win = sheet_component.create()
+    if sheet_win is None:
+        raise AssertionError("sheet harness did not load: " + "; ".join(e.toString() for e in sheet_component.errors()))
+    sheet_win.requestActivate()
+    QTest.qWait(200)
+    check(call(sheet_win, "touchTarget"), "sheet: tablet posture uses touch sizes")
+
+    def sheet_crowded():
+        call(sheet_win, "setWorkspaceSets", json.dumps(SIX_SETS))
+        call(sheet_win, "focusSearch")
+        QTest.qWait(50)
+        type_text(sheet_win, "studio")
+        QTest.qWait(150)
+
+    check_crowded_results("sheet", sheet_win, sheet_crowded, touch=True)
+    sheet_win.close()
+    sheet_win.deleteLater()
+    QTest.qWait(50)
 
     # The settings page: the hidden apps by name, one shown again, then all.
     SETTINGS = b"""

@@ -1271,7 +1271,6 @@ function matchCommands(query, scope, quickKeys, localizedActions, workspaceSets)
     var results = [];
     var pinnedActionId = "";
     var pinnedWorkspaceSetId = "";
-    var wsList = workspaceSets !== undefined && workspaceSets !== null ? parseWorkspaceSets(workspaceSets) : [];
     var qkMatch = matchQuickKey(rawQuery, quickKeys, localizedActions);
     if (qkMatch) {
         results.push(qkMatch);
@@ -1279,13 +1278,6 @@ function matchCommands(query, scope, quickKeys, localizedActions, workspaceSets)
             pinnedActionId = qkMatch.target.slice(7);
         } else if (qkMatch.target.indexOf("workspace-set:") === 0) {
             pinnedWorkspaceSetId = qkMatch.target.slice(14);
-            // A Quick Key that opens a saved set is a set result: Review and Retry follows it.
-            for (var pi = 0; pi < wsList.length; ++pi) {
-                if (wsList[pi].id === pinnedWorkspaceSetId) {
-                    results.push(workspaceReviewItem(wsList[pi], localizedActions));
-                    break;
-                }
-            }
         }
     }
 
@@ -1326,6 +1318,7 @@ function matchCommands(query, scope, quickKeys, localizedActions, workspaceSets)
         }
     }
 
+    var wsList = workspaceSets !== undefined && workspaceSets !== null ? parseWorkspaceSets(workspaceSets) : [];
     for (var wi = 0; wi < wsList.length; ++wi) {
         var ws = wsList[wi];
         if (pinnedWorkspaceSetId.length > 0 && ws.id === pinnedWorkspaceSetId) {
@@ -1336,15 +1329,9 @@ function matchCommands(query, scope, quickKeys, localizedActions, workspaceSets)
             var countDesc = ws.appCount > 0
                 ? (ws.appCount + (ws.appCount === 1 ? " app" : " apps") + " · " + ws.id)
                 : ("Workspace set · " + ws.id);
-            // Same score, the next order: the review row sorts directly after its Open row.
             scored.push({
                 score: wsScore,
-                order: BUILTIN_ACTIONS.length + 2 * wi + 1,
-                item: workspaceReviewItem(ws, localizedActions),
-            });
-            scored.push({
-                score: wsScore,
-                order: BUILTIN_ACTIONS.length + 2 * wi,
+                order: BUILTIN_ACTIONS.length + wi,
                 item: {
                     id: "ws:" + ws.id,
                     quickKey: "",
@@ -1368,4 +1355,34 @@ function matchCommands(query, scope, quickKeys, localizedActions, workspaceSets)
         results.push(scored[s].item);
     }
     return results;
+}
+
+// The command rows the results view shows: `rows` (matchCommands' primary rows, already capped,
+// kept as they are and in order), each row that opens a saved set (an Open row or a Quick Key)
+// followed by that set's own Review and Retry row. They come after the cap, so a review row
+// never takes a primary row's place. One per set; none for a set that is not saved.
+function withWorkspaceReviews(rows, workspaceSets, localizedActions) {
+    var list = toSequence(rows) || [];
+    var sets = workspaceSets !== undefined && workspaceSets !== null ? parseWorkspaceSets(workspaceSets) : [];
+    var byId = Object.create(null);
+    for (var i = 0; i < sets.length; ++i) {
+        byId[sets[i].id] = sets[i];
+    }
+    var reviewed = Object.create(null);
+    for (var r = 0; r < list.length; ++r) {
+        var shown = list[r] && list[r].dispatch;
+        if (shown && shown.kind === "workspace-review" && typeof shown.value === "string") {
+            reviewed[shown.value] = true;
+        }
+    }
+    var out = [];
+    for (var j = 0; j < list.length; ++j) {
+        out.push(list[j]);
+        var d = list[j] && list[j].dispatch;
+        if (d && d.kind === "workspace-set" && typeof d.value === "string" && byId[d.value] && !reviewed[d.value]) {
+            reviewed[d.value] = true;
+            out.push(workspaceReviewItem(byId[d.value], localizedActions));
+        }
+    }
+    return out;
 }

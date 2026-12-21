@@ -587,14 +587,20 @@ packages or background daemons:
 
 ## Review and Retry of a saved workspace set (2026-12-21)
 
-- **Entry:** every saved set found in `All` or `Actions` (and a Quick Key that opens one) gets a
-  second row, *Review and Retry: NAME*, directly after its unchanged *Open Workspace Set* row,
-  in the card and in the tablet sheet alike (`commands.js` `workspaceReviewItem()`, title from
-  `BuiltinActionText.qml`). Choosing it closes the launcher and, 120 ms later, opens
-  `WorkspaceReview.qml` centred on the screen the card was on. It is its own window (a normal
-  `PlasmaCore.Dialog` that does not hide on deactivation, built the first time a review is
-  asked for), so closing the card or the sheet, their deactivation and a posture change leave
-  it open. Choosing the row again starts a new review in the same window; during a retry it
+- **Entry:** `matchCommands()` ranks and caps the search's primary rows (at most six: Quick
+  Key first, then built-in actions and saved sets by score) exactly as before. After that cap,
+  the results list the card and the tablet sheet share (`ResultsList.qml`, `commands.js`
+  `withWorkspaceReviews()`) adds *Review and Retry: NAME* directly after each primary row that
+  opens a saved set (its *Open Workspace Set* row or a Quick Key), the sixth included; title
+  from `BuiltinActionText.qml`. Six matching sets thus show twelve rows, and the list scrolls:
+  the keyboard, the pointer, touch and each row's accessible press action reach every row, and
+  only activating a row runs it. Without KRunner rows the list has no model, so it scrolls
+  itself to the top (Up, Home) and to the hand-off row (Down past the last row, End), which
+  ListView's `positionViewAt*()` would not do. Choosing the review row closes the launcher
+  and, 120 ms later, opens `WorkspaceReview.qml` centred on the screen the card was on. It is
+  its own window (a normal `PlasmaCore.Dialog` that does not hide on deactivation, built the
+  first time a review is asked for), so closing the card or the sheet, their deactivation and
+  a posture change leave it open. Choosing the row again starts a new review in the same window; during a retry it
   says that moves may have been made, since that answer is dropped. Escape, Close and
   minimizing close it and drop everything shown.
 - **Review:** opening runs only `plasma-fusion-workspace-set review <id> --json` (the helper
@@ -628,7 +634,9 @@ packages or background daemons:
 - **Look:** the launcher's palette, type, focus ring and pills; slots are separated by hairlines,
   not cards. With touch input every target is at least 44 x 44 px; on a narrow screen the
   status moves under the app.
-- **Verification:** `tests/commands.test.js` (rows after the Open rows, the commands and their
+- **Verification:** `tests/commands.test.js` (crowded searches keep the primary rows and their
+  order as before, with built-ins and pinned set, action and unsaved-set Quick Keys; review
+  rows after the cap, one per saved set, the sixth included; the commands and their
   argv through a stand-in helper, strict review and retry parsing, the choice rules, the
   confirmation key); `tests/opening_test.py` (the deferred start, the window built on first use,
   no helper call by `main.qml`, the review left open after the launcher closes, a posture
@@ -637,7 +645,10 @@ packages or background daemons:
   confirmation, retry argv, partial and lost answers, the recheck, a delayed launch, expiry,
   Escape and late answers, an activity switch through the private activity manager, 44 px touch
   targets, a narrow screen, large text and a dark colour scheme in their own processes with WCAG
-  AA text, no token or handle in any text, accessible name or log line). `PF_REVIEW_SHOTS=DIR`
+  AA text, no token or handle in any text, accessible name or log line; six matching sets in
+  the card and in a live tablet sheet: twelve rows, the keyboard to the last Open and review
+  row and the hand-off row, each scrolled into view, Home, End, a click or tap, each row's
+  accessible press action, nothing run by choosing a row). `PF_REVIEW_SHOTS=DIR`
   saves screenshots. On a host whose menu file is only `plasma-applications.menu`, Kicker's
   all-apps model in `views_test.py` needs `XDG_MENU_PREFIX=plasma-`, and a long
   `XDG_RUNTIME_DIR` breaks KIO's worker sockets, which stops the run at a modal error.

@@ -58,6 +58,7 @@ const {
     workspaceSetListCommand,
     workspaceSetCommand,
     matchCommands,
+    withWorkspaceReviews,
     workspaceReviewCommand,
     parseWorkspaceReview,
     MAX_WORKSPACE_REVIEW_RESULT,
@@ -665,21 +666,44 @@ assert.strictEqual(parsedWs.length, 2, "invalid workspace sets dropped during pa
 assert.strictEqual(parsedWs[0].name, "Coding Studio", "BiDi stripped from workspace set name");
 assert.strictEqual(parsedWs[0].appCount, 3);
 
-// Open stays the set's first row, exactly as before; Review and Retry is a separate row after it.
+// Crowded results: the primary rows (at most six), their order and Quick Key priority are
+// exactly those of 053f4c69, before Review and Retry existed. matchCommands returns no review
+// rows; the results view adds them after this cap (withWorkspaceReviews below).
+const sixSets = Array.from({ length: 6 }, (_, i) => ({ id: "studio" + i, name: "Studio " + i, appCount: 2 }));
+const setTargets = (ids) => ids.map((i) => "workspace-set:studio" + i);
+const openActions = ["action:open-clipboard", "action:open-quicksettings", "action:open-presentation",
+    "action:open-notifications", "action:open-fusion-settings"];
+const crowdedPrimary = [
+    ["six sets", "studio", "all", [], setTargets([0, 1, 2, 3, 4, 5])],
+    ["built-ins, then a set sixth", "open", "all", [], openActions.concat(setTargets([0]))],
+    ["the same in Actions", "open", "actions", [], openActions.concat(setTargets([0]))],
+    ["a pinned set Quick Key", "open", "all", [{ key: "open", target: "workspace-set:studio3", label: "Third" }],
+        setTargets([3]).concat(openActions)],
+    ["a pinned action Quick Key", "open", "all", [{ key: "open", target: "action:open-clipboard", label: "Clip" }],
+        openActions.concat(setTargets([0]))],
+    ["a Quick Key to a set that is not saved", "set", "all", [{ key: "set", target: "workspace-set:gone", label: "Gone" }],
+        ["workspace-set:gone", "action:open-quicksettings", "action:open-fusion-settings"].concat(setTargets([0, 1, 2]))],
+];
+for (const [what, query, scope, quickKeys, expected] of crowdedPrimary) {
+    const rows = matchCommands(query, scope, quickKeys, {}, sixSets);
+    assert.deepStrictEqual(rows.map((r) => r.target), expected, `${what}: the primary rows of 053f4c69, in order`);
+    assert.ok(rows.every((r) => r.dispatch.kind !== "workspace-review"), `${what}: no review row among the primary rows`);
+}
+assert.strictEqual(matchCommands("open", "all", [{ key: "open", target: "action:open-clipboard", label: "Clip" }], {},
+    sixSets)[0].id, "qk:open", "a pinned Quick Key stays first");
+
 const wsAllMatches = matchCommands("coding", "all", [], null, parsedWs);
-assert.strictEqual(wsAllMatches.length, 2);
+assert.strictEqual(wsAllMatches.length, 1);
 assert.deepStrictEqual(wsAllMatches[0], {
     id: "ws:coding", quickKey: "", title: "Open Workspace Set: Coding Studio", description: "3 apps · coding",
     icon: "preferences-desktop-virtualdesktops", target: "workspace-set:coding",
     dispatch: { kind: "workspace-set", value: "coding" }, isQuickKey: false, pinnedTop: false,
 });
-assert.deepStrictEqual(wsAllMatches[1].dispatch, { kind: "workspace-review", value: "coding" });
 
 const wsActionMatches = matchCommands("cafe notes", "actions", [], null, parsedWs);
-assert.strictEqual(wsActionMatches.length, 2);
+assert.strictEqual(wsActionMatches.length, 1);
 assert.strictEqual(wsActionMatches[0].title, "Open Workspace Set: Café Notes");
 assert.deepStrictEqual(wsActionMatches[0].dispatch, { kind: "workspace-set", value: "writing" });
-assert.deepStrictEqual(wsActionMatches[1].dispatch, { kind: "workspace-review", value: "writing" });
 
 assert.deepStrictEqual(matchCommands("coding", "apps", [], null, parsedWs), [], "workspace sets hidden in apps scope");
 assert.deepStrictEqual(matchCommands("coding", "files", [], null, parsedWs), [], "workspace sets hidden in files scope");
@@ -768,12 +792,15 @@ exit 1
     fs.rmSync(home, { recursive: true, force: true });
 }
 
-// 9. Workspace Set Review and Retry: a separate row, a read-only review, explicit choices and
-// a retry that carries only them.
+// 9. Workspace Set Review and Retry: a separate row after each set's primary row (added after
+// the six-row cap), a read-only review, explicit choices and a retry that carries only them.
 {
     const sets = parseWorkspaceSets(sampleWsJson);
     for (const [query, scope, id] of [["coding", "all", "coding"], ["cafe notes", "actions", "writing"]]) {
-        const rows = matchCommands(query, scope, [], null, sets);
+        const primary = matchCommands(query, scope, [], null, sets);
+        const rows = withWorkspaceReviews(primary, sets, null);
+        assert.strictEqual(rows.length, 2);
+        assert.strictEqual(rows[0], primary[0], "the Open row itself is kept");
         const review = rows[1];
         assert.deepStrictEqual(review, {
             id: "ws-review:" + id, quickKey: "", title: "Review and Retry: " + sets.find((s) => s.id === id).name,
@@ -784,25 +811,59 @@ exit 1
         assert.strictEqual(rows[0].dispatch.kind, "workspace-set", "Open stays the first row of the set");
     }
     for (const scope of ["apps", "files", "windows"]) {
-        assert.deepStrictEqual(matchCommands("coding", scope, [], null, sets), [], `no review row in ${scope}`);
+        assert.deepStrictEqual(withWorkspaceReviews(matchCommands("coding", scope, [], null, sets), sets, null), [],
+            `no review row in ${scope}`);
     }
     // Localized through BuiltinActionText: the template's %1 takes the name once, literally.
     const localized = { "workspace-review": { title: "Prüfen: %1", description: "Erst ansehen" } };
     const odd = [{ id: "odd", name: "Dollar $& %1 set", appCount: 1 }];
-    const loc = matchCommands("dollar", "all", [], localized, odd);
+    const loc = withWorkspaceReviews(matchCommands("dollar", "all", [], localized, odd), odd, localized);
     assert.strictEqual(loc[1].title, "Prüfen: Dollar $& %1 set");
     assert.strictEqual(loc[1].description, "Erst ansehen");
     // A Quick Key that opens a set is a set result too: its review row follows it.
-    const pinned = matchCommands("cs", "all", [{ key: "cs", target: "workspace-set:coding", label: "Code" }], null, sets);
+    const pinned = withWorkspaceReviews(
+        matchCommands("cs", "all", [{ key: "cs", target: "workspace-set:coding", label: "Code" }], null, sets), sets, null);
     assert.deepStrictEqual(pinned.slice(0, 2).map((r) => r.dispatch),
         [{ kind: "workspace-set", value: "coding" }, { kind: "workspace-review", value: "coding" }]);
-    // Several sets: each review row directly after its own Open row, within the six-row cap.
-    const many = Array.from({ length: 5 }, (_, i) => ({ id: "desk" + i, name: "Desk " + i, appCount: 2 }));
-    const manyRows = matchCommands("desk", "all", [], null, many);
-    assert.strictEqual(manyRows.length, MAX_COMMAND_RESULTS);
-    for (let i = 0; i < manyRows.length; i += 2) {
-        assert.strictEqual(manyRows[i].dispatch.kind, "workspace-set");
-        assert.deepStrictEqual(manyRows[i + 1].dispatch, { kind: "workspace-review", value: manyRows[i].dispatch.value });
+
+    // Crowded results: every primary row stays, in its place and order, and each saved set among
+    // them, the sixth included, gets its own review row directly after it.
+    const reviewTargets = (ids) => ids.map((i) => "workspace-review:studio" + i);
+    const expanded = {
+        "six sets": [0, 1, 2, 3, 4, 5].flatMap((i) => [setTargets([i])[0], reviewTargets([i])[0]]),
+        "built-ins, then a set sixth": openActions.concat(setTargets([0]), reviewTargets([0])),
+        "the same in Actions": openActions.concat(setTargets([0]), reviewTargets([0])),
+        "a pinned set Quick Key": setTargets([3]).concat(reviewTargets([3]), openActions),
+        "a pinned action Quick Key": openActions.concat(setTargets([0]), reviewTargets([0])),
+        "a Quick Key to a set that is not saved": ["workspace-set:gone", "action:open-quicksettings",
+            "action:open-fusion-settings", "workspace-set:studio0", "workspace-review:studio0", "workspace-set:studio1",
+            "workspace-review:studio1", "workspace-set:studio2", "workspace-review:studio2"],
+    };
+    for (const [what, query, scope, quickKeys] of crowdedPrimary) {
+        const primary = matchCommands(query, scope, quickKeys, {}, sixSets);
+        const before = JSON.stringify(primary);
+        const rows = withWorkspaceReviews(primary, sixSets, {});
+        assert.deepStrictEqual(rows.map((r) => r.target), expanded[what], `${what}: a review row after each set`);
+        assert.deepStrictEqual(rows.filter((r) => r.dispatch.kind !== "workspace-review"), primary,
+            `${what}: the primary rows themselves, unchanged and in order`);
+        assert.strictEqual(JSON.stringify(primary), before, `${what}: the primary rows are not modified`);
+        assert.deepStrictEqual(withWorkspaceReviews(rows, sixSets, {}), rows, `${what}: expanding twice adds nothing`);
+    }
+    const sixth = withWorkspaceReviews(matchCommands("studio", "all", [], {}, sixSets), sixSets, {})[11];
+    assert.deepStrictEqual([sixth.title, sixth.dispatch], ["Review and Retry: Studio 5",
+        { kind: "workspace-review", value: "studio5" }], "the sixth set's own review row");
+    // One review row per set, even if its row came twice, and none for a set that is not saved.
+    const twice = [{ target: "workspace-set:studio1", dispatch: { kind: "workspace-set", value: "studio1" } },
+        { target: "workspace-set:studio1", dispatch: { kind: "workspace-set", value: "studio1" } },
+        { target: "workspace-set:nope", dispatch: { kind: "workspace-set", value: "nope" } }];
+    assert.deepStrictEqual(withWorkspaceReviews(twice, sixSets, {}).map((r) => r.target),
+        ["workspace-set:studio1", "workspace-review:studio1", "workspace-set:studio1", "workspace-set:nope"]);
+    // Saved sets as the launcher keeps them (a parsed list) or as the helper prints them (JSON).
+    assert.strictEqual(withWorkspaceReviews(matchCommands("coding", "all", [], null, parsedWs), sampleWsJson, null).length, 2);
+    for (const bad of [null, undefined, "", "x", 3, {}]) {
+        assert.deepStrictEqual(withWorkspaceReviews(bad, sixSets, {}), [], `rows ${String(bad)}: nothing`);
+        assert.deepStrictEqual(withWorkspaceReviews(matchCommands("studio", "all", [], {}, sixSets), bad, {}).length, 6,
+            `sets ${String(bad)}: the primary rows alone`);
     }
 
     // The review command: the validated slug as a positional argument, nothing else from outside.
