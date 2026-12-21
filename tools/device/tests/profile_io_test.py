@@ -4013,6 +4013,34 @@ class SharingFilterUnitTests(unittest.TestCase):
                 self.assertTrue(message)
                 _assert_no_share_markers(self, message, SHARE_PRIVATE_NAME_MARKERS, "error message")
 
+    def test_an_unknown_widget_is_pointed_at_by_its_place_on_the_panels(self):
+        # A widget type these rules do not know is text from the panels: the refusal says where
+        # the widget is instead (its place on its panel, the panel's edge and screen, from 1).
+        def unknown(wtype):
+            return {"type": wtype, "shortcut": "", "config": [{"group": ["General"], "keys": {"url": f"applications:{SHARE_SET_DESKTOP}"}}]}
+
+        cases = []
+        for wtype in ("org.example.private-marker-q71", "workspace-set:private-marker-q71"):
+            layout = _share_layout()
+            layout["panels"][1]["widgets"].append(unknown(wtype))
+            cases.append((layout, "a setting of widget 2 on the bottom panel of screen 1 names a Workspace Set"))
+        layout = _share_layout()
+        layout["panels"][1].update(screen=1, location="left")
+        layout["panels"][1]["widgets"].insert(0, unknown("org.example.private-marker-q71"))
+        cases.append((layout, "a setting of widget 1 on the left panel of screen 2 names a Workspace Set"))
+        # A place the panels' export never gives is text from the panels too: not repeated.
+        for panel in ({"location": "private-marker-q71"}, {"screen": -1}, {"screen": "private-marker-q71"}, {"screen": True}):
+            layout = _share_layout()
+            layout["panels"][1].update(panel)
+            layout["panels"][1]["widgets"].append(unknown("org.example.private-marker-q71"))
+            cases.append((layout, "a widget's setting names a Workspace Set"))
+        for index, (layout, expected) in enumerate(cases):
+            with self.subTest(case=index):
+                with self.assertRaises(ValueError) as ctx:
+                    self.mod.filter_workspace_set_references(layout)
+                self.assertIn(expected, str(ctx.exception))
+                _assert_no_share_markers(self, str(ctx.exception), SHARE_PRIVATE_NAME_MARKERS, "error message")
+
     def test_malformed_quick_keys_are_refused_as_the_settings_module_refuses_them(self):
         # Qt's JSON parser (the settings module's filter) takes no NaN or Infinity, no number
         # beyond a double's range, no lone surrogate escape, and no U+001C to U+001F around an empty

@@ -3267,7 +3267,8 @@ WORKSPACE_SET_JSON_KEYS = {
 WORKSPACE_SET_MARKERS = ("org.plasmafusion.workspaceset-", "workspace-set:")
 # A refusal names a widget type and setting only when these rules know them: the ones above, and
 # the stock Icon widget's link, the usual way to put a set's desktop entry on a panel. Any other
-# name is text from the panels, which can hold personal details or a set's name.
+# name is text from the panels, which can hold personal details or a set's name: a widget of
+# another type is pointed at by its place instead (_widget_place).
 WORKSPACE_SET_NAMED_KEYS = {
     "org.kde.plasma.icon": frozenset({"url"}),
 }
@@ -3312,10 +3313,20 @@ def _drop_set_list_entries(raw):
     return ",".join(kept), len(items) - len(kept)
 
 
-def _sharing_setting_name(wtype, key):
+def _widget_place(panel, index):
+    """Where a widget is, said without its type: its place on its panel (export-layout.js lists a
+    panel's widgets in their order on it), the panel's edge and its screen, both counted from 1.
+    None for an edge or screen export-layout.js never gives, which is text from the panels too."""
+    screen, location = panel.get("screen"), panel.get("location")
+    if location not in LAYOUT_LOCATIONS or not _is_whole_int(screen) or screen < 0:
+        return None
+    return f"widget {index + 1} on the {location} panel of screen {screen + 1}"
+
+
+def _sharing_setting_name(wtype, key, place=None):
     tables = (WORKSPACE_SET_LIST_KEYS, WORKSPACE_SET_JSON_KEYS, WORKSPACE_SET_NAMED_KEYS)
     if not any(wtype in table for table in tables):
-        return "a widget's setting"
+        return f"a setting of {place}" if place else "a widget's setting"
     if any(key in table.get(wtype, ()) for table in tables):
         return f"the {wtype} widget's {key} setting"
     return f"a setting of the {wtype} widget"
@@ -3383,7 +3394,8 @@ def filter_workspace_set_references(layout):
 
     Raises ValueError when a setting names a set in a form that cannot be removed safely: another
     key, or Quick Keys the settings module cannot read either. The message names the widget type
-    and key only when these rules know them (_sharing_setting_name), and never the value.
+    and key only when these rules know them, another widget by its place (_sharing_setting_name),
+    and never the value.
     """
     cloned = json.loads(json.dumps(layout))
     removed = 0
@@ -3392,14 +3404,14 @@ def filter_workspace_set_references(layout):
             for value in (grp.get("keys") or {}).values():
                 if _names_workspace_set(value):
                     raise ValueError("a panel setting names a Workspace Set")
-        for widget in panel.get("widgets") or []:
+        for index, widget in enumerate(panel.get("widgets") or []):
             wtype = widget.get("type") if isinstance(widget.get("type"), str) else ""
             list_keys = WORKSPACE_SET_LIST_KEYS.get(wtype, frozenset())
             json_keys = WORKSPACE_SET_JSON_KEYS.get(wtype, frozenset())
             for grp in widget.get("config") or []:
                 keys = grp.get("keys") or {}
                 for key, value in keys.items():
-                    where = _sharing_setting_name(wtype, key)
+                    where = _sharing_setting_name(wtype, key, _widget_place(panel, index))
                     if key in json_keys:
                         kept, dropped = _drop_set_quick_keys(value, where)
                     elif key in list_keys:

@@ -2129,11 +2129,50 @@ bool workspaceSetJsonKey(const QString &type, const QString &key)
     return type == u"org.plasmafusion.launcher"_s && key == u"quickKeys"_s;
 }
 
+// Why a setting of a widget of a type these rules do not know stops the copy, said by where the
+// widget is: its place on PANEL (export-layout.js lists a panel's widgets in their order on it,
+// INDEX from 0), the panel's edge and its screen, both counted from 1. Without a place, for an
+// edge or screen export-layout.js never gives (text from the panels too), a widget setting.
+QString unknownWidgetWorkspaceSetProblem(const QJsonObject &panel, qsizetype index)
+{
+    int screen = 0;
+    const QString location = panel.value(u"location"_s).toString();
+    if (wholeNumber(panel.value(u"screen"_s), &screen) && screen >= 0 && screen < std::numeric_limits<int>::max() && index < std::numeric_limits<int>::max()) {
+        const int place = int(index) + 1;
+        if (location == u"top") {
+            return i18nc("@info %1 the widget's place on its panel, %2 screen number",
+                         "A setting of widget %1 on the top panel of screen %2 opens a Workspace Set in a way that cannot be removed safely.",
+                         place,
+                         screen + 1);
+        }
+        if (location == u"bottom") {
+            return i18nc("@info %1 the widget's place on its panel, %2 screen number",
+                         "A setting of widget %1 on the bottom panel of screen %2 opens a Workspace Set in a way that cannot be removed safely.",
+                         place,
+                         screen + 1);
+        }
+        if (location == u"left") {
+            return i18nc("@info %1 the widget's place on its panel, %2 screen number",
+                         "A setting of widget %1 on the left panel of screen %2 opens a Workspace Set in a way that cannot be removed safely.",
+                         place,
+                         screen + 1);
+        }
+        if (location == u"right") {
+            return i18nc("@info %1 the widget's place on its panel, %2 screen number",
+                         "A setting of widget %1 on the right panel of screen %2 opens a Workspace Set in a way that cannot be removed safely.",
+                         place,
+                         screen + 1);
+        }
+    }
+    return i18nc("@info", "A widget setting opens a Workspace Set in a way that cannot be removed safely.");
+}
+
 // Why a widget setting that opens a set in another way stops the copy. It names the widget type
 // and setting only when these rules know them (the ones above, and the stock Icon widget's link,
 // the usual way to put a set's desktop entry on a panel): any other name is text from the panels,
-// which can hold personal details or a set's name.
-QString unremovableWorkspaceSetProblem(const QString &type, const QString &key)
+// which can hold personal details or a set's name, so another widget is named by its place on
+// PANEL (INDEX).
+QString unremovableWorkspaceSetProblem(const QString &type, const QString &key, const QJsonObject &panel, qsizetype index)
 {
     const QString icon = u"org.kde.plasma.icon"_s;
     if (workspaceSetListKey(type, key) || workspaceSetJsonKey(type, key) || (type == icon && key == u"url"_s)) {
@@ -2145,7 +2184,7 @@ QString unremovableWorkspaceSetProblem(const QString &type, const QString &key)
     if (type == u"org.plasmafusion.dock"_s || type == u"org.plasmafusion.launcher"_s || type == icon) {
         return i18nc("@info %1 widget type", "A setting of the %1 widget opens a Workspace Set in a way that cannot be removed safely.", type);
     }
-    return i18nc("@info", "A widget setting opens a Workspace Set in a way that cannot be removed safely.");
+    return unknownWidgetWorkspaceSetProblem(panel, index);
 }
 
 // A set's desktop entry (org.plasmafusion.workspaceset-ID.desktop) or a Quick Key target
@@ -2275,7 +2314,7 @@ QString filterWorkspaceSetReferences(QJsonObject *layout, int *removed)
                     } else if (workspaceSetListKey(type, it.key())) {
                         value = dropWorkspaceSetEntries(value, removed);
                     } else if (namesWorkspaceSet(value)) {
-                        return unremovableWorkspaceSetProblem(type, it.key());
+                        return unremovableWorkspaceSetProblem(type, it.key(), panel, wi);
                     } else {
                         continue;
                     }

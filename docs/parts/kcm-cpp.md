@@ -871,9 +871,11 @@ letter case and through KConfig escapes. The preview counts them. A set named an
 widget or panel setting, an App Pair, any other section), or Quick Keys Qt's JSON parser cannot
 read, cannot be removed safely: the dialog says where, naming the section, or the widget type and
 setting only for those these rules know (the dock's and launcher's above, and the Icon widget's
-`url`), since another setting name or widget type is text from the panels; never a value. Save
-Copy… stays off until the box is checked or the reference is gone. Workspace Sets that cannot be read are left out
-uncounted and cannot be added (a full export still refuses them). The 8 MiB limit applies to the
+`url`), since another setting name or widget type is text from the panels; never a value. A
+widget of another type is pointed at by its place, as the CLI does ("A setting of widget 2 on the
+bottom panel of screen 1 …", one string for each edge). Save Copy… stays off until the box is
+checked or the reference is gone. Workspace Sets that cannot be read are left out uncounted and
+cannot be added (a full export still refuses them). The 8 MiB limit applies to the
 copy chosen. The messages of a copy for sharing name no file. Device-local Quick Settings state
 (`airplaneRestore`, `lockedA2dpDevices`, `lastVpnConnection`) is in no export.
 
@@ -991,7 +993,8 @@ Tests:
   holding personal text, and Quick Keys at the edges of what Qt reads (NaN, out of a double's
   range, U+001C to U+001F, a lone surrogate escape, 1024 levels of nesting and more, up to far past
   what Python's parser recurses through), each taken or refused by the module and the
-  CLI's filter alike, the copies' Quick Keys the same, no name repeated, the refused copy not
+  CLI's filter alike, the copies' Quick Keys the same, no name repeated, a widget of an unknown type
+  pointed at by its place on each edge in both tools, the refused copy not
   written; a 9 MiB dock pin that opens a set: too large for a full
   export, the copy without the sets saved; Workspace Sets that cannot be read; a missing folder and
   a symbolic link refused without a path; cancelling; a second copy without a new preview refused;

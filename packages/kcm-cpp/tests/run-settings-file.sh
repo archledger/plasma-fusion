@@ -895,10 +895,21 @@ for raw in fx.SHARE_READABLE_QUICK_KEYS + fx.SHARE_MALFORMED_QUICK_KEYS:
     layout["panels"][0]["widgets"][0]["config"][0]["keys"]["quickKeys"] = raw
     names.append(layout)
 names += fx._share_private_name_layouts()
+# A widget of a type the rules do not know is pointed at by its place: the second on the bottom
+# panel of the first screen in the CLI's cases, the first on each other edge of a second screen.
+places = {index: "widget 2 on the bottom panel of screen 1" for index, layout in enumerate(names)
+          if layout["panels"][1]["widgets"][-1]["type"].startswith(("org.example.", "workspace-set:"))}
+for location in ("top", "left", "right"):
+    layout = base()
+    layout["panels"][1].update(screen=1, location=location)
+    layout["panels"][1]["widgets"].insert(0, {"type": "org.example.private-marker-q71", "shortcut": "", "config": [
+        {"group": ["General"], "keys": {"url": "workspace-set:wsslugq7x"}}]})
+    places[len(names)] = f"widget 1 on the {location} panel of screen 2"
+    names.append(layout)
 for index, layout in enumerate(names):
     write(f"names-{index}.js", script(layout))
 json.dump({"layouts": names, "readable": len(fx.SHARE_READABLE_QUICK_KEYS), "malformed": len(fx.SHARE_MALFORMED_QUICK_KEYS),
-           "markers": list(fx.SHARE_PRIVATE_NAME_MARKERS)}, open(f"{share}/names-cases.json", "w"))
+           "markers": list(fx.SHARE_PRIVATE_NAME_MARKERS), "places": places}, open(f"{share}/names-cases.json", "w"))
 general = dict(LOCAL, sharedRevision="5", tileOrder="wifi,bluetooth,vpn", clipboardSnippets=fx._share_snippets_json())
 # The same shell with an empty tile order (the default one) for layout-shell-default-tiles.json.
 for name, tiles in (("layout-shell.json", general["tileOrder"]), ("layout-shell-default-tiles.json", "")):
@@ -1122,6 +1133,7 @@ elif case == "names":
     problems = gets("share-names", "sharingProblem")
     errors = gets("share-names", "errorText")
     require(len(problems) == count and len(errors) == count + 2, f"each case previewed: {len(problems)} {len(errors)}")
+    require(len(data["places"]) == 5, f"five widgets of unknown types: {data['places']}")
     wrong = []
     for index, layout in enumerate(data["layouts"]):
         try:
@@ -1136,6 +1148,8 @@ elif case == "names":
             wrong.append(f"case {index}: expected {'refused' if refused else 'taken'}: module {module!r}, CLI {cli_problem!r}")
         elif quick_keys and not ("quickKeys" in module and "quickKeys" in cli_problem):
             wrong.append(f"case {index}: the Quick Keys are not named: {module!r} {cli_problem!r}")
+        elif str(index) in data["places"] and not (data["places"][str(index)] in module and data["places"][str(index)] in cli_problem):
+            wrong.append(f"case {index}: the widget is not pointed at by its place ({data['places'][str(index)]}): {module!r} {cli_problem!r}")
         elif not refused:
             # The saved copy's Quick Keys and the CLI's: the same value, UTF-8, and the text as it
             # was when no Quick Key opened a set.
