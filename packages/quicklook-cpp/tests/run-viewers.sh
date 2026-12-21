@@ -8,8 +8,9 @@
 #
 #   run-viewers.sh APP WORKDIR
 set -euo pipefail
-APP=${1:?usage: run-viewers.sh APP WORKDIR}
-WORK=${2:?usage: run-viewers.sh APP WORKDIR}
+APP=${1:?usage: run-viewers.sh APP WORKDIR [VIEWER_TEST]}
+WORK=${2:?usage: run-viewers.sh APP WORKDIR [VIEWER_TEST]}
+VIEWER_TEST=${3:-}
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 
 # Keep XDG_RUNTIME_DIR short so KIO's QLocalServer sockets stay well under Linux's 108-byte limit,
@@ -185,7 +186,12 @@ def write_matroska(path, audio_tracks, video_jpeg=None, sample_rate=8000, durati
             ebml_elem(b"\x83", b"\x01") + ebml_elem(b"\x86", b"V_MJPEG") + ebml_elem(b"\xE0", video)
         )
     audio_ids = []
-    for idx, (name, lang, _freq) in enumerate(audio_tracks):
+    for idx, spec in enumerate(audio_tracks):
+        if len(spec) == 4:
+            name, lang, _freq, codec = spec
+        else:
+            name, lang, _freq = spec
+            codec = b"A_PCM/INT/LIT"
         tid = next_id
         next_id += 1
         audio_ids.append(tid)
@@ -196,7 +202,7 @@ def write_matroska(path, audio_tracks, video_jpeg=None, sample_rate=8000, durati
         te = (
             ebml_elem(b"\xD7", ebml_uint(tid)) + ebml_elem(b"\x73\xC5", ebml_uint(tid)) +
             ebml_elem(b"\x83", b"\x02") + ebml_elem(b"\x88", b"\x01" if idx == 0 else b"\x00") +
-            ebml_elem(b"\x86", b"A_PCM/INT/LIT") + ebml_elem(b"\xE1", audio)
+            ebml_elem(b"\x86", codec) + ebml_elem(b"\xE1", audio)
         )
         if name is not None:
             te += ebml_elem(b"\x53\x6E", name.encode("utf-8"))
@@ -212,7 +218,8 @@ def write_matroska(path, audio_tracks, video_jpeg=None, sample_rate=8000, durati
         blocks = b""
         if video_id is not None:
             blocks += ebml_elem(b"\xA3", bytes([0x80 | video_id]) + struct.pack(">hB", 0, 0x80) + video_jpeg)
-        for tid, (_name, _lang, freq) in zip(audio_ids, audio_tracks):
+        for tid, spec in zip(audio_ids, audio_tracks):
+            freq = spec[2]
             if freq:
                 base = t_ms * sample_rate // 1000
                 pcm = b"".join(
@@ -240,6 +247,16 @@ write_matroska(s + "/recording-edge.mka", [
     ("Mic", "und", 880),
     ("\x1b[31m<b>Voice\u202e</b>\nLine2", "und", None),
 ], duration_ms=3000)
+# Track-switch rejection fixture: Track 0 is playable PCM, Track 1 advertises an unsupported codec.
+write_matroska(s + "/bad-track.mka", [
+    ("Playable", "eng", 440, b"A_PCM/INT/LIT"),
+    ("Unsupported", "eng", None, b"A_UNSUPPORTED_TEST"),
+], duration_ms=2000)
+# Supplementary-Unicode truncation and control-only fallback fixture.
+write_matroska(s + "/recording-unicode.mka", [
+    ("A" * 78 + "\U0001F3B5" + "YZ", "und", 440),
+    (" \x1b[31m\u202e\n ", "und", 880),
+], duration_ms=2000)
 # Video-only recording with no audio tracks.
 write_matroska(s + "/silent-video.mkv", [], video_jpeg=jpeg_frame)
 
@@ -565,7 +582,23 @@ run_isolated "$WORK/home" \
     trap - EXIT
   ' _ "$APP" "$S" >"$WORK/switch.log" 2>&1 || { echo "the application failed (switch):"; cat "$WORK/switch.log"; exit 1; }
 
-python3 - "$WORK/scaled.json" "$WORK/hidpi2x.json" "$WORK/scaled.log" "$WORK/hidpi2x.log" "$WORK/app.log" "$WORK/nobackend.log" "$WORK/switch.log" <<'PY' || first=1
+# Keyboard shortcut ownership, track rejection, Unicode truncation, narrow reflow, and touch checks.
+log_files=("$WORK/scaled.log" "$WORK/hidpi2x.log" "$WORK/app.log" "$WORK/nobackend.log" "$WORK/switch.log")
+if [ -n "$VIEWER_TEST" ]; then
+  run_isolated "$WORK/home" \
+    env PF_QUICKLOOK_SAMPLES_DIR="$S" QT_QUICK_BACKEND=software \
+    dbus-run-session --config-file="$RUNTIME_DIR/session-bus.conf" -- \
+    timeout 120 "$VIEWER_TEST" >"$WORK/viewertest.log" 2>&1 || {
+    echo "the viewer interaction test failed:"; cat "$WORK/viewertest.log"; first=1; }
+  run_isolated "$WORK/home" \
+    env PF_QUICKLOOK_SAMPLES_DIR="$S" QT_QUICK_BACKEND=software KDE_KIRIGAMI_TABLET_MODE=1 \
+    dbus-run-session --config-file="$RUNTIME_DIR/session-bus.conf" -- \
+    timeout 60 "$VIEWER_TEST" narrowReflowLabelTabAndTouch >"$WORK/viewertest-touch.log" 2>&1 || {
+    echo "the viewer touch test failed:"; cat "$WORK/viewertest-touch.log"; first=1; }
+  log_files+=("$WORK/viewertest.log" "$WORK/viewertest-touch.log")
+fi
+
+python3 - "$WORK/scaled.json" "$WORK/hidpi2x.json" "${log_files[@]}" <<'PY' || first=1
 import json, math, sys
 r = {e["name"]: e for e in json.load(open(sys.argv[1]))}
 r2 = {e["name"]: e for e in json.load(open(sys.argv[2]))}

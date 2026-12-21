@@ -35,8 +35,16 @@ Item {
     readonly property string openWithName: viewer.item && viewer.item.openWithName ? viewer.item.openWithName : ""
     readonly property bool narrowControls: width < Kirigami.Units.gridUnit * 38
     readonly property int controlMinHeight: (Kirigami.Settings.tabletMode || Kirigami.Settings.hasTransientTouchInput)
-        ? Math.round(Kirigami.Units.gridUnit * 2.5)
+        ? Math.max(44, Math.round(Kirigami.Units.gridUnit * 2.5))
         : Kirigami.Units.gridUnit * 2
+    // Treat the popup as closed once its exit fade starts so a rapid second Escape closes Quick Look.
+    readonly property bool trackMenuOpen: !failed && trackSelector.popup.visible
+        && !(trackSelector.popup.exit && trackSelector.popup.exit.running)
+    readonly property bool mediaOwnsSpace: !failed && (playPauseButton.activeFocus || trackSelector.activeFocus || trackMenuOpen)
+    readonly property bool mediaOwnsEscape: trackMenuOpen
+    readonly property bool mediaOwnsActivate: trackMenuOpen
+    readonly property bool mediaOwnsHorizontalArrows: !failed && (positionSlider.activeFocus || trackMenuOpen)
+    readonly property bool mediaOwnsVerticalArrows: !failed && (trackSelector.activeFocus || trackMenuOpen)
     // Avoid binding player.position here so ordinary playback allocates nothing per tick;
     // --test-report snapshots transient playback fields on demand via captureReport().
     readonly property var report: ({
@@ -86,7 +94,7 @@ Item {
     }
 
     function timeText(ms: real): string {
-        const seconds = Math.floor(ms / 1000);
+        const seconds = Math.max(0, Math.floor((ms || 0) / 1000));
         const minutes = Math.floor(seconds / 60);
         const hours = Math.floor(minutes / 60);
         const two = n => (n < 10 ? "0" : "") + n;
@@ -105,10 +113,28 @@ Item {
             .replace(/[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, "")
             .replace(/\s+/g, " ")
             .trim();
-        return cleaned.length > 80 ? cleaned.slice(0, 79).trim() + "…" : cleaned;
+        // Slice by Unicode code points (for..of uses Symbol.iterator; Array.from splits surrogates
+        // in QJSEngine) so supplementary glyphs are never cut mid-surrogate.
+        let count = 0;
+        let end = 0;
+        let cutEnd = 0;
+        for (const ch of cleaned) {
+            ++count;
+            end += ch.length;
+            if (count === 79) {
+                cutEnd = end;
+            }
+            if (count > 80) {
+                return cleaned.slice(0, cutEnd).trim() + "…";
+            }
+        }
+        return cleaned;
     }
 
     function validLanguageName(md): string {
+        if (!md) {
+            return "";
+        }
         const langVal = md.value(MediaMetaData.Language);
         // FFmpeg maps undetermined tags ("und") to Locale.AnyLanguage, whose stringValue is "Default".
         if (typeof langVal !== "number" || langVal === Locale.AnyLanguage || langVal === Locale.C) {
@@ -118,6 +144,9 @@ Item {
     }
 
     function formatAudioTrackLabel(md, index: int): string {
+        if (!md) {
+            return i18nc("@item:inlistbox %1 track number", "Track %1", index + 1);
+        }
         const title = sanitizeTrackText(md.stringValue(MediaMetaData.Title))
             || sanitizeTrackText(md.stringValue(MediaMetaData.Description));
         if (title.length > 0) {
@@ -130,9 +159,30 @@ Item {
         return i18nc("@item:inlistbox %1 track number", "Track %1", index + 1);
     }
 
+    function sameTrackLabels(a, b): bool {
+        if (!a || !b || a.length !== b.length) {
+            return false;
+        }
+        for (let i = 0; i < a.length; ++i) {
+            if (a[i] !== b[i]) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    function closeTrackMenu(): void {
+        if (trackSelector.popup && trackSelector.popup.visible) {
+            trackSelector.popup.close();
+        }
+    }
+
     function syncAudioTracks(): void {
         if (backendUnavailable || failed) {
-            audioTrackLabels = [];
+            closeTrackMenu();
+            if (audioTrackLabels.length > 0) {
+                audioTrackLabels = [];
+            }
             selectedAudioTrackIndex = -1;
             if (trackSelector.currentIndex !== -1) {
                 trackSelector.currentIndex = -1;
@@ -146,7 +196,10 @@ Item {
                 labels.push(formatAudioTrackLabel(tracks[i], i));
             }
         }
-        audioTrackLabels = labels;
+        if (!sameTrackLabels(audioTrackLabels, labels)) {
+            closeTrackMenu();
+            audioTrackLabels = labels;
+        }
         const active = player.activeAudioTrack;
         selectedAudioTrackIndex = (active >= 0 && active < labels.length) ? active : -1;
         if (trackSelector.currentIndex !== selectedAudioTrackIndex) {
@@ -176,6 +229,10 @@ Item {
         // Qt's Linux FFmpeg and GStreamer backends update activeAudioTrack synchronously without
         // emitting activeTracksChanged, so read back the real index immediately.
         player.activeAudioTrack = index;
+        if (backendUnavailable || failed) {
+            syncAudioTracks();
+            return;
+        }
         const actual = player.activeAudioTrack;
         if (actual !== index) {
             trackSwitchRejected = true;
@@ -193,7 +250,13 @@ Item {
     }
 
     function loadCurrentItem(): void {
-        audioTrackLabels = [];
+        closeTrackMenu();
+        if (trackSelector.activeFocus) {
+            trackSelector.focus = false;
+        }
+        if (audioTrackLabels.length > 0) {
+            audioTrackLabels = [];
+        }
         selectedAudioTrackIndex = -1;
         trackSwitchRejected = false;
         trackCheckResult = ({});
@@ -219,6 +282,14 @@ Item {
         }
         syncAudioTracks();
         player.play();
+    }
+
+    function testPhase1Ready(): bool {
+        if (failed || audioTrackLabels.length < 2 || player.playbackState !== MediaPlayer.PlayingState) {
+            return true;
+        }
+        const before = trackCheckResult.playingPositionBefore;
+        return typeof before !== "number" || player.position >= before + 200;
     }
 
     // Tests (--test-report phase 0): switch tracks while playing; phase 1 observes the async result.
@@ -365,6 +436,8 @@ Item {
                 spacing: Kirigami.Units.smallSpacing
 
                 QQC2.ToolButton {
+                    id: playPauseButton
+                    objectName: "playPauseButton"
                     icon.name: player.playbackState === MediaPlayer.PlayingState ? "media-playback-pause" : "media-playback-start"
                     text: player.playbackState === MediaPlayer.PlayingState ? i18nc("@action:button", "Pause") : i18nc("@action:button", "Play")
                     display: QQC2.AbstractButton.IconOnly
@@ -375,6 +448,8 @@ Item {
                     onClicked: player.playbackState === MediaPlayer.PlayingState ? player.pause() : player.play()
                 }
                 QQC2.Slider {
+                    id: positionSlider
+                    objectName: "positionSlider"
                     Layout.fillWidth: true
                     Layout.minimumHeight: viewer.controlMinHeight
                     from: 0
@@ -382,7 +457,23 @@ Item {
                     value: player.position
                     enabled: player.seekable
                     Accessible.name: i18nc("@label the playing position", "Position")
-                    onMoved: player.position = value
+                    onMoved: player.position = Math.round(value)
+                    // Slider stepSize 0 steps by 0.1 ms (truncates to 0), while non-zero draws ticks in org.kde.desktop.
+                    // Update player.position directly so the declarative value binding stays intact.
+                    Keys.onLeftPressed: (event) => {
+                        if (player.seekable) {
+                            const step = Math.max(250, Math.min(5000, Math.round(player.duration / 10)));
+                            player.position = mirrored ? Math.min(to, player.position + step) : Math.max(from, player.position - step);
+                        }
+                        event.accepted = true;
+                    }
+                    Keys.onRightPressed: (event) => {
+                        if (player.seekable) {
+                            const step = Math.max(250, Math.min(5000, Math.round(player.duration / 10)));
+                            player.position = mirrored ? Math.max(from, player.position - step) : Math.min(to, player.position + step);
+                        }
+                        event.accepted = true;
+                    }
                 }
                 QQC2.Label {
                     text: viewer.timeText(player.position) + " / " + viewer.timeText(player.duration)
@@ -397,6 +488,8 @@ Item {
                 spacing: Kirigami.Units.smallSpacing
 
                 QQC2.Label {
+                    id: trackSelectorLabel
+                    objectName: "audioTrackLabel"
                     text: i18nc("@label:listbox", "Audio track")
                     textFormat: Text.PlainText
                 }
@@ -411,9 +504,19 @@ Item {
                         : Math.min(Kirigami.Units.gridUnit * 18, Math.max(Kirigami.Units.gridUnit * 10, viewer.width * 0.4))
                     model: viewer.audioTrackLabels
                     wheelEnabled: false
-                    Accessible.name: i18nc("@label:listbox", "Audio track")
+                    Accessible.name: trackSelectorLabel.text
                     QQC2.ToolTip.text: i18nc("@info:tooltip", "Audio track")
-                    QQC2.ToolTip.visible: hovered
+                    QQC2.ToolTip.visible: hovered && !popup.visible
+                    // Keep active focus on the ComboBox when its popup opens via touch or pointer so
+                    // keyboard Escape, Enter, and arrows always reach QQuickComboBox directly.
+                    Connections {
+                        target: trackSelector.popup
+                        function onVisibleChanged() {
+                            if (trackSelector.popup.visible && !trackSelector.activeFocus && trackSelector.visible && trackSelector.enabled) {
+                                trackSelector.forceActiveFocus();
+                            }
+                        }
+                    }
                     // Plain-text delegate avoids org.kde.desktop MenuItem's rich-text and mnemonic parsing.
                     delegate: QQC2.ItemDelegate {
                         id: trackOption

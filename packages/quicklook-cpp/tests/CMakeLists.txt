@@ -22,10 +22,25 @@ target_link_libraries(quicklookfuzztest PRIVATE quicklookcore Qt6::Test)
 add_test(NAME quicklook-fuzz COMMAND quicklookfuzztest)
 set_tests_properties(quicklook-fuzz PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 300)
 
+add_executable(quicklookviewertest quicklookviewertest.cpp)
+target_compile_definitions(quicklookviewertest PRIVATE
+    QUICKLOOK_QML_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../src/qml"
+    TRANSLATION_DOMAIN="plasma-fusion-quicklook")
+target_link_libraries(quicklookviewertest PRIVATE
+    quicklookcore
+    Qt6::Test
+    Qt6::Widgets
+    Qt6::Qml
+    Qt6::Quick
+    Qt6::QuickControls2
+    KF6::I18n
+    KF6::I18nQml
+)
+
 find_program(DBUS_RUN_SESSION dbus-run-session)
 if(DBUS_RUN_SESSION)
     add_test(NAME quicklook-viewers
              COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/run-viewers.sh" $<TARGET_FILE:plasma-fusion-quicklook>
-                     "${CMAKE_CURRENT_BINARY_DIR}/quicklook-viewers")
+                     "${CMAKE_CURRENT_BINARY_DIR}/quicklook-viewers" $<TARGET_FILE:quicklookviewertest>)
     set_tests_properties(quicklook-viewers PROPERTIES TIMEOUT 300)
 endif()

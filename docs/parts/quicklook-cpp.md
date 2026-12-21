@@ -31,8 +31,13 @@ lines, the length of a song).
 
 Keys: Space or Esc closes, Left/Up and Right/Down go through the files (round), Enter opens the
 shown one, Ctrl+C copies the selected text or viewer listing/table, M toggles Rendered/Source in
-Markdown view. The keyboard stays with the window: viewers keep no keyboard focus of their own so
-Space, Esc, and arrow navigation always remain available.
+Markdown view. Most viewers keep no keyboard focus so Space, Esc, and arrow navigation remain with
+the window; when Tab focus enters `MediaViewer.qml`'s playback controls, `Main.qml` yields only
+the shortcuts that conflict with the focused control (Space on Play/Pause or Audio track, Left/Right
+on the horizontal position slider, Up/Down on Audio track, and Escape/Enter/arrows while the track
+menu is open so Escape dismisses the menu before closing the preview and Enter selects the track
+without opening the file externally). Outside focused transport controls, Space, Esc, Enter, and
+arrows keep their window behavior.
 
 The thumbnails KIO made are requested with `KIO::PreviewJob::setDevicePixelRatio(dpr)` (resolved
 from the active window or `QGuiApplication::devicePixelRatio()`, clamped `>= 1.0`) so `2.0×`
@@ -98,7 +103,8 @@ on 2026-10-15).
 | `data/plasma-fusion-quicklook.desktop` | the service menu |
 | `tests/quicklooktest.cpp` | `quicklook-model` (QTest) |
 | `tests/quicklookfuzztest.cpp` | `quicklook-fuzz` (seeded adversarial parser fuzz test honoring `PF_FUZZ_SEED` / `PF_FUZZ_COUNT`) |
-| `tests/run-viewers.sh` | `quicklook-viewers`: the program offscreen on sample files of every kind |
+| `tests/quicklookviewertest.cpp` | offscreen keyboard, shortcut ownership, track-rejection, Unicode, reflow, and touch QTest run by `quicklook-viewers` |
+| `tests/run-viewers.sh` | `quicklook-viewers`: the program and `quicklookviewertest` offscreen on sample files of every kind |
 
 ### Media track selection limits (Qt Multimedia)
 
@@ -109,11 +115,13 @@ properties without external probing tools or custom container parsers:
   (Matroska `.mkv`/`.mka` recordings expose embedded track names directly), but does not map MP4
   `handler_name`/`name` tags; MP4 streams fall back to one-based track numbers (plus language when
   present and not undetermined `Locale.AnyLanguage`/`Locale.C`, which Qt formats as `"Default"`).
-- **Backend signals**: Neither the FFmpeg nor the GStreamer Linux backend emits
+- **Backend signals and rejection**: Neither the FFmpeg nor the GStreamer Linux backend emits
   `activeTracksChanged()` when `activeAudioTrack` changes, so `MediaViewer.qml` reads back
-  `player.activeAudioTrack` synchronously after switching and on `tracksChanged`/`mediaStatusChanged`.
-  If the backend rejects a change or exposes audio with no track list, `MediaViewer.qml` keeps the
-  actual state and shows an inline note pointing to **Open with** in the toolbar.
+  `player.activeAudioTrack` synchronously after switching and on `tracksChanged`/`mediaStatusChanged`
+  (without replacing the `ComboBox` model while the labels are unchanged). When FFmpeg fails codec
+  creation for an unsupported track (`FormatError`), it mutates `activeAudioTrack` before raising
+  the error; `MediaViewer.qml` re-checks failure state after assignment so no false track selection
+  remains, and shows **Open with** guidance in the error placeholder or inline note.
 - **Unavailable backend**: `QMediaPlayer::setSource()` clears the constructor's `ResourceError`
   when no backend plugin is loaded (`QFallbackIntegration`). `MediaViewer.qml` checks availability
   before assigning `source` so missing-backend previews fail immediately with **Open with** guidance
@@ -170,8 +178,13 @@ wrapped with its QML modules). The main package recommends it (Arch: optdepends)
   headers/rows and CSV copy), `letter.odt` in `fileViewer` with its KIO thumbnail, a
   no-multimedia-backend `qt.conf` fallback run with `QT_PLUGIN_PATH` unset (immediate error, no
   false selection), `--test-unavailable text` fallback, 4/3 and 2x scaled picture checks,
-  single-instance D-Bus switching across media and document viewers, and zero `"Binding loop"` or
-  QML runtime error log assertions.
+  single-instance D-Bus switching across media and document viewers, `quicklookviewertest` (real
+  Qt key events verifying menu selection with Enter, menu dismissal with Escape before closing,
+  file switching outside the selector and Dolphin Space/Enter baseline, Play/Pause Space toggle,
+  focused slider Left/Right seeking, real `bad-track.mka` codec-rejection handling without false
+  selection, open-menu model stability and in-place item reset, supplementary-Unicode title
+  truncation in `recording-unicode.mka`, Tab order, narrow-width reflow, and touch targets under
+  `KDE_KIRIGAMI_TABLET_MODE=1`), and zero `"Binding loop"` or QML runtime error log assertions.
 - Both pass with `-Werror` and under AddressSanitizer and UndefinedBehaviorSanitizer with leak
   detection (`tools/sanitizers/run.sh`); `packaging/build-rpm.sh --compiled` builds the package
   with rpmlint at 0 errors (Fedora 44 container, 2026-10-15).
