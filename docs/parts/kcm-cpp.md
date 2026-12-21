@@ -186,7 +186,7 @@ off.
 | `icons/plasmafusion-logo.svg` | the logo mark (three discs), installed as hicolor `apps/plasmafusion-logo` (CC-BY-SA-4.0) |
 | `build-remote.sh`, `container-build.sh` | development: build in the container on the ThinkPad and fetch the installed tree (`root/`) for test sessions; the package is built by `packaging/build-rpm.sh --compiled` (system.md) |
 | `LICENSES/` | GPL-2.0-or-later (code), CC-BY-SA-4.0 (icon) |
-| `tests/` | test tooling, not installed: `offscreen_preview.py` (renders the QML with a stand-in module, laptop; `--report` prints where the content column is, `--gestures` the touchpad gesture rows, `--key-dropdown` presses a key in a drop-down, `--open-dropdown` opens one's list, `--rows` the choice and switch rows, `--act` clicks one, `--sharing` opens Export for sharing's preview with the keyboard and reports it), `page_layout_test.py` (the column's place in System Settings' widths, the touchpad gesture rows, the dock's rows and the sharing preview, CI `build`), `make-seed.sh`, `session-common.sh`, `scenario-look.sh`, `scenario-interact.sh`, `scenario-decoration.sh`, `scenario-sunset.sh`; 1.0.0-4: `kcmctl/` (loads the plugin as System Settings does and drives it from stdin commands: set, save, load, defaults, call, get, dump; its first line names the plugin file it loaded; `get` prints a list or a map as one line of JSON), `scenario-controls.sh`, `scenario-actions.sh`, `scenario-page.sh`, `scenario-everydock.sh` ("Dock on every screen" on two outputs), `scenario-docksize.sh` (the dock's sizes and grouping), `scenario-dockedge.sh` (the dock on the left or right) |
+| `tests/` | test tooling, not installed: `offscreen_preview.py` (renders the QML with a stand-in module, laptop; `--report` prints where the content column is, `--gestures` the touchpad gesture rows, `--key-dropdown` presses a key in a drop-down, `--open-dropdown` opens one's list, `--rows` the choice and switch rows, `--act` clicks one, `--sharing` opens Export for sharing's preview with the keyboard and reports it, with its accessible names), `page_layout_test.py` (the column's place in System Settings' widths, the touchpad gesture rows, the dock's rows and the sharing preview, CI `build`), `make-seed.sh`, `session-common.sh`, `scenario-look.sh`, `scenario-interact.sh`, `scenario-decoration.sh`, `scenario-sunset.sh`; 1.0.0-4: `kcmctl/` (loads the plugin as System Settings does and drives it from stdin commands: set, save, load, defaults, call, get, dump; its first line names the plugin file it loaded; `get` prints a list or a map as one line of JSON), `scenario-controls.sh`, `scenario-actions.sh`, `scenario-page.sh`, `scenario-everydock.sh` ("Dock on every screen" on two outputs), `scenario-docksize.sh` (the dock's sizes and grouping), `scenario-dockedge.sh` (the dock on the left or right) |
 | `tests/CMakeLists.txt`, `tests/run-kcmctl.sh`, `tests/run-power-tier.sh`, `tests/run-reset-layout.sh`, `tests/run-settings-file.sh`, `tests/run-gestures.sh`, `tests/run-tiling-presets.sh`, `tests/shell-panels.sh`, `tests/fit-video.sh`, `tests/session-bus.conf` | with `BUILD_TESTING` (on by default; the RPM build turns it off) `kcmctl` is built with the module, and the ctest test `kcmctl-load` loads the built module in a scratch HOME on a private D-Bus session without service activation: every property read, the defaults applied in memory, every property read again; nothing is saved. `tests/fuzz-kcmctl.sh` (ctest test `kcmctl-fuzz`) writes random configuration files and settings files and drives the module with random commands, saving and importing included, in a scratch HOME with stand-ins for the programs it starts. `tests/meters-switch.sh` (ctest test `kcmctl-meters`) turns the system meters switch on and off against `fakeshell` (`tests/fakeshell/`: a stand-in Plasma shell answering `evaluateScript` with a QJSEngine model of desktop scripting, `shell.js`, that can list new widgets late, per bar too, add them at the bar's end or fail to make them): meters placed by hand stay, the new ones are placed before quick settings, also on two bars whose meters are listed 0.4 s and 1.8 s late (the module placed only the first bar's before a71fb66), the errors without quick settings and when the widget cannot be made, Apply returning at once while the shell is slow, and off removing every one. `tests/shell-panels.sh` (ctest test `kcmctl-panels`) changes the panels against it: with a top bar on a missing screen (the model crashes on its opacity, as plasmashell 6.8 does) the state is read and the look applied without touching that bar; with a shell that answers 7 s late (`scriptDelayMs`, `slowFrom`) the page reads it, and turning on the system meters or "Top bar on every screen" reports no error while kcmctl's `heartbeat` timer keeps ticking during Apply. `tests/run-power-tier.sh` (ctest test `kcmctl-power`, with node and python3-gobject) runs the module and the power service against a stand-in plasmashell and KWin (`packages/powerfx/tests/mock-session.py`): the page's choices while a tier is held; `tests/run-reset-layout.sh` (`kcmctl-reset`) the layout reset and the keys it gives, `tests/run-settings-file.sh` (`kcmctl-settingsfile`) the v1/v2 settings file, `tests/run-gestures.sh` (`kcmctl-gestures`) the touchpad gestures and the desktops in one row, and `tests/run-tiling-presets.sh` (`kcmctl-tiling-presets`) the guided dynamic-tiling shortcut presets. The `compiled` and `sanitizers` workflows run all ten, `kcmctl-fitvideo` included (docs/parts/ci.md, "Dynamic analysis") |
 
 ## Build
@@ -847,14 +847,17 @@ Export writes atomically (`QSaveFile`, mode `0600`) and refuses symlinks and non
 shortcuts, App Pairs, Workspace Sets, desktop layouts, Quick Settings and snippets. The module holds
 that read in memory and writes no file; the dialog shows each section as a count, in the order and
 with the names of `plasma-fusion export --dry-run` (`sharingSections`), never a snippet's text, a
-set's name or ID, a path or the shell's output. A section left out says how much it holds ("Left
-out (3 snippets)"), and Quick Settings says its tile order ("Default tile order" while `tileOrder` is
-empty, the release's order of every tile, otherwise "Custom order of 3 tiles"). The clipboard
-snippets and the Workspace Sets stay out unless their box is checked (`sharingIncludeSnippets`,
-`sharingIncludeWorkspaceSets`, both unchecked at each preview); the keyboard starts at the first
-box. The dialog says that "Save
-Copy…" writes the copy to a local file, which a synced or network folder can share: the module
-sends nothing itself, but the folder the file is saved in can. "Save Copy…" asks for a file
+set's name or ID, a path or the shell's output. A section left out says how much it holds
+("Left out (3 snippets)"), and Quick Settings says its tile order ("Default tile order" while
+`tileOrder` is empty, the release's order of every tile, otherwise "Custom order of 3 tiles"). The
+rows are two columns of labels, so that the counts line up; a screen reader would walk them as
+made, every section name and then every count, so each row is one accessible name on the
+section's label ("Panels: 2 panels, 3 widgets", the separator translatable) and the count's label
+is ignored. The clipboard snippets and the Workspace Sets stay out unless their box is checked
+(`sharingIncludeSnippets`, `sharingIncludeWorkspaceSets`, both unchecked at each preview); the
+keyboard starts at the first box. The dialog says that "Save Copy…" writes the copy to a local
+file, which a synced or network folder can share: the module sends nothing itself, but the folder
+the file is saved in can. "Save Copy…" asks for a file
 (Documents and `plasma-fusion-settings-for-sharing.json` by default) and `exportForSharing` writes
 the copy the preview showed, atomically and owner-only as an export does. A change made after the
 preview (a setting applied, a snippet or set added, the panels changed) is not in it. Cancel,
@@ -1018,7 +1021,11 @@ Tests:
   folder can share, and still warns that other widget settings can hold personal details;
   a copy that cannot be made says why and cannot be saved;
   sets that cannot be read cannot be chosen; no snippets box without Quick Settings; the dialog
-  fits a 420 px window and 15 pt text (it scrolls, the buttons stay), with no QML warning.
+  fits a 420 px window and 15 pt text (it scrolls, the buttons stay), with no QML warning; Qt's
+  accessibility interface (switched on as a screen reader would) reads each row once, as its
+  section with its count, right after the intro and in the order shown, with no section name or
+  count on its own, before and after the choices, with a problem, unreadable sets, no Quick
+  Settings, 420 px and 15 pt.
 - `tests/fuzz-kcmctl.sh` (ctest `kcmctl-fuzz`): every other round imports a random settings file
   (valid, odd and wrongly typed values, cut short, or none), and the commands can import or export,
   or preview, save and cancel a copy for sharing.

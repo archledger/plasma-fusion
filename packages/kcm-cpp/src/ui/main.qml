@@ -1403,6 +1403,9 @@ KCM.SimpleKCM {
                 // The module sends nothing itself, but a folder that syncs or is on the network can.
                 text: i18nc("@info", "The copy holds these settings, read just now. Save Copy… writes it to a local file, which a synced or network folder can share.")
             }
+            // Two columns of labels, so that the counts line up. A screen reader walks the items in
+            // the order they were made, every section name and then every count, so each row is
+            // read once through its section's label and the count's label is left out.
             GridLayout {
                 Layout.fillWidth: true
                 columns: 2
@@ -1419,6 +1422,8 @@ KCM.SimpleKCM {
                         Layout.column: 0
                         Layout.alignment: Qt.AlignTop
                         text: modelData.label
+                        Accessible.name: i18nc("@info:accessible %1 section of the settings file, %2 what the copy holds of it", "%1: %2",
+                                               modelData.label, modelData.summary)
                     }
                 }
                 Repeater {
@@ -1432,6 +1437,7 @@ KCM.SimpleKCM {
                         Layout.fillWidth: true
                         wrapMode: Text.WordWrap
                         text: modelData.summary
+                        Accessible.ignored: true
                     }
                 }
             }

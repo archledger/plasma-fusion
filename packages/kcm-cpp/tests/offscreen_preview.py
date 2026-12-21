@@ -23,10 +23,11 @@ each step that raised to its error, "stepSkipped" how many of its later actions 
 test hooks --step-delay, --step-hang and --step-fail make the steps late, unfinished or failing,
 to check that ordering.
 --sharing ACTION opens Export for sharing's preview with the keyboard and prints "REPORT_SHARING
-{json}" (its rows, choices, problem, Save Copy… button, Tab order and the calls the page made),
-then does ACTION and prints "REPORT_SHARING_AFTER {json}". The stand-in's preview has every
-section; --state sharingProblemText=..., sharingSetsReadable=false and sharingQuickSettings=false
-change it. The file pickers start in a private Documents folder.
+{json}" (its rows, choices, problem, Save Copy… button, Tab order, the shown nodes of Qt's
+accessibility interface with their roles and names, and the calls the page made), then does ACTION
+and prints "REPORT_SHARING_AFTER {json}". Accessibility is switched on as a screen reader would.
+The stand-in's preview has every section; --state sharingProblemText=..., sharingSetsReadable=false
+and sharingQuickSettings=false change it. The file pickers start in a private Documents folder.
 Environment: PFKM_TMP (directory for the private configuration, default the system temp
 directory), PFKM_THEME (Qt platform theme, default kde).
 """
@@ -129,6 +130,11 @@ def main():
     from PySide6.QtQml import QQmlApplicationEngine
 
     app = QGuiApplication(sys.argv)
+    if args.sharing:
+        # As a session with a screen reader has it (offscreen has no AT-SPI bridge): Qt Quick then
+        # gives its controls their accessible roles and names, read back by sharing_accessible().
+        from PySide6.QtGui import QAccessible
+        QAccessible.setActive(True)
     for sub in ("manrope/static", "spacegrotesk/static"):
         d = os.path.join(fonts, sub)
         for f in sorted(os.listdir(d)):
@@ -390,8 +396,10 @@ def main():
 
         @Slot(str, str, result=str)
         @Slot(str, str, str, result=str)
-        def i18nc(self, context, text, arg=None):
-            return text if arg is None else text.replace("%1", arg)
+        @Slot(str, str, str, str, result=str)
+        def i18nc(self, context, text, arg=None, arg2=None):
+            text = text if arg is None else text.replace("%1", arg)
+            return text if arg2 is None else text.replace("%2", arg2)
 
     import shutil
     ui_dir = os.path.join(config_home, "ui")
@@ -859,6 +867,22 @@ QQC2.ApplicationWindow {
             return None
         return item.objectName() or item.property("text") or item.metaObject().className()
 
+    def sharing_accessible():
+        # The dialog as Qt's accessibility interface gives it to the AT-SPI bridge: the shown nodes
+        # in the order a screen reader walks them, each its role and name.
+        from PySide6.QtGui import QAccessible
+        nodes = []
+
+        def walk(iface):
+            if iface is None or not iface.isValid() or iface.state().invisible:
+                return
+            nodes.append({"role": iface.role().name, "name": iface.text(QAccessible.Text.Name)})
+            for index in range(iface.childCount()):
+                walk(iface.child(index))
+
+        walk(QAccessible.queryAccessibleInterface(sharing_top()))
+        return nodes
+
     def sharing_state():
         from PySide6.QtQuick import QQuickItem
         dialog = root.findChild(QObject, "sharingDialog")
@@ -881,6 +905,7 @@ QQC2.ApplicationWindow {
                 "problem": problem.property("text") if problem.isVisible() else None,
                 "saveEnabled": save.isEnabled() if (save := sharing_button("Save Copy…")) is not None else None,
                 "pickerOpen": bool(page_evaluate("sharingFileDialog.visible")),
+                "accessible": sharing_accessible() if top is not None else None,
                 "include": dict(kcm.include), "calls": list(kcm.calls)}
 
     def sharing_preview_button():
