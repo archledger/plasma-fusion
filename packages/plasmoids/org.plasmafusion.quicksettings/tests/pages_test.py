@@ -1132,6 +1132,21 @@ Rectangle {
     function useOldDefault() { current = oldSpeakers; }
     function becomeSpeakers() { current = speakers; }
     function listBothSpeakers() { outputs = [hdmi, headset, speakers, oldSpeakers]; }
+    // The dock reconnects: its old object lost the card and has no key; the new one has its card.
+    property Output oldDock: Output {
+        name: "alsa_output.usb-dock.stereo"
+        description: "USB dock"
+        cardIndex: 8
+        properties: ({ "device.bus": "usb" })
+    }
+    function useOldDock() {
+        cardArrives();
+        const saved = [favorites.keyFor(speakers), favorites.keyFor(usbDock), favorites.keyFor(headset)];
+        Instances.saveFavoriteOutputs(JSON.stringify(saved));
+        outputs = [hdmi, headset, speakers, usbDock, oldDock];
+        current = oldDock;
+    }
+    function listOldDockOnly() { outputs = [hdmi, headset, speakers, oldDock]; }
     // Lists the speakers and the first n outputs that fill(false) saved.
     function connectGone(n: int) {
         const listed = [speakers];
@@ -1354,6 +1369,16 @@ def test_unlisted_default(translator):
     act("cycle")
     check(len(calls()) == 1 and root.property("fallbacks") == 2,
           "A listed default that shares its name with another listed output opens Sound")
+    act("useOldDock")
+    check(json.loads(QMetaObject.invokeMethod(root, "saved", Qt.DirectConnection, Q_RETURN_ARG(str)))[1]
+          == "sink:alsa_output.usb-dock.stereo/unit5", "The dock's new object has a key")
+    act("cycle")
+    check(len(calls()) == 1 and root.property("fallbacks") == 3,
+          "An old default without a key beside the listed new object with its name opens Sound")
+    act("listOldDockOnly")
+    act("cycle")
+    check(len(calls()) == 2 and calls()[1].endswith("pactl set-default-sink alsa_output.analog") and root.property("fallbacks") == 3,
+          "A listed default without a key and with its own name switches to the first favorite")
     view.close()
 
 

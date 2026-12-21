@@ -97,6 +97,26 @@ const oldCans = { ...cans, name: "bluez_output.12_34_56_78_9A_BC.2" };
 assert.strictEqual(nextOutput([a, b], devices, oldCans), null, "an old object with a listed key");
 assert.strictEqual(nextOutput([a, b], [speakers, { ...speakers, index: 15 }, cans], speakers), null,
     "a listed default whose name another listed output shares");
+// A USB output reconnects: its old object lost the card, so it has no key; the new one has.
+const replacedName = "alsa_output.usb-Desk_Audio-00.analog-stereo";
+const deskCard = { index: 8, properties: { "device.bus": "usb", "device.serial": "Desk_1" } };
+const replacedCards = [deskCard];
+const oldDesk = { name: replacedName, description: "Desk", index: 20, cardIndex: 7 };
+const newDesk = { name: replacedName, description: "Desk", index: 21, cardIndex: 8 };
+const desk = outputKey(newDesk, replacedCards);
+assert.ok(desk && outputKey(oldDesk, replacedCards) === "");
+const desks = [speakers, oldDesk, newDesk, cans];
+assert.strictEqual(nextOutput([a, desk, b], desks, oldDesk, replacedCards), null,
+    "a listed default without a key whose name another listed output shares");
+assert.strictEqual(nextOutput([a, desk, b], [speakers, newDesk, cans], oldDesk, replacedCards),
+    null, "the same old object while only the new one is listed");
+assert.strictEqual(nextOutput([a, b], [speakers, oldDesk, cans], oldDesk, replacedCards), speakers,
+    "a listed default without a key and with its own name starts at the first favorite");
+const otherUsb = { name: "alsa_output.usb-Other-00.analog-stereo", cardIndex: 9 };
+assert.strictEqual(nextOutput([a, b], [speakers, oldDesk, otherUsb, cans], oldDesk, replacedCards),
+    speakers, "another output without a key does not block one");
+assert.strictEqual(nextOutput([a, b], [speakers, speakers, cans], speakers), null,
+    "a default listed twice");
 // The destination still has to be unique and connected.
 assert.strictEqual(nextOutput([a, b], [speakers, { ...speakers, index: 14 }, cans], effects), null);
 const portLost = { ...speakers, ports: [{ availability: 2 }], activePortIndex: 0 };
