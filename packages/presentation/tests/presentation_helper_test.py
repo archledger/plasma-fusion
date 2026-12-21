@@ -624,6 +624,55 @@ class PresentationHelperTests(unittest.TestCase):
         self.assertFalse(restored["active"])
         self.assertFalse(restored["kwinScriptLoaded"])
 
+    def _exit_before_kwin_confirms_the_unload(self):
+        """Enter with the plugin enabled by Presentation, then exit before KWin confirms the unload."""
+        for leftover in self.cfg_dir.iterdir():  # each case starts from a clean session
+            leftover.unlink()
+        self.fake = FakeSystem(script_path=str(self.script_file))
+        plugin = ("kwinrc", ("Plugins",), "plasmafusion-presentationEnabled")
+        self.assertEqual(self._run_cli(["enter"])[0], 0)
+        self.fake.delayed_script_probes = 1000
+        self.assertEqual(self._run_cli(["exit"])[1]["failedSteps"], ["kwin_exclude_apps_unload"])
+        self.fake.delayed_script_probes = 0
+        self.fake._pending_script_loaded = None
+        return plugin, self._state()["session"]
+
+    def test_restore_leaves_a_script_the_user_enabled_after_an_unconfirmed_unload(self):
+        for argv in (["retry", "--restore", "--session"], ["exit"]):
+            with self.subTest(argv=argv[0]):
+                plugin, session = self._exit_before_kwin_confirms_the_unload()
+                self.fake.kconfig[plugin] = "true"  # the user enables the script in KWin's settings
+                self.fake.script_loaded = True
+                self.fake.calls.clear()
+                code, restored = self._run_cli(argv + [session] if argv[0] == "retry" else argv)
+                self.assertEqual(code, 0)
+                self.assertFalse(restored["active"])
+                self.assertEqual(self.fake.kconfig[plugin], "true")
+                self.assertTrue(self.fake.script_loaded, "the user's script stays loaded")
+                self.assertFalse(any("unloadScript" in call or (self._list_write(call) or "Plugins" in call)
+                                     and os.path.basename(call[0]) == "plasma-fusion-config-write"
+                                     for call in self.fake.calls))
+                self.assertEqual(self._run_cli(["exit"])[0], 0, "a repeated exit changes nothing")
+                self.assertTrue(self.fake.script_loaded)
+
+    def test_restore_keeps_waiting_without_a_confirmed_enabled_key(self):
+        def unreadable_plugin_key(argv):
+            return os.path.basename(argv[0]) == "kreadconfig6" and "Plugins" in argv
+
+        for value in (None, "false", "unreadable"):
+            with self.subTest(value=value):
+                plugin, session = self._exit_before_kwin_confirms_the_unload()
+                self.fake.kconfig[plugin] = None if value == "unreadable" else value
+                self.fake.script_loaded = True
+                self.fake.delayed_script_probes = 1000  # KWin still has not confirmed the unload
+                original = self._failing(unreadable_plugin_key) if value == "unreadable" else self.fake.run
+                code, failed = self._run_cli(["retry", "--restore", "--session", session])
+                self.fake.run = original
+                self.assertEqual(code, 1)
+                self.assertEqual(failed["failedSteps"], ["kwin_exclude_apps_unload"])
+                self.fake.delayed_script_probes = 0
+                self.assertEqual(self._run_cli(["exit"])[0], 0, "a later confirmed unload still finishes")
+
     def test_unknown_script_state_is_not_an_unload_confirmation(self):
         self.assertEqual(self._run_cli(["enter"])[0], 0)
         original = self.fake.run

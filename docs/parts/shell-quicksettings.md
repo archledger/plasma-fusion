@@ -1898,18 +1898,20 @@ adds a new `plasma5support` `executable` DataSource: both reuse `Backend.execSer
   returns `retry_unavailable` with exit status 1. The page then offers no retry and asks the user
   to turn Presentation off, not to turn it back on. Before changing anything, `exit` removes the
   marker under the lock and records the restore step `exit_interrupted` unless restore steps are
-  already recorded, so an exit stopped part way resumes as a restore. If that checkpoint cannot be
+  already recorded, so an exit stopped partway resumes as a restore. If that checkpoint cannot be
   saved, the exit goes on. Removing the marker needs no room for a new file, so when only the
-  checkpoint fails, an exit stopped part way is still not offered as a retry. If the marker cannot
+  checkpoint fails, an exit stopped partway is still not offered as a retry. If the marker cannot
   be removed either, it can be; no record helps when every write and removal fails. `status` does
   not take the lock, so it can show this step while another process is still turning Presentation
   off. During an unfinished restore, `enter` with a list saves nothing and returns
   `restore_pending` with exit status 1; `update-apps` still saves it.
   The snapshot records the desktop switch, app exclusion key and both Do Not Disturb keys
   separately. A partial restore leaves completed operations alone on the next attempt. If the
-  helper disabled the plugin, it waits for confirmation that the script unloaded. An older
-  helper ignores these checkpoints and records no restore marker of its own, so turn
-  Presentation off with the newer helper and confirm the snapshot is gone before downgrading.
+  helper disabled the plugin, it waits for confirmation that the script unloaded. If a later
+  attempt finds the script enabled in KWin since then, it leaves that script loaded and ends only
+  the wait; an absent, false or unreadable setting keeps the wait. An older helper ignores these
+  checkpoints and records no restore marker of its own, so turn Presentation off with the newer
+  helper and confirm the snapshot is gone before downgrading.
 - `excludedAppsKnown` distinguishes an unreadable list from an unset key with valid defaults.
   The page sends a list on entry only after an edit. If KWin cannot reload a live list change,
   `excludeApps` stays in `failedEnterSteps` for retry. A failed restore takes priority over

@@ -1465,6 +1465,12 @@ def cmd_exit(args, state_path, bridge):
     if applied.get("excludeApps"):
         prev_ex = previous.get("excludeApps", {})
         prev_active_raw = str(prev_ex.get("activeRaw", ""))
+        # An unload an earlier attempt could not confirm, after Presentation gave the script back.
+        earlier_unload = bool(
+            applied.get("awaitingScriptUnload")
+            and not applied.get("enabledPluginByUs")
+            and not applied.get("loadedScriptByUs")
+        )
         if applied.get("exclusionActiveRestored"):
             ex_ok = True
         elif prev_active_raw.lower() in ("true", "false"):
@@ -1506,7 +1512,14 @@ def cmd_exit(args, state_path, bridge):
             ex_ok = False
             failures.append("kwin_exclude_apps_reconfigure")
         elif applied.get("awaitingScriptUnload"):
-            if wait_for_kwin_script_loaded(bridge, False):
+            enabled_since = False
+            if earlier_unload:
+                plugin_ok, plugin_raw = bridge.kread_checked("kwinrc", "Plugins", KWIN_PLUGIN_KEY)
+                enabled_since = plugin_ok and plugin_raw.lower() == "true"
+            if enabled_since:
+                # The script was enabled in KWin since then, so the loaded one is the user's. It stays.
+                applied.pop("awaitingScriptUnload")
+            elif wait_for_kwin_script_loaded(bridge, False):
                 applied.pop("awaitingScriptUnload")
             else:
                 ex_ok = False
