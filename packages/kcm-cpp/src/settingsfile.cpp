@@ -3508,9 +3508,17 @@ void PlasmaFusionKcm::updateSharingCopy()
             row.insert(u"panels"_s, int(panels.size()));
             row.insert(u"widgets"_s, widgets);
             row.insert(u"referencesRemoved"_s, removed);
-            summary = i18ncp("@info count", "%1 panel", "%1 panels", int(panels.size())) + u", " + i18ncp("@info count", "%1 widget", "%1 widgets", widgets);
+            // The translator joins the counts: a list separator differs between languages.
+            const QString panelCount = i18ncp("@info count", "%1 panel", "%1 panels", int(panels.size()));
+            const QString widgetCount = i18ncp("@info count", "%1 widget", "%1 widgets", widgets);
             if (removed > 0) {
-                summary += u", " + i18ncp("@info count", "%1 Workspace Set reference removed", "%1 Workspace Set references removed", removed);
+                summary = i18nc("@info %1 count of panels, %2 count of widgets, %3 count of Workspace Set references removed",
+                                "%1, %2, %3",
+                                panelCount,
+                                widgetCount,
+                                i18ncp("@info count", "%1 Workspace Set reference removed", "%1 Workspace Set references removed", removed));
+            } else {
+                summary = i18nc("@info %1 count of panels, %2 count of widgets", "%1, %2", panelCount, widgetCount);
             }
         } else if (!unreadable) {
             const int count = section.key == u"quickSettings" ? int(value.toObject().value(u"tileOrder"_s).toArray().size())

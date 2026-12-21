@@ -1240,6 +1240,40 @@ LAYOUT=$share/layout-shell-default-tiles.json session share-default-tiles "call 
   "call cancelSharingExport" \
   "sh python3 $top/tools/device/profile-io.py export --for-sharing --dry-run >$share/cli-default-tiles.txt 2>/dev/null"
 check "sharing: both tools call an empty tile order the default one" python3 "$share/share-check.py" "$top" default-tiles
+# A translator's own separators between the counts: this module's catalog for a made-up language,
+# xx, in this HOME, read through a copy of the C.UTF-8 locale named xx_XX.UTF-8 (gettext ignores
+# LANGUAGE in the C locale).
+for locale_dir in /usr/lib/locale/C.utf8 /usr/lib/locale/C.UTF-8 ""; do [ -d "$locale_dir" ] && break; done
+mkdir -p "$work/locale" "$XDG_DATA_HOME/locale/xx/LC_MESSAGES"
+[ -n "$locale_dir" ] && cp -r "$locale_dir" "$work/locale/xx_XX.UTF-8"
+python3 - "$XDG_DATA_HOME/locale/xx/LC_MESSAGES/kcm_plasmafusion.mo" <<'PY'
+import struct, sys
+# msgctxt EOT msgid: msgstr, as msgfmt writes a GNU .mo file (little-endian, no hash table).
+entries = {
+    "": "Content-Type: text/plain; charset=UTF-8\nPlural-Forms: nplurals=2; plural=n != 1;\n",
+    "@info %1 count of panels, %2 count of widgets\x04%1, %2": "%1 + %2",
+    "@info %1 count of panels, %2 count of widgets, %3 count of Workspace Set references removed\x04%1, %2, %3": "%1 + %2 + %3",
+}
+keys = sorted(entries)
+originals, translations = [k.encode() for k in keys], [entries[k].encode() for k in keys]
+start, blob, tables = 28 + 16 * len(keys), b"", []
+for text in originals + translations:
+    tables.append(struct.pack("<2I", len(text), start + len(blob)))
+    blob += text + b"\0"
+header = struct.pack("<7I", 0x950412DE, 0, len(keys), 28, 28 + 8 * len(keys), 0, 0)
+open(sys.argv[1], "wb").write(header + b"".join(tables) + blob)
+PY
+LOCPATH=$work/locale LANG=xx_XX.UTF-8 LANGUAGE=xx LAYOUT=$share/layout-shell.json session share-l10n "call previewSharingExport" \
+  "get sharingSections" "set sharingIncludeWorkspaceSets true" "get sharingSections" "call cancelSharingExport"
+rm -r "$XDG_DATA_HOME/locale/xx"
+check "sharing: the counts are joined as the translation says" python3 -c '
+import json, sys
+if not sys.argv[2]:
+    sys.exit("  no C.UTF-8 locale in /usr/lib/locale to copy")
+rows = [line.split("=", 1)[1] for line in open(sys.argv[1], encoding="utf-8") if line.startswith("kcmctl: sharingSections=")]
+summaries = [{row["section"]: row for row in json.loads(value)}["layout"]["summary"] for value in rows]
+if summaries != ["2 panels + 3 widgets + 6 Workspace Set references removed", "2 panels + 3 widgets"]:
+    sys.exit(f"  the layout rows: {summaries}")' "$work/share-l10n.log" "$locale_dir"
 cp "$share/export-layout-icon.js" "$layouts/export-layout.js"
 printf 'earlier export\n' >"$share/refused.json"
 LAYOUT=$share/layout-shell.json session share-refused "call previewSharingExport" "get sharingProblem" \

@@ -979,11 +979,12 @@ Tests:
   left as they were; without `export-layout.js` the action is not offered and an export says why.
   Each of the module's steps fails a check when taken out (the escape too: the stand-in shell
   refuses an unescaped U+2028 as QJSEngine does).
-- `tests/run-settings-file.sh`, Export for sharing (thirteen checks, with the CLI's fixtures from
+- `tests/run-settings-file.sh`, Export for sharing (fourteen checks, with the CLI's fixtures from
   `tools/device/tests/profile_io_test.py` on the same stand-in shell): the preview's sections,
   counts and defaults, each box alone and both, a new preview unchecked again; what the rows say
   of a section left out and of the tile order, an empty one the default order in both tools; the
-  preview writes no file; each saved copy holds what its preview showed
+  panel counts joined by a translation's own separators (a catalog of a made-up language read
+  through a copy of the C.UTF-8 locale); the preview writes no file; each saved copy holds what its preview showed
   (`saved_sections == previewed_sections`),
   mode 0600, none of the snippets', sets' or device-local markers in any letter case, the dock's
   other pins and the Quick Keys without a set as they were; the module's copy and `plasma-fusion
