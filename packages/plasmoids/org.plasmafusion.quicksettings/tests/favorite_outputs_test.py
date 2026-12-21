@@ -9,7 +9,7 @@ import subprocess
 import sys
 import tempfile
 
-from PySide6.QtCore import QMetaObject, QUrl
+from PySide6.QtCore import Q_ARG, Q_RETURN_ARG, QMetaObject, Qt, QUrl
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtQml import QQmlComponent, QQmlEngine
 from PySide6.QtTest import QTest
@@ -50,11 +50,14 @@ component.setData(b"""
 import QtQuick
 import "." as Controls
 import "services" as Services
+import "../code/audio-favorites.js" as Favorites
 Item {
     id: root
     property string announced: ""
+    property int confirmations: 0
     property bool failed: false
     property int count: audio.sinkCount
+    property int saved: favorites.keys.length
     Services.Audio { id: audio }
     Services.Exec { id: runner }
     Controls.FavoriteOutputs {
@@ -64,7 +67,10 @@ Item {
         unavailablePort: audio.unavailablePort
         current: audio.sink
         execService: runner
-        onConfirmed: label => root.announced = label
+        onConfirmed: label => {
+            root.announced = label;
+            ++root.confirmations;
+        }
         onShowSound: root.failed = true
     }
     function mark() {
@@ -72,7 +78,18 @@ Item {
             favorites.toggle(favorites.devices().find(d => d.name === name));
         }
     }
-    function cycle() { announced = ""; favorites.cycle(); }
+    function cycle() {
+        announced = "";
+        confirmations = 0;
+        favorites.cycle();
+    }
+    function cardless(): bool {
+        return favorites.devices().every(d => d.cardIndex === Favorites.NO_CARD && favorites.starKeyFor(d) !== "");
+    }
+    // The fixture's outputs have no card, so no card details can change the label.
+    function label(name: string): string {
+        return Favorites.outputLabel(favorites.devices().find(d => d.name === name), []);
+    }
 }
 """, QUrl.fromLocalFile(str(ui / "AudioFixture.qml")))
 root = component.create()
@@ -82,18 +99,23 @@ for _ in range(80):
         break
     QTest.qWait(25)
 assert root.property("count") == 3
+assert QMetaObject.invokeMethod(root, "cardless", Qt.DirectConnection, Q_RETURN_ARG(bool)), \
+    "Pulse reports PA_INVALID_INDEX for the cardless outputs, which still offer a star"
 QMetaObject.invokeMethod(root, "mark")
+assert root.property("saved") == 2
 assert (Path(settings_home.name) / "plasmafusion-audio.ini").is_file()
 assert pulse("get-default-sink") == "pf_test_speakers"
 for name in ["pf_test_headset", "pf_test_speakers"]:
     QMetaObject.invokeMethod(root, "cycle")
     for _ in range(140):
-        if root.property("announced") or root.property("failed"):
+        if root.property("confirmations") or root.property("failed"):
             break
         QTest.qWait(25)
-    assert not root.property("failed")
+    assert not root.property("failed") and root.property("confirmations") == 1
     assert pulse("get-default-sink") == name
     current = next(d for d in rows("sinks") if d["name"] == name)
-    assert root.property("announced") == current["description"]
+    # The notice names the new output unless its description would reveal an identifier.
+    label = QMetaObject.invokeMethod(root, "label", Qt.DirectConnection, Q_RETURN_ARG(str), Q_ARG(str, name))
+    assert root.property("announced") == label and label in ("", current["description"].strip()[:64])
     assert snapshot() == original, "routing, input, volume or mute changed"
 print("Favorite outputs: two confirmed switches, explicit playback and recording routes and levels unchanged")

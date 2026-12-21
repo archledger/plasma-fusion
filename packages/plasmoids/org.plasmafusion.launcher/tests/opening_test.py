@@ -61,6 +61,7 @@ Item {
     function refreshWorkspaceSets() { wsRefreshes += 1; }
     property var completion
     property var messages: []
+    readonly property bool dispatchPending: deferredActionTimer.running
     function runExec(command, handler) { completion = handler; }
     function i18nc(context, text, value) { return text.replace("%1", value); }
     function i18ncp(context, one, many, n) { return (n === 1 ? one : many).replace("%1", n); }
@@ -220,9 +221,15 @@ Item {
 
     for mode in ("presentation", "next-favorite-output"):
         QMetaObject.invokeMethod(root, "quickAction", Q_ARG(str, mode))
-        assert root.property("messages").toVariant() == [], f"wait for launcher dismissal before {mode}"
-        QTest.qWait(160)
-        assert root.property("messages").toVariant() == [mode], f"dispatch {mode} exactly once"
+        assert root.property("messages").toVariant() == [] and root.property("dispatchPending"), \
+            f"wait for launcher dismissal before {mode}"
+        # A second dispatch would restart the timer or leave two messages.
+        for _ in range(100):
+            if root.property("messages").toVariant() and not root.property("dispatchPending"):
+                break
+            QTest.qWait(20)
+        assert root.property("messages").toVariant() == [mode] and not root.property("dispatchPending"), \
+            f"dispatch {mode} exactly once"
 
     def reopen(code, output):
         return json.loads(QMetaObject.invokeMethod(root, "reopen", Qt.DirectConnection,

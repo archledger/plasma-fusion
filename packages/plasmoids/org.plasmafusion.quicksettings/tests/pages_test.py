@@ -1123,6 +1123,7 @@ Rectangle {
     function hdmiCardArrives() { cards.append({ PulseObject: hdmiCard }); }
     function hdmiCardLeaves() { cards.clear(); }
     function toggleHdmi() { favorites.toggle(hdmi); }
+    function redactHeadset() { headset.description = "Headset 12:34:56:78:9A:BC"; }
 }
 """
 
@@ -1238,6 +1239,7 @@ def test_favorite_outputs():
     view.close()
     test_unavailable_favorites(translator)
     test_card_pending_star(translator)
+    test_redacted_label(translator)
 
 
 def test_card_pending_star(translator):
@@ -1278,6 +1280,25 @@ def test_card_pending_star(translator):
     act("hdmiCardArrives")
     check(star(0) is not None and star(0).property("toggleOn"), "The favorite returns with its card")
     check(not array_value(root.property("calls")), "Stars never switch the output")
+    view.close()
+
+
+def test_redacted_label(translator):
+    view, root = load(FAVORITE_OUTPUTS, translator)
+
+    def act(name):
+        assert QMetaObject.invokeMethod(root, name)
+        QTest.qWait(40)
+
+    act("clearFavorites")
+    click(view, find(root, "favorite-output-2"))
+    click(view, find(root, "favorite-output-1"))
+    act("redactHeadset")
+    act("cycle")
+    act("complete")
+    act("switched")
+    check(array_value(root.property("results")) == [""] and root.property("fallbacks") == 0,
+          "A confirmed switch counts once even when its label is withheld")
     view.close()
 
 

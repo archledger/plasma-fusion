@@ -284,7 +284,8 @@ waits for the service check cannot announce after another bar's newer switch.
 Missing tools, device removal or no confirmation within three seconds send
 the user to Sound. Test `tests/favorite_outputs_test.py` with `PF_AUDIO_TEST=1` and an explicit
 disposable `PULSE_SERVER` with `pf_test_speakers` as default, `pf_test_headset`, `pf_test_hdmi`
-with a pinned playback stream, and a recording stream on the default `pf_test_input`.
+with a pinned playback stream, and a recording stream on the default `pf_test_input`. The
+outputs have no card. The test counts confirmations and accepts a withheld label.
 
 Keyboard: every control is reachable with Tab and has the design's focus ring (2 px, 2 px gap);
 Space/Return activate, Right/Left moves between a tile and its chevron, Escape goes back a page or
