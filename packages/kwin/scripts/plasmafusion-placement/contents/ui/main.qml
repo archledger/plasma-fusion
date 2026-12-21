@@ -411,7 +411,7 @@ Item {
     }
 
     // What a review reads (WorkspaceSets.reviewSet): the windows Open with reuse would consider,
-    // the displays, desktops and their layouts, and the pending Opens. Reads only.
+    // the displays, desktops and their tiling, and the pending Opens. Reads only.
     function wsReviewView() {
         const screens = Workspace.screens || [];
         const desktops = Workspace.desktops || [];
@@ -437,23 +437,37 @@ Item {
                 desktops: (w.desktops || []).map(desktopIndex).filter(n => n > 0),
                 allDesktops: !!w.onAllDesktops,
                 fullScreen: !!w.fullScreen,
+                keepAbove: !!w.keepAbove,
                 held: !w.moveable || !w.resizeable,
                 tiled: !!w.tile || tiler.manages(w) || tiler.workspaceDwindleOwns(w),
                 frame: frameRect(w),
                 area: Workspace.clientArea(Workspace.MaximizeArea, w),
             });
         }
-        const tiledDesktops = [];
-        desktops.forEach((d, i) => {
-            if (desktopLayout(String(d.id)) !== "floating"
-                    || (tiler.session.active && Tiling.desktopMatches(tiler.session.desktop, d))) {
-                tiledDesktops.push(i + 1);
-            }
-        });
         return {
             displays: screens.map(s => String(s.name)),
             desktopCount: desktops.length,
-            tiledDesktops: tiledDesktops,
+            // Whether windows placed there now would be tiled: the desktop's saved layout, when
+            // this KWin can tile it, or a session or layout live on that display in this
+            // activity. A slot without a display asks about every display.
+            tilingFor: (display, oneBased) => {
+                const desktop = desktops[oneBased - 1];
+                if (!desktop) {
+                    return false;
+                }
+                if (WorkspaceSets.layoutTiles(desktopLayout(String(desktop.id)), tiler.canResizeWidth,
+                                              tiler.canPlaceWorkspaceDwindle)) {
+                    return true;
+                }
+                const outputs = display === "" ? screens : [WorkspaceSets.namedScreen(screens, display)];
+                return outputs.some(output => {
+                    if (!output) {
+                        return false;
+                    }
+                    return (tiler.session.active && Tiling.sameView(tiler.session, desktop, curActivity, output))
+                        || tiler.isWorkspaceViewTiled(String(desktop.id), curActivity, String(output.name));
+                });
+            },
             pending: pendingWorkspaceSets,
             areaFor: (display, oneBased) => {
                 const output = WorkspaceSets.namedScreen(screens, display);
@@ -465,7 +479,8 @@ Item {
     }
 
     // A separate action from Apply: a script from before reviews would place every window a
-    // review names. Answers only a fresh request whose nonce its payload repeats.
+    // review names. Answers a fresh request whose nonce its payload repeats, once: invoking the
+    // action again for the same request adds no review.
     function reviewWorkspaceSetFromIpc() {
         if (going || String(wsReviewSettings.location || "") === "") {
             return;
@@ -475,11 +490,14 @@ Item {
         const nonce = String(wsReviewSettings.value("Nonce", "") || "").trim();
         const rawPayload = wsReviewSettings.value("Payload", "");
         const plan = WorkspaceSets.parsePlan(typeof rawPayload === "string" ? rawPayload : "");
-        if (!plan || nonce === "" || plan.nonce !== nonce || WorkspaceSets.isExpired(plan, now)) {
+        if (!plan || nonce === "" || plan.nonce !== nonce || WorkspaceSets.isExpired(plan, now)
+                || WorkspaceSets.reviewAnswered(workspaceSetReviews, nonce)) {
             return;
         }
         const review = WorkspaceSets.reviewSet(plan, wsReviewView(), now, WorkspaceSets.randomHex);
-        if (!review) {
+        // The helper stops waiting when the request expires and then removes it; an answer
+        // written later would leave the request behind.
+        if (!review || WorkspaceSets.isExpired(plan, Date.now())) {
             return;
         }
         workspaceSetReviews = WorkspaceSets.keepReview(workspaceSetReviews, review.session, now);

@@ -613,22 +613,57 @@ function planSignature(plan) {
     return JSON.stringify([plan.id, plan.rules.map(r => [r.desktopId, r.desktop, r.screen, r.x, r.y, r.width, r.height])]);
 }
 
-// Any of matchRule's identity passes, without consuming the rule.
-function ruleMatchesIdentities(rule, identities) {
+// Whether a saved desktop layout tiles windows with the engines this KWin offers: Master/Stack
+// and Dwindle need the native width control, Columns the per-workspace layouts as well.
+function layoutTiles(mode, canResizeWidth, canPlaceWorkspaceLayouts) {
+    if (mode === "master-stack" || mode === "dwindle") {
+        return canResizeWidth === true;
+    }
+    return mode === "columns" && canResizeWidth === true && canPlaceWorkspaceLayouts === true;
+}
+
+// How closely a window's identities name a rule, ranked as matchRule's passes are: 1 the
+// desktop ID, 2 its StartupWMClass, 3 and 4 their dotted tails; 0 not at all. Reads only.
+function identityLevel(rule, identities) {
+    let best = 0;
     for (let i = 0; i < identities.length; ++i) {
         const id = normalizeIdentity(identities[i]);
         if (id === "") {
             continue;
         }
         const idTail = dotTail(id);
-        if (id === rule.stem || (rule.wmClassStem !== "" && id === rule.wmClassStem)
-                || (rule.tail !== "" && rule.tail === id) || idTail === rule.stem
-                || (rule.wmClassTail !== "" && rule.wmClassTail === id)
+        let level = 0;
+        if (id === rule.stem) {
+            return 1;
+        } else if (rule.wmClassStem !== "" && id === rule.wmClassStem) {
+            level = 2;
+        } else if ((rule.tail !== "" && rule.tail === id) || idTail === rule.stem) {
+            level = 3;
+        } else if ((rule.wmClassTail !== "" && rule.wmClassTail === id)
                 || (rule.wmClassStem !== "" && idTail === rule.wmClassStem)) {
-            return true;
+            level = 4;
+        }
+        if (level > 0 && (best === 0 || level < best)) {
+            best = level;
         }
     }
-    return false;
+    return best;
+}
+
+// The slots a window belongs to: those its identities name most closely across the whole set,
+// so an exact desktop ID wins over a StartupWMClass another app shares. When those slots are of
+// more than one app, the window could be either and is ambiguous.
+function windowFit(rules, identities) {
+    const levels = rules.map(rule => identityLevel(rule, identities));
+    const best = levels.reduce((low, level) => (level > 0 && (low === 0 || level < low) ? level : low), 0);
+    const fits = levels.map(level => best > 0 && level === best);
+    const apps = Object.create(null);
+    rules.forEach((rule, i) => {
+        if (fits[i]) {
+            apps[rule.desktopId] = true;
+        }
+    });
+    return { fits: fits, ambiguous: Object.keys(apps).length > 1 };
 }
 
 function percent(offset, size) {
@@ -641,12 +676,19 @@ function onSeveralDesktops(win) {
     return !!win.allDesktops || !Array.isArray(win.desktops) || win.desktops.length !== 1;
 }
 
-function windowState(win) {
+// Only movable and tiled windows can be chosen; every other state says why not.
+function windowState(win, ambiguous) {
+    if (ambiguous) {
+        return "ambiguous";
+    }
     if (win.fullScreen) {
         return "fullscreen";
     }
     if (onSeveralDesktops(win)) {
         return "multi-desktop";
+    }
+    if (win.keepAbove) {
+        return "keep-above";
     }
     if (win.held) {
         return "held";
@@ -672,7 +714,7 @@ function waitsForLaunch(pending, plan, index, nowMs) {
         && p.rules[index].desktopId === rule.desktopId);
 }
 
-function describeCandidate(win) {
+function describeCandidate(win, ambiguous) {
     const a = win.area || { x: 0, y: 0, width: 0, height: 0 };
     return {
         handle: null,
@@ -682,67 +724,96 @@ function describeCandidate(win) {
         y: percent(win.frame.y - a.y, a.height),
         width: percent(win.frame.width, a.width),
         height: percent(win.frame.height, a.height),
-        state: windowState(win),
+        state: windowState(win, ambiguous),
     };
 }
 
+// Which window places which slot: as many slots as possible, one window each, only where the
+// window is observed in the slot and belongs to it (windowFit). Slots are tried in order and
+// windows in stacking order, so the answer is the same for the same state.
+function assignPlaced(rules, windows, fits, available, view) {
+    const edges = rules.map((rule, r) => windows.map((win, j) => available[r] && fits[j].fits[r] && !fits[j].ambiguous
+        && isPlacedAt(win, rule, rule.screen !== "" ? rule.screen : win.display, view)));
+    const slotOf = windows.map(() => -1);
+    const windowOf = rules.map(() => -1);
+    const augment = (r, seen) => {
+        for (let j = 0; j < windows.length; ++j) {
+            if (!edges[r][j] || seen[j]) {
+                continue;
+            }
+            seen[j] = true;
+            if (slotOf[j] < 0 || augment(slotOf[j], seen)) {
+                slotOf[j] = r;
+                windowOf[r] = j;
+                return true;
+            }
+        }
+        return false;
+    };
+    rules.forEach((rule, r) => augment(r, windows.map(() => false)));
+    return { slotOf: slotOf, windowOf: windowOf };
+}
+
 // A read-only look at `plan` (parsePlan) against `view`, the live state main.qml reads:
-// {displays, desktopCount, tiledDesktops, pending, areaFor(display, desktop), windows: [{key,
-// identities, display, desktops, allDesktops, fullScreen, held, tiled, frame, area}]}.
-// Nothing is matched, moved or queued. The reply names windows by display, desktop and position
-// only; the session maps its opaque handles to window keys and stays in KWin.
+// {displays, desktopCount, tilingFor(display, desktop), pending, areaFor(display, desktop),
+// windows: [{key, identities, display, desktops, allDesktops, fullScreen, keepAbove, held, tiled,
+// frame, area}]}. Nothing is matched, moved or queued. The reply names windows by display,
+// desktop and position only; the session maps its opaque handles to window keys and stays in
+// KWin.
 function reviewSet(plan, view, nowMs, makeHex) {
     if (!plan || !view) {
         return null;
     }
     const windows = view.windows || [];
+    const rules = plan.rules;
     const token = makeHex(24);
-    const placedKeys = Object.create(null);
-    const placedIn = plan.rules.map(rule => {
-        const displayAvailable = rule.screen === "" || view.displays.indexOf(rule.screen) >= 0;
-        if (!displayAvailable || rule.desktop > view.desktopCount) {
-            return null;
-        }
-        for (let i = 0; i < windows.length; ++i) {
-            const win = windows[i];
-            const display = rule.screen !== "" ? rule.screen : win.display;
-            if (!placedKeys[win.key] && ruleMatchesIdentities(rule, win.identities) && isPlacedAt(win, rule, display, view)) {
-                placedKeys[win.key] = true;
-                return win.key;
-            }
-        }
-        return null;
-    });
+    const targets = rules.map(rule => ({
+        display: rule.screen,
+        desktop: rule.desktop,
+        displayAvailable: rule.screen === "" || view.displays.indexOf(rule.screen) >= 0,
+        desktopAvailable: rule.desktop <= view.desktopCount,
+        tiling: typeof view.tilingFor === "function" && view.tilingFor(rule.screen, rule.desktop) === true,
+    }));
+    const available = targets.map(t => t.displayAvailable && t.desktopAvailable);
+    const fits = windows.map(win => windowFit(rules, win.identities));
+    const placed = assignPlaced(rules, windows, fits, available, view);
+    const selectable = c => c.state === "movable" || c.state === "tiled";
+    const describe = c => [c.display, c.desktop, c.x, c.y, c.width, c.height].join("|");
     const handleFor = Object.create(null);
     const handles = Object.create(null);
-    const slots = plan.rules.map((rule, index) => {
-        const target = {
-            display: rule.screen,
-            desktop: rule.desktop,
-            displayAvailable: rule.screen === "" || view.displays.indexOf(rule.screen) >= 0,
-            desktopAvailable: rule.desktop <= view.desktopCount,
-            tiling: (view.tiledDesktops || []).indexOf(rule.desktop) >= 0,
-        };
-        if (placedIn[index] !== null) {
+    const slots = rules.map((rule, index) => {
+        const target = targets[index];
+        if (placed.windowOf[index] >= 0) {
             return { index: index, status: "placed", target: target, candidates: [], omitted: 0 };
         }
-        const matching = windows.filter(win => !placedKeys[win.key] && ruleMatchesIdentities(rule, win.identities));
-        const candidates = matching.map(describeCandidate);
-        const seen = Object.create(null);
-        const selectable = c => c.state === "movable" || c.state === "tiled";
-        const describe = c => [c.display, c.desktop, c.x, c.y, c.width, c.height].join("|");
-        candidates.forEach(c => {
-            if (selectable(c)) {
-                seen[describe(c)] = (seen[describe(c)] || 0) + 1;
+        // Every window of this slot, placed ones included: one a person cannot tell from
+        // another of them is no clear choice.
+        const belonging = [];
+        windows.forEach((win, j) => {
+            if (fits[j].fits[index]) {
+                belonging.push(j);
             }
         });
-        candidates.forEach(c => {
+        const seen = Object.create(null);
+        const described = belonging.map(j => describeCandidate(windows[j], fits[j].ambiguous));
+        described.forEach(c => {
+            seen[describe(c)] = (seen[describe(c)] || 0) + 1;
+        });
+        const matching = [];
+        const candidates = [];
+        belonging.forEach((j, i) => {
+            if (placed.slotOf[j] >= 0) {
+                return;
+            }
+            const c = described[i];
             if (selectable(c) && seen[describe(c)] > 1) {
                 c.state = "indistinguishable";
             }
+            matching.push(windows[j]);
+            candidates.push(c);
         });
         let status = "missing";
-        if (!target.displayAvailable || !target.desktopAvailable) {
+        if (!available[index]) {
             status = "unavailable";
         } else if (waitsForLaunch(view.pending, plan, index, nowMs)) {
             status = "waiting";
@@ -772,8 +843,16 @@ function reviewSet(plan, view, nowMs, makeHex) {
     const expiresAtMs = nowMs + REVIEW_TTL_MS;
     return {
         reply: { token: token, expiresAtMs: expiresAtMs, slots: slots },
-        session: { token: token, setId: plan.id, signature: planSignature(plan), expiresAtMs: expiresAtMs, handles: handles },
+        session: {
+            token: token, nonce: plan.nonce, setId: plan.id, signature: planSignature(plan),
+            expiresAtMs: expiresAtMs, handles: handles,
+        },
     };
+}
+
+// Whether a review already answered this request: invoking the action again adds nothing.
+function reviewAnswered(reviews, nonce) {
+    return (reviews || []).some(r => r && r.nonce === nonce);
 }
 
 // The live reviews: unexpired ones only, the newest few.

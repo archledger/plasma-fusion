@@ -35,6 +35,8 @@ const {
     keepReview,
     planSignature,
     randomHex,
+    layoutTiles,
+    reviewAnswered,
 } = globalThis;
 
 // ---- 1. parsePlan & isExpired
@@ -569,7 +571,7 @@ assert.deepStrictEqual(actFiltered.map((x) => x.desktopId), ["org.kde.konsole.de
     const makeView = (windows, extra) => Object.assign({
         displays: ["DP-1", "eDP-1"],
         desktopCount: 2,
-        tiledDesktops: [],
+        tilingFor: () => false,
         pending: [],
         areaFor: (display, desktop) => (desktop >= 1 && desktop <= 2 ? areas[display] || null : null),
         windows: windows,
@@ -692,8 +694,14 @@ assert.deepStrictEqual(actFiltered.map((x) => x.desktopId), ["org.kde.konsole.de
 
     // A target desktop with automatic tiling is reported, never changed.
     {
-        const tiled = reviewSet(reviewPlan([kateLeft]), makeView([], { tiledDesktops: [1] }), NOW, hex);
-        assert.strictEqual(tiled.reply.slots[0].target.tiling, true);
+        const asked = [];
+        const tilingFor = (display, desktop) => {
+            asked.push([display, desktop]);
+            return display === "DP-1" && desktop === 1;
+        };
+        const tiled = reviewSet(reviewPlan([kateLeft, { ...kateLeft, screen: "eDP-1" }]), makeView([], { tilingFor }), NOW, hex);
+        assert.deepStrictEqual(tiled.reply.slots.map(s => s.target.tiling), [true, false]);
+        assert.deepStrictEqual(asked, [["DP-1", 1], ["eDP-1", 1]], "each slot asks about its own display and desktop");
         assert.strictEqual(tiled.reply.slots[0].status, "missing");
     }
 
@@ -771,6 +779,114 @@ assert.deepStrictEqual(actFiltered.map((x) => x.desktopId), ["org.kde.konsole.de
     assert.strictEqual(kept[kept.length - 1].token, "t19", "the newest review is kept");
     assert.deepStrictEqual(keepReview(kept, { token: "late", expiresAtMs: NOW + 5000 }, NOW + 1000).map(r => r.token), ["late"],
         "expired reviews are dropped");
+}
+
+// ---- 7. Review fix round 1: pinned windows, tiling capability, one-to-one identity, repeated requests
+{
+    const NOW = 2000000;
+    const areas = { "DP-1": { x: 0, y: 0, width: 1000, height: 800 }, "eDP-1": { x: 1000, y: 0, width: 1280, height: 720 } };
+    const plan = (apps, nonce) => parsePlan({ nonce: nonce || "r1", id: "desk", expiresAtMs: NOW + 1000, apps: apps });
+    const view = (windows, extra) => Object.assign({
+        displays: ["DP-1", "eDP-1"], desktopCount: 2, tilingFor: () => false, pending: [],
+        areaFor: (display, desktop) => (desktop >= 1 && desktop <= 2 ? areas[display] || null : null),
+        windows: windows,
+    }, extra || {});
+    const win = (key, ids, display, frame, extra) => Object.assign({
+        key: key, identities: ids, display: display, desktops: [1], allDesktops: false, fullScreen: false,
+        keepAbove: false, held: false, tiled: false, frame: frame, area: areas[display],
+    }, extra || {});
+    let n = 0;
+    const hex = len => (++n).toString(16).padStart(len, "0");
+    const kateIds = windowIdentities("kate", "org.kde.kate");
+    const left = { desktopId: "org.kde.kate.desktop", desktop: 1, screen: "DP-1", x: 0, y: 0, width: 0.5, height: 1 };
+    const dpLeft = { x: 0, y: 0, width: 500, height: 800 };
+    const edpLeft = { x: 1000, y: 0, width: 640, height: 720 };
+    const edpRight = { x: 1640, y: 0, width: 640, height: 720 };
+    const slots = (p, windows, extra) => reviewSet(p, view(windows, extra), NOW, hex).reply.slots;
+
+    // Always on top: listed, never selectable, whatever else holds.
+    {
+        const s = slots(plan([left]), [
+            win("{top}", kateIds, "eDP-1", edpLeft, { keepAbove: true }),
+            win("{top-tiled}", kateIds, "eDP-1", edpRight, { keepAbove: true, tiled: true }),
+            win("{plain}", kateIds, "DP-1", { x: 500, y: 0, width: 500, height: 800 }),
+        ]);
+        assert.deepStrictEqual(s[0].candidates.map(c => [c.state, c.handle !== null]),
+            [["keep-above", false], ["keep-above", false], ["movable", true]]);
+        const full = slots(plan([left]), [win("{fs}", kateIds, "eDP-1", edpLeft, { keepAbove: true, fullScreen: true })]);
+        assert.strictEqual(full[0].candidates[0].state, "fullscreen", "full screen is named first");
+    }
+
+    // Tiling needs an engine that tiles the saved layout: width control for Master/Stack and
+    // Dwindle, per-workspace layouts as well for Columns.
+    for (const mode of ["master-stack", "dwindle"]) {
+        assert.deepStrictEqual([[false, false], [false, true], [true, false], [true, true]].map(([w, l]) => layoutTiles(mode, w, l)),
+            [false, false, true, true], mode);
+    }
+    assert.deepStrictEqual([[false, false], [false, true], [true, false], [true, true]].map(([w, l]) => layoutTiles("columns", w, l)),
+        [false, false, false, true], "columns");
+    for (const other of ["floating", "", "bogus", undefined, null]) {
+        assert.strictEqual(layoutTiles(other, true, true), false, String(other));
+    }
+
+    // One window per slot, and a slot naming a display keeps the window there: either stacking
+    // order places both slots.
+    {
+        const p = plan([{ ...left, screen: "" }, left]);
+        const onDp = win("{dp}", kateIds, "DP-1", dpLeft);
+        const onEdp = win("{edp}", kateIds, "eDP-1", edpLeft);
+        assert.deepStrictEqual(slots(p, [onDp, onEdp]).map(s => s.status), ["placed", "placed"]);
+        assert.deepStrictEqual(slots(p, [onEdp, onDp]).map(s => s.status), ["placed", "placed"]);
+        // Two windows cannot fill three slots; the window on DP-1 stays with the slot that names it.
+        const three = plan([{ ...left, screen: "" }, left, { ...left, screen: "" }]);
+        assert.deepStrictEqual(slots(three, [onDp, onEdp]).map(s => s.status), ["placed", "placed", "missing"]);
+    }
+
+    // An exact desktop ID beats a StartupWMClass shared by two apps, for placing and for choosing.
+    {
+        const appA = { desktopId: "app-a.desktop", wmClass: "shared", desktop: 1, screen: "DP-1", x: 0, y: 0, width: 0.5, height: 1 };
+        const appB = { ...appA, desktopId: "app-b.desktop" };
+        const p = plan([appA, appB]);
+        const both = windowIdentities("shared", "app-b");
+        assert.deepStrictEqual(both, ["app-b", "shared"]);
+        let s = slots(p, [win("{b}", both, "DP-1", dpLeft)]);
+        assert.deepStrictEqual(s.map(x => x.status), ["missing", "placed"], "app-b's own window fills app-b's slot");
+        s = slots(p, [win("{b}", both, "eDP-1", edpLeft)]);
+        assert.deepStrictEqual(s.map(x => [x.status, x.candidates.length]), [["missing", 0], ["elsewhere", 1]]);
+        assert.ok(s[1].candidates[0].handle !== null && s[1].candidates[0].state === "movable");
+        // Known only by the shared class: it could be either app, so it is listed for both,
+        // places neither and gets no handle.
+        const aliasOnly = windowIdentities("shared", "");
+        for (const frame of [dpLeft, { x: 500, y: 0, width: 500, height: 800 }]) {
+            s = slots(p, [win("{x}", aliasOnly, "DP-1", frame)]);
+            assert.deepStrictEqual(s.map(x => [x.status, x.candidates.map(c => [c.state, c.handle])]),
+                [["elsewhere", [["ambiguous", null]]], ["elsewhere", [["ambiguous", null]]]]);
+        }
+        // The same class on two slots of one app is no doubt at all.
+        s = slots(plan([appA, { ...appA, x: 0.5 }]), [win("{a}", aliasOnly, "eDP-1", edpLeft)]);
+        assert.deepStrictEqual(s.map(x => x.candidates.map(c => c.state)), [["movable"], ["movable"]]);
+    }
+
+    // A window that looks like a placed one is no clear choice either.
+    {
+        const s = slots(plan([left, { ...left, x: 0.5 }]), [
+            win("{one}", kateIds, "DP-1", dpLeft), win("{two}", kateIds, "DP-1", dpLeft),
+            win("{three}", kateIds, "eDP-1", edpLeft),
+        ]);
+        assert.deepStrictEqual(s.map(x => x.status), ["placed", "elsewhere"]);
+        assert.deepStrictEqual(s[1].candidates.map(c => [c.display, c.state, c.handle !== null]),
+            [["DP-1", "indistinguishable", false], ["eDP-1", "movable", true]]);
+    }
+
+    // A review remembers its request, so asking again adds nothing.
+    {
+        const { session } = reviewSet(plan([left], "nonce-a"), view([]), NOW, hex);
+        assert.strictEqual(session.nonce, "nonce-a");
+        assert.strictEqual(reviewAnswered([session], "nonce-a"), true);
+        assert.strictEqual(reviewAnswered([session], "nonce-b"), false);
+        assert.strictEqual(reviewAnswered([], "nonce-a"), false);
+        assert.strictEqual(reviewAnswered(null, "nonce-a"), false);
+    }
 }
 
 console.log("workspace-sets.test.js: all checks passed");

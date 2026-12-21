@@ -253,12 +253,20 @@ dock-pinned pairs stay completely untouched and continue to run through `plasma-
     stands now, without launching, moving or queueing anything. A slot is `placed` (a matching
     window is on its display and desktop at its position, within 4 px), `elsewhere`, `waiting`
     (an Open of the same set still waits for that launch), `missing`, or `unavailable` when its
-    display or desktop is gone; no desktop is created for it. Each slot also says whether its
-    desktop tiles automatically. Matching windows are described only by display, desktop,
-    position and size in percent of that display's work area, and a state: `movable`,
-    `tiled`, `fullscreen`, `multi-desktop`, `held` (KWin will not move or resize it) or
-    `indistinguishable` (another match has the same display, desktop and position). No title
-    or window ID leaves KWin, and a slot lists at most 8 windows with a count of the rest.
+    display or desktop is gone; no desktop is created for it. A window places one slot at most,
+    and a slot that names a display takes only a window there; as many slots as possible are
+    placed. A window matches the slots its identities name most closely across the set, so an
+    exact desktop ID wins over a StartupWMClass another app of the set shares. Each slot also
+    says whether windows placed there would be tiled now: its desktop's saved layout counts
+    only when this KWin can tile it (Master/Stack and Dwindle need Plasma Fusion's KWin,
+    Columns its per-workspace layouts as well), and a tiling session or layout counts on its
+    own display in the current activity; a slot without a display counts every display.
+    Matching windows are described only by display, desktop, position and size in percent of
+    that display's work area, and a state: `movable`, `tiled`, `fullscreen`, `multi-desktop`,
+    `keep-above` (always on top), `held` (KWin will not move or resize it), `indistinguishable`
+    (another window of the slot, placed or not, has the same display, desktop and position) or
+    `ambiguous` (it matches another app's slots as closely). No title or window ID leaves
+    KWin, and a slot lists at most 8 windows with a count of the rest.
     Movable and tiled windows in an `elsewhere` slot get an opaque 16-hex-digit handle, one per
     window per review, that KWin resolves for 2 minutes. `--json` prints `available: true`
     with `set`, `token`, `expiresAtMs` and `slots`, and returns 0. When KWin cannot answer, it
@@ -287,8 +295,10 @@ dock-pinned pairs stay completely untouched and continue to run through `plasma-
   is unset, relative, owned by someone else or open to group or others. The request is made
   under the review lock and expires 1 s after it is written; the helper waits that long and
   0.25 s more for KWin's answer in the same file, then deletes the file. KWin answers only an
-  unexpired request whose payload repeats its nonce. It reads windows, displays, desktops,
-  desktop layouts and pending Opens, and changes none of them. The
+  unexpired request whose payload repeats its nonce, checks the expiry again just before it
+  writes, so no answer lands after the helper stopped waiting, and answers a request once:
+  invoking the action again for it adds no review. It reads windows, displays, desktops,
+  desktop layouts, the tiler's state and pending Opens, and changes none of them. The
   handles and the windows they stand for stay in KWin's memory: the newest 4 reviews, for
   2 minutes each. The helper checks every field of the reply before printing it.
 - On apply, `plasmafusion-placement` ensures target virtual desktops (`1..25`), resolves target
@@ -332,13 +342,22 @@ dock-pinned pairs stay completely untouched and continue to run through `plasma-
 - `packages/kwin/tests/workspace-sets.test.js` (build `80-kwin.sh` & CI `build`): pure JS tests for
   plan parsing/expiry, multi-identity 1-to-1 window matching, clamped slot geometry, eligible
   window capture, and reviews (slot statuses, window states, bounded lists, unique handles,
-  the set signature and the bounded review store).
-- `packages/kwin/tests/offscreen/tiling_lifecycle_test.py` scenarios `workspace-set-review` and
-  `workspace-set-review-full` (`workspace-sets-review-harness.qml`): the real helper and the real
-  script on a stock KWin and on a simulated Full one, with displays at scales 1 and 1.5. They
-  check statuses, states and handles, that windows, desktops, tiling, pending Opens and files
-  stay as they were, that no title or window ID leaves KWin, and that a script without the
-  review action leaves the review unavailable.
+  the set signature, the bounded review store, windows kept on top, which saved layouts tile
+  on which engine, one window per slot with display constraints, exact IDs over shared
+  StartupWMClass aliases, and answering a request once).
+- `packages/kwin/tests/offscreen/tiling_lifecycle_test.py` scenarios `workspace-set-review`,
+  `workspace-set-review-transient` and `workspace-set-review-full`
+  (`workspace-sets-review-harness.qml`): the real helper and the real script on a stock KWin,
+  on one with the transient tiling facade alone and on a simulated Full one, with displays at
+  scales 1 and 1.5. They check statuses, states and handles, a slot on any display beside one
+  on DP-1, saved Dwindle and Columns layouts per engine, a tiling session's display and
+  activity, that windows, desktops, tiling, pending Opens and files stay as they were, that no
+  title or window ID leaves KWin, and that a script without the review action leaves the
+  review unavailable. On the stock lane they also run the action three times for one request,
+  too late, after the helper gave up, while the request expires, and on a request file with
+  the size and modification time of KWin's last answer (Qt 6.12's `QtCore.Settings` keeps its
+  earlier reading of such a file). None of these adds a second review for a request or writes
+  an answer the helper is no longer waiting for.
 - `packages/plasmoids/org.plasmafusion.launcher/tests/commands.test.js` (build `72-launcher.sh`):
   `workspace-set:<slug>` Quick Keys, search-scope matching, and CWE-78-safe `HELPER_DIRS` dispatch.
 - `tools/device/tests/profile_io_test.py` and `packages/kcm-cpp/tests/run-settings-file.sh`: v2

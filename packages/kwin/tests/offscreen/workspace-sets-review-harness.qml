@@ -4,9 +4,10 @@
 
     Loads the real placement main.qml for tiling_lifecycle_test.py's workspace-set-review
     scenarios: the real helper asks for a review and the real script answers it. Two displays at
-    different scales (DP-1 at 1, eDP-1 at 1.5) and two desktops. With full set, a mock native
-    facade stands in for Plasma Fusion's KWin and records every call made to it, so the driver
-    can show a review makes none.
+    different scales (DP-1 at 1, eDP-1 at 1.5) and three desktops. The lane decides what KWin
+    offers: "stock" no native facade, "transient" a facade with the width control but without
+    per-workspace layouts, "full" both. The mock facades record every call made to them, so the
+    driver can show a review makes none.
 */
 
 import QtQuick
@@ -15,14 +16,19 @@ import org.kde.kwin as KWinStubs
 Item {
     id: harness
 
-    property bool full: false
+    property string lane: "stock"
     property QtObject script: null
     property string problem: ""
     // Set by the driver; every window takes its place for that arrangement (arrange()).
     property string arrangement: "distinct"
+    property string activity: "act-1"
     property string lastSnapshot: ""
     property string lastReviews: ""
+    property string lastTiler: ""
     property var facadeCalls: []
+    // When set, the next read of a display's work area takes this long, as a busy KWin would.
+    property int stallMs: 0
+    property var areaRects: ({})
     property var outputs: ({})
     property var desks: []
     property var wins: []
@@ -95,21 +101,25 @@ Item {
         }
     }
 
-    // Answers like the native facade the regressions harness models, and records each call.
-    QtObject {
-        id: facade
+    // The transient tiling facade as the regressions harness models it: a master tile and stack
+    // cells, recording each call.
+    component TransientFacade: QtObject {
         readonly property string grantedToken: "{c3d4e5f6-a7b8-4c9d-8e0f-1a2b3c4d5e6f}"
         property var entries: ({})
         property var tracked: ({})
+        property var floatings: ({})
+        property var owned: null
+        property bool treeAlive: false
         property int nextGeneration: 0
-        property int nextRevision: 0
+        property rect masterRect: Qt.rect(0, 0, 960, 1044)
 
         signal treeChanged()
-        signal workspaceLayoutMismatch(var revision, var frame)
-        signal workspaceLayoutSettled(var revision)
 
         function note(name) {
             harness.facadeCalls = harness.facadeCalls.concat([name]);
+        }
+        function plain(r) {
+            return { x: r.x, y: r.y, width: r.width, height: r.height };
         }
         function registerProvider(item) { note("registerProvider"); return grantedToken; }
         function trackWindow(w, key) {
@@ -123,26 +133,81 @@ Item {
         function windowBinding(w) { note("windowBinding"); return tracked[String(w.internalId)] || ""; }
         function record(token, rev, w, rect, seq, origin) { note("record"); return 0; }
         function snapshot() { note("snapshot"); return { entries: entries }; }
-        function hasTree() { note("hasTree"); return false; }
-        function masterWindowRect() { note("masterWindowRect"); return Qt.rect(0, 0, 960, 1044); }
-        function floatingFrame(w) { note("floatingFrame"); return Qt.rect(0, 0, 0, 0); }
+        function hasTree() { note("hasTree"); return treeAlive; }
+        function masterWindowRect() { note("masterWindowRect"); return masterRect; }
+        function floatingFrame(w) {
+            note("floatingFrame");
+            const f = floatings[String(w.internalId)];
+            return f ? Qt.rect(f.x, f.y, f.width, f.height) : Qt.rect(0, 0, 0, 0);
+        }
         function settleWindow(w, token) { note("settleWindow"); return 1; }
         function createTile(output, desktop, rect) {
             note("createTile");
             nextGeneration += 1;
+            treeAlive = true;
             return { result: 0, generation: nextGeneration };
         }
-        function admitTile(gen, w, key, token) { note("admitTile"); return 0; }
-        function releaseTile(gen) { note("releaseTile"); return 0; }
-        function restoreWindow(w) { note("restoreWindow"); }
+        function admitTile(gen, w, key, token) {
+            note("admitTile");
+            floatings[String(w.internalId)] = plain(w.frameGeometry);
+            owned = w;
+            w.tile = harness.leaf;
+            w.frameGeometry = masterRect;
+            return 0;
+        }
+        function releaseTile(gen) {
+            note("releaseTile");
+            const prev = owned;
+            owned = null;
+            if (prev) {
+                prev.tile = null;
+            }
+            treeAlive = false;
+            treeChanged();
+            return 0;
+        }
+        function restoreWindow(w) {
+            note("restoreWindow");
+            const back = floatings[String(w.internalId)];
+            delete floatings[String(w.internalId)];
+            if (owned === w) {
+                owned = null;
+                w.tile = null;
+            }
+            if (back) {
+                w.frameGeometry = Qt.rect(back.x, back.y, back.width, back.height);
+            }
+        }
         function resizeMasterWidth(gen, w, fraction, token) {
             note("resizeMasterWidth");
-            return { result: 0, target: Qt.rect(0, 0, 960, 1044) };
+            return { result: 0, target: masterRect };
         }
-        function placeStackWindow(gen, w, cell, token) { note("placeStackWindow"); return 0; }
+        function placeStackWindow(gen, w, cell, token) {
+            note("placeStackWindow");
+            w.frameGeometry = cell;
+            return 0;
+        }
         function enableLayoutTransitions(gen, token) { note("enableLayoutTransitions"); return true; }
-        function restoreLayoutMasterWindow(gen, w, token) { note("restoreLayoutMasterWindow"); return true; }
-        function restoreLayoutStackWindow(gen, w, frame, token) { note("restoreLayoutStackWindow"); return true; }
+        function restoreLayoutMasterWindow(gen, w, token) { note("restoreLayoutMasterWindow"); restoreWindow(w); return true; }
+        function restoreLayoutStackWindow(gen, w, frame, token) {
+            note("restoreLayoutStackWindow");
+            w.frameGeometry = frame;
+            return true;
+        }
+    }
+
+    TransientFacade {
+        id: transientFacade
+    }
+
+    // Plasma Fusion's full facade: the transient one plus per-workspace layouts.
+    TransientFacade {
+        id: fullFacade
+        property int nextRevision: 0
+
+        signal workspaceLayoutMismatch(var revision, var frame)
+        signal workspaceLayoutSettled(var revision)
+
         function workspaceLayoutMinimum(w) {
             note("workspaceLayoutMinimum");
             return { width: w.minSize.width, height: w.minSize.height };
@@ -164,24 +229,35 @@ Item {
     }
 
     // Every window's place per arrangement: [display, desktops (1-based; "all" for every
-    // desktop), x, y, width, height, extra properties]. The set the driver reviews is Kate's.
+    // desktop), x, y, width, height, extra properties]. The sets the driver reviews are Kate's.
     function layoutFor(name) {
-        const left = [1920, 0, 639.333, 764];
-        const tiledAt = name === "identical" ? ["DP-1", [2], 0, 0, 960, 522, { tile: null }]
-                                             : ["DP-1", [1], 0, 0, 480, 1044, { tile: leaf }];
-        const second = name === "identical" ? ["DP-1", [2], 0, 0, 960, 522, {}]
-                                            : ["eDP-1", [1], 2560, 0, 640, 764, {}];
-        return [
+        const edpLeft = [1920, 0, 639.333, 764];
+        const places = [
             // Already where the eDP-1 slot puts it, as a 1.5 scale rounds it.
-            ["eDP-1", [1], ...left, {}],
-            second,
+            ["eDP-1", [1], ...edpLeft, {}],
+            ["eDP-1", [1], 2560, 0, 640, 764, {}],
             // Another app at the DP-1 left slot: never a candidate.
             ["DP-1", [1], 0, 0, 960, 1044, {}],
             ["DP-1", [2], 0, 0, 1920, 1080, { fullScreen: true }],
             ["DP-1", "all", 960, 522, 960, 522, { onAllDesktops: true }],
             ["DP-1", [2], 0, 522, 960, 522, { moveable: false }],
-            tiledAt,
+            ["DP-1", [1], 0, 0, 480, 1044, { tile: leaf }],
+            ["DP-1", [1], 480, 0, 480, 522, { keepAbove: true }],
         ];
+        if (name === "identical") {
+            places[1] = ["DP-1", [1], 960, 0, 960, 522, {}];
+            places[6] = ["DP-1", [1], 960, 0, 960, 522, {}];
+        } else if (name === "displays") {
+            // The DP-1 window first in stacking order: a slot without a display must not take it
+            // from the slot that names DP-1.
+            places[0] = ["DP-1", [1], 0, 0, 960, 1044, {}];
+            places[1] = ["eDP-1", [1], ...edpLeft, {}];
+        } else if (name === "session") {
+            // A plain editor beside the other app, for a tiling session to take as master.
+            places[1] = ["DP-1", [1], 960, 0, 960, 1044, {}];
+            places[6] = ["DP-1", [1], 0, 0, 480, 1044, {}];
+        }
+        return places;
     }
 
     function arrange() {
@@ -197,12 +273,53 @@ Item {
             w.desktops = onDesktops === "all" ? [] : onDesktops.map(n => desks[n - 1]);
             w.fullScreen = !!extra.fullScreen;
             w.moveable = extra.moveable !== false;
+            w.keepAbove = !!extra.keepAbove;
             w.tile = extra.tile === undefined ? null : extra.tile;
             w.frameGeometry = Qt.rect(x, y, width, height);
         }
     }
 
+    function areaOf(name) {
+        if (stallMs > 0) {
+            const until = Date.now() + stallMs;
+            stallMs = 0;
+            while (Date.now() < until) {
+            }
+        }
+        return areaRects[name];
+    }
+
     onArrangementChanged: arrange()
+    onActivityChanged: KWinStubs.Workspace.currentActivity = activity
+
+    function tiler() {
+        for (let i = 0; i < script.data.length; ++i) {
+            if (script.data[i] && script.data[i].objectName === "tiler") {
+                return script.data[i];
+            }
+        }
+        return null;
+    }
+
+    function tilerState() {
+        const t = tiler();
+        const s = t ? t.session : null;
+        return {
+            canResizeWidth: !!t && t.canResizeWidth,
+            canPlaceWorkspaceLayouts: !!t && t.canPlaceWorkspaceDwindle,
+            active: !!s && s.active,
+            master: s && s.master ? s.master.internalId : null,
+            stack: s && s.stack ? s.stack.map(w => w.internalId) : [],
+            desktop: s && s.desktop ? String(s.desktop.id) : null,
+            activity: s ? String(s.activity || "") : null,
+            output: s && s.output ? String(s.output.name) : null,
+            layouts: desks.map(d => script.desktopLayout(String(d.id))),
+        };
+    }
+
+    function takeTiler() {
+        lastTiler = JSON.stringify(tilerState());
+    }
 
     // Everything a review could change, as text the driver compares before and after.
     function takeSnapshot() {
@@ -224,10 +341,12 @@ Item {
             })),
             desktops: ws.desktops.map(d => d.id),
             currentDesktop: ws.currentDesktop ? ws.currentDesktop.id : null,
+            currentActivity: ws.currentActivity,
             screens: ws.screens.map(s => s.name),
             sentTo: ws.sentTo ? ws.sentTo.name : null,
             activeWindow: ws.activeWindow ? ws.activeWindow.internalId : null,
             pending: JSON.stringify(script.pendingWorkspaceSets),
+            tiler: tilerState(),
             facadeCalls: facadeCalls,
         });
     }
@@ -237,23 +356,37 @@ Item {
         lastReviews = JSON.stringify(script.workspaceSetReviews);
     }
 
-    // Through the action the script registers, as kglobalaccel runs it: unbound by default.
-    function review() {
+    function shortcut(name) {
         for (let i = 0; i < script.data.length; ++i) {
             const child = script.data[i];
-            if (child && child.name === "Plasma Fusion: Review Workspace Set") {
-                if (child.sequence !== "") {
-                    problem = "the review action has a default key: " + child.sequence;
-                }
-                child.activated();
-                return;
+            if (child && child.name === name) {
+                return child;
             }
         }
-        problem = "the script registers no review action";
+        return null;
+    }
+
+    // Through the action the script registers, as kglobalaccel runs it: unbound by default.
+    function review() {
+        const action = shortcut("Plasma Fusion: Review Workspace Set");
+        if (!action) {
+            problem = "the script registers no review action";
+            return;
+        }
+        if (action.sequence !== "") {
+            problem = "the review action has a default key: " + action.sequence;
+        }
+        action.activated();
     }
 
     function apply() {
         script.applyWorkspaceSetFromIpc();
+    }
+
+    // A tiling session with the second editor as master, as the Tile Workspace key starts one.
+    function tileWorkspace() {
+        KWinStubs.Workspace.activeWindow = wins[1];
+        shortcut("Plasma Fusion: Tile Workspace").activated();
     }
 
     Component.onCompleted: {
@@ -264,18 +397,24 @@ Item {
         });
         outputs = { "DP-1": dp, "eDP-1": edp };
         desks = [fakeDesktop.createObject(harness, { id: "desk-1", name: "Work" }),
-                 fakeDesktop.createObject(harness, { id: "desk-2", name: "Chat" })];
+                 fakeDesktop.createObject(harness, { id: "desk-2", name: "Chat" }),
+                 fakeDesktop.createObject(harness, { id: "desk-3", name: "Notes" })];
         ws.screens = [dp, edp];
         ws.activeScreen = dp;
         ws.desktops = desks;
         ws.currentDesktop = desks[0];
-        ws.outputAreas = { "DP-1": Qt.rect(0, 0, 1920, 1044), "eDP-1": Qt.rect(1920, 0, 1280, 764) };
+        areaRects = { "DP-1": Qt.rect(0, 0, 1920, 1044), "eDP-1": Qt.rect(1920, 0, 1280, 764) };
+        ws.outputAreas = {
+            get "DP-1"() { return harness.areaOf("DP-1"); },
+            get "eDP-1"() { return harness.areaOf("eDP-1"); },
+        };
         ws.desktopAreas = ({});
         ws.outputDesktops = ({});
         ws.activeWindow = null;
-        ws.currentActivity = "act-1";
-        ws.activities = ["act-1"];
-        ws.transientTilingImpl = full ? (() => facade) : null;
+        ws.currentActivity = activity;
+        ws.activities = ["act-1", "act-2"];
+        ws.transientTilingImpl = lane === "full" ? (() => fullFacade)
+                               : lane === "transient" ? (() => transientFacade) : null;
         const app = (cls, n) => ({
             internalId: "{0b9d8c1e-5a2f-4c3b-9e7d-00000000000" + n + "}",
             resourceClass: cls,
@@ -285,7 +424,7 @@ Item {
         });
         const made = [];
         const classes = ["org.kde.kate", "org.kde.kate", "org.kde.konsole", "org.kde.kate", "org.kde.kate",
-                         "org.kde.kate", "org.kde.kate"];
+                         "org.kde.kate", "org.kde.kate", "org.kde.kate"];
         for (let i = 0; i < classes.length; ++i) {
             made.push(fakeWindow.createObject(harness, app(classes[i], i + 1)));
         }

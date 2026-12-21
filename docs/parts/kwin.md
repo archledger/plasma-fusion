@@ -594,10 +594,12 @@ window arrives, so a later hotplug can change the result.
 
 A third sequence-less action, `Plasma Fusion: Review Workspace Set`, answers read-only reviews
 (`WorkspaceSets.reviewSet`) through `$XDG_RUNTIME_DIR/plasmafusion-workspacesets-review.ini`,
-never through the apply file. It reports each slot's status and the matching windows by
-display, desktop and position, and keeps the opaque handles it hands out, with the windows
-they stand for, in memory for 2 minutes. It creates no desktop and moves, tiles or queues
-nothing ([`apppairs.md`](apppairs.md#kwin-coordination-and-non-qt-wayland-app-behavior)).
+never through the apply file. It reports each slot's status, whether windows placed there
+would be tiled with the engines this KWin offers, and the matching windows by display, desktop
+and position, and keeps the opaque handles it hands out, with the windows they stand for, in
+memory for 2 minutes. It answers each request once, and only while the request is unexpired
+when it starts and when it writes. It creates no desktop and moves, tiles or queues nothing
+([`apppairs.md`](apppairs.md#kwin-coordination-and-non-qt-wayland-app-behavior)).
 
 For XWayland Chromium-family PWAs
 (`resourceName = crx_<id>` with an empty or parent-browser `desktopFileName`), `WorkspaceSets.js`
