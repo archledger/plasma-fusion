@@ -79,13 +79,27 @@ function toggleFavorite(keys, key) {
     return keys.length < MAX_FAVORITES ? keys.concat([key]) : keys;
 }
 
+// Whether a listed sink with the saved name may still be the saved unit. Only the sole sink with
+// that name, with its card details and a serial different from the saved one, proves otherwise.
+function mayBeListed(key, devices, cards) {
+    const slash = key.indexOf("/");
+    const name = key.slice(5, slash < 0 ? key.length : slash);
+    const named = devices.filter(device => sinkName(device) === name);
+    if (named.length !== 1) {
+        return named.length > 1;
+    }
+    const device = named[0];
+    const listed = outputKey(device, cards);
+    const serial = slash < 0 ? "" : normalizedId(key.slice(slash + 1));
+    const other = listed.startsWith("sink:" + name + "/") ? normalizedId(listed.slice(name.length + 6)) : "";
+    const waiting = device.cardIndex !== undefined && !(cards || []).some(card => card.index === device.cardIndex);
+    return !serial || !other || other === serial || waiting;
+}
+
 function unavailableFavorites(keys, devices, cards) {
     const live = new Set(devices.map(device => outputKey(device, cards)));
-    const names = new Set(devices.map(sinkName));
-    // A sink that is still listed keeps its key even while its card details or identity are
-    // incomplete, so removal only offers outputs that are really gone.
-    return keys.filter(key => !live.has(key)
-        && !(key.startsWith("sink:") && names.has(key.slice(5).split("/")[0])));
+    // Removal only offers outputs that are really gone, so incomplete identities keep their keys.
+    return keys.filter(key => !live.has(key) && !(key.startsWith("sink:") && mayBeListed(key, devices, cards)));
 }
 
 function connected(device, unavailablePort) {

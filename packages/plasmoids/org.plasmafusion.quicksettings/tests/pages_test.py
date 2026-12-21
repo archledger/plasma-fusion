@@ -1041,6 +1041,8 @@ Rectangle {
         property string description
         property var ports: []
         property int activePortIndex: 0
+        property var properties
+        property var cardIndex
     }
     property Output speakers: Output { name: "alsa_output.analog"; description: "Speakers" }
     property Output headset: Output { name: "bluez_output.12_34_56_78_9A_BC.1"; description: "Headset" }
@@ -1058,9 +1060,11 @@ Rectangle {
             root.callbacks.push(callback);
         }
     }
+    ListModel { id: cards }
     FavoriteOutputs {
         id: favorites
         unavailablePort: 2
+        cardModel: cards
         current: root.current
         outputs: root.outputs
         execService: runner
@@ -1087,6 +1091,27 @@ Rectangle {
     property Output dock: Output { name: "gone_0"; description: "Dock" }
     // One offered output returns and the live HDMI output disappears before the confirmation.
     function swapOutputs() { outputs = [headset, speakers, dock]; }
+    // Saves units 0 to 31 of a USB dock model; the listed unit waits for its card details.
+    property Output usbDock: Output {
+        name: "alsa_output.usb-dock.stereo"
+        description: "USB dock"
+        cardIndex: 9
+        properties: ({ "device.bus": "usb" })
+    }
+    function fillDocks() {
+        const saved = [];
+        for (let n = 0; n < 32; ++n) {
+            saved.push("sink:" + usbDock.name + "/unit" + n);
+        }
+        Instances.saveFavoriteOutputs(JSON.stringify(saved));
+        outputs = [usbDock];
+    }
+    QtObject {
+        id: dockCard
+        property int index: 9
+        property var properties: ({ "device.serial": "unit5" })
+    }
+    function cardArrives() { cards.append({ PulseObject: dockCard }); }
 }
 """
 
@@ -1265,6 +1290,13 @@ def test_unavailable_favorites(translator):
           "Keyboard focus stays on the Sound page after removal")
     click(view, find(root, "favorite-output-1"))
     check(find(root, "favorite-output-1").property("toggleOn"), "The freed slot takes a new favorite")
+    act("fillDocks")
+    check(find(root, "favorite-output-cleanup") is None,
+          "A listed USB output without card details keeps every saved unit with its name")
+    act("cardArrives")
+    offer = find(root, "favorite-output-cleanup")
+    check(offer is not None and "31" in offer.property("text"),
+          "When the card names another unit, saved units with that name are offered, the listed one is not")
     view.close()
 
 

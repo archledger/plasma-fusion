@@ -87,4 +87,21 @@ const twin = { ...speakers, properties: { "device.serial": "other" } };
 assert.deepStrictEqual(unavailableFavorites([outputKey(twin), a], [speakers, twin], []), [],
     "outputs sharing a name keep both keys");
 assert.deepStrictEqual(unavailableFavorites([a, gone], [], []), [a, gone]);
+const dock = n => ({ name: "alsa_output.usb-dock.stereo", properties: { "device.bus": "usb", "device.serial": "unit" + n } });
+const retired = Array.from({ length: 32 }, (_, n) => outputKey(dock(n)));
+assert.strictEqual(new Set(retired).size, 32);
+assert.deepStrictEqual(unavailableFavorites(retired, [dock(32)], []), retired,
+    "a sink name that now belongs to one other identified unit leaves the saved units removable");
+assert.deepStrictEqual(unavailableFavorites(retired, [dock(5)], []), retired.filter((_, n) => n !== 5));
+assert.deepStrictEqual(unavailableFavorites(retired, [dock(32), dock(33)], []), [], "a shared name keeps them");
+const unidentified = { name: "alsa_output.usb-dock.stereo", cardIndex: 9, properties: { "device.bus": "usb" } };
+assert.deepStrictEqual(unavailableFavorites(retired, [unidentified], []), [], "missing card details keep them");
+assert.deepStrictEqual(unavailableFavorites(retired, [unidentified], [{ index: 9, properties: { "device.serial": "unit5" } }]),
+    retired.filter((_, n) => n !== 5), "card details that arrive identify the unit");
+const waiting = { ...dock(32), cardIndex: 9 };
+assert.deepStrictEqual(unavailableFavorites(retired, [waiting], []), [], "a sink serial alone waits for the card details");
+assert.deepStrictEqual(unavailableFavorites(retired, [waiting], [{ index: 9, properties: {} }]), retired);
+assert.deepStrictEqual(unavailableFavorites([a], [{ ...speakers, properties: { "device.serial": "x" } }], []), [],
+    "a saved key without a serial cannot prove that the listed unit differs");
+assert.deepStrictEqual(unavailableFavorites([outputKey(twin)], [speakers], []), [], "nor can a listed unit without one");
 console.log("Favorite outputs: selection, identity, commands, labels and unavailable favorites passed");
