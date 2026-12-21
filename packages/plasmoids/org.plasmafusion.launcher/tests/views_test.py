@@ -717,9 +717,13 @@ Item {
     function commands() { return JSON.stringify(calls); }
     // The colours the review draws with, and the theme's window background under them.
     function palette() {
+        const holder = review.mainItem;
+        const at = holder.mapToItem(null, 0, 0);
         return JSON.stringify({ dark: review.pal.dark, background: String(review.themeBackground),
                                 text: String(review.pal.text), secondary: String(review.pal.textSecondary),
-                                muted: String(review.pal.muted), accent: String(review.pal.accentFill) });
+                                muted: String(review.pal.muted), accent: String(review.pal.accentFill),
+                                hover: String(review.pal.rowHover), focus: String(review.pal.focusRing),
+                                box: [at.x, at.y, holder.width, holder.height] });
     }
     // A move, a start and the confirmation, as the keyboard and pointer make them.
     function choose() {
@@ -1094,6 +1098,8 @@ def run_review_checks(launcher_window):
     check(s["focus"] == "reviewChoice-0-0", "review: the keyboard starts on the first choice (%r)" % s["focus"])
     shot(review, "review-desktop-light-ready.png")
     check(review_contrast(json.loads(call(host, "palette")), dark=False), "review: light text and the primary button pass WCAG AA")
+    check(review_backing(review, json.loads(call(host, "palette")), "light"),
+          "review: light, its colours as drawn over any desktop pass WCAG AA (text) and 3:1 (boxes, focus)")
 
     # Keyboard: Space chooses, Tab skips what cannot be chosen; moves need the confirmation.
     QTest.keyClick(review, Qt.Key_Space)
@@ -1335,6 +1341,48 @@ def run_review_checks(launcher_window):
     app.processEvents()
 
 
+def _over(fg, bg):
+    """`fg` ("#rrggbb" or "#aarrggbb") drawn over the opaque `bg`, as "#rrggbb"."""
+    s = str(fg).strip().lstrip("#")
+    alpha = int(s[:2], 16) / 255.0 if len(s) == 8 else 1.0
+    f, b = _rgb(fg), _rgb(bg)
+    return "#" + "".join("%02x" % round(255 * (alpha * f[i] + (1 - alpha) * b[i])) for i in range(3))
+
+
+def review_backing(window, colours, what):
+    """The review's colours on what is really drawn under them: the window as rendered (the
+    Dialog's background, also where it lets the desktop show through) over a white and a black
+    desktop, its main item's most common pixel. WCAG AA for text, also on a hovered row; 3:1 for an
+    unchecked choice's box (its muted border), a checked box and the focus ring."""
+    from PySide6.QtGui import QColor, QImage, QPainter
+    image = window.grabWindow().convertToFormat(QImage.Format_ARGB32)
+    x, y, w, h = (int(v) for v in colours["box"])
+    ok = not image.isNull() and w > 0 and h > 0
+    for backdrop in ("#ffffff", "#000000"):
+        flat = QImage(image.size(), QImage.Format_RGB32)
+        flat.fill(QColor(backdrop))
+        painter = QPainter(flat)
+        painter.drawImage(0, 0, image)
+        painter.end()
+        counts = {}
+        for py in range(y, min(y + h, flat.height()), 3):
+            for px in range(x, min(x + w, flat.width()), 3):
+                pixel = flat.pixel(px, py) & 0xFFFFFF
+                counts[pixel] = counts.get(pixel, 0) + 1
+        under = "#%06x" % max(counts, key=counts.get)
+        hovered = _over(colours["hover"], under)
+        pairs = [(colours[n], under, 4.5, n) for n in ("text", "secondary", "muted")]
+        pairs += [(colours[n], hovered, 4.5, n + " on a hovered row") for n in ("text", "muted")]
+        pairs += [(colours["muted"], under, 3.0, "an unchecked box"), (colours["accent"], under, 3.0, "a checked box"),
+                  (colours["focus"], under, 3.0, "the focus ring")]
+        for fg, on, need, name in pairs:
+            ratio = _contrast(fg, on)
+            print(("PASS" if ratio >= need else "FAIL"),
+                  f"review as drawn, {what}, over a {backdrop} desktop: {name} {fg} on {on}: {ratio:.2f} (>= {need})")
+            ok = ok and ratio >= need
+    return ok
+
+
 def review_contrast(colours, dark):
     """WCAG AA (4.5:1) for the review's text on the window background, and white on the accent."""
     background = colours["background"]
@@ -1389,6 +1437,9 @@ def run_review_visual(variant, stage_dir, shots):
             good = review_contrast(json.loads(jcall("palette")), dark=True) and jcall("choose") is True
             QTest.qWait(100)
             print(("PASS" if good else "FAIL"), f"review: {name}: dark palette, AA text, a confirmed choice")
+            drawn = review_backing(window, json.loads(jcall("palette")), name)
+            print(("PASS" if drawn else "FAIL"), f"review: {name}: its colours as drawn over any desktop pass")
+            good = good and drawn
         ok = ok and good
         if shots != "-":
             image = window.grabWindow()

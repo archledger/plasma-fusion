@@ -638,7 +638,9 @@ packages or background daemons:
   stay in the window's memory and the helper's arguments; nothing is logged.
 - **Look:** the launcher's palette, type, focus ring and pills; slots are separated by hairlines,
   not cards. With touch input every target is at least 44 x 44 px; on a narrow screen the
-  status moves under the app.
+  status moves under the app. The window uses the Plasma style's solid dialog background
+  (`SolidBackground`): the standard one is 85 % opaque, and a white desktop behind a dark style
+  took the muted text to 4.21:1 (Breeze Dark over white, measured in a guest).
 - **Size:** the window is as tall as its content asks (at most the screen's height less 32 px;
   beyond that the list scrolls and the footer stays). The main item's size and the limits the
   Dialog reads (`Layout.minimum*`/`maximum*`) come from `wantedWidth`/`wantedHeight`, which are
@@ -658,7 +660,9 @@ packages or background daemons:
   saved again (before the recheck and before *Retry*), *Review Again*, a delayed launch, expiry,
   Escape and late answers, an activity switch through the private activity manager, 44 px touch
   targets, a narrow screen, large text and a dark colour scheme in their own processes with WCAG
-  AA text; the window's height from a fresh window's first open through loading, the review and
+  AA text, also as drawn: the window rendered over a white and a black desktop, text, text on a
+  hovered row, boxes and the focus ring on its most common pixel; the window's height from a
+  fresh window's first open through loading, the review and
   the confirmation row coming and going, on a short screen and in the cases above, each also after
   the Dialog's write of the previous height, emulated with its own slots; no token or handle in
   any text, accessible name or log line; six matching sets in the card and in a live tablet

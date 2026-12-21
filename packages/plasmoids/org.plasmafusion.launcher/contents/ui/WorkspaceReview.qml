@@ -62,7 +62,9 @@ PlasmaCore.Dialog {
     type: PlasmaCore.Dialog.Normal
     location: PlasmaCore.Types.Floating
     hideOnWindowDeactivate: false
-    backgroundHints: PlasmaCore.Dialog.StandardBackground
+    // The theme's solid dialog background: the standard one is 85 % opaque, so a white or a black
+    // desktop showed through it and took the palette's text and boxes below WCAG AA and 3:1.
+    backgroundHints: PlasmaCore.Dialog.SolidBackground
     x: Math.round(area.x + (area.width - width) / 2)
     y: Math.round(area.y + (area.height - height) / 2)
 
