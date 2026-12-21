@@ -4305,6 +4305,76 @@ class SharingExportOfflineTests(unittest.TestCase):
                 self.assertIn(b"workspace", res.stderr)
                 self.assertFalse(os.path.exists(dest))
 
+    def test_a_store_python_cannot_read_through_ends_as_an_invalid_one(self):
+        # Besides invalid JSON, a store can fail two more ways: nested past what Python's JSON
+        # reader recurses through, or kept in a directory the export may not search (a symbolic
+        # link loop stands in for it, as root searches any directory). Neither leaves a traceback
+        # or a path in a private message: a copy that leaves the sets out is still written without
+        # them, any other export names the section.
+        store = os.path.join(self.env["XDG_CONFIG_HOME"], "plasmafusion-workspacesets.json")
+        with open(store, "w", encoding="utf-8") as f:
+            f.write('{"version":1,"sets":' + "[" * 150000 + "]" * 150000 + "}")
+        dest = os.path.join(self.out, "share.json")
+        seen = []
+
+        def export(env, *args):
+            res = _run_cli(self.pkg, env, "export", *args)
+            seen.append(res.stdout + res.stderr)
+            return res
+
+        res = export(self.env, "--for-sharing", "--dry-run")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertIn(b"[dry-run] workspace-sets: left out for sharing (add with --include-workspace-sets)", res.stdout)
+        self.assertIn(b"the saved Workspace Sets could not be read, so they are not counted", res.stderr)
+        res = export(self.env, dest, "--for-sharing")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertNotIn("workspaceSets", json.loads(self._read(dest)))
+        os.unlink(dest)
+        res = export(self.env, "--dry-run")
+        self.assertEqual(res.returncode, 1, res.stderr)
+        self.assertIn(b"cannot export workspace-sets: the saved Workspace Sets could not be read", res.stderr)
+        res = export(self.env, dest)
+        self.assertEqual(res.returncode, 1, res.stderr)
+        self.assertIn(b"cannot read the workspace-sets section:", res.stderr)
+        self.assertFalse(os.path.exists(dest))
+        _assert_no_share_markers(self, b"".join(seen[:3]), (self.tmp,), "private export")
+
+        # No store in a directory that cannot be searched can be read, so the desktop layouts end
+        # the copy and the previews themselves; the sets are left out before that.
+        loop = os.path.join(self.tmp, "loop")
+        os.symlink("loop", loop)
+        loop_env = dict(self.env, XDG_CONFIG_HOME=loop)
+        res = export(loop_env, dest, "--for-sharing")
+        self.assertEqual(res.returncode, 1, res.stderr)
+        self.assertIn(b"cannot export desktop-layouts: the saved desktop layouts could not be read", res.stderr)
+        self.assertFalse(os.path.exists(dest))
+        res = export(loop_env, "--dry-run")
+        self.assertEqual(res.returncode, 1, res.stderr)
+        self.assertIn(b"cannot export workspace-sets: the saved Workspace Sets could not be read", res.stderr)
+        _assert_no_share_markers(self, b"".join(seen[-2:]), (self.tmp,), "private export")
+        res = export(loop_env, dest)
+        self.assertEqual(res.returncode, 1, res.stderr)
+        self.assertIn(b"cannot read the workspace-sets section:", res.stderr)
+        self.assertFalse(os.path.exists(dest))
+        for output in seen:
+            self.assertNotIn(b"Traceback", output)
+
+    def test_an_unparsed_shortcut_is_named_without_its_text_in_a_private_export(self):
+        # A stored key sequence the parser cannot read can be any text, a path too. The preview and
+        # a copy to share name the action alone; a full export keeps the detailed warning.
+        with open(os.path.join(self.env["XDG_CONFIG_HOME"], "kglobalshortcutsrc"), "w", encoding="utf-8") as f:
+            f.write("[kwin]\nPlasma Fusion: Snap Left=/home/demo/private,none,Snap Left\n")
+        named = b"omitted kwin / Plasma Fusion: Snap Left: unsupported key sequence"
+        for args in (("--for-sharing", "--dry-run"), ("--dry-run",), ("--for-sharing",)):
+            with self.subTest(args=args):
+                res = self._export(*args)
+                self.assertEqual(res.returncode, 0, res.stderr)
+                self.assertIn(named + b"\n", res.stderr)
+                self.assertNotIn(b"/home/demo", res.stdout + res.stderr)
+        res = self._export()
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertIn(named + b" (/home/demo/private)", res.stderr)
+
     def test_set_named_by_another_section_is_refused_without_writing(self):
         apps = os.path.join(self.env["XDG_DATA_HOME"], "applications")
         os.makedirs(apps, exist_ok=True)

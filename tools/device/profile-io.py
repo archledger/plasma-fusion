@@ -2726,7 +2726,11 @@ def import_quick_settings_and_snippets(qs_data=None, snippets_data=None, dry_run
 MAX_SHORTCUT_BINDINGS = 32
 
 
-def export_shortcuts(online=None, warnings=None):
+def export_shortcuts(online=None, warnings=None, private=False):
+    """The managed shortcuts; `warnings` collects what was left out.
+
+    With `private` (a copy to share, a preview) a warning repeats no stored text.
+    """
     if online is None:
         online = kga_available()
     out = []
@@ -2778,7 +2782,9 @@ def export_shortcuts(online=None, warnings=None):
         unparsed = entry[5]
         if unparsed:
             if warnings is not None:
-                warnings.append(f"omitted {comp} / {action}: unsupported key sequence ({', '.join(unparsed)})")
+                # The stored text can be anything, a path too.
+                detail = "" if private else f" ({', '.join(unparsed)})"
+                warnings.append(f"omitted {comp} / {action}: unsupported key sequence{detail}")
             continue
         if len(codes) > MAX_SHORTCUT_BINDINGS:
             if warnings is not None:
@@ -6334,6 +6340,18 @@ def cmd_export(argv):
     def layout_reason(reason):
         return reason if not private or reason in EXPORT_LAYOUT_PLAIN_REASONS else "the panels could not be read"
 
+    # Besides an invalid file, a section's reader can fail with an OSError (a directory it may not
+    # search) or a RecursionError (JSON nested past what Python reads through). Each ends the way
+    # an invalid file does: a copy that leaves the section out goes on without it, any other export
+    # names the section.
+    read_failed = (ValueError, OSError, RecursionError)
+
+    def read_detail(exc, name):
+        # A reader's ValueError or RuntimeError names the file and the problem. Anything else does
+        # not, and a RecursionError is a RuntimeError too.
+        plain = isinstance(exc, ValueError) or (isinstance(exc, RuntimeError) and not isinstance(exc, RecursionError))
+        return str(exc) if plain else f"cannot read the {name} section: {exc}"
+
     explicit_sections = sections is not None
     selected = list(sections) if explicit_sections else list(ALL_SECTIONS)
     if no_layout and "layout" in selected:
@@ -6358,33 +6376,35 @@ def cmd_export(argv):
         else:
             export_warnings.append(f"panel layout omitted: {layout_reason(reason)}")
     if "shortcuts" in selected:
-        doc["shortcuts"] = export_shortcuts(online=kga_up, warnings=export_warnings)
+        doc["shortcuts"] = export_shortcuts(online=kga_up, warnings=export_warnings, private=private)
     if "appPairs" in selected:
         try:
             doc["appPairs"] = export_app_pairs()
-        except ValueError as exc:
-            return fail(str(exc), "cannot export app-pairs: the saved App Pairs could not be read")
+        except read_failed as exc:
+            return fail(read_detail(exc, "app-pairs"), "cannot export app-pairs: the saved App Pairs could not be read")
     unreadable = set()
     if "workspaceSets" in selected:
         try:
             doc["workspaceSets"] = export_workspace_sets()
-        except ValueError as exc:
+        except read_failed as exc:
             if "workspaceSets" not in withheld:
-                return fail(str(exc), "cannot export workspace-sets: the saved Workspace Sets could not be read")
+                return fail(read_detail(exc, "workspace-sets"),
+                            "cannot export workspace-sets: the saved Workspace Sets could not be read")
             # Left out of this copy anyway, so what is written does not depend on them.
             unreadable.add("workspaceSets")
             export_warnings.append("the saved Workspace Sets could not be read, so they are not counted")
     if "desktopLayouts" in selected:
         try:
             doc["desktopLayouts"] = export_desktop_layouts()
-        except ValueError as exc:
-            return fail(str(exc), "cannot export desktop-layouts: the saved desktop layouts could not be read")
+        except read_failed as exc:
+            return fail(read_detail(exc, "desktop-layouts"),
+                        "cannot export desktop-layouts: the saved desktop layouts could not be read")
     if "quickSettings" in selected or "snippets" in selected:
         try:
             qs, snippets = export_quick_settings_and_snippets(online=shell_up)
-        except RuntimeError as exc:
+        except (RuntimeError, OSError) as exc:
             name = SECTION_CLI_NAMES["quickSettings" if "quickSettings" in selected else "snippets"]
-            return fail(str(exc), f"cannot export {name}: Quick Settings could not be read")
+            return fail(read_detail(exc, name), f"cannot export {name}: Quick Settings could not be read")
         if "quickSettings" in selected:
             if qs is not None:
                 doc["quickSettings"] = qs
