@@ -8,15 +8,81 @@
 #
 #   run-viewers.sh APP WORKDIR
 set -euo pipefail
-APP=${1:?usage: run-viewers.sh APP WORKDIR}
-WORK=${2:?usage: run-viewers.sh APP WORKDIR}
+APP=${1:?usage: run-viewers.sh APP WORKDIR [VIEWER_TEST]}
+WORK=${2:?usage: run-viewers.sh APP WORKDIR [VIEWER_TEST]}
+VIEWER_TEST=${3:-}
+SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
+
+# Keep XDG_RUNTIME_DIR short so KIO's QLocalServer sockets stay well under Linux's 108-byte limit,
+# and isolate every run from the host's PipeWire, PulseAudio, ALSA, Wayland, and X11 sockets.
+RT_BASE=${TMPDIR:-/tmp}
+if [ ! -d "$RT_BASE" ] || [ "${#RT_BASE}" -gt 40 ]; then
+  RT_BASE=/tmp
+fi
+RUNTIME_DIR=$(mktemp -d "$RT_BASE/pf-ql-XXXXXX")
+chmod 700 "$RUNTIME_DIR"
+
+cleanup() {
+  rm -rf "$RUNTIME_DIR"
+}
+trap cleanup EXIT
+
+# Private session bus with no service activation so portals/ksecretd are never spawned in test HOME.
+cat >"$RUNTIME_DIR/session-bus.conf" <<EOF
+<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
+<busconfig>
+  <type>session</type>
+  <keep_umask/>
+  <listen>unix:tmpdir=$RUNTIME_DIR</listen>
+  <auth>EXTERNAL</auth>
+  <policy context="default">
+    <allow send_destination="*" eavesdrop="true"/>
+    <allow eavesdrop="true"/>
+    <allow own="*"/>
+  </policy>
+</busconfig>
+EOF
+
+# Route any ALSA fallback (e.g. builds without PulseAudio) to the null PCM instead of host hardware.
+cat >"$RUNTIME_DIR/alsa-null.conf" <<'EOF'
+pcm.!default { type null }
+ctl.!default { type null }
+EOF
+
+# The checks read English text and the desktop style's controls: an inherited LANGUAGE or
+# QT_QUICK_CONTROLS_STYLE would translate the one and replace the other.
+run_isolated() {
+  local home_dir=$1
+  shift
+  env -u DISPLAY -u WAYLAND_DISPLAY -u WAYLAND_SOCKET -u QT_MEDIA_BACKEND \
+    -u LANGUAGE -u QT_QUICK_CONTROLS_STYLE \
+    HOME="$home_dir" \
+    XDG_CONFIG_HOME="$home_dir/.config" \
+    XDG_CACHE_HOME="$home_dir/.cache" \
+    XDG_DATA_HOME="$home_dir/.local/share" \
+    XDG_RUNTIME_DIR="$RUNTIME_DIR" \
+    PIPEWIRE_RUNTIME_DIR="$RUNTIME_DIR" \
+    PIPEWIRE_REMOTE="pf-quicklook-disabled" \
+    PULSE_RUNTIME_PATH="$RUNTIME_DIR" \
+    PULSE_SERVER="unix:$RUNTIME_DIR/no-pulse" \
+    PULSE_COOKIE="$RUNTIME_DIR/no-pulse-cookie" \
+    QT_AUDIO_BACKEND=pulseaudio \
+    ALSA_CONFIG_PATH="$RUNTIME_DIR/alsa-null.conf" \
+    QT_QPA_PLATFORM=offscreen \
+    LANG=C.UTF-8 \
+    LC_ALL=C.UTF-8 \
+    QT_FORCE_STDERR_LOGGING=1 \
+    "$@"
+}
+
 rm -rf "$WORK"
-mkdir -p "$WORK/samples/folder/sub" "$WORK/home/.cache/thumbnails"
+mkdir -p "$WORK/samples/folder/sub" "$WORK/home/.cache/thumbnails" "$WORK/home-2x/.cache/thumbnails"
 S=$WORK/samples
 
-python3 - "$S" <<'PY'
+python3 - "$S" "$SCRIPT_DIR/fixtures/exif-rotate90.jpg" <<'PY'
 import math, struct, sys, wave, zipfile, zlib
-s = sys.argv[1]
+s, jpg_path = sys.argv[1], sys.argv[2]
 
 def png(path, w, h):
     raw = b"".join(b"\x00" + bytes((40, 120, 200)) * w for _ in range(h))
@@ -79,6 +145,126 @@ with wave.open(s + "/tone.wav", "wb") as w:
     w.setnchannels(1); w.setsampwidth(2); w.setframerate(8000)
     w.writeframes(b"".join(struct.pack("<h", int(8000 * math.sin(2 * math.pi * 440 * i / 8000))) for i in range(8000)))
 
+# Pure-stdlib Matroska writer for synthetic multi-track audio/video recordings (no external ffmpeg).
+def ebml_vint(n):
+    if n < 0x7F:
+        return bytes([0x80 | n])
+    if n < 0x3FFF:
+        return struct.pack(">H", 0x4000 | n)
+    if n < 0x1FFFFF:
+        v = 0x200000 | n
+        return bytes([(v >> 16) & 0xFF, (v >> 8) & 0xFF, v & 0xFF])
+    return struct.pack(">I", 0x10000000 | n)
+
+def ebml_elem(eid, payload):
+    return eid + ebml_vint(len(payload)) + payload
+
+def ebml_uint(val):
+    if val == 0:
+        return b"\x00"
+    out = []
+    while val > 0:
+        out.append(val & 0xFF)
+        val >>= 8
+    return bytes(reversed(out))
+
+def write_matroska(path, audio_tracks, video_jpeg=None, sample_rate=8000, duration_ms=2000):
+    ebml = ebml_elem(b"\x1A\x45\xDF\xA3",
+        ebml_elem(b"\x42\x86", b"\x01") + ebml_elem(b"\x42\xF7", b"\x01") +
+        ebml_elem(b"\x42\xF2", b"\x04") + ebml_elem(b"\x42\xF3", b"\x08") +
+        ebml_elem(b"\x42\x82", b"matroska") + ebml_elem(b"\x42\x87", b"\x04") + ebml_elem(b"\x42\x85", b"\x02")
+    )
+    info = ebml_elem(b"\x15\x49\xA9\x66",
+        ebml_elem(b"\x2A\xD7\xB1", ebml_uint(1000000)) +
+        ebml_elem(b"\x44\x89", struct.pack(">f", float(duration_ms)))
+    )
+    track_entries = b""
+    next_id = 1
+    video_id = None
+    if video_jpeg is not None:
+        video_id = next_id
+        next_id += 1
+        video = ebml_elem(b"\xB0", ebml_uint(40)) + ebml_elem(b"\xBA", ebml_uint(20))
+        track_entries += ebml_elem(b"\xAE",
+            ebml_elem(b"\xD7", ebml_uint(video_id)) + ebml_elem(b"\x73\xC5", ebml_uint(video_id)) +
+            ebml_elem(b"\x83", b"\x01") + ebml_elem(b"\x86", b"V_MJPEG") + ebml_elem(b"\xE0", video)
+        )
+    audio_ids = []
+    for idx, spec in enumerate(audio_tracks):
+        if len(spec) == 4:
+            name, lang, _freq, codec = spec
+        else:
+            name, lang, _freq = spec
+            codec = b"A_PCM/INT/LIT"
+        tid = next_id
+        next_id += 1
+        audio_ids.append(tid)
+        audio = (
+            ebml_elem(b"\xB5", struct.pack(">f", float(sample_rate))) +
+            ebml_elem(b"\x9F", b"\x01") + ebml_elem(b"\x62\x64", b"\x10")
+        )
+        te = (
+            ebml_elem(b"\xD7", ebml_uint(tid)) + ebml_elem(b"\x73\xC5", ebml_uint(tid)) +
+            ebml_elem(b"\x83", b"\x02") + ebml_elem(b"\x88", b"\x01" if idx == 0 else b"\x00") +
+            ebml_elem(b"\x86", codec) + ebml_elem(b"\xE1", audio)
+        )
+        if name is not None:
+            te += ebml_elem(b"\x53\x6E", name.encode("utf-8"))
+        if lang is not None:
+            te += ebml_elem(b"\x22\xB5\x9C", lang.encode("ascii"))
+        track_entries += ebml_elem(b"\xAE", te)
+    tracks_el = ebml_elem(b"\x16\x54\xAE\x6B", track_entries)
+
+    clusters = b""
+    chunk_ms = 250
+    chunk_samples = sample_rate * chunk_ms // 1000
+    for t_ms in range(0, duration_ms, chunk_ms):
+        blocks = b""
+        if video_id is not None:
+            blocks += ebml_elem(b"\xA3", bytes([0x80 | video_id]) + struct.pack(">hB", 0, 0x80) + video_jpeg)
+        for tid, spec in zip(audio_ids, audio_tracks):
+            freq = spec[2]
+            if freq:
+                base = t_ms * sample_rate // 1000
+                pcm = b"".join(
+                    struct.pack("<h", int(10000 * math.sin(2 * math.pi * freq * (base + i) / sample_rate)))
+                    for i in range(chunk_samples)
+                )
+            else:
+                pcm = b"\x00\x00" * chunk_samples
+            blocks += ebml_elem(b"\xA3", bytes([0x80 | tid]) + struct.pack(">hB", 0, 0x80) + pcm)
+        clusters += ebml_elem(b"\x1F\x43\xB6\x75", ebml_elem(b"\xE7", ebml_uint(t_ms)) + blocks)
+
+    with open(path, "wb") as f:
+        f.write(ebml + ebml_elem(b"\x18\x53\x80\x67", info + tracks_el + clusters))
+
+jpeg_frame = open(jpg_path, "rb").read()
+# Three-track video recording (3 s): two distinct tones with embedded names plus an unnamed silent
+# track whose language (German) Qt names only in English, so its label keeps just the number.
+write_matroska(s + "/recording.mkv", [
+    ("Game Audio", "eng", 440),
+    ("Microphone", "und", 880),
+    (None, "ger", None),
+], video_jpeg=jpeg_frame, duration_ms=3000)
+# Edge-case metadata (3 s): duplicate names plus ANSI, BiDi, newline, and HTML-like text.
+write_matroska(s + "/recording-edge.mka", [
+    ("Mic", "und", 440),
+    ("Mic", "und", 880),
+    ("\x1b[31m<b>Voice\u202e</b>\nLine2", "und", None),
+], duration_ms=3000)
+# Track-switch rejection fixture: Track 0 is playable PCM, Track 1 advertises an unsupported codec.
+write_matroska(s + "/bad-track.mka", [
+    ("Playable", "eng", 440, b"A_PCM/INT/LIT"),
+    ("Unsupported", "eng", None, b"A_UNSUPPORTED_TEST"),
+], duration_ms=2000)
+# Supplementary-Unicode truncation and control-only fallback fixture.
+write_matroska(s + "/recording-unicode.mka", [
+    ("A" * 78 + "\U0001F3B5" + "YZ", "und", 440),
+    (" \x1b[31m\u202e\n ", "und", 880),
+], duration_ms=2000)
+# Video-only recording with no audio tracks.
+write_matroska(s + "/silent-video.mkv", [], video_jpeg=jpeg_frame)
+
 for name, data in (("folder/a.txt", "a\n"), ("folder/b.txt", "bb\n"), ("folder/sub/c.txt", "ccc\n")):
     open(s + "/" + name, "w").write(data)
 with zipfile.ZipFile(s + "/archive.zip", "w") as z:
@@ -105,14 +291,14 @@ with zipfile.ZipFile(s + "/hidpi.odt", "w") as z:
     z.writestr("META-INF/manifest.xml", '<manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0"/>')
 PY
 
-FILES=(picture.png moving.gif drawing.svg notes.txt script.py readme.md table.csv page.pdf tone.wav folder archive.zip letter.odt gone.txt)
+FILES=(picture.png moving.gif drawing.svg notes.txt script.py readme.md table.csv page.pdf recording.mkv recording-edge.mka tone.wav silent-video.mkv folder archive.zip letter.odt gone.txt)
 args=()
 for f in "${FILES[@]}"; do args+=("$S/$f"); done
 
-# A HOME of its own (KIO's thumbnail cache, the configuration) and no sound device needed.
-env HOME="$WORK/home" XDG_CONFIG_HOME="$WORK/home/.config" XDG_CACHE_HOME="$WORK/home/.cache" \
-  XDG_DATA_HOME="$WORK/home/.local/share" QT_QPA_PLATFORM=offscreen LANG=C.UTF-8 QT_FORCE_STDERR_LOGGING=1 \
-  dbus-run-session -- timeout 120 "$APP" --test-report "$WORK/report.json" "${args[@]}" >"$WORK/app.log" 2>&1 || {
+# A HOME and runtime directory of its own (KIO thumbnails, config) and isolated audio/bus.
+run_isolated "$WORK/home" \
+  dbus-run-session --config-file="$RUNTIME_DIR/session-bus.conf" -- \
+  timeout 120 "$APP" --test-report "$WORK/report.json" "${args[@]}" >"$WORK/app.log" 2>&1 || {
   echo "the application failed:"; cat "$WORK/app.log"; exit 1; }
 
 first=0
@@ -167,9 +353,43 @@ for phase, r2 in (("shown", rep), ("wider", e.get("resized", {}))):
 z = e.get("zoomed", {})
 check(abs(z.get("scale", 0) - 1.5 * e.get("resized", {}).get("scale", 0)) < 1e-6 and z.get("width", 0) < e.get("resized", {}).get("width", 0),
       "page.pdf zoomed: the zoom kept when the window is narrower again (scale %s)" % z.get("scale"))
+
+# Playback while switching tracks (playing, paused, the silent track, a new file) is
+# quicklookviewertest's trackSwitchKeepsPassage; the report holds what the viewer shows.
+rep, e = entry("recording.mkv", "mediaViewer")
+check(rep.get("status") == "ready" and rep.get("hasVideo") is True and rep.get("hasAudio") is True
+      and 2800 <= rep.get("duration", 0) <= 3200,
+      "recording.mkv: 3s video with audio ready (%s)" % json.dumps(rep))
+check(rep.get("audioTrackCount") == 3 and rep.get("selectedAudioTrack") == 0
+      and rep.get("trackSelectorVisible") is True and rep.get("trackSelectionUnavailable") is False,
+      "recording.mkv: exposes 3 audio tracks, plays the first and shows selector (%s)" % json.dumps(rep))
+check(rep.get("audioTrackLabels") == ["1 · Game Audio", "2 · Microphone", "Track 3"],
+      "recording.mkv: one-based labels with embedded names and empty-title fallback (%s)" % rep.get("audioTrackLabels"))
+
+rep, e = entry("recording-edge.mka", "mediaViewer")
+edge_labels = rep.get("audioTrackLabels", [])
+check(rep.get("audioTrackCount") == 3 and rep.get("selectedAudioTrack") == 0
+      and rep.get("trackSelectorVisible") is True,
+      "recording-edge.mka: audio-only, 3 tracks, plays the first (%s)" % json.dumps(rep))
+check(len(edge_labels) == 3 and len(set(edge_labels)) == 3
+      and edge_labels[0] == "1 · Mic" and edge_labels[1] == "2 · Mic"
+      and edge_labels[2] == "3 · <b>Voice</b> Line2"
+      and all("\x1b" not in lbl and "\u202e" not in lbl and "\n" not in lbl for lbl in edge_labels),
+      "recording-edge.mka: duplicate and control-filled metadata sanitized as plain text (%s)" % edge_labels)
+
 rep, e = entry("tone.wav", "mediaViewer")
 check(rep.get("status") == "ready" and 900 <= rep.get("duration", 0) <= 1100 and rep.get("hasAudio") is True,
       "tone.wav: a second of sound (%s ms)" % rep.get("duration"))
+check(rep.get("audioTrackCount") == 1 and rep.get("selectedAudioTrack") == 0
+      and rep.get("trackSelectorVisible") is False and rep.get("trackSelectionUnavailable") is False,
+      "tone.wav: single-track hides selector and resets selection (%s)" % json.dumps(rep))
+
+rep, e = entry("silent-video.mkv", "mediaViewer")
+check(rep.get("status") == "ready" and rep.get("hasVideo") is True and rep.get("hasAudio") is False
+      and rep.get("audioTrackCount") == 0 and rep.get("selectedAudioTrack") == -1
+      and rep.get("trackSelectorVisible") is False and rep.get("trackSelectionUnavailable") is False,
+      "silent-video.mkv: video-only hides selector without false unsupported state (%s)" % json.dumps(rep))
+
 rep, e = entry("folder", "folderViewer")
 check("3 items" in e.get("details", ""), "folder: 3 items (%s)" % e.get("details"))
 rep, e = entry("archive.zip", "archiveViewer")
@@ -182,16 +402,80 @@ rep, e = entry("letter.odt", "fileViewer")
 check(e.get("kind") == "file" and rep.get("thumbnail") is True, "letter.odt: KIO's thumbnail of its first page (%s)" % rep.get("thumbnail"))
 rep, e = entry("gone.txt", "fileViewer")
 check(e.get("kind") == "missing" and "no longer there" in e.get("details", ""), "gone.txt: said to be gone")
-check(len(r) == 13, "every file had its turn (%d)" % len(r))
+check(len(r) == 16, "every file had its turn (%d)" % len(r))
 print("quicklook-viewers: %d failed" % failed)
 sys.exit(1 if failed else 0)
 PY
 
+# Unavailable Qt Multimedia backend (no multimedia plugin): fails cleanly right away instead of
+# hanging or reporting a bogus activeAudioTrack == 0, while retaining Open With guidance.
+qt_plugins=""
+qt_qml=""
+for tool in qtpaths6 qtpaths-qt6 /usr/lib/qt6/bin/qtpaths /usr/lib64/qt6/bin/qtpaths qmake6; do
+  command -v "$tool" >/dev/null 2>&1 || continue
+  if [ "$tool" = qmake6 ]; then
+    qt_plugins=$("$tool" -query QT_INSTALL_PLUGINS 2>/dev/null) || true
+    qt_qml=$("$tool" -query QT_INSTALL_QML 2>/dev/null) || true
+  else
+    qt_plugins=$("$tool" --query QT_INSTALL_PLUGINS 2>/dev/null) || true
+    qt_qml=$("$tool" --query QT_INSTALL_QML 2>/dev/null) || true
+  fi
+  [ -d "$qt_plugins" ] && [ -d "$qt_qml" ] && break
+done
+if [ -z "$qt_plugins" ] || [ ! -d "$qt_plugins" ]; then
+  for d in /usr/lib64/qt6/plugins /usr/lib/qt6/plugins /usr/lib/x86_64-linux-gnu/qt6/plugins; do
+    [ -d "$d" ] && { qt_plugins=$d; break; }
+  done
+fi
+if [ -z "$qt_plugins" ] && [ -n "${QT_PLUGIN_PATH:-}" ]; then
+  IFS=: read -r -a plugin_candidates <<<"$QT_PLUGIN_PATH"
+  for d in "${plugin_candidates[@]}"; do
+    [ -d "$d/platforms" ] && { qt_plugins=$d; break; }
+  done
+fi
+if [ -z "$qt_qml" ] || [ ! -d "$qt_qml" ]; then
+  for d in /usr/lib64/qt6/qml /usr/lib/qt6/qml /usr/lib/x86_64-linux-gnu/qt6/qml; do
+    [ -d "$d" ] && { qt_qml=$d; break; }
+  done
+fi
+if [ -z "$qt_qml" ] && [ -n "${QML_IMPORT_PATH:-${QML2_IMPORT_PATH:-}}" ]; then
+  IFS=: read -r -a qml_candidates <<<"${QML_IMPORT_PATH:-${QML2_IMPORT_PATH:-}}"
+  for d in "${qml_candidates[@]}"; do
+    [ -d "$d/QtMultimedia" ] && { qt_qml=$d; break; }
+  done
+fi
+[ -d "$qt_plugins" ] && [ -d "$qt_qml" ] || { echo "could not locate Qt6 plugins/qml directories"; exit 1; }
+mkdir -p "$WORK/nobackend/plugins"
+for entry_dir in "$qt_plugins"/*; do
+  base=$(basename "$entry_dir")
+  [ "$base" = multimedia ] && continue
+  ln -s "$entry_dir" "$WORK/nobackend/plugins/$base"
+done
+printf '[Paths]\nPlugins = %s\nQmlImports = %s\n' "$WORK/nobackend/plugins" "$qt_qml" >"$WORK/nobackend/qt.conf"
+cp "$APP" "$WORK/nobackend/plasma-fusion-quicklook"
+# Unset QT_PLUGIN_PATH so an inherited plugin search path cannot re-add the multimedia backend.
+run_isolated "$WORK/home" \
+  env -u QT_PLUGIN_PATH -u QT_QPA_PLATFORM_PLUGIN_PATH -u QML2_IMPORT_PATH -u QML_IMPORT_PATH \
+  dbus-run-session --config-file="$RUNTIME_DIR/session-bus.conf" -- \
+  timeout 30 "$WORK/nobackend/plasma-fusion-quicklook" \
+    --test-report "$WORK/nobackend.json" "$S/recording.mkv" >"$WORK/nobackend.log" 2>&1 || {
+  echo "the application failed (nobackend):"; cat "$WORK/nobackend.log"; exit 1; }
+python3 - "$WORK/nobackend.json" <<'PY' || first=1
+import json, sys
+e = json.load(open(sys.argv[1]))[0]
+rep = e.get("report", {})
+ok = (e["viewer"] == "mediaViewer" and e["ready"] is True and rep.get("status") == "error"
+      and rep.get("backendUnavailable") is True and rep.get("audioTrackCount") == 0
+      and rep.get("selectedAudioTrack") == -1 and rep.get("trackSelectorVisible") is False)
+print(("PASS " if ok else "FAIL ") + "recording.mkv without multimedia backend: immediate error, no false selection (%s)" % json.dumps(e)[:360])
+sys.exit(0 if ok else 1)
+PY
+
 # The text viewer taken as missing (as without its Qt module): the file view shows the text file's
 # KIO thumbnail instead (kio-extras' text thumbnailer).
-env HOME="$WORK/home" XDG_CONFIG_HOME="$WORK/home/.config" XDG_CACHE_HOME="$WORK/home/.cache" \
-  XDG_DATA_HOME="$WORK/home/.local/share" QT_QPA_PLATFORM=offscreen LANG=C.UTF-8 QT_FORCE_STDERR_LOGGING=1 \
-  dbus-run-session -- timeout 120 "$APP" --test-report "$WORK/fallback.json" --test-unavailable text "$S/notes.txt" \
+run_isolated "$WORK/home" \
+  dbus-run-session --config-file="$RUNTIME_DIR/session-bus.conf" -- \
+  timeout 120 "$APP" --test-report "$WORK/fallback.json" --test-unavailable text "$S/notes.txt" \
   >"$WORK/fallback.log" 2>&1 || { echo "the application failed (fallback):"; cat "$WORK/fallback.log"; exit 1; }
 python3 - "$WORK/fallback.json" <<'PY' || first=1
 import json, sys
@@ -203,30 +487,30 @@ PY
 # Pictures at a fractional scale (4/3, the ThinkPad's 1920 x 1200 at 1440 x 900): one larger than
 # the physical viewport is scaled down into the viewer's area, the small one renders at crisp 1:1
 # native pixels (imageSize / dpr logical), and the choice between the two settles once.
-env HOME="$WORK/home" XDG_CONFIG_HOME="$WORK/home/.config" XDG_CACHE_HOME="$WORK/home/.cache" \
-  XDG_DATA_HOME="$WORK/home/.local/share" QT_QPA_PLATFORM=offscreen LANG=C.UTF-8 QT_FORCE_STDERR_LOGGING=1 \
-  QT_SCALE_FACTOR=1.3333333333 \
-  dbus-run-session -- timeout 120 "$APP" --test-report "$WORK/scaled.json" "$S/picture.png" "$S/large.png" \
+run_isolated "$WORK/home" \
+  env QT_SCALE_FACTOR=1.3333333333 \
+  dbus-run-session --config-file="$RUNTIME_DIR/session-bus.conf" -- \
+  timeout 120 "$APP" --test-report "$WORK/scaled.json" "$S/picture.png" "$S/large.png" \
   >"$WORK/scaled.log" 2>&1 || { echo "the application failed (scaled):"; cat "$WORK/scaled.log"; exit 1; }
 
 # Pictures and KIO thumbnails at 2.0x HiDPI: small and medium rasters render at crisp 1:1 native
 # pixels (never 2x upscaled in Image.Pad), large/wide rasters cap sourceSize at min(imageSize,
 # ceil(displaySize * dpr)), SVG rasterizes at 2.0x physical pixels, and KIO thumbnails scale by dpr.
-env HOME="$WORK/home-2x" XDG_CONFIG_HOME="$WORK/home-2x/.config" XDG_CACHE_HOME="$WORK/home-2x/.cache" \
-  XDG_DATA_HOME="$WORK/home-2x/.local/share" QT_QPA_PLATFORM=offscreen LANG=C.UTF-8 QT_FORCE_STDERR_LOGGING=1 \
-  QT_SCALE_FACTOR=2 \
-  dbus-run-session -- timeout 120 "$APP" --test-report "$WORK/hidpi2x.json" \
+run_isolated "$WORK/home-2x" \
+  env QT_SCALE_FACTOR=2 \
+  dbus-run-session --config-file="$RUNTIME_DIR/session-bus.conf" -- \
+  timeout 120 "$APP" --test-report "$WORK/hidpi2x.json" \
   "$S/picture.png" "$S/medium.png" "$S/wide.png" "$S/large.png" "$S/drawing.svg" "$S/hidpi.odt" \
   >"$WORK/hidpi2x.log" 2>&1 || { echo "the application failed (hidpi2x):"; cat "$WORK/hidpi2x.log"; exit 1; }
-# Single-instance D-Bus switching across the Markdown, CSV, archive, and image viewers: replacing
-# the session's items tears down each prior viewer cleanly without QML null-dereference TypeErrors.
-env HOME="$WORK/home" XDG_CONFIG_HOME="$WORK/home/.config" XDG_CACHE_HOME="$WORK/home/.cache" \
-  XDG_DATA_HOME="$WORK/home/.local/share" QT_QPA_PLATFORM=offscreen LANG=C.UTF-8 QT_FORCE_STDERR_LOGGING=1 \
-  dbus-run-session -- timeout 60 bash -c '
+# Single-instance D-Bus switching across the Markdown, media, CSV, archive, and image viewers:
+# replacing the session's items tears down each prior viewer cleanly without QML TypeErrors.
+run_isolated "$WORK/home" \
+  dbus-run-session --config-file="$RUNTIME_DIR/session-bus.conf" -- \
+  timeout 60 bash -c '
     set -euo pipefail
     "$1" "$2/readme.md" &
     pid=$!
-    trap "kill \"$pid\" 2>/dev/null || true" EXIT
+    trap "kill \"$pid\" 2>/dev/null || true; wait \"$pid\" 2>/dev/null || true" EXIT
     ready=0
     if command -v dbus-send >/dev/null 2>&1; then
       for _ in $(seq 1 150); do
@@ -250,6 +534,10 @@ env HOME="$WORK/home" XDG_CONFIG_HOME="$WORK/home/.config" XDG_CACHE_HOME="$WORK
     fi
     [ "$ready" -eq 1 ]
     sleep 0.4
+    "$1" "$2/recording.mkv"
+    sleep 0.4
+    "$1" "$2/tone.wav"
+    sleep 0.4
     "$1" "$2/table.csv"
     sleep 0.4
     "$1" "$2/archive.zip"
@@ -261,7 +549,23 @@ env HOME="$WORK/home" XDG_CONFIG_HOME="$WORK/home/.config" XDG_CACHE_HOME="$WORK
     trap - EXIT
   ' _ "$APP" "$S" >"$WORK/switch.log" 2>&1 || { echo "the application failed (switch):"; cat "$WORK/switch.log"; exit 1; }
 
-python3 - "$WORK/scaled.json" "$WORK/hidpi2x.json" "$WORK/scaled.log" "$WORK/hidpi2x.log" "$WORK/app.log" "$WORK/switch.log" <<'PY' || first=1
+# Keyboard shortcut ownership, track rejection, Unicode truncation, narrow reflow, and touch checks.
+log_files=("$WORK/scaled.log" "$WORK/hidpi2x.log" "$WORK/app.log" "$WORK/nobackend.log" "$WORK/switch.log")
+if [ -n "$VIEWER_TEST" ]; then
+  run_isolated "$WORK/home" \
+    env PF_QUICKLOOK_SAMPLES_DIR="$S" QT_QUICK_BACKEND=software \
+    dbus-run-session --config-file="$RUNTIME_DIR/session-bus.conf" -- \
+    timeout 120 "$VIEWER_TEST" >"$WORK/viewertest.log" 2>&1 || {
+    echo "the viewer interaction test failed:"; cat "$WORK/viewertest.log"; first=1; }
+  run_isolated "$WORK/home" \
+    env PF_QUICKLOOK_SAMPLES_DIR="$S" QT_QUICK_BACKEND=software KDE_KIRIGAMI_TABLET_MODE=1 \
+    dbus-run-session --config-file="$RUNTIME_DIR/session-bus.conf" -- \
+    timeout 60 "$VIEWER_TEST" narrowReflowLabelTabAndTouch >"$WORK/viewertest-touch.log" 2>&1 || {
+    echo "the viewer touch test failed:"; cat "$WORK/viewertest-touch.log"; first=1; }
+  log_files+=("$WORK/viewertest.log" "$WORK/viewertest-touch.log")
+fi
+
+python3 - "$WORK/scaled.json" "$WORK/hidpi2x.json" "${log_files[@]}" <<'PY' || first=1
 import json, math, sys
 r = {e["name"]: e for e in json.load(open(sys.argv[1]))}
 r2 = {e["name"]: e for e in json.load(open(sys.argv[2]))}

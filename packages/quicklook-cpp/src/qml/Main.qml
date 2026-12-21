@@ -9,7 +9,7 @@ import org.kde.kirigami as Kirigami
 
 // The preview window: the files' names and "Open" above, the viewer for the shown file (by its
 // kind, QuickLookItem in quicklook.h), its details below. Space or Esc closes, the arrow keys go
-// through the files, Enter opens the shown one.
+// through the files, Enter opens the shown one; focused media controls keep their own keys first.
 QQC2.ApplicationWindow {
     id: root
 
@@ -25,6 +25,9 @@ QQC2.ApplicationWindow {
     height: Math.min(Kirigami.Units.gridUnit * 44, Screen.desktopAvailableHeight * 0.75)
     minimumWidth: Kirigami.Units.gridUnit * 20
     minimumHeight: Kirigami.Units.gridUnit * 14
+    // Every viewer draws its text in Kirigami's colours, some (the text view) straight onto the
+    // window, so the window takes Kirigami's background too; outside Plasma, Qt's palette can differ.
+    color: Kirigami.Theme.backgroundColor
     visible: true
     title: {
         if (!item) {
@@ -174,22 +177,45 @@ QQC2.ApplicationWindow {
         }
     }
 
+    readonly property bool viewerOwnsSpace: viewer.item !== null && viewer.item.mediaOwnsSpace === true
+    readonly property bool viewerOwnsEscape: viewer.item !== null && viewer.item.mediaOwnsEscape === true
+    readonly property bool viewerOwnsActivate: viewer.item !== null && viewer.item.mediaOwnsActivate === true
+    readonly property bool viewerOwnsHorizontalArrows: viewer.item !== null && viewer.item.mediaOwnsHorizontalArrows === true
+    readonly property bool viewerOwnsVerticalArrows: viewer.item !== null && viewer.item.mediaOwnsVerticalArrows === true
+
     Shortcut {
-        sequences: ["Space", "Escape"]
+        sequence: "Space"
+        enabled: !root.viewerOwnsSpace
         onActivated: root.close()
     }
     Shortcut {
-        sequences: ["Right", "Down"]
-        enabled: root.session.count > 1
+        sequence: "Escape"
+        enabled: !root.viewerOwnsEscape
+        onActivated: root.close()
+    }
+    Shortcut {
+        sequence: "Right"
+        enabled: root.session.count > 1 && !root.viewerOwnsHorizontalArrows
         onActivated: root.session.next()
     }
     Shortcut {
-        sequences: ["Left", "Up"]
-        enabled: root.session.count > 1
+        sequence: "Down"
+        enabled: root.session.count > 1 && !root.viewerOwnsVerticalArrows
+        onActivated: root.session.next()
+    }
+    Shortcut {
+        sequence: "Left"
+        enabled: root.session.count > 1 && !root.viewerOwnsHorizontalArrows
+        onActivated: root.session.previous()
+    }
+    Shortcut {
+        sequence: "Up"
+        enabled: root.session.count > 1 && !root.viewerOwnsVerticalArrows
         onActivated: root.session.previous()
     }
     Shortcut {
         sequences: ["Return", "Enter"]
+        enabled: !root.viewerOwnsActivate
         onActivated: root.openCurrent()
     }
     // Copy: the text view's selection (the view keeps no focus of its own).
