@@ -47,8 +47,9 @@ it runs zero helper processes, zero D-Bus probes, and zero network traffic.
   Cancel returns keyboard focus without modifying the list. The chooser cannot start during a
   drag. The dialog module loads on demand so dragging still works if it is missing.
 - **Desktop placement:** on a planar desktop the widget shows the shelf directly. Its shortcut
-  focuses **Add files…**. It accepts the same local drops as the panel icon and keeps the
-  actions in the widget. Each widget has its own list. Both views use the same background and
+  focuses **Add files…** and, when items are staged, refreshes service actions and sharing targets
+  without starting helpers while empty. It accepts the same local drops as the panel icon and keeps
+  the actions in the widget. Each widget has its own list. Both views use the same background and
   text palette even if the desktop style differs from the color scheme. Tabbing through a long
   list scrolls each focused action into view.
 - **Top-bar chip (`main.qml`):** 22 px scaled pill (`FusionMetrics.px(22)`, matching Live Chips)

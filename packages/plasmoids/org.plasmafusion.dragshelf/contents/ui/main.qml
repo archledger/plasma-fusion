@@ -737,6 +737,9 @@ PlasmoidItem {
             target: Plasmoid
             enabled: root.desktopMode
             function onActivated() {
+                if (root.stagedItems.length > 0) {
+                    root.refreshPocketMeta();
+                }
                 fullContent.focusPicker();
             }
         }

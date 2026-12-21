@@ -276,10 +276,13 @@ elif cmd == "list-actions":
         ],
     }))
 elif cmd == "send-targets":
+    devices = [{"id": "dev-pixel9", "name": "Pixel 9"}]
+    if log_path.with_name("extra-device").exists():
+        devices.append({"id": "dev-tablet", "name": "Tablet"})
     print(json.dumps({
         "status": "ok",
         "kdeConnectRunning": True,
-        "kdeConnectDevices": [{"id": "dev-pixel9", "name": "Pixel 9"}],
+        "kdeConnectDevices": devices,
         "localsendAvailable": True,
     }))
 elif cmd == "builtin" and len(argv) >= 2 and argv[1] == "zip":
@@ -1152,6 +1155,17 @@ def test_desktop_picker(harness, root, pocket, invocations, home_dir):
           and content.height() >= harness.height() - 24,
           "The empty drop target fills the widget down to the bottom inset")
     check(len(invocations()) == start, "The empty desktop shelf starts no helpers")
+    empty_meta_gen = root.property("metaGeneration")
+    folder.forceActiveFocus(Qt.TabFocusReason)
+    harness.triggerShortcut()
+    QTest.qWait(160)
+    check(
+        add.hasActiveFocus()
+        and not pocket.property("actuallyOpen")
+        and len(invocations()) == start
+        and root.property("metaGeneration") == empty_meta_gen,
+        "Empty desktop activation focuses the file button without starting helpers",
+    )
     device = QTest.createTouchDevice()
     for button, dialog_name in ((folder, "shelfFolderDialog"), (add, "shelfFilesDialog")):
         interface = QAccessible.queryAccessibleInterface(button)
@@ -1177,13 +1191,40 @@ def test_desktop_picker(harness, root, pocket, invocations, home_dir):
             check(dialog.property("selectedFile").toLocalFile() == str(sample), "Desktop chooser selects the file")
             dialog.done(1)
     wait_for(lambda: len(js_val(root, "stagedItems")) == 1, "Desktop file selection reaches inspect")
-    wait_for(lambda: ["send-targets"] in invocations()[start:], "Desktop targets are discovered")
+    wait_for(
+        lambda: ["send-targets"] in invocations()[start:]
+        and not root.property("actionsLoading")
+        and not root.property("sendTargetsLoading"),
+        "Desktop targets are discovered",
+    )
     check(not pocket.property("actuallyOpen"), "Desktop staging discovers actions in place")
+    initial_devices = [d["id"] for d in (js_val(root, "sendTargets") or {}).get("kdeConnectDevices", [])]
+    check(initial_devices == ["dev-pixel9"], f"Initial desktop targets contain only initial devices ({initial_devices})")
+    extra_marker = Path(home_dir) / "extra-device"
+    extra_marker.touch()
+    before_activate = len(invocations())
+    meta_gen = root.property("metaGeneration")
     folder.forceActiveFocus(Qt.TabFocusReason)
     harness.triggerShortcut()
-    QTest.qWait(160)
-    check(add.hasActiveFocus() and not pocket.property("actuallyOpen"),
-          "Desktop activation focuses the file button in place")
+    wait_for(
+        lambda: root.property("metaGeneration") > meta_gen
+        and not root.property("actionsLoading")
+        and not root.property("sendTargetsLoading")
+        and ["send-targets"] in invocations()[before_activate:],
+        "Staged desktop activation refreshes sharing targets",
+        seconds=3.0,
+    )
+    refreshed_devices = [d["id"] for d in (js_val(root, "sendTargets") or {}).get("kdeConnectDevices", [])]
+    check(
+        add.hasActiveFocus() and not pocket.property("actuallyOpen"),
+        "Desktop activation focuses the file button in place",
+    )
+    check(
+        ["list-actions", "--", str(sample)] in invocations()[before_activate:]
+        and refreshed_devices == ["dev-pixel9", "dev-tablet"],
+        f"Staged desktop activation refreshes actions and picks up newly available targets ({refreshed_devices})",
+    )
+    extra_marker.unlink(missing_ok=True)
     point = QPointF(160, 135)
     urls = [sample.as_uri(), "file:///tmp/second/b.txt", "file:///tmp/third/c.txt"]
     root.setProperty("configOverride", {"maxItems": 2})

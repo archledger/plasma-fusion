@@ -322,6 +322,10 @@ check(() => {
         ["file:///tmp/a.txt", "file:///tmp/b.txt"]
     );
     assert.deepStrictEqual(
+        extractDropUris(["file:///tmp/report.txt "]),
+        ["file:///tmp/report.txt%20"]
+    );
+    assert.deepStrictEqual(
         extractDropUris(["file:///tmp/report.txt ", "file:///tmp/report.txt%20", "file:///tmp/report.txt"]),
         ["file:///tmp/report.txt%20", "file:///tmp/report.txt"]
     );
