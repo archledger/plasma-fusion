@@ -2602,6 +2602,446 @@ def test_quiet_focus():
 
 test_quiet_focus()
 
+# ---- The clipboard sheet's cover on a page of its own, over a stub service that holds a marker
+# entry (docs/parts/shell-quicksettings.md, "Presentation Privacy Curtain"): what is drawn, named
+# and reachable while the properties Backend.qml gives the page say covered. It runs after the
+# last other view of the process: reading accessible names switches Qt's accessibility tree on.
+COVER_VIEW = """
+import QtQuick
+import "%(ui)s"
+import "%(ui)s/components"
+
+Rectangle {
+    id: root
+    width: 240
+    height: 640
+    property bool dark: true
+    property bool touch: false
+    // What Backend.qml gives the page (global/Instances.qml through Backend.qml).
+    property bool sheetProtected: true
+    property int protection: 1
+    // What the page asked of the clipboard and of the sheet, "; "-separated.
+    property string calls: ""
+    function log(text: string) { root.calls += (root.calls ? "; " : "") + text; }
+    color: dark ? "#192030" : "#f4f6fc"
+    FusionPalette { id: colors; dark: root.dark; touch: root.touch }
+    FusionMetrics { id: sizes }
+    QtObject {
+        id: stubBackend
+        property bool clipboardProtected: root.sheetProtected
+        property int clipboardProtection: root.protection
+        signal closeRequested()
+        onCloseRequested: root.log("close")
+        property QtObject clipboard: QtObject {
+            readonly property QtObject service: QtObject {
+                readonly property var model: ListModel {
+                    ListElement { display: "SYNTHETIC marker 0c4be2 in the history"; type: 2; starred: false; uuid: "u1" }
+                    ListElement { display: "Second entry, starred"; type: 2; starred: true; uuid: "u2" }
+                }
+                readonly property int count: model.count
+                readonly property int sourceCount: model.count
+                readonly property int starredCount: 1
+                property bool starredOnly: false
+                property string query: ""
+                property string imageWords: ""
+                property string fileWords: ""
+                function uuidAt(row: int): string { return row === 0 ? "u1" : "u2"; }
+                function choose(uuid: string): void { root.log("choose " + uuid); }
+                function setStarred(uuid: string, on: bool): void { root.log("star " + uuid); }
+                function remove(uuid: string): void { root.log("remove " + uuid); }
+                function edit(uuid: string, text: string): string { root.log("edit " + uuid); return uuid; }
+                function invokeAction(uuid: string): void { root.log("invoke " + uuid); }
+                function clearHistory(): void { root.log("clear"); }
+                function configure(): void { root.log("configure"); }
+            }
+            function choose(uuid: string): void { root.log("choose " + uuid); stubBackend.closeRequested(); }
+            function copyPlainText(text: string, hint: string): void { root.log("copy " + text); stubBackend.closeRequested(); }
+            function copySnippet(text: string): void { root.log("snippet " + text); stubBackend.closeRequested(); }
+            function openEmoji(): void { root.log("emoji"); stubBackend.closeRequested(); }
+        }
+        property QtObject session: QtObject { function copyText(): void { root.log("copy text"); stubBackend.closeRequested(); } }
+    }
+    Loader {
+        anchors.fill: parent
+        focus: true
+        sourceComponent: ClipboardPage {
+            objectName: "clipboardPage"
+            backend: stubBackend
+            pal: colors
+            metrics: sizes
+        }
+    }
+}
+"""
+
+
+def test_clipboard_cover_view():
+    """The cover's layout, keyboard and accessible states at the sheet's narrowest and with the
+    largest text, in both palettes and in touch mode."""
+    from PySide6.QtGui import QAccessible, QImage
+
+    def accessible_text(view, root):
+        """All the text the view shows or names for assistive technology: the accessible tree Qt
+        builds for it (names, descriptions, values and text), and the text and tooltips of its items."""
+        out = []
+
+        def read(interface):
+            if interface is None:
+                return
+            for kind in (QAccessible.Text.Name, QAccessible.Text.Description, QAccessible.Text.Value):
+                if interface.text(kind):
+                    out.append(interface.text(kind))
+            texts = interface.textInterface()
+            if texts is not None and texts.characterCount() > 0:
+                out.append(texts.text(0, texts.characterCount()))
+            value = interface.valueInterface()
+            if value is not None and value.currentValue() not in (None, ""):
+                out.append(str(value.currentValue()))
+            for i in range(interface.childCount()):
+                read(interface.child(i))
+
+        read(QAccessible.queryAccessibleInterface(view))
+        for item in items(root):
+            for name in ("text", "toolTip", "placeholderText", "displayText"):
+                value = item.property(name)
+                if isinstance(value, str) and value:
+                    out.append(value)
+        return "\n".join(out)
+
+    def a11y_nodes(view):
+        """(role, name, invisible, focused) of every node of the window's accessible tree."""
+        nodes = []
+
+        def read(interface):
+            if interface is None:
+                return
+            for i in range(interface.childCount()):
+                child = interface.child(i)
+                if child is not None:
+                    state = child.state()
+                    nodes.append((child.role().name, child.text(QAccessible.Text.Name), state.invisible, state.focused))
+                    read(child)
+
+        read(QAccessible.queryAccessibleInterface(view))
+        return nodes
+
+    def pixels(img, x0, y0, x1, y1, card):
+        """Pixels of the frame inside the rectangle that differ from the card's colour."""
+        x0, y0, x1, y1 = max(0, int(x0)), max(0, int(y0)), min(img.width(), int(x1)), min(img.height(), int(y1))
+        data = img.constBits().tobytes()
+        stride = img.width() * 4
+        near = lambda r, g, b: abs(r - card[0]) + abs(g - card[1]) + abs(b - card[2]) <= 60
+        return sum(1 for y in range(y0, y1) for x in range(x0, x1)
+                   if not near(data[y * stride + 4 * x + 2], data[y * stride + 4 * x + 1], data[y * stride + 4 * x]))
+
+    def drawn(img, item, card):
+        origin = item.mapToScene(QPointF(0, 0))
+        return pixels(img, origin.x(), origin.y(), origin.x() + item.width(), origin.y() + item.height(), card)
+
+    marker = "SYNTHETIC marker 0c4be2 in the history"
+    QAccessible.setActive(True)
+    small_font = app.font()
+    for what, width, points, dark, touch in (("narrow", 240, 8, True, False),
+                                              ("large text", 324, 15, False, False),
+                                              ("narrow, large text and touch", 260, 15, False, True)):
+        app.setFont(QFont(small_font.family(), points))
+        view, root = load(COVER_VIEW.replace("width: 240", "width: %d" % width))
+        root.setProperty("dark", dark)
+        root.setProperty("touch", touch)
+        QTest.qWait(40)
+        card = (25, 32, 48) if dark else (244, 246, 252)
+        page = find(root, "clipboardPage")
+        reveal, cover = find(root, "clipboardReveal"), find(root, "clipboardCover")
+        title, note = find(root, "clipboardCoverTitle"), find(root, "clipboardCoverNote")
+        text = accessible_text(view, root)
+        assert marker not in text, "(%s) the marker is in the text assistive technology reads" % what
+        check(page is not None and page.property("covered") is True and cover is not None and reveal is not None
+              and title is not None and note is not None and "Presentation" in (title.property("text") or ""),
+              "(%s) covered from its first frame, with the marker in none of the text assistive technology reads" % what)
+        check(title.property("truncated") is False and note.property("truncated") is False
+              and title.property("paintedWidth") <= title.width() + 1 and note.property("paintedWidth") <= note.width() + 1
+              and cover.width() <= page.width() + 0.5 and page.width() <= width + 0.5,
+              "(%s) the explanation wraps inside the sheet" % what)
+        start, end = reveal.mapToItem(page, QPointF(0, 0)), reveal.mapToItem(page, QPointF(reveal.width(), reveal.height()))
+        check(start.x() >= 0 and end.x() <= page.width() + 0.5 and end.y() <= page.height() + 0.5
+              and reveal.height() >= (44 if touch else 26) and (not touch or reveal.width() >= 44),
+              "(%s) Reveal once stays inside the sheet%s" % (what, ", with a touch-sized target" if touch else ""))
+        img = view.grabWindow().convertToFormat(QImage.Format_RGB32)
+        check(drawn(img, title, card) > 20 and drawn(img, note, card) > 20 and drawn(img, reveal, card) > 100
+              and pixels(img, 0, cover.mapToScene(QPointF(0, cover.height())).y() + 2, img.width(), img.height(), card) == 0,
+              "(%s) the explanation and Reveal once are drawn, and nothing below the cover" % what)
+        buttons = [i for i in items(page) if i.isVisible() and "QQuickAbstractButton" in classes(i)]
+        check(len(buttons) == 2 and any(same_item(i, reveal) for i in buttons) and page.property("mode") == "list",
+              "(%s) Back and Reveal once are the sheet's only controls (%d)" % (what, len(buttons)))
+        names = {name for role, name, invisible, focused in a11y_nodes(view) if name and not invisible}
+        expected = {title.property("text"), note.property("text"), "Reveal once", "Back to quick settings"}
+        check(expected <= names and names <= expected | {"Clipboard"},
+              "(%s) assistive technology sees the explanation, Reveal once and Back, and nothing else (%d names)"
+              % (what, len(names)))
+        back = next(i for i in buttons if not same_item(i, reveal))
+        check(same_item(page.property("firstFocusItem"), reveal), "(%s) Reveal once is the sheet's first focus item" % what)
+        back.forceActiveFocus(Qt.TabFocusReason)
+        QTest.keyClick(view, Qt.Key_Tab)
+        check(same_item(view.activeFocusItem(), reveal) and bool(reveal.property("visualFocus"))
+              and any(name == "Reveal once" and focused and not invisible for role, name, invisible, focused in a11y_nodes(view)),
+              "(%s) Tab from Back reaches Reveal once, with its ring and the focused state for assistive technology" % what)
+        QTest.keyClick(view, Qt.Key_Space)
+        check(page.property("covered") is False and page.property("revealPeriod") == 1 and root.property("calls") == ""
+              and any(i.objectName() == "clipboardTab-starred" for i in items(page)) and marker in accessible_text(view, root),
+              "(%s) Space on Reveal once shows the content, the Starred tab with it" % what)
+        root.setProperty("protection", 2)
+        check(page.property("covered") is True and reveal.property("activeFocus") is True
+              and not any(i.objectName() == "clipboardTab-starred" for i in items(page)),
+              "(%s) a new protection period covers the sheet again, the focus on Reveal once and nothing saying that entries are starred" % what)
+        QTest.keyClick(view, Qt.Key_Tab)
+        check(same_item(view.activeFocusItem(), back), "(%s) covered, Tab from Reveal once reaches Back and no covered control" % what)
+        view.close()
+        del view, root, page, reveal, cover, title, note, back, buttons
+        gc.collect()
+    app.setFont(small_font)
+
+
+test_clipboard_cover_view()
+
+# The cover on the real Backend.qml and PopupContent.qml: the sheet follows the properties the
+# backend gives it, a reveal ends with the opening (close, navigation) and with a protection
+# period (a start asked for, another session), and with a missing helper the sheet stays
+# covered, explained and revealable. The helper's answers are the probe's.
+CLIPBOARD_COVER_PROBE = r"""
+import json, sys, tempfile
+from pathlib import Path
+from PySide6.QtCore import Q_ARG, QMetaObject, QObject, QUrl, Slot
+from PySide6.QtGui import QGuiApplication
+from PySide6.QtQuick import QQuickView
+from PySide6.QtTest import QTest
+
+passed_count = 0
+
+
+def passed(message):
+    global passed_count
+    passed_count += 1
+    print("PASS " + message, flush=True)
+
+
+class Context(QObject):
+    @Slot(str, result=str)
+    def i18n(self, text):
+        return text
+
+    @Slot(str, str, result=str)
+    def i18nc(self, context, text):
+        return text
+
+
+ui = Path(sys.argv[1]).resolve()
+work = tempfile.TemporaryDirectory(prefix="pf-qs-cover-")
+qml = Path(work.name) / "sheet.qml"
+qml.write_text('''
+import QtQuick
+import "%(ui)s"
+import "%(ui)s/components"
+
+Item {
+    id: root
+    width: 420
+    height: 780
+    property bool popupOpen: true
+    readonly property var replies: []
+    property int requests: 0
+    function reply(code: int, output: string): void { root.replies.shift()(code, output); }
+    // The status check the Presentation page's Check again makes.
+    function checkAgain(): void { backend.presentation.refresh(); }
+    QtObject {
+        id: runner
+        function run(command, callback): void { root.requests += 1; root.replies.push(callback); }
+    }
+    Backend {
+        id: backend
+        objectName: "backend"
+        leader: false
+        // The probe scripts the helper's answers, so the command runner is never asked.
+        Component.onCompleted: presentation.execService = runner
+    }
+    PopupContent {
+        id: popup
+        objectName: "popupContent"
+        anchors.fill: parent
+        backend: backend
+        outerWidth: 356
+        maxOuterHeight: 760
+        open: root.popupOpen
+    }
+}
+''' % {"ui": ui.as_uri()}, encoding="utf-8")
+
+app = QGuiApplication(sys.argv[:1])
+view = QQuickView()
+translations = Context()
+view.rootContext().setContextObject(translations)
+view.setSource(QUrl.fromLocalFile(str(qml)))
+if view.status() == QQuickView.Error:
+    raise SystemExit("the sheet failed to load: " + "; ".join(e.toString() for e in view.errors()))
+root = view.rootObject()
+view.resize(420, 780)
+view.show()
+backend = root.findChild(QObject, "backend")
+# No clipboard service on this bus: the sheet's content is its search field and tabs.
+backend.findChild(QObject, "clipboardLoader").setProperty("active", False)
+QTest.qWait(300)
+
+
+def items(item):
+    yield item
+    for child in item.childItems():
+        yield from items(child)
+
+
+def find(name):
+    return next((i for i in items(root) if i.objectName() == name), None)
+
+
+def reply(data, code=0):
+    QMetaObject.invokeMethod(root, "reply", Q_ARG(int, code), Q_ARG(str, json.dumps(data)))
+    QTest.qWait(30)
+
+
+def reveal():
+    QMetaObject.invokeMethod(page, "revealOnce")
+    QTest.qWait(80)
+
+
+def shown():
+    return "the search field is shown" if find("clipboardSearch").isVisible() else "the cover is shown"
+
+
+off = dict(active=False)
+good = dict(active=True, options={"excludeApps": True}, excludedApps="editor", kwinScriptActive=True,
+            kwinScriptLoaded=True, warnings=[], session="0123456789abcdef")
+assert backend.property("clipboardProtected") is True, "Backend.qml must start covered"
+
+# The sheet opens before the helper answered: covered, explained, Reveal once first.
+backend.setProperty("page", "clipboard")
+QTest.qWait(120)
+popup = find("popupContent")
+page = popup.property("pageItem")
+assert page.property("covered") is True and page.property("revealPeriod") == -1, "the sheet must open covered"
+assert find("clipboardReveal").isVisible() and not find("clipboardSearch").isVisible(), "the sheet must show the cover"
+passed("the real sheet opens covered before the helper answered")
+assert page.property("firstFocusItem").objectName() == "clipboardReveal", "Reveal once must be the first focus item"
+assert "Presentation" in find("clipboardCoverTitle").property("text"), "the cover must explain itself"
+passed("the real sheet explains the cover and takes Reveal once as its first focus item")
+
+# The opening check: the helper says Off, and the content shows without a reveal.
+backend.setProperty("popupOpen", True)
+QTest.qWait(50)
+assert int(root.property("requests")) == 1, "the opening must ask the helper once (%r)" % root.property("requests")
+assert page.property("covered") is True, "a check on its way must not uncover"
+reply(off)
+assert backend.property("clipboardProtected") is False and page.property("covered") is False and find("clipboardSearch").isVisible()
+passed("the sheet's opening check asks the helper, and an Off answer shows the content without a reveal")
+QMetaObject.invokeMethod(root, "checkAgain")
+reply(good)
+assert page.property("covered") is True and page.property("revealPeriod") == -1, "a session seen by a check must cover"
+reveal()
+assert page.property("covered") is False and page.property("revealPeriod") == backend.property("clipboardProtection")
+passed("Reveal once shows the real sheet's content for the protection period")
+
+# The opening ends: closing the sheet, leaving its page.
+root.setProperty("popupOpen", False)
+assert page.property("revealPeriod") == -1 and page.property("covered") is True, "closing must end the reveal at once"
+root.setProperty("popupOpen", True)
+QTest.qWait(60)
+assert page.property("covered") is True and page.property("firstFocusItem").objectName() == "clipboardReveal"
+passed("closing the sheet ends the reveal at once, and reopening starts covered")
+reveal()
+backend.setProperty("page", "main")
+QTest.qWait(700)
+assert page.property("revealPeriod") == -1 and not page.parentItem().isVisible(), "leaving the page must end the reveal"
+backend.setProperty("page", "clipboard")
+QTest.qWait(120)
+assert page.property("covered") is True and not find("clipboardSearch").isVisible(), "coming back must start covered"
+passed("leaving the clipboard page ends the reveal, and coming back starts covered")
+
+# Another period: a start asked for covers before the helper answers.
+reveal()
+requests_before = int(root.property("requests"))
+QMetaObject.invokeMethod(backend, "togglePresentation")
+covered_before_helper_reply = bool(page.property("covered"))
+assert covered_before_helper_reply, "a start asked for must cover the revealed sheet before the helper answers"
+assert int(root.property("requests")) == requests_before + 1, "the start must be asked once"
+assert page.property("revealPeriod") != backend.property("clipboardProtection"), "the reveal must belong to an earlier period"
+reply(off)
+assert page.property("covered") is False and find("clipboardSearch").isVisible(), "an Off answer must show the content again"
+passed("a start asked for covers the revealed sheet before the helper answers; its Off answer shows the content again")
+QMetaObject.invokeMethod(backend, "togglePresentation")
+reply(good)
+assert page.property("covered") is True, "the activation's answer must keep the sheet covered"
+reveal()
+QMetaObject.invokeMethod(root, "checkAgain")
+reply(good)
+assert page.property("covered") is False, "a check that sees the same session must keep the reveal"
+passed("the activation's answer keeps the sheet covered, and a check that sees the same session keeps a new reveal")
+QMetaObject.invokeMethod(root, "checkAgain")
+reply(dict(good, session="fedcba9876543210"))
+assert page.property("covered") is True and page.property("revealPeriod") != backend.property("clipboardProtection"), "another session must cover the sheet"
+reveal()
+QMetaObject.invokeMethod(root, "checkAgain")
+reply(dict(active=False, error="state_read_failed", message="private detail"), 1)
+assert page.property("covered") is False, "a failed check in the same period must not revoke the reveal"
+QMetaObject.invokeMethod(root, "checkAgain")
+reply(off)
+assert page.property("covered") is False
+# Off was known, then a check fails: the state is uncertain, which is a new period, so covered.
+QMetaObject.invokeMethod(root, "checkAgain")
+reply(dict(active=False, error="state_read_failed", message="private detail"), 1)
+assert backend.property("clipboardProtected") is True and page.property("covered") is True \
+    and find("clipboardReveal").isVisible(), "a failed check after Off must cover the sheet"
+QMetaObject.invokeMethod(root, "checkAgain")
+reply(off)
+assert page.property("covered") is False
+passed("a check that sees another session covers a revealed sheet, and a failed check after Off covers it until a reply shows Off")
+
+# A missing helper: its answer cannot show Off, so the sheet stays covered and explained, Reveal
+# once is the way to the content, and the opt-out stays locked.
+QMetaObject.invokeMethod(backend, "togglePresentation")
+reply(dict(active=False, error="missing_helper"), 1)
+assert page.property("covered") is True and find("clipboardReveal").isVisible() \
+    and find("clipboardCoverNote").isVisible(), "a missing helper must leave the sheet covered and explained"
+reveal()
+assert page.property("covered") is False and find("clipboardSearch").isVisible(), "Reveal once must work without the helper"
+backend.setProperty("page", "presentation")
+QTest.qWait(120)
+switch = find("presentation-hide-clipboard-switch")
+assert switch is not None and switch.isVisible() and not switch.property("enabled"), "the opt-out must stay locked"
+passed("with a missing helper the sheet stays covered and explained, Reveal once still works, and Hide clipboard previews stays locked")
+view.close()
+print("CLIPBOARD_COVER_OK %d" % passed_count)
+"""
+
+with tempfile.TemporaryDirectory(prefix="pf-qs-cover-probe-") as probe_home:
+    cover_probe = subprocess.run(
+        [sys.executable, "-B", "-c", CLIPBOARD_COVER_PROBE, str(UI)],
+        capture_output=True,
+        text=True,
+        timeout=180,
+        env=dict(
+            os.environ,
+            HOME=probe_home,
+            XDG_CONFIG_HOME=str(Path(probe_home) / ".config"),
+            XDG_DATA_HOME=str(Path(probe_home) / ".local/share"),
+            QT_QPA_PLATFORM="offscreen",
+            QT_QUICK_BACKEND="software",
+        ),
+    )
+    for line in [line[5:] for line in cover_probe.stdout.splitlines() if line.startswith("PASS ")]:
+        check(True, line)
+    check(
+        cover_probe.returncode == 0 and "CLIPBOARD_COVER_OK" in cover_probe.stdout,
+        "the clipboard cover on the real Backend.qml and PopupContent.qml passes "
+        f"(rc={cover_probe.returncode}, stderr={cover_probe.stderr.strip()[-400:]!r})",
+    )
+
 # Verify the real staged Backend.qml exposes callable toggle() on every toggle target called by
 # performRequest(), immediately with popupOpen === false (before any popup is ever created).
 perform_body = main_qml_text.split("function performRequest(", 1)[1].split("    // ---- Testing hook", 1)[0]

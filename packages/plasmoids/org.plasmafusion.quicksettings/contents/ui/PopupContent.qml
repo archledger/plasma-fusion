@@ -228,6 +228,9 @@ Item {
     onOpenChanged: {
         if (open) {
             scroller.contentY = 0;
+        } else if (clipboardPage.item) {
+            // The clipboard sheet's reveal is for one opening (ClipboardPage.qml).
+            clipboardPage.item.conceal();
         }
     }
 
@@ -361,6 +364,12 @@ Item {
                     transform: Translate { x: clipboardPage.slideX }
                     visible: isCurrent || opacity > 0.005
                     sourceComponent: clipboardComponent
+                    onVisibleChanged: {
+                        // Once the sheet left this page, its opening is over, and so is a reveal.
+                        if (!visible && item) {
+                            item.conceal();
+                        }
+                    }
                 }
                 Loader {
                     id: subPage

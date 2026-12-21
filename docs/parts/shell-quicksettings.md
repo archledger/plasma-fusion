@@ -338,7 +338,7 @@ packages/plasmoids/org.plasmafusion.quicksettings/
                                     transitions; its first 25 rows, then 25 more at a time
   contents/ui/ProfilesPage.qml      Power mode chooser (the Power mode tile's chevron)
   contents/ui/PowerPage.qml         Keep awake durations and the sleep blockers (the tile's chevron)
-  contents/ui/ClipboardPage.qml     the clipboard sheet: search, All / Starred / Snippets, history and snippet lists, editors, QR code, Alt+1..9 quick-pick
+  contents/ui/ClipboardPage.qml     the clipboard sheet: search, All / Starred / Snippets, history and snippet lists, editors, QR code, Alt+1..9 quick-pick, and its cover while Presentation may be on
   contents/ui/ClipboardEntry.qml    one clipboard entry (text, image thumbnail, files), Alt-hold index badge and row actions (including Plain text and Save snippet)
   contents/ui/ClipboardQrView.qml   an entry's QR code (Prison; loaded apart, so the sheet loads without it)
   contents/code/clipboard.js        the sheet's search, previews, arrow-key steps and Alt+1..9 quick-pick (tests/clipboard.test.js)
@@ -1762,7 +1762,9 @@ Show notifications off, the bell's empty list, the clipboard page).
   the snippet editor,
   the QR code or the open actions, then clears the search, then closes the sheet (opened on its own)
   or goes back to quick settings (opened from the sheet's row). Every button and the list have
-  accessible names; the rows are list items named by their text.
+  accessible names; the rows are list items named by their text. While the sheet is covered (next
+  bullet) only Back and Reveal once are controls: Tab goes between them, and Escape is the sheet's
+  own.
 - **Touch and tablet posture:** the sheet's tablet width (400 px; portrait up to 560 px), rows of
   56 px, star and "⋯" always shown (without tooltips, which a tap would leave over the actions),
   every target at least 44 px (the header's buttons, Clear all, the search field, the tabs, the row
@@ -1789,11 +1791,39 @@ Show notifications off, the bell's empty list, the clipboard page).
   protocol (only the configured input method may use `zwp_input_method_v1`), and ydotool needs
   `/dev/uinput`. Klipper's model has no paste either. Revisit when Plasma itself offers paste on
   selection.
-- **Covered during Presentation:** the sheet's protection is one state for every bar
+- **Covered during Presentation:** the protection is one state for every bar
   (`Backend.clipboardProtected`, see "Presentation Privacy Curtain" below), on by default, with an
-  opt-out that belongs to this computer. Ordinary copying, pasting and the history itself are not
-  touched by it. This change adds the state and the preference; `ClipboardPage.qml` draws no cover
-  yet.
+  opt-out that belongs to this computer. While covered, the sheet shows its header (the back
+  button and "Clipboard"), an explanation and **Reveal once**, and nothing else: no search field,
+  tabs, rows, header or footer buttons, editor, snippet editor or QR code. None of the content is
+  made then (the lists have no model, the editors and the QR view are not loaded), so nothing of
+  it is drawn, read by assistive technology or reached by keys. Hiding it would not be enough: an
+  invisible item that keeps the focus still gets key presses and stays in the accessible tree
+  (Qt 6.12.1, `qaccessiblequickitem.cpp`), so the cover's button takes the focus at once, the
+  hidden controls are disabled and out of the tab chain, and the key handlers of the page and its
+  lists take no key while covered. The search text goes with the cover, and the Starred tab and
+  "Clear all" are not there while covered, as their presence says something about the history.
+  Ordinary copying, pasting and the history itself are not touched: nothing is read, changed or
+  cleared, and a paste gets what was copied before.
+  - **Reveal once** shows the content to this one sheet, for one opening and for the protection
+    period it was given in (`Backend.clipboardProtection`). The reveal ends when the sheet closes
+    or leaves its page (every opening starts covered), when a start is asked for on any bar,
+    before the helper answers, when a check sees another session, and when a check fails after
+    Presentation was known off. A check that sees the same session keeps it. Another bar's sheet
+    stays covered, and nothing reveals a view by itself: a reply that Presentation is off shows
+    the content because nothing is protected then.
+  - An unsaved edit or snippet stays with the page while it is covered, not drawn and not in the
+    accessible tree, and comes back with its editor at the next reveal of the same opening.
+    Escape and Back then leave the sheet without saving or discarding it. Closing the sheet drops
+    it, as it always did.
+  - The sheet is covered in its first frame when it opens covered: after a plasmashell start the
+    state is uncertain until the opening check answers (the first opening shows the cover for that
+    round trip), and without the helper it stays so. The cover is then explained and Reveal once
+    leads to the content, as the opt-out switch stays locked.
+  - Limits: only Fusion's clipboard sheet is covered. Klipper's own pop-up (the legacy path when
+    Plasma's clipboard module is missing, and its shortcut where the setup kept it), the stock
+    tray clipboard applet and the Copy Text OSD are not, and neither are other apps. A session
+    started or ended without Fusion is seen at the next request of any bar (below).
 - Tests: `tests/clipboard.test.js` (search, previews, file names, arrow-key steps, type to search,
   `Alt+1`–`Alt+9` quick-pick, bare-digit preservation, and `plasma-fusion-clipboard-plain` command
   and JSON parsing), `tests/snippets.test.js` (bounded JSON parsing/recovery, bounded sequence
@@ -1802,7 +1832,7 @@ Show notifications off, the bell's empty list, the clipboard page).
   expansion), `packages/clipboard-plain/tests/clipboard_plain_test.py` (synthetic Wayland
   `ext_data_control_manager_v1` / `zwlr_data_control_manager_v1` protocol suite covering rich text,
   images, file lists, primary selection isolation, password-manager secrets, size caps, and
-  timeouts) and `tests/clipboard_sheet_test.py` (108 checks, plus 2 when Klipper prompts: the
+  timeouts) and `tests/clipboard_sheet_test.py` (189 checks, plus 2 when Klipper prompts: the
   service on Klipper's model, newest first, search, image entries with their pictures, stars shared
   with a second view and kept in Klipper's storage across processes, choose, the on-screen hint,
   Klipper D-Bus `copyText` and live Wayland `stripFormatting` across both `services/Clipboard.qml`
@@ -1815,7 +1845,21 @@ Show notifications off, the bell's empty list, the clipboard page).
   buttons at 44 px with touch input, All/Starred/Snippets tabs, Plain text and Save snippet row
   actions, Snippets CRUD with blank-body, oversized-body and 200-capacity editor guards plus 44 px
   touch targets, offline token expansion, snippet QR/edit/remove, `Alt`-hold index badges,
-  `Alt+1`–`Alt+9` quick-pick on both tabs from list and search, and bare-digit search preservation). Both
+  `Alt+1`–`Alt+9` quick-pick on both tabs from list and search, and bare-digit search preservation;
+  the cover while the state says protected: an open sheet covered in the same turn, with the frame
+  grabbed right after the change holding no marker text or picture and no later frame bringing
+  any back, the accessible tree without the marker, the unsaved edit and the unsaved snippet, only
+  Back and Reveal once as controls, the explanation and the button drawn and nothing below them,
+  no row made, the Starred tab gone, the search text gone, Reveal once focused with its ring and
+  reported as a focused button, the hidden list taking no focus, arrows, Delete, Menu, Ctrl+F,
+  Backspace, typing, `Alt+1` and `Alt+9` and Escape changing nothing, Tab between Back and Reveal
+  once, Return on Reveal once, a new period covering again at once, Off showing without a reveal,
+  an unsaved edit in the editor and one in the snippet editor kept to the page across a cover and
+  back with their editors and the focus, Escape and Back leaving them as they are, Save after the
+  reveal, the QR code of an entry and of a snippet gone and back, open row actions not made, a
+  cold open covered in its first frame, the reset of a new opening covered, the history unchanged
+  but for the one Save, a paste getting what was saved, Enter picking after a reveal, and the
+  cover at 240 px in both palettes). Both
   fail without the sheet (the files do not exist on 0.4.1); the file preview check fails on 2a872e3
   (0x0 picture).
   The test confirms the specific "Remove Starred Item" dialog when Klipper shows it despite
@@ -2134,3 +2178,26 @@ adds a new `plasma5support` `executable` DataSource: both reuse `Backend.execSer
   file written by hand with `true`, `false`, `False`, `maybe`, an empty value and no file at all,
   a process of its own loads `Instances` from that directory and reports what it read: the writer's
   cache cannot stand in for the file there.
+  - `test_clipboard_cover_view` (33 checks) loads `ClipboardPage.qml` over a stub service with a
+    marker entry and the two properties under their `Backend.qml` names, at 240 px and 8 pt in the
+    dark palette, at 324 px and 15 pt in the light one, and at 260 px and 15 pt in touch mode: the
+    marker in none of the text assistive technology reads, the explanation wrapped inside the
+    sheet, Reveal once inside it with a 44 px target in touch mode, the explanation and the button
+    drawn with nothing below the cover, only Back and Reveal once as controls, the accessible tree
+    naming the explanation, Reveal once and Back and nothing else, Reveal once as the first focus
+    item, Tab from Back to it with its ring and the focused state, Space revealing with the
+    Starred tab back, a new period covering again with the focus on Reveal once and the Starred
+    tab gone, and Tab from Reveal once reaching no covered control. It runs after the last other
+    view of the process, because reading accessible names switches Qt's accessibility tree on.
+  - A process of its own (10 checks, and the suite's own check of its result) loads the real
+    `Backend.qml` and `PopupContent.qml` with the helper's answers in place of the command runner:
+    the sheet opens covered before the helper answered, explains the cover and takes Reveal once
+    as its first focus item; the opening check asks the helper and an Off answer shows the content
+    without a reveal; a check that sees a session covers; Reveal once gives the period; closing
+    the sheet ends the reveal at once and reopening starts covered; leaving the page ends it and
+    coming back starts covered; a start asked for covers the revealed sheet before the helper
+    answers and its Off answer shows the content; the activation's answer keeps it covered and a
+    check of the same session keeps a new reveal; a check that sees another session covers it, a
+    failed check in the period does not, and a failed check after Off covers until a reply shows
+    Off; with a missing helper the sheet stays covered and explained, Reveal once works and Hide
+    clipboard previews stays locked.
