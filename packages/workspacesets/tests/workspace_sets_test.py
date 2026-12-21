@@ -251,13 +251,16 @@ class WorkspaceSetCliIntegrationTest(unittest.TestCase):
         self.config_home = self.root / "config"
         self.data_home = self.root / "data"
         self.bin_dir = self.root / "bin"
+        self.runtime_dir = self.root / "runtime"
         for d in (self.home, self.config_home, self.data_home, self.bin_dir):
             d.mkdir(parents=True, exist_ok=True)
+        self.runtime_dir.mkdir(mode=0o700)
         self.env = {
             "HOME": str(self.home),
             "XDG_CONFIG_HOME": str(self.config_home),
             "XDG_DATA_HOME": str(self.data_home),
             "XDG_DATA_DIRS": str(self.data_home),
+            "XDG_RUNTIME_DIR": str(self.runtime_dir),
             "PATH": f"{self.bin_dir}:/usr/bin:/bin",
             "DBUS_SESSION_BUS_ADDRESS": "unix:path=/tmp/fake-bus",
         }
@@ -281,7 +284,8 @@ class WorkspaceSetCliIntegrationTest(unittest.TestCase):
         )
 
     def test_help_and_unknown_flags(self) -> None:
-        for cmd in (("--help",), ("-h",), ("list", "--help"), ("show", "--help"), ("save", "--help"), ("open", "--help"), ("remove", "--help")):
+        for cmd in (("--help",), ("-h",), ("list", "--help"), ("show", "--help"), ("save", "--help"), ("open", "--help"),
+                    ("review", "--help"), ("remove", "--help")):
             res = self.run_cli(*cmd)
             self.assertEqual(res.returncode, 0, f"{cmd} failed: {res.stderr}")
             self.assertTrue(res.stdout.strip(), f"{cmd} must print help to stdout")
@@ -296,6 +300,8 @@ class WorkspaceSetCliIntegrationTest(unittest.TestCase):
             ("save", "Abbrev", "--de"),
             ("show", "coding", "--bogus"),
             ("open", "coding", "--bogus"),
+            ("review", "coding", "--bogus"),
+            ("review", "coding", "--new"),
             ("remove", "coding", "--bogus"),
         ):
             res = self.run_cli(*bad)
@@ -877,6 +883,175 @@ with ini.open("a") as f:
         self.assertNotEqual(res_sym.returncode, 0)
         self.assertIn("symbolic link", res_sym.stderr)
         lock_path.unlink()
+
+    REVIEW_ACTION = "Plasma Fusion: Review Workspace Set"
+
+    def fake_review_kwin(self, reply: dict | None) -> Path:
+        """busctl standing in for a KWin whose script answers reviews (reply) or predates them (None)."""
+        calls = self.root / "busctl.log"
+        canned = self.root / "review-reply.json"
+        if reply is not None:
+            canned.write_text(json.dumps(reply), encoding="utf-8")
+        make_executable(self.bin_dir / "busctl", f"""#!{sys.executable}
+import json, sys, time
+from pathlib import Path
+with open({str(calls)!r}, "a", encoding="utf-8") as log:
+    log.write(json.dumps(sys.argv[1:]) + "\\n")
+canned = Path({str(canned)!r})
+if sys.argv[-1] != {self.REVIEW_ACTION!r} or not canned.exists():
+    sys.exit(0)
+ini = Path({str(self.runtime_dir / "plasmafusion-workspacesets-review.ini")!r})
+text = ini.read_text(encoding="utf-8")
+Path({str(self.root / "review-request.ini")!r}).write_text(text, encoding="utf-8")
+nonce = next(line[6:] for line in text.splitlines() if line.startswith("Nonce="))
+reply = json.loads(canned.read_text(encoding="utf-8"))
+if reply.get("expiresAtMs") is None:
+    reply["expiresAtMs"] = int(time.time() * 1000) + 60000
+with ini.open("a", encoding="utf-8") as f:
+    f.write("Reply=" + json.dumps(json.dumps(reply, separators=(",", ":"))) + "\\nReplyNonce=" + nonce + "\\n")
+""")
+        return calls
+
+    def save_two_editors(self) -> None:
+        self.install_entry("org.kde.kate.desktop")
+        saved = self.run_cli("save", "Dock", "--app", "org.kde.kate.desktop@left:1:DP-1",
+                             "--app", "org.kde.kate.desktop@right:1:DP-1")
+        self.assertEqual(saved.returncode, 0, saved.stderr)
+
+    @staticmethod
+    def two_editor_reply() -> dict:
+        target = {"display": "DP-1", "desktop": 1, "displayAvailable": True, "desktopAvailable": True, "tiling": False}
+        movable = {"handle": "0123456789abcdef", "display": "eDP-1", "desktop": 1,
+                   "x": 0, "y": 0, "width": 50, "height": 100, "state": "movable"}
+        pinned = {"handle": None, "display": "eDP-1", "desktop": None,
+                  "x": 50, "y": 0, "width": 50, "height": 100, "state": "multi-desktop"}
+        return {"token": "a" * 24, "expiresAtMs": None, "slots": [
+            {"index": 0, "status": "elsewhere", "target": target, "candidates": [movable, pinned], "omitted": 0},
+            {"index": 1, "status": "waiting", "target": dict(target), "candidates": [dict(movable, handle=None)],
+             "omitted": 0},
+        ]}
+
+    def review_side_effects(self, calls: Path) -> tuple[list, bool, bool, bool]:
+        busctl = [json.loads(line) for line in calls.read_text(encoding="utf-8").splitlines()] if calls.exists() else []
+        review_file = self.runtime_dir / "plasmafusion-workspacesets-review.ini"
+        return busctl, self.apply_ipc_path.exists(), (self.root / "kstart.log").exists(), review_file.exists()
+
+    def install_logging_kstart(self) -> None:
+        make_executable(self.bin_dir / "kstart", f'#!/bin/sh\necho "$@" >> "{self.root / "kstart.log"}"\n')
+
+    def test_review_reports_slots_without_moving_or_launching(self) -> None:
+        self.save_two_editors()
+        self.install_logging_kstart()
+        store_before = self.store_path.read_bytes()
+        reply = self.two_editor_reply()
+        calls = self.fake_review_kwin(reply)
+        result = self.run_cli("review", "dock", "--json")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stderr, "")
+        out = json.loads(result.stdout)
+        self.assertEqual({k: out[k] for k in ("available", "set", "token")}, {"available": True, "set": "dock", "token": "a" * 24})
+        self.assertGreater(out["expiresAtMs"], int(time.time() * 1000))
+        expected = [dict(index=s["index"], app="org.kde.kate.desktop", **{k: v for k, v in s.items() if k != "index"})
+                    for s in reply["slots"]]
+        self.assertEqual(out["slots"], expected)
+        busctl, applied, launched, review_file = self.review_side_effects(calls)
+        self.assertEqual(busctl, [["--user", "call", "org.kde.kglobalaccel", "/component/kwin",
+                                   "org.kde.kglobalaccel.Component", "invokeShortcut", "s", self.REVIEW_ACTION]])
+        self.assertEqual((applied, launched, review_file), (False, False, False),
+                         "no apply request, no launch, and the transient request is gone")
+        self.assertEqual(self.store_path.read_bytes(), store_before)
+        helper = load_helper()
+        request = helper.read_ipc_sections(self.root / "review-request.ini")["Review"]
+        payload = json.loads(helper.decode_qsettings_value(request["Payload"]))
+        self.assertEqual(payload["nonce"], request["Nonce"])
+        self.assertEqual((payload["id"], [a["desktopId"] for a in payload["apps"]]),
+                         ("dock", ["org.kde.kate.desktop", "org.kde.kate.desktop"]))
+        self.assertNotIn("reuse", payload)
+
+        plain = self.run_cli("review", "dock")
+        self.assertEqual(plain.returncode, 0, plain.stderr)
+        self.assertIn("1. org.kde.kate.desktop on DP-1, desktop 1: elsewhere", plain.stdout)
+        self.assertIn("eDP-1, desktop 1, at 0,0 50x100%: movable [0123456789abcdef]", plain.stdout)
+        self.assertIn("eDP-1, several desktops, at 50,0 50x100%: multi-desktop", plain.stdout)
+        self.assertIn("2. org.kde.kate.desktop on DP-1, desktop 1: waiting", plain.stdout)
+
+    def test_review_is_unavailable_when_kwin_has_no_review_action(self) -> None:
+        # An older placement script registers no such action; kglobalaccel ignores the call.
+        self.save_two_editors()
+        self.install_logging_kstart()
+        calls = self.fake_review_kwin(None)
+        result = self.run_cli("review", "dock", "--json")
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(json.loads(result.stdout), {"available": False, "reason": "timeout"})
+        self.assertIn("review unavailable", result.stderr)
+        busctl, applied, launched, review_file = self.review_side_effects(calls)
+        self.assertEqual([call[-1] for call in busctl], [self.REVIEW_ACTION])
+        self.assertEqual((applied, launched, review_file), (False, False, False))
+
+    def test_review_needs_a_private_runtime_directory(self) -> None:
+        self.save_two_editors()
+        calls = self.fake_review_kwin(self.two_editor_reply())
+        shared = self.root / "shared-runtime"
+        shared.mkdir(mode=0o755)
+        shared.chmod(0o755)
+        for runtime in ("", "relative/run", str(shared), str(self.root / "absent")):
+            with self.subTest(runtime=runtime):
+                result = self.run_cli("review", "dock", "--json", env_override={"XDG_RUNTIME_DIR": runtime})
+                self.assertEqual(result.returncode, 1)
+                self.assertEqual(json.loads(result.stdout), {"available": False, "reason": "transport"})
+        self.assertFalse(calls.exists(), "KWin is never asked without a private place for the reply")
+        self.assertEqual(list(shared.iterdir()), [])
+
+        decoy = self.root / "decoy"
+        decoy.write_text("", encoding="utf-8")
+        lock = self.runtime_dir / "plasmafusion-workspacesets-review.lock"
+        lock.symlink_to(decoy)
+        result = self.run_cli("review", "dock", "--json")
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(json.loads(result.stdout), {"available": False, "reason": "transport"})
+        self.assertFalse(calls.exists())
+
+    def test_review_refuses_replies_outside_the_contract(self) -> None:
+        self.save_two_editors()
+        good = self.two_editor_reply()
+
+        def changed(edit):
+            reply = json.loads(json.dumps(good))
+            edit(reply)
+            return reply
+
+        now_ms = int(time.time() * 1000)
+        for name, reply in (
+            ("a window title", changed(lambda r: r["slots"][0]["candidates"][0].update(title="secret.txt - Kate"))),
+            ("a native id as handle", changed(lambda r: r["slots"][0]["candidates"][0].update(
+                handle="{6f1c2b9e-0000-4000-8000-000000000001}"))),
+            ("a slot too few", changed(lambda r: r["slots"].pop())),
+            ("an unknown status", changed(lambda r: r["slots"][0].update(status="moved"))),
+            ("a list as status", changed(lambda r: r["slots"][0].update(status=[]))),
+            ("an object as state", changed(lambda r: r["slots"][0]["candidates"][0].update(state={}))),
+            ("a list as display", changed(lambda r: r["slots"][0]["target"].update(display=[]))),
+            ("a handle while waiting", changed(lambda r: r["slots"][1]["candidates"][0].update(handle="fedcba9876543210"))),
+            ("a handle for a blocked window", changed(lambda r: r["slots"][0]["candidates"][1].update(handle="fedcba9876543210"))),
+            ("a short token", changed(lambda r: r.update(token="abc"))),
+            ("an expired review", changed(lambda r: r.update(expiresAtMs=now_ms - 1))),
+            ("another target display", changed(lambda r: r["slots"][0]["target"].update(display="HDMI-9"))),
+            ("a position over 100", changed(lambda r: r["slots"][0]["candidates"][0].update(x=101))),
+            ("a control character", changed(lambda r: r["slots"][0]["candidates"][0].update(display="eDP-1\u202e"))),
+        ):
+            with self.subTest(name=name):
+                self.fake_review_kwin(reply)
+                result = self.run_cli("review", "dock", "--json")
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertEqual(json.loads(result.stdout), {"available": False, "reason": "reply"})
+                self.assertNotIn("secret", result.stdout + result.stderr)
+
+    def test_review_of_an_unknown_set_asks_nothing(self) -> None:
+        calls = self.fake_review_kwin(self.two_editor_reply())
+        result = self.run_cli("review", "nope", "--json")
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stdout, "")
+        self.assertIn("not found", result.stderr)
+        self.assertFalse(calls.exists())
 
 
 if __name__ == "__main__":

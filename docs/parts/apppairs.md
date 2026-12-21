@@ -249,6 +249,22 @@ dock-pinned pairs stay completely untouched and continue to run through `plasma-
     before opening, such as an unknown set ID, has no result object. A set whose encoded
     plan exceeds 255 KiB is refused the same way, even when KWin is not running: `open`
     returns 1 with a diagnostic, launches nothing and prints no result.
+  - `plasma-fusion workspace-sets review <id> [--json]`: report how each slot of a saved set
+    stands now, without launching, moving or queueing anything. A slot is `placed` (a matching
+    window is on its display and desktop at its position, within 4 px), `elsewhere`, `waiting`
+    (an Open of the same set still waits for that launch), `missing`, or `unavailable` when its
+    display or desktop is gone; no desktop is created for it. Each slot also says whether its
+    desktop tiles automatically. Matching windows are described only by display, desktop,
+    position and size in percent of that display's work area, and a state: `movable`,
+    `tiled`, `fullscreen`, `multi-desktop`, `held` (KWin will not move or resize it) or
+    `indistinguishable` (another match has the same display, desktop and position). No title
+    or window ID leaves KWin, and a slot lists at most 8 windows with a count of the rest.
+    Movable and tiled windows in an `elsewhere` slot get an opaque 16-hex-digit handle, one per
+    window per review, that KWin resolves for 2 minutes. `--json` prints `available: true`
+    with `set`, `token`, `expiresAtMs` and `slots`, and returns 0. When KWin cannot answer, it
+    prints `available: false` with a `reason` (`timeout`, `kwin`, `transport` or `reply`) and
+    returns 1. A placement script from before reviews has no review action, so the request
+    times out and nothing moves. An unknown set ID returns 1 with no result.
   - `plasma-fusion workspace-sets remove <id>` — remove the set from the JSON store and delete any
     generated `org.plasmafusion.workspaceset-<id>.desktop` entry.
 
@@ -264,6 +280,16 @@ dock-pinned pairs stay completely untouched and continue to run through `plasma-
   encoded plans over 255 KiB before writing the file or requesting placement, so no window
   moves. Its plans set `reportMissingScreen: true`; KWin adds `MissingScreen` to the reply
   only for such plans, so a reply to an older helper keeps its size.
+- **Reviews** go through a third sequence-less action, `Plasma Fusion: Review Workspace Set`,
+  never through Apply: a placement script from before reviews would place every window a
+  request sent to Apply names. The helper writes the request to
+  `$XDG_RUNTIME_DIR/plasmafusion-workspacesets-review.ini` and refuses a runtime directory that
+  is unset, relative, owned by someone else or open to group or others. KWin answers in the
+  same file, and the helper deletes it once it has the reply or gives up after 1 s. KWin
+  answers only an unexpired request whose payload repeats its nonce. It reads windows,
+  displays, desktops, desktop layouts and pending Opens, and changes none of them. The
+  handles and the windows they stand for stay in KWin's memory: the newest 4 reviews, for
+  2 minutes each. The helper checks every field of the reply before printing it.
 - On apply, `plasmafusion-placement` ensures target virtual desktops (`1..25`), resolves target
   outputs by monitor name (falling back to the active screen when a saved monitor is unavailable),
   repositions matching running windows in `--reuse` mode, and queues unmatched rules within each
@@ -288,7 +314,7 @@ dock-pinned pairs stay completely untouched and continue to run through `plasma-
   `"workspaceSets"` section (`id`, `name`, `desktopEntry`, `apps[]`) with full validation, export,
   and import parity between CLI `plasma-fusion export`/`import` and System Settings
   ([`kcm-cpp.md`](kcm-cpp.md)). Internal `Apply Workspace Set` / `Capture Workspace Set` IPC actions
-  are excluded from exported/managed shortcut lists.
+  are excluded from exported/managed shortcut lists, as is `Review Workspace Set`.
 
 ### Workspace Sets tests
 
@@ -298,10 +324,19 @@ dock-pinned pairs stay completely untouched and continue to run through `plasma-
   `org.plasmafusion.pair-*` untouched, symlink/size/count limits, KWin capture IPC, `--reuse` vs
   `--new` launch + shell-free `.desktop` `Exec=` fallback (including an entry moved during
   `kstart`), mixed launch outcomes, twelve over-long IDs, missing displays, stale and legacy
-  replies, and `--help` / unknown-flag guards.
+  replies, reviews (the review action alone, no apply file, launch or leftover request, a
+  private runtime directory, a KWin without reviews, and replies outside the format), and
+  `--help` / unknown-flag guards.
 - `packages/kwin/tests/workspace-sets.test.js` (build `80-kwin.sh` & CI `build`): pure JS tests for
-  plan parsing/expiry, multi-identity 1-to-1 window matching, clamped slot geometry, and eligible
-  window capture.
+  plan parsing/expiry, multi-identity 1-to-1 window matching, clamped slot geometry, eligible
+  window capture, and reviews (slot statuses, window states, bounded lists, unique handles,
+  the set signature and the bounded review store).
+- `packages/kwin/tests/offscreen/tiling_lifecycle_test.py` scenarios `workspace-set-review` and
+  `workspace-set-review-full` (`workspace-sets-review-harness.qml`): the real helper and the real
+  script on a stock KWin and on a simulated Full one, with displays at scales 1 and 1.5. They
+  check statuses, states and handles, that windows, desktops, tiling, pending Opens and files
+  stay as they were, that no title or window ID leaves KWin, and that a script without the
+  review action leaves the review unavailable.
 - `packages/plasmoids/org.plasmafusion.launcher/tests/commands.test.js` (build `72-launcher.sh`):
   `workspace-set:<slug>` Quick Keys, search-scope matching, and CWE-78-safe `HELPER_DIRS` dispatch.
 - `tools/device/tests/profile_io_test.py` and `packages/kcm-cpp/tests/run-settings-file.sh`: v2

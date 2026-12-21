@@ -24,7 +24,7 @@
 #                                    validate and import a v1 or v2 JSON profile
 #   plasma-fusion tiling-shortcuts [status|check <vim|arrows>|apply <vim|arrows>|clear]
 #                                    manage zero-collision shortcut presets for dynamic tiling
-#   plasma-fusion workspace-sets <list|show|save|open|remove> [OPTIONS]
+#   plasma-fusion workspace-sets <list|show|save|open|review|remove> [OPTIONS]
 #                                    manage and launch Named Workspace Sets (1–12 apps)
 #   plasma-fusion wallpaper-video fit FILE [--width W --height H]
 #                                    fit a video to this screen's pixels and frame rate, into the cache

@@ -7,12 +7,14 @@
     plasma-fusion-workspace-set show <id> [--json]
     plasma-fusion-workspace-set save <name> [--id <slug>] [--app <spec>]... [--desktop-entry]
     plasma-fusion-workspace-set open <id> [--reuse | --new] [--json]
+    plasma-fusion-workspace-set review <id> [--json]
     plasma-fusion-workspace-set remove <id>
 
 Stores named multi-app layouts in `${XDG_CONFIG_HOME:-~/.config}/plasmafusion-workspacesets.json`
 with atomic mode-0600 writes and coordinates window capture and placement with KWin's
 `plasmafusion-placement` script via separate `${XDG_CONFIG_HOME:-~/.config}/plasmafusion-workspacesets-apply.ini`
-and `plasmafusion-workspacesets-capture.ini` files.
+and `plasmafusion-workspacesets-capture.ini` files. Reviews go through a transient file in
+`$XDG_RUNTIME_DIR` and change nothing.
 """
 
 from __future__ import annotations
@@ -88,6 +90,28 @@ ALLOWED_APP_KEYS = frozenset({"desktopId", "desktop", "screen", "x", "y", "width
 
 SHORTCUT_APPLY = "Plasma Fusion: Apply Workspace Set"
 SHORTCUT_CAPTURE = "Plasma Fusion: Capture Workspace Set"
+# A separate action: a placement script from before reviews would apply anything sent to Apply.
+SHORTCUT_REVIEW = "Plasma Fusion: Review Workspace Set"
+
+REVIEW_FILE = "plasmafusion-workspacesets-review.ini"
+REVIEW_LOCK = "plasmafusion-workspacesets-review.lock"
+REVIEW_REQUEST_TTL_MS = 5000
+# KWin's reply: at most 12 slots of 8 windows each, well inside this.
+REVIEW_REPLY_RESERVE = 64 * 1024
+MAX_REVIEW_TTL_MS = 10 * 60 * 1000
+MAX_REVIEW_CANDIDATES = 8
+MAX_REVIEW_OMITTED = 10000
+REVIEW_TOKEN_RE = re.compile(r"^[0-9a-f]{24}$")
+REVIEW_HANDLE_RE = re.compile(r"^[0-9a-f]{16}$")
+REVIEW_STATUSES = frozenset({"placed", "elsewhere", "waiting", "missing", "unavailable"})
+CANDIDATE_STATES = frozenset({"movable", "tiled", "fullscreen", "multi-desktop", "held", "indistinguishable"})
+SELECTABLE_STATES = frozenset({"movable", "tiled"})
+REVIEW_UNAVAILABLE = {
+    "transport": "no private runtime directory (XDG_RUNTIME_DIR) for KWin's reply",
+    "kwin": "could not reach KWin",
+    "timeout": "KWin did not answer; after an update, log out and back in",
+    "reply": "KWin's answer did not match the review format",
+}
 
 
 # ---------- Environment & Paths ----------
@@ -1211,6 +1235,164 @@ def apply_plan_in_kwin(ws: dict[str, object], reuse: bool, env: dict[str, str] |
             time.sleep(POLL_INTERVAL_S)
 
 
+def private_runtime_dir(env: dict[str, str]) -> Path | None:
+    """$XDG_RUNTIME_DIR when it is the user's own directory that nobody else can enter."""
+    # As KWin's QStandardPaths reads it, unaltered, so both sides name the same file.
+    raw = env.get("XDG_RUNTIME_DIR", "")
+    if not raw or not os.path.isabs(raw):
+        return None
+    try:
+        st = os.lstat(raw)
+    except OSError:
+        return None
+    if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid() or st.st_mode & 0o077:
+        return None
+    return Path(raw)
+
+
+def _exact_keys(value: object, keys: frozenset[str], label: str) -> dict:
+    if not isinstance(value, dict) or set(value) != keys:
+        raise ValueError(f"{label} fields differ from the review format")
+    return value
+
+
+def _int_between(value: object, lo: int, hi: int, label: str) -> int:
+    if not _is_whole_int(value) or not lo <= value <= hi:
+        raise ValueError(f"{label} out of range")
+    return int(value)
+
+
+SLOT_KEYS = frozenset({"index", "status", "target", "candidates", "omitted"})
+TARGET_KEYS = frozenset({"display", "desktop", "displayAvailable", "desktopAvailable", "tiling"})
+CANDIDATE_KEYS = frozenset({"handle", "display", "desktop", "x", "y", "width", "height", "state"})
+
+
+def _validate_candidate(raw: object, status: str, seen: set[str]) -> dict:
+    cand = _exact_keys(raw, CANDIDATE_KEYS, "candidate")
+    state = cand["state"]
+    if not isinstance(state, str) or state not in CANDIDATE_STATES:
+        raise ValueError("unknown window state")
+    handle = cand["handle"]
+    if handle is not None:
+        if (not isinstance(handle, str) or not REVIEW_HANDLE_RE.fullmatch(handle) or handle in seen
+                or status != "elsewhere" or state not in SELECTABLE_STATES):
+            raise ValueError("handle outside the review format")
+        seen.add(handle)
+    display = cand["display"]
+    if not isinstance(display, str) or len(display) > MAX_SCREEN_LEN or CONTROL_AND_BIDI_RE.search(display):
+        raise ValueError("display name outside the review format")
+    if cand["desktop"] is not None:
+        _int_between(cand["desktop"], MIN_DESKTOP, MAX_DESKTOP, "desktop")
+    for key in ("x", "y", "width", "height"):
+        _int_between(cand[key], 0, 100, key)
+    return {key: cand[key] for key in ("handle", "display", "desktop", "x", "y", "width", "height", "state")}
+
+
+def validate_review_reply(raw: object, ws: dict[str, object], now_ms: int) -> dict[str, object]:
+    """KWin's review reply, checked field by field: nothing but statuses, display names, desktop
+    numbers, positions and opaque handles may pass, so no title or window id reaches a caller."""
+    reply = _exact_keys(raw, frozenset({"token", "expiresAtMs", "slots"}), "review")
+    if not isinstance(reply["token"], str) or not REVIEW_TOKEN_RE.fullmatch(reply["token"]):
+        raise ValueError("token outside the review format")
+    expires = _int_between(reply["expiresAtMs"], now_ms + 1, now_ms + MAX_REVIEW_TTL_MS, "expiresAtMs")
+    apps = ws["apps"]
+    assert isinstance(apps, list)
+    if not isinstance(reply["slots"], list) or len(reply["slots"]) != len(apps):
+        raise ValueError("slot count differs from the set")
+    slots: list[dict[str, object]] = []
+    for index, (raw_slot, app) in enumerate(zip(reply["slots"], apps)):
+        slot = _exact_keys(raw_slot, SLOT_KEYS, "slot")
+        if slot["index"] != index or isinstance(slot["index"], bool):
+            raise ValueError("slot order differs from the set")
+        status = slot["status"]
+        if not isinstance(status, str) or status not in REVIEW_STATUSES:
+            raise ValueError("unknown slot status")
+        target = _exact_keys(slot["target"], TARGET_KEYS, "target")
+        if target["display"] != app["screen"] or target["desktop"] != app["desktop"] or isinstance(target["desktop"], bool):
+            raise ValueError("target differs from the set")
+        if not all(isinstance(target[k], bool) for k in ("displayAvailable", "desktopAvailable", "tiling")):
+            raise ValueError("target flags outside the review format")
+        if (status == "unavailable") == (target["displayAvailable"] and target["desktopAvailable"]):
+            raise ValueError("availability differs from the status")
+        raw_candidates = slot["candidates"]
+        if not isinstance(raw_candidates, list) or len(raw_candidates) > MAX_REVIEW_CANDIDATES:
+            raise ValueError("candidates outside the review format")
+        if status == "placed" and raw_candidates:
+            raise ValueError("a placed slot offers no windows")
+        seen: set[str] = set()
+        candidates = [_validate_candidate(c, status, seen) for c in raw_candidates]
+        slots.append({
+            "index": index,
+            "app": app["desktopId"],
+            "status": status,
+            "target": {k: target[k] for k in ("display", "desktop", "displayAvailable", "desktopAvailable", "tiling")},
+            "candidates": candidates,
+            "omitted": _int_between(slot["omitted"], 0, MAX_REVIEW_OMITTED, "omitted"),
+        })
+    return {"token": reply["token"], "expiresAtMs": expires, "slots": slots}
+
+
+def review_in_kwin(ws: dict[str, object], env: dict[str, str] | None = None) -> tuple[dict[str, object] | None, str]:
+    """Ask the placement script how the set stands now. Returns (review, "") or (None, reason)."""
+    env_map = dict(os.environ) if env is None else dict(env)
+    runtime = private_runtime_dir(env_map)
+    if runtime is None:
+        return None, "transport"
+    apps = ws["apps"]
+    assert isinstance(apps, list)
+    ipc_apps: list[dict[str, object]] = []
+    for app in apps:
+        entry = dict(app)
+        wm_class = _desktop_startup_wm_class(str(app["desktopId"]), env_map)
+        if wm_class:
+            entry["wmClass"] = wm_class
+        ipc_apps.append(entry)
+    nonce = secrets.token_hex(12)
+    request = json.dumps(
+        {"nonce": nonce, "id": ws["id"], "expiresAtMs": int(time.time() * 1000) + REVIEW_REQUEST_TTL_MS,
+         "apps": ipc_apps},
+        separators=(",", ":"),
+        ensure_ascii=True,
+    )
+    payload = encode_qsettings_value(request)
+    if len(payload) + REVIEW_REPLY_RESERVE > MAX_IPC_BYTES:
+        raise ValueError("workspace set is too large to review; shorten its desktop IDs")
+    try:
+        with _ipc_lock(runtime / REVIEW_LOCK):
+            return _review_exchange(runtime / REVIEW_FILE, nonce, payload, ws, env_map)
+    except (OSError, ValueError):
+        return None, "transport"
+
+
+def _review_exchange(ipc: Path, nonce: str, payload: str, ws: dict[str, object],
+                     env_map: dict[str, str]) -> tuple[dict[str, object] | None, str]:
+    try:
+        try:
+            write_ipc_section(ipc, "Review", {"Nonce": nonce, "Payload": payload})
+        except (OSError, ValueError):
+            return None, "transport"
+        if not invoke_kwin_shortcut(SHORTCUT_REVIEW, env_map):
+            return None, "kwin"
+        deadline = time.monotonic() + APPLY_ACK_TIMEOUT_S
+        while True:
+            try:
+                section = read_ipc_sections(ipc).get("Review", {})
+                if section.get("ReplyNonce", "").strip() == nonce and "Reply" in section:
+                    reply = json.loads(decode_qsettings_value(section["Reply"]))
+                    return validate_review_reply(reply, ws, int(time.time() * 1000)), ""
+            except (ValueError, RecursionError):
+                return None, "reply"
+            if time.monotonic() >= deadline:
+                return None, "timeout"
+            time.sleep(POLL_INTERVAL_S)
+    finally:
+        # The handles in the reply are only for this caller; KWin's copy expires on its own.
+        try:
+            ipc.unlink()
+        except OSError:
+            pass
+
+
 # ---------- CLI Subcommands ----------
 
 def cmd_list(args: argparse.Namespace) -> int:
@@ -1366,6 +1548,62 @@ def cmd_open(args: argparse.Namespace) -> int:
     return 1 if failures else 0
 
 
+def _review_text(set_id: str, review: dict[str, object]) -> str:
+    seconds = max(0, (int(review["expiresAtMs"]) - int(time.time() * 1000)) // 1000)
+    lines = [f"Workspace set '{set_id}', review valid for {seconds} s:"]
+    for slot in review["slots"]:  # type: ignore[union-attr]
+        target = slot["target"]
+        status = slot["status"]
+        if not target["displayAvailable"]:
+            status += " (display missing)"
+        elif not target["desktopAvailable"]:
+            status += " (desktop missing)"
+        if target["tiling"]:
+            status += " (automatic tiling)"
+        display = target["display"] or "any display"
+        lines.append(f"  {slot['index'] + 1}. {slot['app']} on {display}, desktop {target['desktop']}: {status}")
+        for cand in slot["candidates"]:
+            where = f"desktop {cand['desktop']}" if cand["desktop"] is not None else "several desktops"
+            handle = f" [{cand['handle']}]" if cand["handle"] else ""
+            lines.append(f"     {cand['display'] or 'no display'}, {where}, at {cand['x']},{cand['y']} "
+                         f"{cand['width']}x{cand['height']}%: {cand['state']}{handle}")
+        if slot["omitted"]:
+            lines.append(f"     and {slot['omitted']} more")
+    return "\n".join(lines) + "\n"
+
+
+def cmd_review(args: argparse.Namespace) -> int:
+    if not is_valid_set_id(args.id):
+        sys.stderr.write(f"plasma-fusion-workspace-set: invalid workspace set id: {args.id!r}\n")
+        return 2
+    try:
+        store = load_store()
+    except ValueError as exc:
+        sys.stderr.write(f"plasma-fusion-workspace-set: {exc}\n")
+        return 1
+    sets = store["sets"]
+    assert isinstance(sets, list)
+    found = next((s for s in sets if s["id"] == args.id), None)
+    if found is None:
+        sys.stderr.write(f"plasma-fusion-workspace-set: workspace set not found: {args.id}\n")
+        return 1
+    try:
+        review, reason = review_in_kwin(found)
+    except ValueError as exc:
+        sys.stderr.write(f"plasma-fusion-workspace-set: {exc}\n")
+        return 1
+    if review is None:
+        if args.json:
+            print(json.dumps({"available": False, "reason": reason}))
+        sys.stderr.write(f"plasma-fusion-workspace-set: review unavailable: {REVIEW_UNAVAILABLE[reason]}\n")
+        return 1
+    if args.json:
+        print(json.dumps({"available": True, "set": found["id"], **review}))
+    else:
+        sys.stdout.write(_review_text(str(found["id"]), review))
+    return 0
+
+
 def cmd_remove(args: argparse.Namespace) -> int:
     if not is_valid_set_id(args.id):
         sys.stderr.write(f"plasma-fusion-workspace-set: invalid workspace set id: {args.id!r}\n")
@@ -1437,6 +1675,15 @@ def build_parser() -> argparse.ArgumentParser:
     mode.add_argument("--new", action="store_true", help="Launch all apps without repositioning existing windows")
     p_open.set_defaults(func=cmd_open)
 
+    p_review = sub.add_parser(
+        "review",
+        help="Show how a saved workspace set stands now, without launching or moving anything",
+        allow_abbrev=False,
+    )
+    p_review.add_argument("id", help="Workspace set ID slug")
+    p_review.add_argument("--json", action="store_true", help="Report slot statuses and short-lived window handles as JSON")
+    p_review.set_defaults(func=cmd_review)
+
     p_rm = sub.add_parser(
         "remove",
         help="Remove a saved workspace set and its optional desktop entry",
@@ -1455,7 +1702,7 @@ def main(argv: list[str] | None = None) -> int:
         parser.error(f"unexpected argument: {raw[1]}")
     if raw and raw[0].startswith("-") and raw[0] not in ("-h", "--help"):
         parser.error(f"unrecognized arguments: {' '.join(raw)}")
-    if len(raw) >= 2 and raw[0] in ("list", "show", "save", "open", "remove"):
+    if len(raw) >= 2 and raw[0] in ("list", "show", "save", "open", "review", "remove"):
         rest = raw[1:]
         before_dd = rest[: rest.index("--")] if "--" in rest else rest
         if ("-h" in before_dd or "--help" in before_dd) and len(rest) > 1:
