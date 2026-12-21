@@ -120,6 +120,8 @@ FocusScope {
         dark: content.dark
     }
 
+    readonly property color surfaceColor: dark ? Qt.rgba(22 / 255, 27 / 255, 44 / 255, 0.94)
+                                               : Qt.rgba(246 / 255, 248 / 255, 253 / 255, 0.96)
     readonly property color ink: dark ? "#e8ebf4" : "#141827"
     readonly property color secondaryInk: dark ? "#a3abc2" : "#454d63"
     readonly property color dangerInk: dark ? "#ff8a8f" : "#b3262e"
@@ -150,6 +152,24 @@ FocusScope {
     function focusPicker(): void {
         if (canPick) {
             addFiles.forceActiveFocus(Qt.ShortcutFocusReason);
+        }
+    }
+
+    function revealFocus(button: Item): void {
+        if (!bodyScroller.interactive) {
+            return;
+        }
+        for (let p = button.parent; p && p !== content; p = p.parent) {
+            if (p === bodyCol) {
+                const y = button.mapToItem(bodyCol, 0, 0).y;
+                // Leave room for the two-pixel focus ring.
+                if (y - 2 < bodyScroller.contentY) {
+                    bodyScroller.contentY = Math.max(0, y - 2);
+                } else if (y + button.height + 2 > bodyScroller.contentY + bodyScroller.height) {
+                    bodyScroller.contentY = y + button.height + 2 - bodyScroller.height;
+                }
+                return;
+            }
         }
     }
 
@@ -282,6 +302,7 @@ FocusScope {
         }
 
         activeFocusOnTab: visible && enabled
+        onActiveFocusChanged: if (activeFocus) content.revealFocus(btn)
         Accessible.role: Accessible.Button
         Accessible.name: btn.accessibleName.length > 0 ? btn.accessibleName : btn.label
         Accessible.onPressAction: if (btn.enabled) btn.clicked()
@@ -359,6 +380,7 @@ FocusScope {
         }
 
         activeFocusOnTab: visible && enabled
+        onActiveFocusChanged: if (activeFocus) content.revealFocus(iconBtn)
         Accessible.role: Accessible.Button
         Accessible.name: iconBtn.accessibleName
         Accessible.onPressAction: iconBtn.clicked()

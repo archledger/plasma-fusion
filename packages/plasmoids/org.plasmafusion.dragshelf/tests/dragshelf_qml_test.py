@@ -495,6 +495,18 @@ Window {
         return out;
     }
 
+    function rowFocusVisible(): bool {
+        const button = win.activeFocusItem;
+        if (!button || !["revealItemButton", "removeItemButton"].includes(button.objectName)) return false;
+        for (let p = button.parent; p; p = p.parent) {
+            if (p instanceof Flickable) {
+                const y = button.mapToItem(p, 0, 0).y;
+                return y >= 2 && y + button.height + 2 <= p.height;
+            }
+        }
+        return false;
+    }
+
     function plainTextReport(): string {
         const out = [];
         const texts = findAll(shelf, i => i instanceof Text && i.text.indexOf("<") >= 0, []);
@@ -950,6 +962,21 @@ def test_content(ui_dir, i18n):
             f"quickActionsRow fits inside maxHeight without bottom clipping ({hb})",
         )
 
+        for start, key, modifier in (("addFolderButton", Qt.Key_Tab, Qt.NoModifier),
+                                     ("revealAllButton", Qt.Key_Backtab, Qt.ShiftModifier)):
+            shelf.findChild(QQuickItem, start).forceActiveFocus(Qt.TabFocusReason)
+            focused = []
+            for _ in range(40):
+                QTest.keyClick(h, key, modifier)
+                QTest.qWait(10)
+                button = h.activeFocusItem()
+                if button and button.objectName() in ("revealItemButton", "removeItemButton"):
+                    focused.append(h.rowFocusVisible())
+                    if len(focused) == 32:
+                        break
+            check(len(focused) == 32 and all(focused),
+                  f"Tabbing from {start} keeps all row controls and focus rings visible ({sum(focused)}/32)")
+
         h.deleteLater()
         QCoreApplication.sendPostedEvents(h, QEvent.DeferredDelete)
     finally:
@@ -1050,6 +1077,7 @@ def _build_main_harness(pkg_dir, home_dir):
     harness_path.write_text(
         "import QtQuick\n"
         "import QtQuick.Window\n"
+        "import QtQuick.Dialogs as Dialogs\n"
         "import org.kde.plasma.plasmoid\n"
         "import org.kde.plasma.core as PlasmaCore\n"
         "Window {\n"
@@ -1073,6 +1101,7 @@ def _build_main_harness(pkg_dir, home_dir):
         "        viewLoader.height = height = 340;\n"
         "    }\n"
         "    function triggerShortcut(): void { Plasmoid.activated(); }\n"
+        "    function multiSelect(dialog: QtObject): bool { return dialog.fileMode === Dialogs.FileDialog.OpenFiles; }\n"
         "    function chipHeight(): real { return chip ? chip.height : -1; }\n"
         "    function expectedChipHeight(): real { return representation ? representation.chipHeight : -1; }\n"
         "    function setScreenGeometry(sx: real, sy: real, sw: real, sh: real, ax: real, ay: real, aw: real, ah: real): void {\n"
@@ -1110,8 +1139,18 @@ def test_desktop_picker(harness, root, pocket, invocations, home_dir):
     if not add or not folder:
         return
     zone = view.findChild(QQuickItem, "emptyDropZone")
-    check(zone.mapToScene(QPointF(0, zone.height())).y() >= harness.height() - 1,
-          "The empty drop target extends to the bottom of the desktop widget")
+    # Plasma's desktop style can stay dark when the user switches to a light color scheme.
+    content = view.findChild(QQuickItem, "desktopShelfContent")
+    ink = content.property("ink")
+    harness.setColor(ink)
+    QTest.qWait(80)
+    image = harness.grabWindow()
+    background = image.pixelColor(round(4 * image.devicePixelRatio()), image.height() // 2)
+    check(abs(ink.lightnessF() - background.lightnessF()) > 0.6,
+          "Desktop text stays readable against a conflicting desktop background")
+    check(abs(zone.mapToItem(content, QPointF(0, zone.height())).y() - content.height()) <= 0.5
+          and content.height() >= harness.height() - 24,
+          "The empty drop target fills the widget down to the bottom inset")
     check(len(invocations()) == start, "The empty desktop shelf starts no helpers")
     device = QTest.createTouchDevice()
     for button, dialog_name in ((folder, "shelfFolderDialog"), (add, "shelfFilesDialog")):
@@ -1140,6 +1179,7 @@ def test_desktop_picker(harness, root, pocket, invocations, home_dir):
     wait_for(lambda: len(js_val(root, "stagedItems")) == 1, "Desktop file selection reaches inspect")
     wait_for(lambda: ["send-targets"] in invocations()[start:], "Desktop targets are discovered")
     check(not pocket.property("actuallyOpen"), "Desktop staging discovers actions in place")
+    folder.forceActiveFocus(Qt.TabFocusReason)
     harness.triggerShortcut()
     QTest.qWait(160)
     check(add.hasActiveFocus() and not pocket.property("actuallyOpen"),
@@ -1252,6 +1292,15 @@ def test_end_to_end(pkg_dir, i18n):
             harness.triggerShortcut()
             QTest.qWait(120)
             check(pocket.property("actuallyOpen") is False, "Plasmoid.activated closes pocket")
+
+            pocket.open(True)
+            check(root.handleChipDragEnter(True), "A chip drag starts during the focus delay")
+            QTest.qWait(150)
+            check(not pocket.property("focusWanted"), "Delayed activation leaves focus flags alone during a chip drag")
+            pocket.requestClose()
+            check(pocket.property("actuallyOpen"), "Closing is deferred while the chip owns the drag")
+            root.handleChipDragLeave()
+            wait_for(lambda: not pocket.property("actuallyOpen"), "Deferred close completes after the chip drag")
 
             # 3a. Hovering non-file:// Chrome drags (web links, tabs, images, chrome://, data:) over
             # the top-bar chip DropArea must NOT light up the chip or open ShelfPocket.
@@ -1676,6 +1725,8 @@ def test_real_helper_integration(pkg_dir, helper_path, i18n):
                     dialog = content.findChild(QObject, name)
                     if dialog is None:
                         continue
+                    if button == add:
+                        check(harness.multiSelect(dialog), "Add files opens in multiple selection mode")
                     dialog.reject()
                     QTest.qWait(150)
                     check(button.hasActiveFocus() and pocket.property("actuallyOpen")
@@ -1706,6 +1757,15 @@ def test_real_helper_integration(pkg_dir, helper_path, i18n):
                 items = js_val(root, "stagedItems")
                 check([i["path"] for i in items] == [str(mixed_file), str(photo), str(other)]
                       and items[-1]["isDir"], "Real picker selections preserve escaping, order and a single folder entry")
+
+                for window, point in ((pocket, QPointF(75, 80)), (harness, QPointF(150, 20))):
+                    generation = root.property("metaGeneration")
+                    urls = [photo.as_uri()]
+                    check(send_drag_enter(window, point, urls) and send_drop(window, point, urls),
+                          "A selected file with a trailing space can also be dropped")
+                    wait_for(lambda: root.property("metaGeneration") > generation, "Duplicate drop inspected")
+                    check(js_val(root, "stagedItems") == items,
+                          "Dropping the picked file again does not stage its similarly named neighbor")
 
                 add.forceActiveFocus(Qt.TabFocusReason)
                 QTest.keyClick(pocket, Qt.Key_Return)

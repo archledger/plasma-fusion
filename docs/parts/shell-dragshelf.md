@@ -42,13 +42,15 @@ it runs zero helper processes, zero D-Bus probes, and zero network traffic.
 
 - **Add files… and Add folder…:** choose multiple files or a single folder. Both the pocket and
   the desktop widget use the same controls. Only acceptance forwards URLs to `stageUris`, which
-  checks local paths and merges them under the same item limit as a drop. The picker encodes
-  whitespace before URI-list processing so a trailing space cannot change the selected path.
+  checks local paths and merges them under the same item limit as a drop. `extractDropUris`
+  encodes whitespace from both sources so a trailing space cannot change the selected path.
   Cancel returns keyboard focus without modifying the list. The chooser cannot start during a
   drag. The dialog module loads on demand so dragging still works if it is missing.
 - **Desktop placement:** on a planar desktop the widget shows the shelf directly. Its shortcut
   focuses **Add files…**. It accepts the same local drops as the panel icon and keeps the
-  actions in the widget. Each widget has its own list.
+  actions in the widget. Each widget has its own list. Both views use the same background and
+  text palette even if the desktop style differs from the color scheme. Tabbing through a long
+  list scrolls each focused action into view.
 - **Top-bar chip (`main.qml`):** 22 px scaled pill (`FusionMetrics.px(22)`, matching Live Chips)
   accepting local `file://` `text/uri-list` drops (`Shelf.hasFileUrl(drag.urls)` in `DropArea`
   `onEntered` on both the chip and `ShelfPocket` rejects pure web link, tab, image, `chrome://`, and
@@ -88,6 +90,7 @@ over it, or deliver a stale `wl_data_device.drop` after `dragLeave`:
 1. **Deferred hide during active drag:** `ShelfPocket.visible` binds `actuallyOpen || shown > 0 ||
    containsDrag`, and `requestClose()` delegates to `Shelf.requestHide()`. If a drag is hovering,
    hiding is deferred until `dragLeave` or `drop` completes and `settleHideTimer` (180 ms) expires.
+   A drag over the panel icon also defers closing and prevents delayed focus changes.
    Re-entering the pocket before the timer expires cancels the deferred hide.
 2. **No flag flips while hovering:** `focusWanted` is never toggled while `containsDrag` is true.
 3. **Orphaned-drop guard:** Both the top-bar chip (`chipDragState`) and the pocket (`dragState`)

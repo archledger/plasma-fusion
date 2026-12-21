@@ -48,6 +48,14 @@ PlasmaCore.Dialog {
     property bool actuallyOpen: false
     onActuallyOpenChanged: if (!actuallyOpen) shelfContent.pickerButton = null
     property bool chipDragHover: false
+    readonly property bool dragHovering: containsDrag || chipDragHover
+    onChipDragHoverChanged: {
+        if (chipDragHover) {
+            settleHideTimer.stop();
+        } else if (dragState.hideDeferred && !containsDrag) {
+            settleHideTimer.restart();
+        }
+    }
     // Explicit DnD state machine from shelf.js (survives KWin pre-#62 orphaned drops).
     property var dragState: Shelf.createDragState()
     readonly property bool containsDrag: pocketDrop.containsDrag || Boolean(dragState.dragActive)
@@ -117,13 +125,13 @@ PlasmaCore.Dialog {
         actuallyOpen = true;
         fit();
         Qt.callLater(pocket.fit);
-        if (withFocus && !containsDrag) {
+        if (withFocus && !dragHovering) {
             takeFocusTimer.restart();
         }
     }
 
     function requestClose(): void {
-        const res = Shelf.requestHide(dragState, pocketDrop.containsDrag);
+        const res = Shelf.requestHide(dragState, dragHovering);
         dragState = res.state;
         if (!res.hideNow) {
             console.debug(log, "dragshelf: deferring pocket hide while drag is active");
@@ -177,10 +185,12 @@ PlasmaCore.Dialog {
     onFocusWantedChanged: {
         fit();
         Qt.callLater(pocket.fit);
-        if (focusWanted && !shelfContent.picking) {
+        if (focusWanted) {
             Qt.callLater(() => {
-                pocket.requestActivate();
-                shelfContent.forceActiveFocus();
+                if (pocket.actuallyOpen && pocket.focusWanted && !pocket.dragHovering && !shelfContent.picking) {
+                    pocket.requestActivate();
+                    shelfContent.forceActiveFocus();
+                }
             });
         }
     }
@@ -214,7 +224,7 @@ PlasmaCore.Dialog {
             interval: Math.max(10, pocket.focusDelayMs)
             repeat: false
             onTriggered: {
-                if (pocket.actuallyOpen && !pocket.containsDrag) {
+                if (pocket.actuallyOpen && !pocket.dragHovering) {
                     pocket.focusWanted = true;
                 }
             }
@@ -240,8 +250,7 @@ PlasmaCore.Dialog {
             objectName: "shelfPocketSurface"
             anchors.fill: parent
             radius: 16
-            color: pocket.dark ? Qt.rgba(22 / 255, 27 / 255, 44 / 255, 0.94)
-                               : Qt.rgba(246 / 255, 248 / 255, 253 / 255, 0.96)
+            color: shelfContent.surfaceColor
             border.width: pocket.containsDrag ? 1.5 : pocket.metrics.hairline
             border.color: pocket.containsDrag
                 ? pocketAccent.accent
@@ -267,7 +276,7 @@ PlasmaCore.Dialog {
                 anchors.fill: parent
                 Accessible.ignored: true
                 onPressed: mouse => {
-                    if (!pocket.focusWanted && !pocket.containsDrag) {
+                    if (!pocket.focusWanted && !pocket.dragHovering) {
                         pocket.focusWanted = true;
                     }
                     mouse.accepted = false;
@@ -291,14 +300,14 @@ PlasmaCore.Dialog {
                 busy: pocket.busy
                 statusMessage: pocket.statusMessage
                 statusError: pocket.statusError
-                dragHovering: pocket.containsDrag || pocket.chipDragHover
+                dragHovering: pocket.dragHovering
                 autoClearOnDragOut: pocket.autoClearOnDragOut
                 maxHeight: pocket.maxContentHeight
                 showCloseButton: true
 
                 onCloseRequested: pocket.requestClose()
                 onPickingChanged: {
-                    if (picking && !pocket.containsDrag) {
+                    if (picking && !pocket.dragHovering) {
                         takeFocusTimer.stop();
                         pocket.focusWanted = true;
                     }

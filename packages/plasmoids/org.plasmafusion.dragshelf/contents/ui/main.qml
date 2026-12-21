@@ -536,7 +536,7 @@ PlasmoidItem {
         onSendLocalSendRequested: paths => root.sendLocalSend(paths)
     }
 
-    Plasmoid.backgroundHints: desktopMode ? PlasmaCore.Types.StandardBackground : PlasmaCore.Types.NoBackground
+    Plasmoid.backgroundHints: PlasmaCore.Types.NoBackground
     Plasmoid.status: pocket.actuallyOpen ? PlasmaCore.Types.RequiresAttentionStatus : PlasmaCore.Types.ActiveStatus
     Plasmoid.icon: "folder-drag-accept"
     preferredRepresentation: desktopMode ? fullRepresentation : compactRepresentation
@@ -681,8 +681,13 @@ PlasmoidItem {
     }
 
     // Leave room for file rows when the initially empty desktop widget fills up.
-    fullRepresentation: Item {
+    fullRepresentation: Rectangle {
         id: fullRoot
+        // The desktop style and the application color scheme can be changed independently.
+        color: fullContent.surfaceColor
+        radius: 16
+        border.width: root.chipDragHover ? 1.5 : m.hairline
+        border.color: root.chipDragHover ? accent.accent : fullContent.subtleBorder
         implicitWidth: fullContent.preferredWidth + m.px(24)
         implicitHeight: m.px(420)
         Layout.minimumWidth: m.px(280)
@@ -692,8 +697,10 @@ PlasmoidItem {
 
         ShelfContent {
             id: fullContent
+            objectName: "desktopShelfContent"
             anchors.fill: parent
-            maxHeight: fullRoot.height
+            anchors.margins: m.px(12)
+            maxHeight: height
             dragHovering: root.chipDragHover
             metrics: m
             motion: motionTokens
