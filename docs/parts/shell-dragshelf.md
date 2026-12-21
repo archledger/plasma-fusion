@@ -24,11 +24,12 @@ it runs zero helper processes, zero D-Bus probes, and zero network traffic.
 | Path | What |
 |---|---|
 | `packages/dragshelf/plasma-fusion-dragshelf` | Local-first helper CLI (`inspect`, `list-actions`, `run-action`, `builtin zip`, `send-targets`, `send-kdeconnect`, `send-localsend`), installed to `<LIBEXECDIR>/plasma-fusion/` |
-| `packages/dragshelf/tests/dragshelf_test.py` | 24-test helper unit and integration suite (URI validation, XDG service menus, shell-free `Exec=` expansion, ZIP hardening, send targets) |
+| `packages/dragshelf/tests/dragshelf_test.py` | Helper unit and integration suite (URI validation, XDG service menus, shell-free `Exec=` expansion, ZIP hardening, send targets) |
 | `packages/plasmoids/org.plasmafusion.dragshelf/metadata.json` | `Plasma/Applet` metadata (`org.plasmafusion.dragshelf`) |
 | `.../contents/ui/main.qml` | Top-bar 22 px DropArea chip, `Plasmoid.activated` shortcut toggle, `hoverActivateTimer`, D-Bus `FileManager1.ShowItems` / Klipper calls, and helper orchestration |
 | `.../contents/ui/ShelfPocket.qml` | Floating `PlasmaCore.Dialog` pocket (`CriticalNotification`, `Floating`, `NoBackground`, no `visualParent`), `focusWanted` flag switching with `fit()`, and KWin 6.8.4 DnD survival |
-| `.../contents/ui/ShelfContent.qml` | Staged file list with thumbnails, outgoing `Drag.Automatic` handles (`text/uri-list`), built-in quick actions, grouped Dolphin service actions, and KDE Connect / LocalSend targets |
+| `.../contents/ui/ShelfContent.qml` | File and folder controls, staged file list with thumbnails, outgoing `Drag.Automatic` handles (`text/uri-list`), built-in quick actions, grouped Dolphin service actions, and KDE Connect / LocalSend targets |
+| `.../contents/ui/ShelfPicker.qml` | On-demand Qt Quick file and folder dialogs for the pocket and desktop widget |
 | `.../contents/ui/Exec.qml` | Serial-tagged `plasma5support` `executable` runner with per-command 12 s watchdog and `org.plasmafusion.dragshelf` `LoggingCategory` |
 | `.../contents/ui/ConfigGeneral.qml` | Settings page bound to `contents/config/main.xml` (`maxItems`, `pocketEdge`, `openOnDrop`, `autoClearOnDragOut`) |
 | `.../contents/code/shelf.js` | Pure state machine, CWE-78-safe command builders (`shellQuote`), RFC 2483 `text/uri-list` helpers, and KWin DnD state machine (no QML) |
@@ -39,6 +40,18 @@ it runs zero helper processes, zero D-Bus probes, and zero network traffic.
 
 ## Architecture and interaction flow
 
+- **Add files… and Add folder…:** choose multiple files or a single folder. Both the pocket and
+  the desktop widget use the same controls. Only acceptance forwards URLs to `stageUris`, which
+  checks local paths and merges them under the same item limit as a drop. `extractDropUris`
+  encodes whitespace from both sources so a trailing space cannot change the selected path.
+  Cancel returns keyboard focus without modifying the list. The chooser cannot start during a
+  drag. The dialog module loads on demand so dragging still works if it is missing.
+- **Desktop placement:** on a planar desktop the widget shows the shelf directly. Its shortcut
+  focuses **Add files…** and, when items are staged, refreshes service actions and sharing targets
+  without starting helpers while empty. It accepts the same local drops as the panel icon and keeps
+  the actions in the widget. Each widget has its own list. Both views use the same background and
+  text palette even if the desktop style differs from the color scheme. Tabbing through a long
+  list scrolls each focused action into view.
 - **Top-bar chip (`main.qml`):** 22 px scaled pill (`FusionMetrics.px(22)`, matching Live Chips)
   accepting local `file://` `text/uri-list` drops (`Shelf.hasFileUrl(drag.urls)` in `DropArea`
   `onEntered` on both the chip and `ShelfPocket` rejects pure web link, tab, image, `chrome://`, and
@@ -58,10 +71,10 @@ it runs zero helper processes, zero D-Bus probes, and zero network traffic.
   `text/uri-list` (`file://...\r\n`). While `draggingOut` is true, DropAreas on both the pocket and
   top-bar chip reject self-drops. When `autoClearOnDragOut` is enabled, successfully accepted drops
   (`dropAction !== Qt.IgnoreAction`) remove the dragged items from the shelf.
-- **Idle zero-work behavior:** While idle (pocket closed with no drop, or pocket open while empty),
+- **Idle zero-work behavior:** While idle (pocket closed with no drop, or an empty shelf),
   zero helper commands, zero D-Bus queries, and zero network operations execute. Dropping files onto
   a closed top-bar chip starts `inspect` immediately before opening the pocket; `list-actions` and
-  `send-targets` run only when the pocket is open with at least one staged item; closing the pocket
+  `send-targets` run only for an open pocket or desktop shelf with staged items. Closing the pocket
   or mutating the selection advances generation counters so in-flight metadata replies are discarded
   on arrival (without killing already-started helper processes).
 - **Built-in local actions:** **Reveal in Dolphin** calls `org.freedesktop.FileManager1.ShowItems`
@@ -78,6 +91,7 @@ over it, or deliver a stale `wl_data_device.drop` after `dragLeave`:
 1. **Deferred hide during active drag:** `ShelfPocket.visible` binds `actuallyOpen || shown > 0 ||
    containsDrag`, and `requestClose()` delegates to `Shelf.requestHide()`. If a drag is hovering,
    hiding is deferred until `dragLeave` or `drop` completes and `settleHideTimer` (180 ms) expires.
+   A drag over the panel icon also defers closing and prevents delayed focus changes.
    Re-entering the pocket before the timer expires cancels the deferred hide.
 2. **No flag flips while hovering:** `focusWanted` is never toggled while `containsDrag` is true.
 3. **Orphaned-drop guard:** Both the top-bar chip (`chipDragState`) and the pocket (`dragState`)
@@ -166,14 +180,16 @@ warnings (helper stderr / watchdog timeouts) are logged.
 
 ## Tests
 
-- `packages/dragshelf/tests/dragshelf_test.py` (CI `build` Arch + Fedora): 24 unit and integration
+- `packages/dragshelf/tests/dragshelf_test.py` (CI `build` Arch + Fedora): unit and integration
   tests covering URI normalization, MIME detection, XDG Service Menu precedence/matching/escaping,
-  ZIP bounds and symlink refusal, and `send-targets` / `send-kdeconnect` / `send-localsend`.
+  ZIP bounds and symlink refusal, and `send-targets` / `send-kdeconnect` / `send-localsend`,
+  including a file that disappears between selection and sharing.
 - `packages/plasmoids/org.plasmafusion.dragshelf/tests/shelf.test.js` (node, `76-dragshelf.sh` & CI
   `build`): 17 checks for command builders, JSON reply parsers, RFC 2483 URI lists, local `file://`
   URL detection (`hasFileUrl`), state merging, pocket positioning, and the KWin DnD state machine.
 - `packages/plasmoids/org.plasmafusion.dragshelf/tests/dragshelf_qml_test.py` (offscreen Qt on a
-  private D-Bus bus, CI `build`): 105 checks covering `Exec.qml` (serial tagging, 12 s watchdog,
+  private D-Bus bus, CI `build`): covers keyboard and touch selection, cancellation and focus,
+  desktop placement, mixed picker and drop batches, `Exec.qml` (serial tagging, 12 s watchdog,
   category-only logging), `ShelfPocket.qml` (CriticalNotification/Floating/NoBackground, edge
   placement, `fit()` recovery, deferred hide, orphaned drop, self-drop, and `DropArea` `file://`
   filtering), `ShelfContent.qml` (`Text.PlainText` markup immunity, `Drag.Automatic` CRLF MIME data,

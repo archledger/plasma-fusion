@@ -321,6 +321,14 @@ check(() => {
         extractDropUris(["file:///tmp/a.txt", "file:///tmp/b.txt", "file:///tmp/a.txt", "", "file:///bad\0"]),
         ["file:///tmp/a.txt", "file:///tmp/b.txt"]
     );
+    assert.deepStrictEqual(
+        extractDropUris(["file:///tmp/report.txt "]),
+        ["file:///tmp/report.txt%20"]
+    );
+    assert.deepStrictEqual(
+        extractDropUris(["file:///tmp/report.txt ", "file:///tmp/report.txt%20", "file:///tmp/report.txt"]),
+        ["file:///tmp/report.txt%20", "file:///tmp/report.txt"]
+    );
     // Qt QVariantList / QList<QUrl> array-like sequences (Array.isArray === false in QJSEngine).
     assert.deepStrictEqual(
         extractDropUris({ 0: "file:///tmp/seq1.txt", 1: "file:///tmp/seq2.txt", length: 2 }),

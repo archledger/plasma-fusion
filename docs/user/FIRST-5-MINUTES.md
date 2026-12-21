@@ -57,12 +57,15 @@ To keep a different window above other apps on every desktop, bind
 
 ## Collect files on the Drag Shelf
 
-Drag local files or folders from Dolphin onto the folder icon near the
-right end of the top bar. Drop another selection from a different folder
-or workspace. Use **Drag all** to take the batch to another app, **Copy Paths**
-for a text list, or **Create ZIP** to put an archive beside the first item
-and add it to the shelf. Choose a KDE Connect or LocalSend target to send
-the files if one is available.
+Open the folder icon near the right end of the top bar. Choose **Add files…**
+to select several local files or **Add folder…** to add a folder as one item.
+Repeat from another location to build your list. You can also drop items
+from Dolphin onto the icon or the desktop widget.
+
+Use **Drag all** to take the batch to another app, **Copy Paths** for a text
+list, or **Create ZIP** to put an archive beside the first item and add it
+to the shelf. Adding items keeps them local. To share files, choose an
+available KDE Connect device or open LocalSend and select a destination.
 
 ![Five items on the Drag Shelf with Drag all, Copy Paths and Create ZIP](../assets/screenshots/drag-shelf.webp)
 
