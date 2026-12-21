@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Wisbendji Fimerlus <archledger236@gmail.com>
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import QtQuick.Layouts
 import org.kde.kirigami as Kirigami
@@ -23,6 +25,7 @@ RowLayout {
     // Keep awake: its time left (Chips.timeLeft) while a timed Keep awake runs
     required property bool keepAwakeOn
     required property var keepAwakeLeft
+    property string quietText: ""
     required property bool panelOpen
     // Paired phone batteries: [{ name, percent, charging, source }]
     property var phoneBatteries: []
@@ -30,12 +33,14 @@ RowLayout {
     signal capsuleClicked()
     signal stopRecording()
     signal keepAwakeClicked()
+    signal quietClicked()
     signal phoneClicked()
 
     // Test hook: where the chips are on the screen, once the panel has laid them out.
     function report(): string {
         const parts = [];
-        for (const [name, item] of [["phone", phoneChip], ["keepawake", keepAwakeChip], ["stop", stopButton], ["capsule", capsuleChip]]) {
+        for (const [name, item] of [["phone", phoneChip], ["quiet", quietChip], ["keepawake", keepAwakeChip],
+                                    ["stop", stopButton], ["capsule", capsuleChip]]) {
             if (item.visible && item.width > 0) {
                 const g = item.mapToGlobal(0, 0);
                 parts.push(name + " " + Math.round(g.x) + "," + Math.round(g.y) + " " + Math.round(item.width) + "x" + Math.round(item.height));
@@ -48,6 +53,7 @@ RowLayout {
     readonly property Item phoneItem: phoneChip
     readonly property Item capsuleItem: capsuleChip
     readonly property Item keepAwakeItem: keepAwakeChip
+    readonly property Item quietItem: quietChip
     readonly property Item stopItem: stopButton
     readonly property color ink: Kirigami.Theme.textColor
     readonly property real chipHeight: metrics.px(22)
@@ -158,37 +164,39 @@ RowLayout {
         }
     }
 
-    // ---- Keep awake for a set time: a click opens it in quick settings
-    Rectangle {
-        id: keepAwakeChip
-        visible: row.keepAwakeOn
+    component TimeChip: Rectangle {
+        id: chip
+        required property string glyph
+        required property string label
+        required property string actionName
+        signal activated()
         Layout.preferredHeight: row.chipHeight
-        Layout.preferredWidth: awakeContent.implicitWidth + row.metrics.px(18)
+        Layout.preferredWidth: chipContent.implicitWidth + row.metrics.px(18)
         radius: height / 2
-        color: Qt.rgba(row.ink.r, row.ink.g, row.ink.b, awakeArea.containsPress ? 0.16 : awakeArea.containsMouse ? 0.12 : 0.08)
+        color: Qt.rgba(row.ink.r, row.ink.g, row.ink.b, area.containsPress ? 0.16 : area.containsMouse ? 0.12 : 0.08)
         activeFocusOnTab: visible
         Accessible.role: Accessible.Button
-        Accessible.name: i18nc("@action:button %1 time left", "Keep awake, %1 left", awakeText.text)
-        Accessible.onPressAction: row.keepAwakeClicked()
-        Keys.onSpacePressed: row.keepAwakeClicked()
-        Keys.onReturnPressed: row.keepAwakeClicked()
-        Keys.onEnterPressed: row.keepAwakeClicked()
+        Accessible.name: chip.actionName
+        Accessible.onPressAction: chip.activated()
+        Keys.onSpacePressed: chip.activated()
+        Keys.onReturnPressed: chip.activated()
+        Keys.onEnterPressed: chip.activated()
         FocusRing {
-            visible: keepAwakeChip.activeFocus
+            visible: chip.activeFocus
         }
 
         RowLayout {
-            id: awakeContent
+            id: chipContent
             anchors.centerIn: parent
             spacing: row.metrics.px(6)
             LineIcon {
-                path: Chips.GLYPHS.keepawake
+                path: chip.glyph
                 color: row.ink
                 size: row.metrics.px(14)
             }
             Text {
-                id: awakeText
-                text: row.leftText(row.keepAwakeLeft)
+                text: chip.label
+                textFormat: Text.PlainText
                 color: row.ink
                 font.family: row.metrics.displayFamily
                 font.weight: Font.DemiBold
@@ -197,11 +205,27 @@ RowLayout {
             }
         }
         MouseArea {
-            id: awakeArea
+            id: area
             anchors.fill: parent
             hoverEnabled: true
-            onClicked: row.keepAwakeClicked()
+            onClicked: chip.activated()
         }
+    }
+    TimeChip {
+        id: quietChip
+        visible: row.quietText !== ""
+        glyph: Chips.GLYPHS.bellOff
+        label: row.quietText
+        actionName: i18nc("@action:button quiet session status", "Quiet Session, %1", label)
+        onActivated: row.quietClicked()
+    }
+    TimeChip {
+        id: keepAwakeChip
+        visible: row.keepAwakeOn
+        glyph: Chips.GLYPHS.keepawake
+        label: row.leftText(row.keepAwakeLeft)
+        actionName: i18nc("@action:button %1 time left", "Keep awake, %1 left", label)
+        onActivated: row.keepAwakeClicked()
     }
 
     // ---- a screen recording: the time runs; the round button stops it

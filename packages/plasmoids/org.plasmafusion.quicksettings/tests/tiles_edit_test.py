@@ -86,6 +86,7 @@ Item {
     property var hiddenTiles: []
     property var addedTiles: []
     property int writes: 0
+    property string opened: ""
     // Tablet posture's sizes, as main.qml sets them on the palette.
     property bool tablet: false
     // Kirigami's transient touch input in laptop posture.
@@ -118,6 +119,7 @@ Item {
     }
     QuickSettingsMain {
         id: page
+        onOpenPage: (name, opener) => root.opened = name
         objectName: "page"
         width: root.width
         backend: backend
@@ -524,6 +526,12 @@ backend.setProperty("popupOpen", True)
 chevron = find("tile-dnd").childItems()[2]  # background, the body's button, the chevron
 click(chevron)
 check(page.property("dndChoicesOpen") and find("dnd-hour") is not None, "the chevron opens the Do Not Disturb choices")
+quiet = find("open-quiet-session")
+check(quiet is not None and quiet.isEnabled(), "Do Not Disturb offers a separate Quiet Session")
+quiet.forceActiveFocus(Qt.TabFocusReason)
+key(Qt.Key_Return)
+check(root.property("opened") == "quiet-session" and not dnd.property("active"),
+      "Opening the session chooser leaves notifications alone")
 backend.setProperty("popupOpen", False)
 QTest.qWait(50)
 backend.setProperty("popupOpen", True)
@@ -549,6 +557,30 @@ until = dnd.property("s").property("inhibitedUntil")
 until = until.toMSecsSinceEpoch() if isinstance(until, QDateTime) else -1
 check(abs(until - (time.time() + 3600) * 1000) < 120 * 1000 and not page.property("dndChoicesOpen"),
       "For 1 hour counts from the click, not from the clock the choices were read at")
+session = backend.property("quietSession")
+if hasattr(session, "toQObject"):
+    session = session.toQObject()
+session.setProperty("paused", True)
+root.setProperty("hiddenTiles", ["dnd"])
+root.setProperty("opened", "")
+QTest.qWait(80)
+check(find("tile-dnd") is None and find("open-quiet-session") is not None,
+      "A paused session stays reachable when the Do Not Disturb tile is hidden")
+click(find("open-quiet-session"))
+check(root.property("opened") == "quiet-session", "The hidden tile's session row opens the controls")
+session.setProperty("paused", False)
+root.setProperty("hiddenTiles", [])
+QTest.qWait(80)
+check(find("open-quiet-session") is None, "The session row leaves the grid when the session ends")
+# A request kept from a failure, with no session: the row stays until it is returned.
+session.setProperty("leftoverCookie", 4242.0)
+QTest.qWait(80)
+entry = find("open-quiet-session")
+check(entry is not None and entry.property("text") == "Quiet Session" and entry.property("status") == "Release needed",
+      "A request kept with no session keeps the session row, which says it needs a release")
+session.setProperty("leftoverCookie", 0.0)
+QTest.qWait(80)
+check(find("open-quiet-session") is None, "The row leaves once nothing is kept")
 backend.setProperty("popupOpen", False)
 QTest.qWait(50)
 

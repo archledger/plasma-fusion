@@ -130,6 +130,13 @@ check(() => assert.notStrictEqual(layoutKey(["ssh"], null, false), layoutKey(["m
 
 // The island (board Island.dc.html): privacy first, then a recording, Keep awake and the music; the
 // first two show; in a full-screen window only the privacy kinds, as dots.
+check(() => assert.deepStrictEqual(island({ quiet: true, keepAwake: true, music: true }).items,
+    ["quiet", "keepawake"], "a quiet session and Keep awake have separate controls"));
+check(() => assert.deepStrictEqual(island({ quiet: true, privacy: ["camera"], recording: true }).items,
+    ["privacy", "recording"], "quiet sessions never hide privacy or recording"));
+check(() => assert.deepStrictEqual(island({ quiet: true, fullScreen: true, privacy: ["camera"] }),
+    { mode: "dots", items: [], dots: ["camera"] }, "no countdown over a full-screen app"));
+check(() => assert.notStrictEqual(layoutKey([], null, false, false, true), layoutKey([], null, false, false, false)));
 check(() => assert.deepStrictEqual(island({ privacy: [], recording: false, keepAwake: false, music: false }), { mode: "none", items: [], dots: [] },
     "nothing going on: no island"));
 check(() => assert.deepStrictEqual(island({ privacy: ["camera", "microphone"] }), { mode: "compact", items: ["privacy"], dots: ["camera", "microphone"] },

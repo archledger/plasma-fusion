@@ -134,13 +134,44 @@ Item {
 """
 KEYS_HARNESS = """import QtQuick
 import QtQuick.Window
+import QtQuick.Layouts
+import "sources"
 Window {
+    id: window
     width: 640
     height: 60
     visible: true
     property int awake: 0
     property int stops: 0
     property int capsules: 0
+    property bool running: true
+    property bool paused: false
+    property bool untimed: false
+    property string quietMessage: ""
+    readonly property string quietLabel: chips.quietItem.Accessible.name
+    readonly property bool quietShown: chips.quietItem.visible
+    readonly property string request: controls.plasmoid.configuration.openRequest
+    GridLayout {
+        Item { id: anchor }
+        Item {
+            property Item applet: Item {
+                id: controls
+                property string screenName: "DP-2"
+                property QtObject quietSession: QtObject {
+                    property bool active: window.running
+                    property bool paused: window.paused
+                    property bool untimed: window.untimed
+                    property string message: window.quietMessage
+                    property double remainingMs: 1199500
+                }
+                property QtObject plasmoid: QtObject {
+                    property string pluginName: "org.plasmafusion.quicksettings"
+                    property QtObject configuration: QtObject { property string openRequest: "" }
+                }
+            }
+        }
+    }
+    KeepAwake { id: timers; appletRoot: anchor }
     readonly property bool awakeFocus: chips.keepAwakeItem.activeFocus
     readonly property bool stopFocus: chips.stopItem.activeFocus
     readonly property bool capsuleFocus: chips.capsuleItem.activeFocus
@@ -154,12 +185,15 @@ Window {
         recording: ({ time: "0:42" })
         keepAwakeOn: true
         keepAwakeLeft: ({ hours: 0, minutes: 24, total: 24 })
+        quietText: timers.quietText
+        onQuietClicked: timers.open("quiet-session")
         panelOpen: false
         onKeepAwakeClicked: awake += 1
         onStopRecording: stops += 1
         onCapsuleClicked: capsules += 1
     }
     function focusFirst() { chips.keepAwakeItem.forceActiveFocus(Qt.TabFocusReason); }
+    function focusQuiet() { chips.quietItem.forceActiveFocus(Qt.TabFocusReason); }
 }
 """
 # The island on a 1440 x 900 screen, its content set by the test; declared in a window, as the
@@ -175,6 +209,7 @@ Window {
     property bool barHidden: true
     property var content: ({ mode: "compact", items: ["privacy"], dots: ["camera", "microphone"] })
     property var actions: []
+    property int quietOpens: 0
     property rect screen: Qt.rect(0, 0, 1440, 900)
     property var rows: [{ app: "Firefox", kinds: ["camera", "microphone"], action: "mute", microphones: [0], session: "", login: "" }]
     readonly property var window: island
@@ -189,6 +224,8 @@ Window {
         rows: harness.rows
         recording: null
         keepAwakeLeft: null
+        quietText: "20 min"
+        onOpenQuiet: harness.quietOpens++
         media: null
         onRowAction: row => harness.actions = harness.actions.concat([row.action])
     }
@@ -217,6 +254,7 @@ Window {
         return JSON.stringify([Math.round(c.x), Math.round(c.y)]);
     }
     function openIt() { island.open("privacy"); }
+    function openFirst() { island.open(island.items[0]); }
     // The compact island's leading part: the app's icon shown (its name; shown and not
     // transparent) and whether the kind's glyph shows.
     function leading() {
@@ -592,6 +630,31 @@ def main():
         QTest.keyClick(window, Qt.Key_Space)
         wait(50)
         check(window.property("capsules") == 1, "Space on the capsule opens the panel")
+        call(window, "focusQuiet")
+        check(window.property("quietShown") and "20" in window.property("quietLabel"), "Quiet time rounds up")
+        QTest.keyClick(window, Qt.Key_Return)
+        wait(50)
+        request = window.property("request").split(":")
+        check(len(request) == 3 and request[0] == "quiet-session" and request[1].isdigit() and request[2] == "DP-2",
+              "Return opens Quiet Session on the chip's own screen")
+        window.setProperty("running", False)
+        window.setProperty("paused", True)
+        check(window.property("quietShown") and "Paused" in window.property("quietLabel")
+              and "20" in window.property("quietLabel"), "The paused chip shows the frozen time")
+        window.setProperty("quietMessage", "Could not release the earlier quiet mode request. Try again.")
+        check(window.property("quietShown") and "Check session" in window.property("quietLabel"),
+              "A paused session that needs attention says so on its chip")
+        window.setProperty("paused", False)
+        check(not window.property("quietShown"), "A request kept with no session shows no session chip")
+        window.setProperty("paused", True)
+        window.setProperty("quietMessage", "")
+        window.setProperty("untimed", True)
+        window.setProperty("running", True)
+        window.setProperty("paused", False)
+        check(window.property("quietShown") and "min" not in window.property("quietLabel"),
+              "An untimed chip never claims a countdown")
+        window.setProperty("running", False)
+        check(not window.property("quietShown"), "End removes the chip")
 
         # ---- names as plain text
         text = QQmlApplicationEngine()
@@ -623,6 +686,11 @@ def main():
         check(by == 4 and bh == s["px32"] and bw >= s["px132"], "  4 px from the top, 32 px high, at least 132 wide (%s)" % s["body"])
         check(abs(bx + bw / 2 - 720) <= 1, "  centred on the screen (%s)" % s["body"])
         check(not s["transient"], "  not a pop-up of the bar's window (no transient parent: the bar can hide)")
+        h.setProperty("content", {"mode": "compact", "items": ["quiet"], "dots": []})
+        wait(300)
+        call(h, "openFirst")
+        check(h.property("quietOpens") == 1 and island()["mode"] == "compact", "The island opens Quiet Session controls")
+        h.setProperty("content", {"mode": "compact", "items": ["privacy"], "dots": ["camera", "microphone"]})
         # The leading part: the app's icon, or the kind's glyph when the icon theme has none for it
         # (Kirigami.Icon's valid only says a source is set, so its status says whether it was
         # found; hicolor, which every theme falls back to, has kwin).

@@ -493,7 +493,7 @@ Widget options (`[General]` of the widget, `contents/config/main.xml`, also in i
 | `lockedA2dpDevices` | "" | JSON array of up to 32 normalized Bluetooth MAC addresses locked to high-quality A2DP audio output (`contents/code/bluetooth-audio.js`, shared across every bar) |
 | `lastVpnConnection` | "" | NetworkManager connection path of the last VPN or WireGuard profile activated from Quick Settings, used by the VPN tile quick-toggle (shared across every bar) |
 | `clipboardSnippets` | "" | local reusable clipboard snippets as bounded JSON (`contents/code/snippets.js`, max 200 items; shared across every screen's bar via `sharedKeys` and preserved by `ConfigGeneral.qml`) |
-| `openRequest` | "" | written by other shell parts: `MODE:NONCE[:OUTPUT]` with `sheet`, `notifications`, `toggle`, `close`, `clipboard` (the clipboard sheet, or closed when it is open: Meta+V), `plain` (strip formatting from the active Wayland clipboard via `plasma-fusion-clipboard-plain` and Klipper `setClipboardContents` without opening the sheet), `keepawake` (the Keep awake page, opened on its own: the live chips' Keep awake chip, with this widget's output), `vpn` (the VPN and Tailscale exit-node page), `accessibility` (the Accessibility and Bedside grayscale page), `presentation` (the Presentation Privacy Curtain page), `precall` (the Pre-Call Check and Mic & Camera Kill Switch page), `next-favorite-output` (cycle favorite audio outputs once across all bars, opening Sound if needed), `toggle-nightlight` (`Backend.night.toggle()`), `toggle-dnd` (`Backend.dnd.toggle()`), `toggle-darkstyle` (`Backend.darkStyle.toggle()`), `toggle-keepawake` (`Backend.keepAwake.toggle()`), `toggle-grayscale` (`Backend.accessibility.toggle()`), `toggle-osk` (`Backend.osk.toggle()`), `toggle-presentation` (`Backend.togglePresentation()`), and `toggle-killswitch` (`Backend.toggleKillSwitch()`) (direct OS toggles that act without opening the sheet, usable before the sheet has been opened because `Backend.qml` creates those facades unconditionally); without OUTPUT only the widget on KWin's active screen acts, and only the leader when KWin does not answer or names no output (0.5.0; before, every widget did: the sheet opened on every screen); a widget that does not know its bar's output from the bar's screen geometry yet (its name is then the window's guess, which can name another screen) keeps a request that names an output until it does, 2 s at most, and then decides on the guess, where it decided at once and the request was lost (`MODE NONCE` accepted too; `contents/code/requests.js`, `tests/requests.test.js`, `tests/pages_test.py`) |
+| `openRequest` | "" | written by other shell parts: `MODE:NONCE[:OUTPUT]` with `sheet`, `notifications`, `toggle`, `close`, `clipboard` (the clipboard sheet, or closed when it is open: Meta+V), `plain` (strip formatting from the active Wayland clipboard via `plasma-fusion-clipboard-plain` and Klipper `setClipboardContents` without opening the sheet), `keepawake` (the Keep awake page, opened on its own: the live chips' Keep awake chip, with this widget's output), `quiet-session` (the Quiet Session page on the chip's screen), `vpn` (the VPN and Tailscale exit-node page), `accessibility` (the Accessibility and Bedside grayscale page), `presentation` (the Presentation Privacy Curtain page), `precall` (the Pre-Call Check and Mic & Camera Kill Switch page), `next-favorite-output` (cycle favorite audio outputs once across all bars, opening Sound if needed), `toggle-nightlight` (`Backend.night.toggle()`), `toggle-dnd` (`Backend.dnd.toggle()`), `toggle-darkstyle` (`Backend.darkStyle.toggle()`), `toggle-keepawake` (`Backend.keepAwake.toggle()`), `toggle-grayscale` (`Backend.accessibility.toggle()`), `toggle-osk` (`Backend.osk.toggle()`), `toggle-presentation` (`Backend.togglePresentation()`), and `toggle-killswitch` (`Backend.toggleKillSwitch()`) (direct OS toggles that act without opening the sheet, usable before the sheet has been opened because `Backend.qml` creates those facades unconditionally); without OUTPUT only the widget on KWin's active screen acts, and only the leader when KWin does not answer or names no output (0.5.0; before, every widget did: the sheet opened on every screen); a widget that does not know its bar's output from the bar's screen geometry yet (its name is then the window's guess, which can name another screen) keeps a request that names an output until it does, 2 s at most, and then decides on the guess, where it decided at once and the request was lost (`MODE NONCE` accepted too; `contents/code/requests.js`, `tests/requests.test.js`, `tests/pages_test.py`) |
 | `glass` | `full` | written by the settings module and the power service (`full`, `reduced`, `solid`); `solid` draws only the tint behind the Notification Centre (no wallpaper picture) |
 | `debugAction` | "" | testing only: `dump:TAG` logs the sheet geometry and scrolling, every visible target with its centre and size, the history's count and unread count, the output (with "(guess)" while it is not known from the bar's geometry), the tablet policy state, the sheet's window against its content (`frame`: window, padding, the content's place, size and wanted size) and, on the clipboard sheet, its mode, entries shown, stars, current row and search; `keepawake:SECONDS` starts a timed Keep awake that ends after SECONDS (the sheet offers hours) |
 | `lightLookAndFeel` / `darkLookAndFeel` | `org.plasmafusion.light.desktop` / `org.plasmafusion.dark.desktop` | Dark style fallback targets |
@@ -1399,6 +1399,51 @@ between two minutes is ended by the stock applet on the next minute while the se
 kept end alone; the run waits for two minutes of the clock).
 
 ### Who holds Do Not Disturb
+
+**Quiet Sessions.** The Do Not Disturb chevron offers **Start Quiet Session…** below
+the existing choices. `QuietSessionPage.qml` offers 30 minutes, 1 hour, 4 hours or
+**Until I end it**. A running or paused session stays accessible below the tiles,
+including when the Do Not Disturb tile is hidden. `openRequest` mode `quiet-session`
+opens the same controls directly. Opening the page never changes notifications.
+After Pause or End, the page shows why Do Not Disturb is still on if another rule applies.
+After a keyboard Start, Pause, Resume or End, focus returns with its ring to Pause, Resume
+or the first duration. A refused request keeps it on the control that was used. Focus stays
+where the user moved it while notifications were updating, such as on Back or the page Back
+opened. A pointer press, a hidden page or a hidden popup gets no restored ring
+(`tests/pages_test.py`, with immediate, delayed and refused replies).
+
+All the top bars share `global/QuietSession.qml` in the shell's QML
+engine. It asks Plasma for its own `org.freedesktop.Notifications.Inhibit` request and
+keeps the issuing server's unique D-Bus name with the returned cookie. Pause, End and
+expiry use `UnInhibit` on that server. They leave the scheduled end, other applications,
+display rules, urgent exceptions and screen locking alone.
+
+Pause saves the exact time left. Resume requests that duration again, and the session stays
+paused until Plasma confirms the request. A running session checks its deadline on wake and
+adjusts it if the clock moves back. Untimed sessions have no deadline. Neither
+kind is restored across shell restarts. Plasma's global Off revokes applications' requests
+and cancels a running session. A paused session holds no request, so Off keeps
+its exact remaining time and never resumes it, also when Off arrives before the reply to Pause
+is handled. Only Resume asks again. A failed release of a running session keeps the controls
+available for another attempt.
+
+Start and Resume ask for one request at a time. The controls wait until every reply of the
+attempt is handled, and D-Bus answers every call, at the latest with a timeout error. While Start
+or Resume waits for Plasma, the session cannot tell global Off from a schedule that ends, another
+application that releases its request or its own earlier request being returned: each lowers the
+same flags. So any of them stops the attempt. The page explains it, a Resume keeps its exact time
+and untimed state, and a request granted afterwards goes back to the server that issued it.
+Nothing is requested again automatically; Resume or Start can be pressed again. A request that
+Plasma lists without applying is returned at once.
+
+A request that cannot be returned is kept with its server and cookie, without a countdown. Start,
+Resume, Pause and End return it with the session's own request, and an action stops there if
+that fails, so a paused session keeps its exact time. With no session left, **Release Earlier
+Request** on the page returns it, and the Quick Settings row shows **Release needed** until then.
+End discards a paused break. Off revoking the request, or its server stopping, drops it.
+`tests/notifications_service_test.py` uses a private bus and Plasma's own server. It lowers
+Plasma's flag as soon as a request is listed, presses every control while a request is pending,
+and makes `UnInhibit` fail in a staged copy of the package.
 
 When an application holds Do Not Disturb (`org.freedesktop.Notifications.Inhibit`, for example a
 presentation or a video call), or the notification settings keep it on while screens are mirrored

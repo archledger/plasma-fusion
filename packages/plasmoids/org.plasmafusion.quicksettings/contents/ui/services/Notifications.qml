@@ -7,6 +7,7 @@ import org.kde.plasma.clock
 import org.kde.plasma.workspace.dbus as DBus
 
 import "../../code/dnd.js" as Dnd
+import "../global"
 
 // Notification history and Do Not Disturb. The stock Notifications applet must
 // stay loaded (for example hidden in the system tray): it owns the pop-ups and the
@@ -20,6 +21,7 @@ Item {
     readonly property bool serverValid: NotificationManager.Server.valid
 
     // ---- Do Not Disturb
+    readonly property QtObject quietSession: QuietSession
     readonly property var inhibitedUntil: settings.notificationsInhibitedUntil
     readonly property bool inhibitedByApp: settings.notificationsInhibitedByApplication
     readonly property bool dndActive: NotificationManager.Server.inhibited

@@ -632,9 +632,9 @@ function readCurrent(reads, key, token) {
 }
 
 // What the chips are, without the running time: the chips' places change only with it.
-function layoutKey(capsuleKinds, recording, keepAwake, phoneBattery) {
+function layoutKey(capsuleKinds, recording, keepAwake, phoneBattery, quiet) {
     return capsuleKinds.join(",") + "|" + (recording ? "recording" : "") + "|" + (keepAwake ? "keepawake" : "")
-        + (phoneBattery ? "|phone" : "");
+        + (phoneBattery ? "|phone" : "") + (quiet ? "|quiet" : "");
 }
 
 // Keep awake's time left as whole hours and minutes, the minutes rounded up (a timer with 30 s
@@ -744,6 +744,9 @@ function island(s) {
     }
     if (s.recording) {
         items.push("recording");
+    }
+    if (s.quiet) {
+        items.push("quiet");
     }
     if (s.keepAwake) {
         items.push("keepawake");

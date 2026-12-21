@@ -42,6 +42,7 @@ PlasmaCore.Dialog {
     required property var recording
     // Keep awake's time left (Chips.timeLeft) while a timed Keep awake runs, else null
     required property var keepAwakeLeft
+    property string quietText: ""
     // sources/Media.qml while its module is there, else null
     required property var media
     // Paired phone batteries: [{ name, percent, charging, source }]
@@ -51,6 +52,7 @@ PlasmaCore.Dialog {
 
     signal stopRecording()
     signal openKeepAwake()
+    signal openQuiet()
     signal rowAction(var row)
     signal focusCamera(var row)
     signal closeCamera(var row)
@@ -80,6 +82,8 @@ PlasmaCore.Dialog {
     function open(item: string): void {
         if (item === "keepawake") {
             openKeepAwake();
+        } else if (item === "quiet") {
+            openQuiet();
         } else if (item !== "") {
             opened = item;
         }
@@ -365,6 +369,7 @@ PlasmaCore.Dialog {
             Accessible.role: island.notice ? Accessible.StaticText : Accessible.Button
             Accessible.name: island.notice ? island.noticeName(island.notice)
                 : island.opened !== "" ? i18nc("@action:button the island at the top of the screen", "Close the island")
+                : island.items[0] === "quiet" ? i18nc("@action:button quiet session status", "Quiet Session, %1", island.quietText)
                 : i18nc("@action:button the island at the top of the screen", "Open the island")
             Accessible.onPressAction: island.opened !== "" ? island.close() : island.items[0] !== "notice" ? island.open(island.items[0] || "") : undefined
 
@@ -462,6 +467,7 @@ PlasmaCore.Dialog {
             }
             Accessible.role: Accessible.Button
             Accessible.name: island.items[1] === "keepawake" ? i18nc("@action:button", "Keep awake")
+                : island.items[1] === "quiet" ? i18nc("@action:button quiet session status", "Quiet Session, %1", island.quietText)
                 : island.items[1] === "music" ? i18nc("@action:button the music playing", "Music")
                 : island.items[1] === "phone" ? i18nc("@action:button", "Phone battery")
                 : i18nc("@action:button", "Recording")

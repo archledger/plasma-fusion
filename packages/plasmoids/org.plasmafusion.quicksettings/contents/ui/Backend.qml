@@ -1013,6 +1013,7 @@ Item {
         }
     }
     // ------------------------------------------------------------------ do not disturb
+    readonly property var quietSession: notifLoader.item?.quietSession ?? null
     readonly property var dnd: QtObject {
         readonly property var s: notifLoader.item
         readonly property bool available: s ? s.serverValid : false

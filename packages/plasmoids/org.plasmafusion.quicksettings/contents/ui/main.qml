@@ -236,6 +236,7 @@ PlasmoidItem {
     // The end of a timed Keep awake (ms since the epoch), else 0: the live chips widget in the same
     // bar reads it from this item (its sources/KeepAwake.qml) for its time-left chip.
     readonly property double keepAwakeUntil: backend.keepAwake.timed ? backend.keepAwake.until : 0
+    readonly property var quietSession: backend.quietSession
     property real maxPopupHeight: 820
 
     // The Plasma style's frame padding of the sheet's window, which the content subtracts from the
@@ -582,6 +583,10 @@ PlasmoidItem {
             break;
         case "plain":
             backend.clipboard.stripFormatting();
+            break;
+        case "quiet-session":
+            requestedPage = "quiet-session";
+            setPopupOpen(true);
             break;
         case "keepawake":
             // The Keep awake page (the tile's chevron), opened on its own.
