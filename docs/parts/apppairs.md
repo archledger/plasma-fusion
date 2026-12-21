@@ -281,9 +281,10 @@ dock-pinned pairs stay completely untouched and continue to run through `plasma-
     the saved app of a slot the review showed `missing`. Slots are numbered from 1, as the review
     lists them; `--json` counts them from 0 in `index`. Each slot and handle may be chosen once,
     at least one choice is needed, and moves need `--confirm-moves`, because KWin cannot tell
-    which window a meeting is sharing. Usage errors return 2 without asking KWin, and an
-    unknown set ID returns 1. KWin checks each choice against the windows as they are just
-    before acting on it and declines it with a reason: the review is gone or has passed its 2
+    which window a meeting is sharing. Usage errors return 2 without asking KWin and repeat no
+    handle or window ID given, and an unknown set ID returns 1. KWin checks each choice against
+    the windows as they are just before acting on it and declines it with a reason: the review
+    is gone or has passed its 2
     minutes, checked again at each choice (`expired`), it was made in another activity than the
     current one (`activity-changed`), the set was saved again since (`set-changed`), the review
     did not offer that handle for that slot or did not show the slot missing (`not-offered`),
@@ -308,8 +309,10 @@ dock-pinned pairs stay completely untouched and continue to run through `plasma-
     choice, moves first, where `outcome` is `moved`, `requested`, `declined` or `failed` (an
     approved launch that did not start) and `reason` is set only for `declined`. It returns 0
     only when every choice was moved or requested, else 1. When KWin cannot answer, it prints
-    `available: false` with a `reason` as `review` does, returns 1 and asks to review the set
-    again, since moves made before the request expired may stand. A placement script from
+    `available: false` with a `reason` as `review` does and returns 1. For `timeout` and
+    `reply` it asks to review the set again, since moves made before the request expired may
+    stand; for `transport` and `kwin` it says, as `review` does, that there is no private runtime
+    directory for KWin's reply or that KWin could not be reached. A placement script from
     before retries has no retry action, so the request times out and nothing moves.
   - `plasma-fusion workspace-sets remove <id>` — remove the set from the JSON store and delete any
     generated `org.plasmafusion.workspaceset-<id>.desktop` entry.

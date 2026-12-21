@@ -1262,6 +1262,27 @@ else:
         self.assertEqual(self.retry_side_effects(calls), ([], False, [], False, False),
                          "nothing is asked, applied or launched for a choice that is not clear")
 
+    def test_retry_errors_do_not_repeat_a_window_handle(self) -> None:
+        # Handles identify windows for the review's lifetime; an error message (often copied into
+        # a bug report or a log) must not carry one, nor whatever was given in its place.
+        self.save_retry_set()
+        self.install_logging_kstart()
+        self.fake_retry_kwin({"results": [self.retry_result(2, "launch", "approved")]})
+        token, h1 = self.TOKEN, self.H1
+        guid = "{6f1c2b9e-0000-4000-8000-000000000001}"
+        for args, secret in (
+            (("--move", "1=ABCDEF0123456789"), "ABCDEF0123456789"),
+            (("--move", f"1={guid}"), guid),
+            (("--move", h1), h1),
+            (("--move", f"1={h1}", "--move", f"2={h1}"), h1),
+        ):
+            with self.subTest(args=args):
+                result = self.run_cli("retry", "desk", "--token", token, "--confirm-moves", *args, "--json")
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                self.assertTrue(result.stderr.strip())
+                self.assertNotIn(secret, result.stderr)
+                self.assertNotIn(secret.lower(), result.stderr.lower())
+
     def test_retry_carries_out_only_what_kwin_approves(self) -> None:
         self.save_retry_set()
         self.install_logging_kstart()

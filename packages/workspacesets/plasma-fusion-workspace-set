@@ -1745,9 +1745,10 @@ def _retry_choices(args: argparse.Namespace, ws: dict[str, object]) -> tuple[lis
     for raw in args.move:
         match = MOVE_RE.fullmatch(raw)
         if match is None:
-            raise ValueError(f"--move takes <slot>=<handle> from a review, got {raw!r}")
+            # Not repeated: it can be a window's handle, or a native window ID given in its place.
+            raise ValueError("--move takes <slot>=<handle> with a handle from a review")
         if match.group(2) in windows:
-            raise ValueError(f"window {match.group(2)} is chosen for two slots")
+            raise ValueError("one window is chosen for two slots")
         windows.add(match.group(2))
         moves.append((slot(match.group(1)), match.group(2)))
     launches: list[int] = []
