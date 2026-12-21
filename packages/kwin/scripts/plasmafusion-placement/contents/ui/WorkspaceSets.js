@@ -594,6 +594,195 @@ function resolveDesktopForPlan(plan, oneBasedIndex, getLiveDesktops, ensureDeskt
     return resolved;
 }
 
+const REVIEW_TTL_MS = 120000;
+const MAX_REVIEWS = 4;
+const MAX_REVIEW_CANDIDATES = 8;
+// The settle tolerance the late-configure guard uses (main.qml geometryChanged).
+const PLACED_TOLERANCE_PX = 4;
+
+function randomHex(length) {
+    let out = "";
+    while (out.length < length) {
+        out += Math.floor(Math.random() * 0x10000).toString(16).padStart(4, "0");
+    }
+    return out.slice(0, length);
+}
+
+// The saved set a review describes; a later repair must present the same one.
+function planSignature(plan) {
+    return JSON.stringify([plan.id, plan.rules.map(r => [r.desktopId, r.desktop, r.screen, r.x, r.y, r.width, r.height])]);
+}
+
+// Any of matchRule's identity passes, without consuming the rule.
+function ruleMatchesIdentities(rule, identities) {
+    for (let i = 0; i < identities.length; ++i) {
+        const id = normalizeIdentity(identities[i]);
+        if (id === "") {
+            continue;
+        }
+        const idTail = dotTail(id);
+        if (id === rule.stem || (rule.wmClassStem !== "" && id === rule.wmClassStem)
+                || (rule.tail !== "" && rule.tail === id) || idTail === rule.stem
+                || (rule.wmClassTail !== "" && rule.wmClassTail === id)
+                || (rule.wmClassStem !== "" && idTail === rule.wmClassStem)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+function percent(offset, size) {
+    const value = Math.round(Number(offset) / Number(size) * 100);
+    return Number.isFinite(value) && size > 0 ? Math.max(0, Math.min(100, value)) : 0;
+}
+
+// On every desktop, or on a few of them: not one place a slot could describe.
+function onSeveralDesktops(win) {
+    return !!win.allDesktops || !Array.isArray(win.desktops) || win.desktops.length !== 1;
+}
+
+function windowState(win) {
+    if (win.fullScreen) {
+        return "fullscreen";
+    }
+    if (onSeveralDesktops(win)) {
+        return "multi-desktop";
+    }
+    if (win.held) {
+        return "held";
+    }
+    return win.tiled ? "tiled" : "movable";
+}
+
+function isPlacedAt(win, rule, display, view) {
+    if (win.fullScreen || onSeveralDesktops(win) || win.desktops[0] !== rule.desktop || win.display !== display) {
+        return false;
+    }
+    const rect = slotRect(view.areaFor(display, rule.desktop), rule);
+    const f = win.frame;
+    return !!rect && Math.abs(f.x - rect.x) <= PLACED_TOLERANCE_PX && Math.abs(f.y - rect.y) <= PLACED_TOLERANCE_PX
+        && Math.abs(f.width - rect.width) <= PLACED_TOLERANCE_PX
+        && Math.abs(f.height - rect.height) <= PLACED_TOLERANCE_PX;
+}
+
+function waitsForLaunch(pending, plan, index, nowMs) {
+    const rule = plan.rules[index];
+    return (pending || []).some(p => p && p.id === plan.id && !isExpired(p, nowMs)
+        && Array.isArray(p.rules) && p.rules.length === plan.rules.length && !p.rules[index].matched
+        && p.rules[index].desktopId === rule.desktopId);
+}
+
+function describeCandidate(win) {
+    const a = win.area || { x: 0, y: 0, width: 0, height: 0 };
+    return {
+        handle: null,
+        display: win.display,
+        desktop: onSeveralDesktops(win) ? null : win.desktops[0],
+        x: percent(win.frame.x - a.x, a.width),
+        y: percent(win.frame.y - a.y, a.height),
+        width: percent(win.frame.width, a.width),
+        height: percent(win.frame.height, a.height),
+        state: windowState(win),
+    };
+}
+
+// A read-only look at `plan` (parsePlan) against `view`, the live state main.qml reads:
+// {displays, desktopCount, tiledDesktops, pending, areaFor(display, desktop), windows: [{key,
+// identities, display, desktops, allDesktops, fullScreen, held, tiled, frame, area}]}.
+// Nothing is matched, moved or queued. The reply names windows by display, desktop and position
+// only; the session maps its opaque handles to window keys and stays in KWin.
+function reviewSet(plan, view, nowMs, makeHex) {
+    if (!plan || !view) {
+        return null;
+    }
+    const windows = view.windows || [];
+    const token = makeHex(24);
+    const placedKeys = Object.create(null);
+    const placedIn = plan.rules.map(rule => {
+        const displayAvailable = rule.screen === "" || view.displays.indexOf(rule.screen) >= 0;
+        if (!displayAvailable || rule.desktop > view.desktopCount) {
+            return null;
+        }
+        for (let i = 0; i < windows.length; ++i) {
+            const win = windows[i];
+            const display = rule.screen !== "" ? rule.screen : win.display;
+            if (!placedKeys[win.key] && ruleMatchesIdentities(rule, win.identities) && isPlacedAt(win, rule, display, view)) {
+                placedKeys[win.key] = true;
+                return win.key;
+            }
+        }
+        return null;
+    });
+    const handleFor = Object.create(null);
+    const handles = Object.create(null);
+    const slots = plan.rules.map((rule, index) => {
+        const target = {
+            display: rule.screen,
+            desktop: rule.desktop,
+            displayAvailable: rule.screen === "" || view.displays.indexOf(rule.screen) >= 0,
+            desktopAvailable: rule.desktop <= view.desktopCount,
+            tiling: (view.tiledDesktops || []).indexOf(rule.desktop) >= 0,
+        };
+        if (placedIn[index] !== null) {
+            return { index: index, status: "placed", target: target, candidates: [], omitted: 0 };
+        }
+        const matching = windows.filter(win => !placedKeys[win.key] && ruleMatchesIdentities(rule, win.identities));
+        const candidates = matching.map(describeCandidate);
+        const seen = Object.create(null);
+        const selectable = c => c.state === "movable" || c.state === "tiled";
+        const describe = c => [c.display, c.desktop, c.x, c.y, c.width, c.height].join("|");
+        candidates.forEach(c => {
+            if (selectable(c)) {
+                seen[describe(c)] = (seen[describe(c)] || 0) + 1;
+            }
+        });
+        candidates.forEach(c => {
+            if (selectable(c) && seen[describe(c)] > 1) {
+                c.state = "indistinguishable";
+            }
+        });
+        let status = "missing";
+        if (!target.displayAvailable || !target.desktopAvailable) {
+            status = "unavailable";
+        } else if (waitsForLaunch(view.pending, plan, index, nowMs)) {
+            status = "waiting";
+        } else if (candidates.length > 0) {
+            status = "elsewhere";
+        }
+        const listed = candidates.slice(0, MAX_REVIEW_CANDIDATES);
+        if (status === "elsewhere") {
+            listed.forEach((c, i) => {
+                if (!selectable(c)) {
+                    return;
+                }
+                const key = matching[i].key;
+                if (!handleFor[key]) {
+                    let handle = makeHex(16);
+                    while (handles[handle] !== undefined) {
+                        handle = makeHex(16);
+                    }
+                    handles[handle] = key;
+                    handleFor[key] = handle;
+                }
+                c.handle = handleFor[key];
+            });
+        }
+        return { index: index, status: status, target: target, candidates: listed, omitted: candidates.length - listed.length };
+    });
+    const expiresAtMs = nowMs + REVIEW_TTL_MS;
+    return {
+        reply: { token: token, expiresAtMs: expiresAtMs, slots: slots },
+        session: { token: token, setId: plan.id, signature: planSignature(plan), expiresAtMs: expiresAtMs, handles: handles },
+    };
+}
+
+// The live reviews: unexpired ones only, the newest few.
+function keepReview(reviews, session, nowMs) {
+    const out = (reviews || []).filter(r => r && r.expiresAtMs > nowMs);
+    out.push(session);
+    return out.slice(-MAX_REVIEWS);
+}
+
 // Captures eligible normal windows as fractional workspace set entries (max 12), excluding
 // skipTaskbar, skipSwitcher, specialWindow, modal, transient, deleted/destroyed, other-activity,
 // and non-normal windows.

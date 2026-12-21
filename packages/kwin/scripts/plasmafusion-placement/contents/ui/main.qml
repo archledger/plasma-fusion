@@ -158,8 +158,21 @@ Item {
         category: "Capture"
     }
 
+    // A review asks and is answered in the private runtime directory, never in the config files.
+    Settings {
+        id: wsReviewSettings
+
+        location: {
+            const dir = String(StandardPaths.writableLocation(StandardPaths.RuntimeLocation) || "");
+            return dir !== "" ? dir + "/plasmafusion-workspacesets-review.ini" : "";
+        }
+        category: "Review"
+    }
+
     // Armed Named Workspace Set placement plans awaiting newly opened windows.
     property var pendingWorkspaceSets: []
+    // Recent reviews (WorkspaceSets.reviewSet sessions): their handles name windows only here.
+    property var workspaceSetReviews: []
 
     function wsEnsureDesktop(oneBasedIndex, plan) {
         if (going) {
@@ -395,6 +408,84 @@ Item {
         }
         wsApplySettings.setValue("AckNonce", plan.nonce);
         wsApplySettings.sync();
+    }
+
+    // What a review reads (WorkspaceSets.reviewSet): the windows Open with reuse would consider,
+    // the displays, desktops and their layouts, and the pending Opens. Reads only.
+    function wsReviewView() {
+        const screens = Workspace.screens || [];
+        const desktops = Workspace.desktops || [];
+        const curActivity = String(Workspace.currentActivity || "");
+        const desktopIndex = d => desktops.findIndex(live => Tiling.desktopMatches(live, d)) + 1;
+        const windows = [];
+        const stack = Workspace.stackingOrder || [];
+        for (let i = 0; i < stack.length; ++i) {
+            const w = stack[i];
+            if (!Tiling.alive(w) || !w.normalWindow || w.transient || w.modal
+                    || w.specialWindow || w.skipTaskbar || w.skipSwitcher
+                    || !WorkspaceSets.isOnActivity(w.activities, curActivity)) {
+                continue;
+            }
+            windows.push({
+                key: String(w.internalId),
+                identities: WorkspaceSets.windowIdentities(
+                    String(w.resourceClass || ""),
+                    String(w.desktopFileName || ""),
+                    String(w.resourceName || "")
+                ),
+                display: w.output ? String(w.output.name || "") : "",
+                desktops: (w.desktops || []).map(desktopIndex).filter(n => n > 0),
+                allDesktops: !!w.onAllDesktops,
+                fullScreen: !!w.fullScreen,
+                held: !w.moveable || !w.resizeable,
+                tiled: !!w.tile || tiler.manages(w) || tiler.workspaceDwindleOwns(w),
+                frame: frameRect(w),
+                area: Workspace.clientArea(Workspace.MaximizeArea, w),
+            });
+        }
+        const tiledDesktops = [];
+        desktops.forEach((d, i) => {
+            if (desktopLayout(String(d.id)) !== "floating"
+                    || (tiler.session.active && Tiling.desktopMatches(tiler.session.desktop, d))) {
+                tiledDesktops.push(i + 1);
+            }
+        });
+        return {
+            displays: screens.map(s => String(s.name)),
+            desktopCount: desktops.length,
+            tiledDesktops: tiledDesktops,
+            pending: pendingWorkspaceSets,
+            areaFor: (display, oneBased) => {
+                const output = WorkspaceSets.namedScreen(screens, display);
+                const desktop = desktops[oneBased - 1];
+                return output && desktop ? Workspace.clientArea(Workspace.MaximizeArea, output, desktop) : null;
+            },
+            windows: windows,
+        };
+    }
+
+    // A separate action from Apply: a script from before reviews would place every window a
+    // review names. Answers only a fresh request whose nonce its payload repeats.
+    function reviewWorkspaceSetFromIpc() {
+        if (going || String(wsReviewSettings.location || "") === "") {
+            return;
+        }
+        const now = Date.now();
+        wsReviewSettings.sync();
+        const nonce = String(wsReviewSettings.value("Nonce", "") || "").trim();
+        const rawPayload = wsReviewSettings.value("Payload", "");
+        const plan = WorkspaceSets.parsePlan(typeof rawPayload === "string" ? rawPayload : "");
+        if (!plan || nonce === "" || plan.nonce !== nonce || WorkspaceSets.isExpired(plan, now)) {
+            return;
+        }
+        const review = WorkspaceSets.reviewSet(plan, wsReviewView(), now, WorkspaceSets.randomHex);
+        if (!review) {
+            return;
+        }
+        workspaceSetReviews = WorkspaceSets.keepReview(workspaceSetReviews, review.session, now);
+        wsReviewSettings.setValue("Reply", JSON.stringify(review.reply));
+        wsReviewSettings.setValue("ReplyNonce", nonce);
+        wsReviewSettings.sync();
     }
 
     function captureWorkspaceSetToIpc() {
@@ -7071,6 +7162,12 @@ Item {
         sequence: ""
         onActivated: root.captureWorkspaceSetToIpc()
     }
+    ShortcutHandler {
+        name: "Plasma Fusion: Review Workspace Set"
+        text: i18nd("plasmafusion", "Review a Plasma Fusion workspace set without changing any window")
+        sequence: ""
+        onActivated: root.reviewWorkspaceSetFromIpc()
+    }
 
     // What the bars' layout controls are told about tiling (LayoutProvider.qml). Capable on the
     // native verdict alone: the writer accepted the registration (nativeWriter stays true only
@@ -7150,6 +7247,7 @@ Item {
         optionsConnections.target = null;
         pruneLayoutsTimer.stop();
         pendingWorkspaceSets = [];
+        workspaceSetReviews = [];
         layoutProvider.retire();
         for (const key in watched) {
             disconnectHandlers(watched[key]);

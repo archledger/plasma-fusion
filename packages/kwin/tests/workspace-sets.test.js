@@ -31,6 +31,10 @@ const {
     isOnActivity,
     resolveDesktopForPlan,
     captureWindows,
+    reviewSet,
+    keepReview,
+    planSignature,
+    randomHex,
 } = globalThis;
 
 // ---- 1. parsePlan & isExpired
@@ -549,6 +553,224 @@ assert.deepStrictEqual(actFiltered.map((x) => x.desktopId), ["org.kde.konsole.de
     assert.ok(mDefault, "Default XWayland PWA window matched via crx_* alias fallback");
     assert.strictEqual(mDefault.desktopId, "chrome-agimnkijcaahngcdmfeangaknmldooml-Default.desktop");
     assert.strictEqual(mDefault.desktop, 1);
+}
+
+// ---- 6. reviewSet: a read-only look at a saved set, with expiring opaque handles
+{
+    const NOW = 1000000;
+    const kateLeft = { desktopId: "org.kde.kate.desktop", desktop: 1, screen: "DP-1", x: 0, y: 0, width: 0.5, height: 1 };
+    const kateRight = { ...kateLeft, x: 0.5 };
+    const reviewPlan = apps => parsePlan({ nonce: "review-1", id: "desk", expiresAtMs: NOW + 5000, apps: apps });
+    // DP-1 and eDP-1 have different logical areas, as displays at different scales do.
+    const areas = {
+        "DP-1": { x: 0, y: 0, width: 1000, height: 800 },
+        "eDP-1": { x: 1000, y: 0, width: 1280, height: 720 },
+    };
+    const makeView = (windows, extra) => Object.assign({
+        displays: ["DP-1", "eDP-1"],
+        desktopCount: 2,
+        tiledDesktops: [],
+        pending: [],
+        areaFor: (display, desktop) => (desktop >= 1 && desktop <= 2 ? areas[display] || null : null),
+        windows: windows,
+    }, extra || {});
+    const kate = (key, display, frame, extra) => Object.assign({
+        key: key,
+        identities: windowIdentities("kate", "org.kde.kate"),
+        display: display,
+        desktops: [1],
+        allDesktops: false,
+        fullScreen: false,
+        held: false,
+        tiled: false,
+        frame: frame,
+        area: areas[display],
+    }, extra || {});
+    let counter = 0;
+    const hex = n => (++counter).toString(16).padStart(n, "0");
+    const clone = value => JSON.parse(JSON.stringify(value));
+    const leftOfLaptop = { x: 1000, y: 0, width: 640, height: 720 };
+    const rightOfLaptop = { x: 1640, y: 0, width: 640, height: 720 };
+
+    // Two editors: each slot offers both, told apart by display, desktop and position.
+    {
+        const plan = reviewPlan([kateLeft, kateRight]);
+        const windows = [kate("{win-a}", "eDP-1", leftOfLaptop), kate("{win-b}", "eDP-1", rightOfLaptop)];
+        const planBefore = clone(plan);
+        const windowsBefore = clone(windows);
+        const { reply, session } = reviewSet(plan, makeView(windows), NOW, hex);
+        assert.deepStrictEqual(clone(plan), planBefore, "a review consumes no rule of the plan");
+        assert.deepStrictEqual(clone(windows), windowsBefore, "a review changes no window");
+        assert.strictEqual(reply.slots.length, 2);
+        for (const slot of reply.slots) {
+            assert.strictEqual(slot.status, "elsewhere");
+            assert.deepStrictEqual(slot.target, {
+                display: "DP-1", desktop: 1, displayAvailable: true, desktopAvailable: true, tiling: false,
+            });
+            assert.deepStrictEqual(slot.candidates.map(c => [c.display, c.desktop, c.x, c.y, c.width, c.height, c.state]), [
+                ["eDP-1", 1, 0, 0, 50, 100, "movable"],
+                ["eDP-1", 1, 50, 0, 50, 100, "movable"],
+            ]);
+            assert.strictEqual(slot.omitted, 0);
+        }
+        const [first, second] = reply.slots[0].candidates.map(c => c.handle);
+        assert.notStrictEqual(first, second, "two windows get two handles");
+        assert.deepStrictEqual(reply.slots[1].candidates.map(c => c.handle), [first, second],
+            "a window keeps one handle across the slots it could fill");
+        assert.deepStrictEqual({ ...session.handles }, { [first]: "{win-a}", [second]: "{win-b}" });
+        assert.strictEqual(session.handles.constructor, undefined, "a handle lookup never reaches Object.prototype");
+        assert.strictEqual(session.setId, "desk");
+        assert.strictEqual(session.token, reply.token);
+        assert.strictEqual(session.signature, planSignature(plan));
+        const text = JSON.stringify(reply);
+        assert.ok(!text.includes("win-") && !text.includes("kate"), "the reply holds no window id or identity");
+        assert.ok(reply.expiresAtMs > NOW && reply.expiresAtMs <= NOW + 300000, "handles expire soon");
+        assert.strictEqual(session.expiresAtMs, reply.expiresAtMs);
+    }
+
+    // Placed only where the window is observed: target display, desktop and position.
+    {
+        const plan = reviewPlan([kateLeft, kateRight]);
+        const placedNear = kate("{win-a}", "DP-1", { x: 2, y: 1, width: 497, height: 799 });
+        const slot = review => review.reply.slots;
+        let slots = slot(reviewSet(plan, makeView([placedNear]), NOW, hex));
+        assert.strictEqual(slots[0].status, "placed", "a few pixels off still counts as placed");
+        assert.deepStrictEqual(slots[0].candidates, []);
+        assert.strictEqual(slots[1].status, "missing", "a placed window is not offered to another slot");
+        slots = slot(reviewSet(plan, makeView([kate("{win-a}", "DP-1", { x: 12, y: 0, width: 500, height: 800 })]), NOW, hex));
+        assert.strictEqual(slots[0].status, "elsewhere", "12 px away is not placed");
+        slots = slot(reviewSet(plan, makeView([kate("{win-a}", "DP-1", { x: 0, y: 0, width: 500, height: 800 }, { desktops: [2] })]), NOW, hex));
+        assert.strictEqual(slots[0].status, "elsewhere", "the right spot on another desktop is not placed");
+        slots = slot(reviewSet(plan, makeView([kate("{win-a}", "DP-1", { x: 0, y: 0, width: 500, height: 800 }, { fullScreen: true })]), NOW, hex));
+        assert.strictEqual(slots[0].status, "elsewhere", "a full-screen window is not placed");
+        // Each display's own logical area decides, as with mixed scaling.
+        const laptopLeft = { ...kateLeft, screen: "eDP-1" };
+        slots = slot(reviewSet(reviewPlan([laptopLeft, kateLeft, { ...kateLeft, screen: "" }]),
+            makeView([kate("{win-a}", "eDP-1", leftOfLaptop), kate("{win-b}", "eDP-1", leftOfLaptop)]), NOW, hex));
+        assert.deepStrictEqual(slots.map(s => s.status), ["placed", "missing", "placed"]);
+        assert.strictEqual(slots[2].target.display, "", "a slot without a display accepts the window's own");
+    }
+
+    // Matches that cannot be told apart are offered without a handle; unsafe windows never get one.
+    {
+        const plan = reviewPlan([kateLeft]);
+        const windows = [
+            kate("{a}", "eDP-1", leftOfLaptop),
+            kate("{b}", "eDP-1", leftOfLaptop),
+            kate("{c}", "eDP-1", rightOfLaptop),
+            kate("{d}", "DP-1", { x: 0, y: 400, width: 500, height: 400 }, { fullScreen: true, held: true }),
+            kate("{e}", "DP-1", { x: 500, y: 400, width: 500, height: 400 }, { allDesktops: true, desktops: [] }),
+            kate("{e2}", "DP-1", { x: 750, y: 400, width: 250, height: 400 }, { desktops: [1, 2] }),
+            kate("{f}", "DP-1", { x: 0, y: 0, width: 250, height: 400 }, { held: true }),
+            kate("{g}", "DP-1", { x: 250, y: 0, width: 250, height: 400 }, { tiled: true }),
+            Object.assign(kate("{h}", "DP-1", leftOfLaptop), { identities: windowIdentities("firefox", "firefox") }),
+        ];
+        const { reply, session } = reviewSet(plan, makeView(windows), NOW, hex);
+        const candidates = reply.slots[0].candidates;
+        assert.deepStrictEqual(candidates.map(c => c.state),
+            ["indistinguishable", "indistinguishable", "movable", "fullscreen", "multi-desktop", "multi-desktop", "held", "tiled"]);
+        assert.deepStrictEqual(candidates.map(c => c.handle !== null),
+            [false, false, true, false, false, false, false, true]);
+        assert.strictEqual(candidates[4].desktop, null, "a window on all desktops has no single desktop");
+        assert.strictEqual(candidates[5].desktop, null, "nor has a window on two of them");
+        assert.deepStrictEqual(Object.values(session.handles).sort(), ["{c}", "{g}"]);
+    }
+
+    // Missing displays and desktops are unavailable targets: nothing to choose there.
+    {
+        const plan = reviewPlan([{ ...kateLeft, screen: "HDMI-1" }, { ...kateLeft, desktop: 3 }, { ...kateRight, screen: "" }]);
+        const view = makeView([kate("{a}", "eDP-1", leftOfLaptop)]);
+        const { reply, session } = reviewSet(plan, view, NOW, hex);
+        assert.deepStrictEqual(reply.slots.map(s => s.status), ["unavailable", "unavailable", "elsewhere"]);
+        assert.deepStrictEqual(reply.slots.map(s => [s.target.displayAvailable, s.target.desktopAvailable]),
+            [[false, true], [true, false], [true, true]]);
+        assert.ok(reply.slots[0].candidates.length === 1 && reply.slots[0].candidates[0].handle === null);
+        assert.ok(reply.slots[1].candidates.length === 1 && reply.slots[1].candidates[0].handle === null);
+        assert.strictEqual(Object.keys(session.handles).length, 1, "only the available slot hands out a handle");
+        assert.strictEqual(view.desktopCount, 2, "no desktop is added");
+    }
+
+    // A target desktop with automatic tiling is reported, never changed.
+    {
+        const tiled = reviewSet(reviewPlan([kateLeft]), makeView([], { tiledDesktops: [1] }), NOW, hex);
+        assert.strictEqual(tiled.reply.slots[0].target.tiling, true);
+        assert.strictEqual(tiled.reply.slots[0].status, "missing");
+    }
+
+    // A slot an Open of the same set still waits for is Waiting, with nothing to choose.
+    {
+        const plan = reviewPlan([kateLeft, kateRight]);
+        const open = parsePlan({ nonce: "open-1", id: "desk", expiresAtMs: NOW + 2000, apps: [kateLeft, kateRight] });
+        open.rules[0].matched = true;
+        const windows = [kate("{a}", "eDP-1", leftOfLaptop)];
+        const pendingBefore = clone([open]);
+        let slots = reviewSet(plan, makeView(windows, { pending: [open] }), NOW, hex).reply.slots;
+        assert.deepStrictEqual(slots.map(s => s.status), ["elsewhere", "waiting"]);
+        assert.ok(slots[1].candidates.every(c => c.handle === null), "no handle while a launch is pending");
+        assert.deepStrictEqual(clone([open]), pendingBefore, "the pending Open is left alone");
+        const expired = { ...open, expiresAtMs: NOW };
+        const otherSet = { ...open, id: "other" };
+        const otherApp = parsePlan({ nonce: "open-2", id: "desk", expiresAtMs: NOW + 2000,
+            apps: [kateLeft, { ...kateRight, desktopId: "org.kde.dolphin.desktop" }] });
+        // An Open of the set before it was saved again with another slot.
+        const resaved = parsePlan({ nonce: "open-3", id: "desk", expiresAtMs: NOW + 2000,
+            apps: [kateLeft, kateRight, { ...kateLeft, desktop: 2 }] });
+        for (const pending of [expired, otherSet, otherApp, resaved]) {
+            slots = reviewSet(plan, makeView(windows, { pending: [pending] }), NOW, hex).reply.slots;
+            assert.strictEqual(slots[1].status, "elsewhere", `not waiting for ${pending.nonce}/${pending.id}`);
+        }
+    }
+
+    // Bounded: at most eight windows per slot, the rest counted.
+    {
+        const many = Array.from({ length: 10 }, (_, i) => kate(`{m${i}}`, "DP-1", { x: i * 40, y: 0, width: 300, height: 300 }));
+        const { reply, session } = reviewSet(reviewPlan([kateLeft]), makeView(many), NOW, hex);
+        assert.strictEqual(reply.slots[0].candidates.length, 8);
+        assert.strictEqual(reply.slots[0].omitted, 2);
+        assert.strictEqual(Object.keys(session.handles).length, 8);
+    }
+
+    // Handles stay unique even when the random source repeats itself.
+    {
+        let calls = 0;
+        const stuck = n => (calls++ < 3 ? "a" : calls.toString(16)).repeat(n).slice(0, n);
+        const windows = [kate("{a}", "eDP-1", leftOfLaptop), kate("{b}", "eDP-1", rightOfLaptop)];
+        const { reply, session } = reviewSet(reviewPlan([kateLeft]), makeView(windows), NOW, stuck);
+        const handles = reply.slots[0].candidates.map(c => c.handle);
+        assert.strictEqual(new Set(handles).size, 2);
+        assert.strictEqual(Object.keys(session.handles).length, 2);
+    }
+
+    // A window whose display reports no area still gets whole-number positions.
+    {
+        const odd = [kate("{z}", "eDP-1", leftOfLaptop, { area: { x: 0, y: 0, width: 0, height: 0 } }),
+            kate("{n}", "DP-1", leftOfLaptop, { area: null })];
+        const c = reviewSet(reviewPlan([kateLeft]), makeView(odd), NOW, hex).reply.slots[0].candidates;
+        assert.deepStrictEqual(c.map(x => [x.x, x.y, x.width, x.height]), [[0, 0, 0, 0], [0, 0, 0, 0]]);
+    }
+
+    assert.strictEqual(reviewSet(null, makeView([]), NOW, hex), null, "no plan, no review");
+    assert.match(randomHex(16), /^[0-9a-f]{16}$/);
+    assert.match(randomHex(24), /^[0-9a-f]{24}$/);
+    assert.match(reviewSet(reviewPlan([kateLeft]), makeView([]), NOW, randomHex).reply.token, /^[0-9a-f]{24}$/);
+
+    // The signature binds handles to the reviewed set.
+    const signed = planSignature(reviewPlan([kateLeft, kateRight]));
+    assert.strictEqual(planSignature(reviewPlan([kateLeft, kateRight])), signed);
+    for (const changed of [[kateRight, kateLeft], [kateLeft, { ...kateRight, desktop: 2 }], [kateLeft]]) {
+        assert.notStrictEqual(planSignature(reviewPlan(changed)), signed);
+    }
+    assert.notStrictEqual(planSignature(parsePlan({ nonce: "x", id: "other", expiresAtMs: NOW + 1, apps: [kateLeft, kateRight] })), signed);
+
+    // Reviews live in memory for a short while, a few at a time.
+    let kept = [];
+    for (let i = 0; i < 20; ++i) {
+        kept = keepReview(kept, { token: `t${i}`, expiresAtMs: NOW + 1000 }, NOW);
+    }
+    assert.ok(kept.length > 0 && kept.length <= 4, "bounded");
+    assert.strictEqual(kept[kept.length - 1].token, "t19", "the newest review is kept");
+    assert.deepStrictEqual(keepReview(kept, { token: "late", expiresAtMs: NOW + 5000 }, NOW + 1000).map(r => r.token), ["late"],
+        "expired reviews are dropped");
 }
 
 console.log("workspace-sets.test.js: all checks passed");

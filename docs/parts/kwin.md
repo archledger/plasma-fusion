@@ -48,7 +48,7 @@ sources) plus `org.kde.plasma.core` (Dialog), Kirigami (theme colours, icons) an
 | `packages/kwin/scripts/plasmafusion-placement/metadata.json` | KPackage metadata (KWin/Script, declarativescript, config KCM) |
 | `.../contents/ui/main.qml` | the script: window watch, restore and record, the memory file through plasmashell or the fork's native writer facade |
 | `.../contents/ui/Placement.js` | the pure rules (identity, file format, on-screen and stack guard, record, the native-writer registration/binding/sequence/reconciliation rules); node-tested |
-| `.../contents/ui/WorkspaceSets.js` | Named Workspace Sets pure rules (pending plan parsing/expiry, multi-identity 1-to-1 matching, clamped slot rectangles, eligible window capture); node-tested by `packages/kwin/tests/workspace-sets.test.js` ([`apppairs.md`](apppairs.md#named-workspace-sets-3-apps)) |
+| `.../contents/ui/WorkspaceSets.js` | Named Workspace Sets pure rules (pending plan parsing/expiry, multi-identity 1-to-1 matching, clamped slot rectangles, eligible window capture, read-only reviews); node-tested by `packages/kwin/tests/workspace-sets.test.js` ([`apppairs.md`](apppairs.md#named-workspace-sets-3-apps)) |
 | `.../contents/config/main.xml`, `contents/ui/config.ui` | `RememberSize`, `IgnoreApps`, `MasterFraction`, `StackGap`, `SmartGaps`, `DefaultWorkspaceLayout`, `AutoFloatApps`, and `LayoutSwitchOsd` (System Settings > Window Management > KWin Scripts) |
 | `packages/kwin/scripts/plasmafusion-workspaces/metadata.json` | KPackage metadata (KWin/Script, declarativescript, config KCM, `EnabledByDefault: false`) |
 | `.../contents/ui/main.qml` | the script: reads the desktops and windows, carries out a pass, watches the windows' desktop moves |
@@ -591,6 +591,13 @@ older reply, which keeps its size. The flag checks exact output names when
 KWin accepts the plan, including for windows that have yet to open. Slots without a screen
 preference do not trigger it. The actual placement still resolves the output when each
 window arrives, so a later hotplug can change the result.
+
+A third sequence-less action, `Plasma Fusion: Review Workspace Set`, answers read-only reviews
+(`WorkspaceSets.reviewSet`) through `$XDG_RUNTIME_DIR/plasmafusion-workspacesets-review.ini`,
+never through the apply file. It reports each slot's status and the matching windows by
+display, desktop and position, and keeps the opaque handles it hands out, with the windows
+they stand for, in memory for 2 minutes. It creates no desktop and moves, tiles or queues
+nothing ([`apppairs.md`](apppairs.md#kwin-coordination-and-non-qt-wayland-app-behavior)).
 
 For XWayland Chromium-family PWAs
 (`resourceName = crx_<id>` with an empty or parent-browser `desktopFileName`), `WorkspaceSets.js`
