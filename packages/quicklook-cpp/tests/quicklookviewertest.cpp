@@ -1,8 +1,9 @@
 // SPDX-FileCopyrightText: 2026 Wisbendji Fimerlus <archledger236@gmail.com>
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-// Offscreen interaction, keyboard shortcut ownership, track rejection, Unicode sanitization,
-// narrow reflow, and touch-sizing checks against the real Main.qml and MediaViewer.qml.
+// Offscreen interaction, keyboard shortcut ownership, track switching while playing and paused,
+// track rejection, Unicode sanitization, accessibility, narrow reflow, and touch checks against
+// the real Main.qml and MediaViewer.qml.
 
 #include "offlinenetwork.h"
 #include "quicklook.h"
@@ -11,23 +12,30 @@
 #include <KLocalizedQmlContext>
 #include <KLocalizedString>
 
+#include <QAccessible>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFileInfo>
 #include <QGuiApplication>
 #include <QImage>
 #include <QMetaObject>
+#include <QMetaProperty>
 #include <QObject>
+#include <QPointingDevice>
 #include <QQmlComponent>
+#include <QQmlContext>
 #include <QQmlEngine>
+#include <QQmlExpression>
 #include <QQuickItem>
 #include <QQuickStyle>
 #include <QQuickWindow>
+#include <QScopeGuard>
 #include <QSignalSpy>
 #include <QTest>
 #include <QUrl>
 #include <QVariant>
 
+#include <algorithm>
 #include <cmath>
 #include <memory>
 
@@ -149,6 +157,58 @@ QQuickItem *findVisualWhere(QQuickItem *root, const Predicate &predicate)
     return nullptr;
 }
 
+qreal position(const QObject *player)
+{
+    return player->property("position").toReal();
+}
+
+// QMediaPlayer::playbackState by its enumerator name, without linking Qt Multimedia.
+QString playbackState(const QObject *player)
+{
+    const QMetaObject *meta = player->metaObject();
+    const QMetaProperty property = meta->property(meta->indexOfProperty("playbackState"));
+    return QString::fromLatin1(property.enumerator().valueToKey(property.read(player).toInt()));
+}
+
+// A slider drag ends like this: the new value, then moved(), which MediaViewer turns into a seek.
+bool sliderSeek(QQuickItem *slider, qreal target)
+{
+    return slider->setProperty("value", target) && QMetaObject::invokeMethod(slider, "moved");
+}
+
+struct PlayingSpan {
+    qreal lowest = 0;
+    qreal highest = 0;
+    qreal last = 0;
+    bool reached = false;
+};
+
+// Samples the position of a playing player from now on, every 50 ms of wall-clock time, so a slow
+// event loop lengthens the gaps but not the span: the lowest sample shows a snap back to an
+// earlier passage, the highest a jump forward. Stops once the position reaches `target` after at
+// least `minimumMs`, or at `capMs`.
+PlayingSpan observePlaying(const QObject *player, qreal target, int minimumMs, int capMs)
+{
+    QElapsedTimer timer;
+    timer.start();
+    PlayingSpan span;
+    span.lowest = span.highest = position(player);
+    for (;;) {
+        const qreal pos = position(player);
+        span.lowest = std::min(span.lowest, pos);
+        span.highest = std::max(span.highest, pos);
+        span.last = pos;
+        if (pos >= target && timer.elapsed() >= minimumMs) {
+            span.reached = true;
+            return span;
+        }
+        if (timer.elapsed() >= capMs) {
+            return span;
+        }
+        QTest::qWait(50);
+    }
+}
+
 bool hasUnpairedSurrogate(const QString &text)
 {
     for (qsizetype i = 0; i < text.size(); ++i) {
@@ -245,36 +305,17 @@ private:
 
     QQuickItem *findSlider(QQuickItem *viewer) const
     {
-        if (QQuickItem *named = findVisualByName(viewer, QStringLiteral("positionSlider"))) {
-            return named;
-        }
-        return findVisualWhere(viewer, [](QQuickItem *item) {
-            return item->inherits("QQuickSlider");
-        });
+        return findVisualByName(viewer, QStringLiteral("positionSlider"));
     }
 
     QQuickItem *findPlayPauseButton(QQuickItem *viewer) const
     {
-        if (QQuickItem *named = findVisualByName(viewer, QStringLiteral("playPauseButton"))) {
-            return named;
-        }
-        return findVisualWhere(viewer, [](QQuickItem *item) {
-            if (!item->inherits("QQuickAbstractButton")) {
-                return false;
-            }
-            const QString text = item->property("text").toString();
-            return text == QLatin1String("Pause") || text == QLatin1String("Play");
-        });
+        return findVisualByName(viewer, QStringLiteral("playPauseButton"));
     }
 
     QQuickItem *findAudioTrackLabel(QQuickItem *viewer) const
     {
-        if (QQuickItem *named = findVisualByName(viewer, QStringLiteral("audioTrackLabel"))) {
-            return named;
-        }
-        return findVisualWhere(viewer, [](QQuickItem *item) {
-            return item->property("text").toString() == QLatin1String("Audio track");
-        });
+        return findVisualByName(viewer, QStringLiteral("audioTrackLabel"));
     }
 
     QQuickItem *findPlaceholder(QQuickItem *viewer) const
@@ -296,15 +337,6 @@ private:
             }
         }
         return nullptr;
-    }
-
-    QVariantMap captureReport(QQuickItem *viewer) const
-    {
-        QVariant result;
-        if (viewer && QMetaObject::invokeMethod(viewer, "captureReport", Q_RETURN_ARG(QVariant, result))) {
-            return result.toMap();
-        }
-        return {};
     }
 
     void maybeSaveShot(const QString &name) const
@@ -331,6 +363,7 @@ private Q_SLOTS:
         m_samplesDir = qEnvironmentVariable("PF_QUICKLOOK_SAMPLES_DIR");
         QVERIFY2(!m_samplesDir.isEmpty() && QDir(m_samplesDir).exists(), qPrintable(QStringLiteral("PF_QUICKLOOK_SAMPLES_DIR missing: ") + m_samplesDir));
         m_screenshotDir = qEnvironmentVariable("PF_QL_SCREENSHOT_DIR");
+        m_touchDevice = QTest::createTouchDevice();
 
         m_engine.setNetworkAccessManagerFactory(&m_offlineNetwork);
         KLocalization::setupLocalizedContext(&m_engine);
@@ -492,19 +525,21 @@ private Q_SLOTS:
         // Pointer focus on Play/Pause: clicking gives active focus, so Space toggles playback
         // without closing preview while arrows and Escape still belong to the window.
         QQuickItem *playBtn = findPlayPauseButton(viewer);
+        QObject *player = findMediaPlayer(viewer);
         QVERIFY(playBtn);
+        QVERIFY(player);
         const QPointF playCenter = playBtn->mapToScene(QPointF(playBtn->width() / 2.0, playBtn->height() / 2.0));
         QTest::mouseClick(m_window.get(), Qt::LeftButton, Qt::NoModifier, playCenter.toPoint());
         QTRY_VERIFY(playBtn->hasActiveFocus());
-        QTRY_COMPARE_WITH_TIMEOUT(captureReport(viewer).value(QStringLiteral("playbackState")).toString(), QStringLiteral("paused"), 2000);
+        QTRY_COMPARE_WITH_TIMEOUT(playbackState(player), QStringLiteral("PausedState"), 2000);
 
         QTest::keyClick(m_window.get(), Qt::Key_Space);
         QVERIFY2(m_window->isVisible(), "Space after clicking Play/Pause must toggle playback, not close preview");
-        QTRY_COMPARE_WITH_TIMEOUT(captureReport(viewer).value(QStringLiteral("playbackState")).toString(), QStringLiteral("playing"), 2000);
+        QTRY_COMPARE_WITH_TIMEOUT(playbackState(player), QStringLiteral("PlayingState"), 2000);
 
         QTest::keyClick(m_window.get(), Qt::Key_Space);
         QVERIFY(m_window->isVisible());
-        QTRY_COMPARE_WITH_TIMEOUT(captureReport(viewer).value(QStringLiteral("playbackState")).toString(), QStringLiteral("paused"), 2000);
+        QTRY_COMPARE_WITH_TIMEOUT(playbackState(player), QStringLiteral("PausedState"), 2000);
 
         QTest::keyClick(m_window.get(), Qt::Key_Right);
         QCOMPARE(m_session->index(), 1);
@@ -564,10 +599,12 @@ private Q_SLOTS:
         QVERIFY(slider);
 
         // Pause playback via the button so slider keyboard stepping is tested independently of Space.
+        QObject *player = findMediaPlayer(viewer);
+        QVERIFY(player);
         const QPointF playCenter = playBtn->mapToScene(QPointF(playBtn->width() / 2.0, playBtn->height() / 2.0));
         QTest::mouseClick(m_window.get(), Qt::LeftButton, Qt::NoModifier, playCenter.toPoint());
         QVERIFY(m_window->isVisible());
-        QTRY_COMPARE_WITH_TIMEOUT(captureReport(viewer).value(QStringLiteral("playbackState")).toString(), QStringLiteral("paused"), 2000);
+        QTRY_COMPARE_WITH_TIMEOUT(playbackState(player), QStringLiteral("PausedState"), 2000);
 
         slider->forceActiveFocus(Qt::TabFocusReason);
         QTRY_VERIFY(slider->hasActiveFocus());
@@ -579,7 +616,7 @@ private Q_SLOTS:
         const qreal afterRight = slider->property("value").toReal();
         QVERIFY2(afterRight > beforeRight,
                  qPrintable(QStringLiteral("Expected slider value to increase on Right: before=%1 after=%2").arg(beforeRight).arg(afterRight)));
-        QTRY_VERIFY_WITH_TIMEOUT(captureReport(viewer).value(QStringLiteral("position")).toReal() > beforeRight, 2000);
+        QTRY_VERIFY_WITH_TIMEOUT(position(player) > beforeRight, 2000);
 
         QTest::keyClick(m_window.get(), Qt::Key_Left);
         QCOMPARE(m_session->index(), 0);
@@ -600,79 +637,150 @@ private Q_SLOTS:
         QVERIFY(viewer);
         slider = findSlider(viewer);
         QVERIFY(slider);
-        QObject *player = findMediaPlayer(viewer);
+        player = findMediaPlayer(viewer);
         QVERIFY(player);
         slider->forceActiveFocus(Qt::TabFocusReason);
         QTRY_VERIFY(slider->hasActiveFocus());
 
-        for (int i = 0; i < 6 && captureReport(viewer).value(QStringLiteral("position")).toReal() < 1600.0; ++i) {
+        for (int i = 0; i < 6 && position(player) < 1600.0; ++i) {
             QTest::keyClick(m_window.get(), Qt::Key_Right);
         }
-        const qreal soughtPlaying = captureReport(viewer).value(QStringLiteral("position")).toReal();
+        const qreal soughtPlaying = position(player);
         QVERIFY2(soughtPlaying >= 1500.0 && soughtPlaying <= 2300.0, qPrintable(QStringLiteral("Unexpected slider seek target: %1").arg(soughtPlaying)));
         QVERIFY(QMetaObject::invokeMethod(viewer, "selectAudioTrack", Q_ARG(int, 1)));
         QCOMPARE(viewer->property("selectedAudioTrack").toInt(), 1);
-        QElapsedTimer advanceTimer;
-        advanceTimer.start();
-        bool advanced = false;
-        while (advanceTimer.elapsed() <= 1000) {
-            const qreal pos = captureReport(viewer).value(QStringLiteral("position")).toReal();
-            QVERIFY2(pos >= soughtPlaying - 50.0,
-                     qPrintable(QStringLiteral("Playing passage snapped backward: sought=%1 observed=%2").arg(soughtPlaying).arg(pos)));
-            if (pos >= soughtPlaying + 200.0) {
-                advanced = true;
-                break;
-            }
-            QTest::qWait(50);
-        }
-        QVERIFY2(advanced, qPrintable(QStringLiteral("Playing switch failed to advance from %1 within 1000 ms").arg(soughtPlaying)));
-        QCOMPARE(captureReport(viewer).value(QStringLiteral("playbackState")).toString(), QStringLiteral("playing"));
+        PlayingSpan span = observePlaying(player, soughtPlaying + 200.0, 0, 1000);
+        QVERIFY2(span.lowest >= soughtPlaying - 50.0,
+                 qPrintable(QStringLiteral("Playing passage snapped backward: sought=%1 observed=%2").arg(soughtPlaying).arg(span.lowest)));
+        QVERIFY2(span.reached, qPrintable(QStringLiteral("Playing switch failed to advance from %1 within 1000 ms").arg(soughtPlaying)));
+        QCOMPARE(playbackState(player), QStringLiteral("PlayingState"));
 
         // Deterministic snap-back regression: simulate GStreamer's pre-seek snap-back right after
         // a real slider seek and verify selectAudioTrack() restores the just-requested user seek.
-        slider->setProperty("value", 1800.0);
-        QVERIFY(QMetaObject::invokeMethod(slider, "moved"));
+        QVERIFY(sliderSeek(slider, 1800.0));
         player->setProperty("position", 300);
         QVERIFY(QMetaObject::invokeMethod(viewer, "selectAudioTrack", Q_ARG(int, 2)));
         QCOMPARE(viewer->property("selectedAudioTrack").toInt(), 2);
-        advanceTimer.restart();
-        bool restored = false;
-        while (advanceTimer.elapsed() <= 1000) {
-            const qreal pos = captureReport(viewer).value(QStringLiteral("position")).toReal();
-            QVERIFY2(pos >= 1750.0, qPrintable(QStringLiteral("User seek was not preserved after snap-back: observed=%1").arg(pos)));
-            if (pos >= 2000.0) {
-                restored = true;
-                break;
-            }
-            QTest::qWait(50);
-        }
-        QVERIFY2(restored, "Preserved seek failed to advance to >= 2000 ms within 1000 ms");
-        QCOMPARE(captureReport(viewer).value(QStringLiteral("playbackState")).toString(), QStringLiteral("playing"));
+        span = observePlaying(player, 2000.0, 0, 1000);
+        QVERIFY2(span.lowest >= 1750.0, qPrintable(QStringLiteral("User seek was not preserved after snap-back: observed=%1").arg(span.lowest)));
+        QVERIFY2(span.reached, "Preserved seek failed to advance to >= 2000 ms within 1000 ms");
+        QCOMPARE(playbackState(player), QStringLiteral("PlayingState"));
 
         // Settled switch (> 150 ms after any user seek) must not issue an unconditional second seek.
         QTest::qWait(200);
         player->setProperty("position", 500);
         QVERIFY(QMetaObject::invokeMethod(viewer, "selectAudioTrack", Q_ARG(int, 0)));
         QCOMPARE(viewer->property("selectedAudioTrack").toInt(), 0);
-        const qreal settledPos = captureReport(viewer).value(QStringLiteral("position")).toReal();
+        const qreal settledPos = position(player);
         QVERIFY2(settledPos < 1000.0, qPrintable(QStringLiteral("Settled switch unexpectedly jumped to %1").arg(settledPos)));
+
+        // A user seek stops being preserved 150 ms after it was requested. Seek with the slider and
+        // let it land first (a slow event loop only lengthens the wait), then move elsewhere once
+        // more than 150 ms have passed while the seek is still pending (no playback change cleared
+        // it), so only its expiry can keep the next switch from going back to it.
+        QVERIFY(sliderSeek(slider, 1800.0));
+        QElapsedTimer sinceSeek;
+        sinceSeek.start();
+        QTRY_VERIFY_WITH_TIMEOUT(position(player) >= 1750.0, 2000);
+        QTest::qWait(std::max<qint64>(0, 200 - sinceSeek.elapsed()));
+        QVERIFY(sinceSeek.elapsed() > 150);
+        QCOMPARE(viewer->property("pendingSeekTarget").toReal(), 1800.0);
+        player->setProperty("position", 300);
+        QTRY_VERIFY_WITH_TIMEOUT(position(player) < 1000.0, 2000);
+        QVERIFY(QMetaObject::invokeMethod(viewer, "selectAudioTrack", Q_ARG(int, 1)));
+        QCOMPARE(viewer->property("selectedAudioTrack").toInt(), 1);
+        const qreal afterExpiry = position(player);
+        QVERIFY2(afterExpiry < 1000.0, qPrintable(QStringLiteral("Switch reused an expired seek: observed=%1").arg(afterExpiry)));
+        span = observePlaying(player, afterExpiry + 200.0, 0, 1000);
+        QVERIFY2(span.highest < 1750.0, qPrintable(QStringLiteral("Switch went back to an expired seek: observed=%1").arg(span.highest)));
+        QVERIFY2(span.reached, qPrintable(QStringLiteral("Playback after the switch failed to advance from %1").arg(afterExpiry)));
+        QCOMPARE(playbackState(player), QStringLiteral("PlayingState"));
 
         // Paused same-turn slider seek + snap-back preserves exact paused position without starting playback.
         QVERIFY(QMetaObject::invokeMethod(player, "pause"));
-        QTRY_COMPARE_WITH_TIMEOUT(captureReport(viewer).value(QStringLiteral("playbackState")).toString(), QStringLiteral("paused"), 2000);
-        slider->setProperty("value", 1800.0);
-        QVERIFY(QMetaObject::invokeMethod(slider, "moved"));
+        QTRY_COMPARE_WITH_TIMEOUT(playbackState(player), QStringLiteral("PausedState"), 2000);
+        QVERIFY(sliderSeek(slider, 1800.0));
         player->setProperty("position", 300);
-        QVERIFY(QMetaObject::invokeMethod(viewer, "selectAudioTrack", Q_ARG(int, 1)));
+        QVERIFY(QMetaObject::invokeMethod(viewer, "selectAudioTrack", Q_ARG(int, 2)));
         QTest::qWait(200);
-        QCOMPARE(captureReport(viewer).value(QStringLiteral("playbackState")).toString(), QStringLiteral("paused"));
-        QCOMPARE(captureReport(viewer).value(QStringLiteral("position")).toInt(), 1800);
+        QCOMPARE(playbackState(player), QStringLiteral("PausedState"));
+        QCOMPARE(player->property("position").toLongLong(), 1800);
 
         // Escape on the slider still closes the preview.
         slider->forceActiveFocus(Qt::TabFocusReason);
         QTRY_VERIFY(slider->hasActiveFocus());
         QTest::keyClick(m_window.get(), Qt::Key_Escape);
         QTRY_VERIFY_WITH_TIMEOUT(!m_window->isVisible(), 2000);
+    }
+
+    void trackSwitchKeepsPassage_data()
+    {
+        QTest::addColumn<QString>("file");
+        QTest::addColumn<QString>("nextFile");
+        QTest::newRow("video") << QStringLiteral("recording.mkv") << QStringLiteral("recording-edge.mka");
+        QTest::newRow("audio only") << QStringLiteral("recording-edge.mka") << QStringLiteral("recording.mkv");
+    }
+
+    void trackSwitchKeepsPassage()
+    {
+        QFETCH(QString, file);
+        QFETCH(QString, nextFile);
+        QVERIFY(openSession({file, nextFile}));
+        QQuickItem *viewer = waitForMediaViewerReady(3);
+        QVERIFY(viewer);
+        QObject *player = findMediaPlayer(viewer);
+        QQuickItem *slider = findSlider(viewer);
+        QQuickItem *selector = findSelector(viewer);
+        QQuickItem *playBtn = findPlayPauseButton(viewer);
+        QVERIFY(player && slider && selector && playBtn);
+        QCOMPARE(viewer->property("selectedAudioTrack").toInt(), 0);
+        QTRY_COMPARE_WITH_TIMEOUT(playbackState(player), QStringLiteral("PlayingState"), 2000);
+        const qreal duration = player->property("duration").toReal();
+
+        // Playing: a slider seek and a switch to the second track in the same turn, before any
+        // backend could apply the seek. The seek lands beyond the observation's 1200 ms cap, so
+        // playback restarting from the beginning cannot catch up with the checked passage; the
+        // lowest sample catches a snap back at any time within the span.
+        QVERIFY(sliderSeek(slider, std::min(1800.0, std::floor(duration * 0.6))));
+        const qreal playingBefore = position(player);
+        QVERIFY2(playingBefore >= 1600.0, qPrintable(QStringLiteral("Slider seek did not land: %1").arg(playingBefore)));
+        QVERIFY(QMetaObject::invokeMethod(viewer, "selectAudioTrack", Q_ARG(int, 1)));
+        const PlayingSpan playing = observePlaying(player, playingBefore + 200.0, 500, 1200);
+        QVERIFY2(playing.lowest >= playingBefore - 50.0,
+                 qPrintable(QStringLiteral("Playing switch snapped back: before=%1 lowest=%2").arg(playingBefore).arg(playing.lowest)));
+        QVERIFY2(playing.reached && playing.last < 2900.0,
+                 qPrintable(QStringLiteral("Playing switch did not continue the passage: before=%1 last=%2").arg(playingBefore).arg(playing.last)));
+        QCOMPARE(playbackState(player), QStringLiteral("PlayingState"));
+        QCOMPARE(viewer->property("selectedAudioTrack").toInt(), 1);
+        QCOMPARE(player->property("activeAudioTrack").toInt(), 1);
+        QCOMPARE(selector->property("currentIndex").toInt(), 1);
+
+        // Paused: Pause, a slider seek and a switch to the silent third track in one turn, then an
+        // out-of-range index, which keeps that selection. The position stays exactly where it was.
+        QVERIFY(QMetaObject::invokeMethod(playBtn, "clicked"));
+        QVERIFY(sliderSeek(slider, std::min(1200.0, std::floor(duration * 0.4))));
+        const qint64 pausedBefore = player->property("position").toLongLong();
+        QCOMPARE(playbackState(player), QStringLiteral("PausedState"));
+        QVERIFY2(pausedBefore >= 1000, qPrintable(QStringLiteral("Paused seek did not land: %1").arg(pausedBefore)));
+        QVERIFY(QMetaObject::invokeMethod(viewer, "selectAudioTrack", Q_ARG(int, 2)));
+        QVERIFY(QMetaObject::invokeMethod(viewer, "selectAudioTrack", Q_ARG(int, 99)));
+        QCOMPARE(viewer->property("selectedAudioTrack").toInt(), 2);
+        QTest::qWait(500);
+        QCOMPARE(player->property("position").toLongLong(), pausedBefore);
+        QCOMPARE(playbackState(player), QStringLiteral("PausedState"));
+        QCOMPARE(viewer->property("selectedAudioTrack").toInt(), 2);
+        QCOMPARE(player->property("activeAudioTrack").toInt(), 2);
+        QCOMPARE(selector->property("currentIndex").toInt(), 2);
+
+        // The next file starts again from its first track.
+        m_session->next();
+        viewer = waitForMediaViewerReady(3);
+        QVERIFY(viewer);
+        player = findMediaPlayer(viewer);
+        QVERIFY(player);
+        QCOMPARE(viewer->property("selectedAudioTrack").toInt(), 0);
+        QCOMPARE(player->property("activeAudioTrack").toInt(), 0);
+        QCOMPARE(findSelector(viewer)->property("currentIndex").toInt(), 0);
     }
 
     void actualSelectionRejection()
@@ -711,13 +819,12 @@ private Q_SLOTS:
                                 .arg(preview_open)
                                 .arg(external_open_requested)));
 
+        // The report's status ("error") and error text come from these two properties.
         QTRY_VERIFY_WITH_TIMEOUT(viewer->property("failed").toBool(), 3000);
-        const QVariantMap rep = captureReport(viewer);
-        QCOMPARE(rep.value(QStringLiteral("status")).toString(), QStringLiteral("error"));
         QCOMPARE(viewer->property("selectedAudioTrack").toInt(), -1);
         QCOMPARE(selector->property("currentIndex").toInt(), -1);
         QVERIFY(!selector->isVisible());
-        QVERIFY(!rep.value(QStringLiteral("error")).toString().isEmpty());
+        QVERIFY(!viewer->property("effectiveErrorString").toString().isEmpty());
 
         QQuickItem *placeholder = findPlaceholder(viewer);
         QVERIFY(placeholder);
@@ -729,6 +836,15 @@ private Q_SLOTS:
         QTest::keyClick(m_window.get(), Qt::Key_Right);
         QCOMPARE(m_session->index(), 1);
         viewer = waitForMediaViewerReady(3);
+        QVERIFY(viewer);
+        QVERIFY(!viewer->property("failed").toBool());
+        QCOMPARE(viewer->property("selectedAudioTrack").toInt(), 0);
+        QVERIFY(findSelector(viewer)->isVisible());
+
+        // The rejected file plays again from its first track once the preview returns to it.
+        QTest::keyClick(m_window.get(), Qt::Key_Left);
+        QCOMPARE(m_session->index(), 0);
+        viewer = waitForMediaViewerReady(2);
         QVERIFY(viewer);
         QVERIFY(!viewer->property("failed").toBool());
         QCOMPARE(viewer->property("selectedAudioTrack").toInt(), 0);
@@ -874,7 +990,22 @@ private Q_SLOTS:
             QVERIFY2(slider->height() >= 44.0, qPrintable(QStringLiteral("Touch Slider height < 44: %1").arg(slider->height())));
             QVERIFY2(selector->height() >= 44.0, qPrintable(QStringLiteral("Touch ComboBox height < 44: %1").arg(selector->height())));
         }
+        // A real touch tap while another control has focus opens the menu with keyboard focus on
+        // the selector: Down moves the highlight and Escape closes only the menu.
+        slider->forceActiveFocus(Qt::TabFocusReason);
+        QTRY_VERIFY(slider->hasActiveFocus());
         const QPointF center = selector->mapToScene(QPointF(selector->width() / 2.0, selector->height() / 2.0));
+        QTest::touchEvent(m_window.get(), m_touchDevice).press(0, center.toPoint(), m_window.get());
+        QTest::touchEvent(m_window.get(), m_touchDevice).release(0, center.toPoint(), m_window.get());
+        QTRY_VERIFY_WITH_TIMEOUT(popup->property("opened").toBool(), 2000);
+        QVERIFY(selector->hasActiveFocus());
+        QTest::keyClick(m_window.get(), Qt::Key_Down);
+        QCOMPARE(selector->property("highlightedIndex").toInt(), 1);
+        QTest::keyClick(m_window.get(), Qt::Key_Escape);
+        QTRY_VERIFY_WITH_TIMEOUT(!popup->property("visible").toBool(), 2000);
+        QVERIFY(m_window->isVisible());
+        QCOMPARE(viewer->property("selectedAudioTrack").toInt(), 0);
+
         QTest::mouseClick(m_window.get(), Qt::LeftButton, Qt::NoModifier, center.toPoint());
         QTRY_VERIFY_WITH_TIMEOUT(popup->property("opened").toBool(), 2000);
         maybeSaveShot(QStringLiteral("touch-menu-open"));
@@ -893,9 +1024,50 @@ private Q_SLOTS:
         QVERIFY(!m_session->externalOpenRequested());
     }
 
+    // What a screen reader gets from Qt's accessibility interface (no AT-SPI bridge offscreen):
+    // the selector's label and the track it currently plays, following a change of track.
+    void selectorAccessibleLabelAndValue()
+    {
+        QAccessible::setActive(true);
+        const auto inactive = qScopeGuard([] {
+            QAccessible::setActive(false);
+        });
+        QVERIFY(openSession({QStringLiteral("recording.mkv")}));
+        QQuickItem *viewer = waitForMediaViewerReady(3);
+        QVERIFY(viewer);
+        QQuickItem *selector = findSelector(viewer);
+        QVERIFY(selector);
+        QAccessibleInterface *accessible = QAccessible::queryAccessibleInterface(selector);
+        QVERIFY(accessible);
+        QCOMPARE(accessible->role(), QAccessible::ComboBox);
+        QString name = accessible->text(QAccessible::Name);
+        QVERIFY2(name.contains(QStringLiteral("Audio track")) && name.contains(QStringLiteral("1 · Game Audio")), qPrintable(name));
+
+        selector->forceActiveFocus(Qt::TabFocusReason);
+        QTRY_VERIFY(selector->hasActiveFocus());
+        QTest::keyClick(m_window.get(), Qt::Key_Down);
+        QCOMPARE(viewer->property("selectedAudioTrack").toInt(), 1);
+        name = accessible->text(QAccessible::Name);
+        QVERIFY2(name.contains(QStringLiteral("Audio track")) && name.contains(QStringLiteral("2 · Microphone")), qPrintable(name));
+    }
+
+    // The window draws the theme's background behind every viewer; the text view has none of
+    // its own, so its text sits directly on the window's colour.
+    void nonMediaViewerOnThemeBackground()
+    {
+        QVERIFY(openSession({QStringLiteral("notes.txt")}));
+        QTRY_VERIFY(currentViewer() && currentViewer()->objectName() == QLatin1String("textViewer"));
+        QQmlExpression themeBackground(qmlContext(m_window.get()), m_window.get(), QStringLiteral("Kirigami.Theme.backgroundColor"));
+        const QColor expected = themeBackground.evaluate().value<QColor>();
+        QVERIFY2(!themeBackground.hasError(), qPrintable(themeBackground.error().toString()));
+        maybeSaveShot(QStringLiteral("text-viewer"));
+        QCOMPARE(m_window->color(), expected);
+    }
+
 private:
     QString m_samplesDir;
     QString m_screenshotDir;
+    QPointingDevice *m_touchDevice = nullptr;
     OfflineNetworkAccessManagerFactory m_offlineNetwork;
     QQmlEngine m_engine;
     std::unique_ptr<SpyQuickLookSession> m_session;

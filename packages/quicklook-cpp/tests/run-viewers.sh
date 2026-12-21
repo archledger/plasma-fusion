@@ -50,10 +50,13 @@ pcm.!default { type null }
 ctl.!default { type null }
 EOF
 
+# The checks read English text and the desktop style's controls: an inherited LANGUAGE or
+# QT_QUICK_CONTROLS_STYLE would translate the one and replace the other.
 run_isolated() {
   local home_dir=$1
   shift
   env -u DISPLAY -u WAYLAND_DISPLAY -u WAYLAND_SOCKET -u QT_MEDIA_BACKEND \
+    -u LANGUAGE -u QT_QUICK_CONTROLS_STYLE \
     HOME="$home_dir" \
     XDG_CONFIG_HOME="$home_dir/.config" \
     XDG_CACHE_HOME="$home_dir/.cache" \
@@ -68,6 +71,7 @@ run_isolated() {
     ALSA_CONFIG_PATH="$RUNTIME_DIR/alsa-null.conf" \
     QT_QPA_PLATFORM=offscreen \
     LANG=C.UTF-8 \
+    LC_ALL=C.UTF-8 \
     QT_FORCE_STDERR_LOGGING=1 \
     "$@"
 }
@@ -235,11 +239,12 @@ def write_matroska(path, audio_tracks, video_jpeg=None, sample_rate=8000, durati
         f.write(ebml + ebml_elem(b"\x18\x53\x80\x67", info + tracks_el + clusters))
 
 jpeg_frame = open(jpg_path, "rb").read()
-# Three-track video recording (3 s): two distinct tones with embedded names plus an unnamed silent track.
+# Three-track video recording (3 s): two distinct tones with embedded names plus an unnamed silent
+# track whose language (German) Qt names only in English, so its label keeps just the number.
 write_matroska(s + "/recording.mkv", [
     ("Game Audio", "eng", 440),
     ("Microphone", "und", 880),
-    (None, "und", None),
+    (None, "ger", None),
 ], video_jpeg=jpeg_frame, duration_ms=3000)
 # Edge-case metadata (3 s): duplicate names plus ANSI, BiDi, newline, and HTML-like text.
 write_matroska(s + "/recording-edge.mka", [
@@ -349,72 +354,28 @@ z = e.get("zoomed", {})
 check(abs(z.get("scale", 0) - 1.5 * e.get("resized", {}).get("scale", 0)) < 1e-6 and z.get("width", 0) < e.get("resized", {}).get("width", 0),
       "page.pdf zoomed: the zoom kept when the window is narrower again (scale %s)" % z.get("scale"))
 
+# Playback while switching tracks (playing, paused, the silent track, a new file) is
+# quicklookviewertest's trackSwitchKeepsPassage; the report holds what the viewer shows.
 rep, e = entry("recording.mkv", "mediaViewer")
-track_count = rep.get("audioTrackCount", 0)
-tc0 = rep.get("trackCheck", {})
-resized_rec = e.get("resized", {})
-follow_rec = e.get("followUp", {})
-tc2 = follow_rec.get("trackCheck", {})
-playing_pos_before = tc0.get("playingPositionBefore", -1)
-playing_pos_async = resized_rec.get("position", -1)
-paused_position_before = tc2.get("pausedPositionBefore", -1)
-paused_position_after = follow_rec.get("position", -2)
 check(rep.get("status") == "ready" and rep.get("hasVideo") is True and rep.get("hasAudio") is True
       and 2800 <= rep.get("duration", 0) <= 3200,
       "recording.mkv: 3s video with audio ready (%s)" % json.dumps(rep))
-check(track_count == 3 and rep.get("trackSelectorVisible") is True
-      and rep.get("trackSelectionUnavailable") is False,
-      "recording.mkv: exposes 3 audio tracks and shows selector (%s)" % json.dumps(rep))
+check(rep.get("audioTrackCount") == 3 and rep.get("selectedAudioTrack") == 0
+      and rep.get("trackSelectorVisible") is True and rep.get("trackSelectionUnavailable") is False,
+      "recording.mkv: exposes 3 audio tracks, plays the first and shows selector (%s)" % json.dumps(rep))
 check(rep.get("audioTrackLabels") == ["1 · Game Audio", "2 · Microphone", "Track 3"],
       "recording.mkv: one-based labels with embedded names and empty-title fallback (%s)" % rep.get("audioTrackLabels"))
-# Async observation (500..1200 ms): playing switch 0->1 kept playing without backward snap-back
-# and advanced from >= 1600 ms (cannot be satisfied by playback catching up from 0 ms).
-playing_min_after = resized_rec.get("playingMinPositionAfter", -1)
-check(tc0.get("initialTrack") == 0 and tc0.get("playingStateBefore") == "playing"
-      and playing_pos_before >= 1600
-      and playing_min_after >= playing_pos_before - 50
-      and resized_rec.get("playbackState") == "playing"
-      and resized_rec.get("selectedAudioTrack") == 1
-      and resized_rec.get("actualAudioTrack") == 1
-      and resized_rec.get("comboIndex") == 1
-      and playing_pos_before + 200 <= playing_pos_async < 2900,
-      "recording.mkv: async playing track switch preserves state and advances passage (%s -> %s)"
-      % (json.dumps(tc0), json.dumps(resized_rec)))
-# Async observation (500 ms later): paused switch 1->2 (silent track) kept exact position and paused state.
-check(paused_position_before >= 1000 and paused_position_after == paused_position_before
-      and tc2.get("pausedStateBefore") == "paused"
-      and follow_rec.get("playbackState") == "paused"
-      and follow_rec.get("selectedAudioTrack") == 2
-      and follow_rec.get("actualAudioTrack") == 2
-      and follow_rec.get("comboIndex") == 2
-      and tc2.get("invalidTrackKept") == 2,
-      "recording.mkv: async paused switch to silent track keeps exact position and rejects out-of-range (%s)"
-      % json.dumps(follow_rec))
-if not (track_count == 3 and paused_position_after == paused_position_before):
-    check(False, "recording.mkv invariant: track_count == 3 and paused_position_after == paused_position_before")
 
 rep, e = entry("recording-edge.mka", "mediaViewer")
-edge_tc = rep.get("trackCheck", {})
-edge_resized = e.get("resized", {})
-edge_follow = e.get("followUp", {})
 edge_labels = rep.get("audioTrackLabels", [])
-check(rep.get("audioTrackCount") == 3 and rep.get("trackSelectorVisible") is True
-      and edge_tc.get("initialTrack") == 0,
-      "recording-edge.mka: new file resets stale selection to track 0 (%s)" % json.dumps(rep))
+check(rep.get("audioTrackCount") == 3 and rep.get("selectedAudioTrack") == 0
+      and rep.get("trackSelectorVisible") is True,
+      "recording-edge.mka: audio-only, 3 tracks, plays the first (%s)" % json.dumps(rep))
 check(len(edge_labels) == 3 and len(set(edge_labels)) == 3
       and edge_labels[0] == "1 · Mic" and edge_labels[1] == "2 · Mic"
       and edge_labels[2] == "3 · <b>Voice</b> Line2"
       and all("\x1b" not in lbl and "\u202e" not in lbl and "\n" not in lbl for lbl in edge_labels),
       "recording-edge.mka: duplicate and control-filled metadata sanitized as plain text (%s)" % edge_labels)
-edge_before = edge_tc.get("playingPositionBefore", -1)
-check(edge_before >= 1600
-      and edge_resized.get("playingMinPositionAfter", -1) >= edge_before - 50
-      and edge_resized.get("playbackState") == "playing" and edge_resized.get("selectedAudioTrack") == 1
-      and edge_before + 200 <= edge_resized.get("position", 0) < 2900
-      and edge_follow.get("playbackState") == "paused" and edge_follow.get("selectedAudioTrack") == 2
-      and edge_follow.get("position") == edge_follow.get("trackCheck", {}).get("pausedPositionBefore"),
-      "recording-edge.mka: audio-only async playing and paused switches preserve passage (%s / %s)"
-      % (json.dumps(edge_resized), json.dumps(edge_follow)))
 
 rep, e = entry("tone.wav", "mediaViewer")
 check(rep.get("status") == "ready" and 900 <= rep.get("duration", 0) <= 1100 and rep.get("hasAudio") is True,

@@ -107,7 +107,7 @@ on 2026-10-15).
 | `data/plasma-fusion-quicklook.desktop` | the service menu |
 | `tests/quicklooktest.cpp` | `quicklook-model` (QTest) |
 | `tests/quicklookfuzztest.cpp` | `quicklook-fuzz` (seeded adversarial parser fuzz test honoring `PF_FUZZ_SEED` / `PF_FUZZ_COUNT`) |
-| `tests/quicklookviewertest.cpp` | offscreen keyboard, shortcut ownership, track-rejection, Unicode, reflow, and touch QTest run by `quicklook-viewers` |
+| `tests/quicklookviewertest.cpp` | offscreen QTest run by `quicklook-viewers`: keyboard and shortcut ownership, track switching while playing and paused, track rejection, Unicode, accessibility, reflow, and touch |
 | `tests/run-viewers.sh` | `quicklook-viewers`: the program and `quicklookviewertest` offscreen on sample files of every kind |
 
 ### Media track selection limits (Qt Multimedia)
@@ -117,15 +117,23 @@ properties without external probing tools or custom container parsers:
 
 - **Container metadata**: Qt 6.11 and 6.12's FFmpeg backend maps stream `title` and `description`
   (Matroska `.mkv`/`.mka` recordings expose embedded track names directly), but does not map MP4
-  `handler_name`/`name` tags; MP4 streams fall back to one-based track numbers (plus language when
-  present and not undetermined `Locale.AnyLanguage`/`Locale.C`, which Qt formats as `"Default"`).
+  `handler_name`/`name` tags; MP4 streams fall back to one-based track numbers. A track without a
+  name shows only its number, also when it has a language: Qt Multimedia gives the language's name
+  in English only (`QLocale::languageToString()`), which would be untranslated text in the label.
 - **Backend signals and rejection**: Neither the FFmpeg nor the GStreamer Linux backend emits
   `activeTracksChanged()` when `activeAudioTrack` changes, so `MediaViewer.qml` reads back
   `player.activeAudioTrack` synchronously after switching and on `tracksChanged`/`mediaStatusChanged`
   (without replacing the `ComboBox` model while the labels are unchanged). When FFmpeg fails codec
   creation for an unsupported track (`FormatError`), it mutates `activeAudioTrack` before raising
   the error; `MediaViewer.qml` re-checks failure state after assignment so no false track selection
-  remains, and shows **Open with** guidance in the error placeholder or inline note.
+  remains, and the whole preview shows the error with **Open with** guidance. The player stays in
+  that error: moving to another file and back (or opening the preview again) reloads the file from
+  its first track. A backend could instead keep playing the previous track without reporting an
+  error; the selector then shows that track and an inline note offers **Open with**. No tested
+  Linux backend does this, so only review covers that path.
+- **Accessibility**: the selector's accessible name carries its label and the current track
+  ("Audio track: 2 · Microphone"). Qt Quick names a `ComboBox` after its current text unless a name
+  is set, and Qt 6.8 has no `Accessible.labelledBy` to link the visible label instead.
 - **Unavailable backend**: `QMediaPlayer::setSource()` clears the constructor's `ResourceError`
   when no backend plugin is loaded (`QFallbackIntegration`). `MediaViewer.qml` checks availability
   before assigning `source` so missing-backend previews fail immediately with **Open with** guidance
@@ -137,7 +145,8 @@ properties without external probing tools or custom container parsers:
   just-requested user seek within an observed 150 ms short-seek window (`Date.now()`, cleared on
   playback state or item changes; a backward wall-clock step or longer gap falls back to normal
   switching with no extra seek) after a successful track change, leaving settled playing and paused
-  switches with no extra seek and no forced playback.
+  switches with no extra seek and no forced playback. A track change more than 150 ms after a seek
+  that is still pending does not go back to it.
 
 ## Build
 
@@ -178,30 +187,41 @@ wrapped with its QML modules). The main package recommends it (Arch: optdepends)
   `libarchive`, Markdown HTML security invariants (zero `<img>`, zero `<script>`, only `http(s)://`
   hrefs), and RFC 4180 CSV/TSV bounds with `PF_FUZZ_SEED` / `PF_FUZZ_COUNT`.
 - `quicklook-viewers` (`tests/run-viewers.sh`, ctest with a short private `XDG_RUNTIME_DIR`,
-  no-activation private D-Bus session config, and isolated PipeWire/PulseAudio/ALSA environment):
-  the program offscreen with `--test-report` shows sixteen samples in turn, adding synthetic
-  pure-Python Matroska files (`recording.mkv` with 3 PCM tracks including a silent unnamed track,
-  exercising asynchronous playing and paused passage-preserving switches across event-loop turns
-  plus out-of-range rejection; `recording-edge.mka` verifying new-file reset, duplicate labels,
-  plain-text ANSI/BiDi/HTML sanitization, and audio-only async switches; and `silent-video.mkv`
-  verifying video-only hiding) alongside `tone.wav` (single-track selector hidden), `archive.zip`
+  no-activation private D-Bus session config, isolated PipeWire/PulseAudio/ALSA environment, and
+  `LC_ALL=C.UTF-8` with any inherited `LANGUAGE` and `QT_QUICK_CONTROLS_STYLE` removed, as the
+  checks read English text and the desktop style's controls): the program offscreen with
+  `--test-report` shows sixteen samples in turn, adding synthetic pure-Python Matroska files
+  (`recording.mkv` with 3 PCM tracks including a silent unnamed track tagged German, which keeps
+  the plain "Track 3" label; `recording-edge.mka` verifying duplicate labels and plain-text
+  ANSI/BiDi/HTML sanitization; and `silent-video.mkv` verifying video-only hiding) alongside
+  `tone.wav` (single-track selector hidden), `archive.zip`
   (`archiveViewer` with entries and plain-text copy), `readme.md` (`markdownViewer` Rendered +
   Source toggle, remote image stripped, plain-text copy), `table.csv` (`csvViewer` semicolon UTF-8
   headers/rows and CSV copy), `letter.odt` in `fileViewer` with its KIO thumbnail, a
   no-multimedia-backend `qt.conf` fallback run with `QT_PLUGIN_PATH` unset (immediate error, no
   false selection), `--test-unavailable text` fallback, 4/3 and 2x scaled picture checks,
   single-instance D-Bus switching across media and document viewers, `quicklookviewertest` (real
-  Qt key and pointer events verifying menu selection with Enter, menu dismissal with Escape before
-  closing, pointer focus on Play/Pause and Audio track with post-click Space and keyboard menu
-  handling, file switching outside the selector and Dolphin Space/Enter baseline, focused slider
-  Left/Right seeking plus anti-catch-up passage preservation and deterministic snap-back
-  regression, real `bad-track.mka` codec-rejection handling without false selection, open-menu
-  model stability and in-place item reset, supplementary-Unicode title truncation in
-  `recording-unicode.mka`, Tab order, narrow-width reflow, and touch targets under
-  `KDE_KIRIGAMI_TABLET_MODE=1`), and zero `"Binding loop"` or QML runtime error log assertions.
-- Both pass with `-Werror` and under AddressSanitizer and UndefinedBehaviorSanitizer with leak
-  detection (`tools/sanitizers/run.sh`); `packaging/build-rpm.sh --compiled` builds the package
-  with rpmlint at 0 errors (Fedora 44 container, 2026-10-15).
+  Qt key, pointer and touch events verifying menu selection with Enter, menu dismissal with Escape
+  before closing, pointer focus on Play/Pause and pointer and touch focus on Audio track with
+  post-click Space and keyboard menu handling, file switching outside the selector and Dolphin Space/Enter baseline,
+  focused slider Left/Right seeking plus anti-catch-up passage preservation, deterministic
+  snap-back regression and the 150 ms expiry of a pending seek, playing and paused track switches
+  on `recording.mkv` (video) and `recording-edge.mka` (audio only): a slider seek and switch in the
+  same turn keep the passage (no sample more than 50 ms before it during a 500 to 1200 ms span
+  that ends 200 ms past it), a paused switch to the silent track keeps the exact position and state, an
+  out-of-range index keeps the selection, and the next file starts from its first track; real
+  `bad-track.mka` codec-rejection handling without false selection and its recovery after moving
+  away and back, open-menu model stability and in-place item reset, supplementary-Unicode title
+  truncation in `recording-unicode.mka`, the selector's accessible name and current track through
+  Qt's accessibility interface, the window's theme background behind the text view, Tab order,
+  narrow-width reflow, and touch targets under `KDE_KIRIGAMI_TABLET_MODE=1`), and zero
+  `"Binding loop"` or QML runtime error log assertions.
+- Sanitizers, 2026-10-15: the two suites of that time, `quicklook-model` and the first
+  `quicklook-viewers`, passed with `-Werror` and under AddressSanitizer and
+  UndefinedBehaviorSanitizer with leak detection (`tools/sanitizers/run.sh`), and
+  `packaging/build-rpm.sh --compiled` built the package with rpmlint at 0 errors (Fedora 44
+  container). That result predates `quicklook-fuzz`, the later viewers and `quicklookviewertest`;
+  this page records no sanitizer run of the current suites, which CI's `sanitizers` workflow runs.
 - The setup's step: `tools/device/tests/quicklook-keys-unit.sh` (CI `build`, docs/parts/device.md).
 - `tests/vsession/scenario-quicklook.sh`: real Dolphin in a private session (KWin's emulated keys),
   Quick Look installed below `~/.local` (a service menu there needs the executable bit, as KIO asks

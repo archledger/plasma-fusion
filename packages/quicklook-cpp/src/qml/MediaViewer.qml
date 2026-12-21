@@ -25,8 +25,6 @@ Item {
     property bool trackSwitchRejected: false
     property real pendingSeekTarget: -1
     property real pendingSeekTimeMs: 0
-    property real phase1MinPosition: -1
-    property var trackCheckResult: ({})
 
     readonly property bool failed: backendUnavailable || player.error !== MediaPlayer.NoError || player.mediaStatus === MediaPlayer.InvalidMedia
     readonly property bool ready: failed || (player.duration > 0 && player.mediaStatus !== MediaPlayer.LoadingMedia && player.mediaStatus !== MediaPlayer.NoMedia)
@@ -48,8 +46,8 @@ Item {
     readonly property bool mediaOwnsActivate: trackMenuOpen
     readonly property bool mediaOwnsHorizontalArrows: !failed && (positionSlider.activeFocus || trackMenuOpen)
     readonly property bool mediaOwnsVerticalArrows: !failed && (trackSelector.activeFocus || trackMenuOpen)
-    // Avoid binding player.position here so ordinary playback allocates nothing per tick;
-    // --test-report snapshots transient playback fields on demand via captureReport().
+    // What --test-report records (Main.qml). It leaves out the position so ordinary playback
+    // allocates nothing per tick; quicklookviewertest checks playback directly.
     readonly property var report: ({
         status: failed ? "error" : "ready",
         duration: player.duration,
@@ -64,38 +62,6 @@ Item {
         trackSelectionUnavailable: trackSelectionUnavailable
     })
     readonly property string extra: !failed && player.duration > 0 ? timeText(player.duration) : ""
-
-    function playbackStateText(): string {
-        if (player.playbackState === MediaPlayer.PlayingState) {
-            return "playing";
-        }
-        if (player.playbackState === MediaPlayer.PausedState) {
-            return "paused";
-        }
-        return "stopped";
-    }
-
-    function captureReport(): var {
-        return {
-            status: failed ? "error" : "ready",
-            duration: player.duration,
-            position: player.position,
-            playbackState: playbackStateText(),
-            hasVideo: player.hasVideo,
-            hasAudio: player.hasAudio,
-            error: effectiveErrorString,
-            backendUnavailable: backendUnavailable,
-            audioTrackCount: audioTrackLabels.length,
-            audioTrackLabels: audioTrackLabels,
-            selectedAudioTrack: selectedAudioTrack,
-            actualAudioTrack: player.activeAudioTrack,
-            comboIndex: trackSelector.currentIndex,
-            trackSelectorVisible: trackSelector.visible,
-            trackSelectionUnavailable: trackSelectionUnavailable,
-            playingMinPositionAfter: phase1MinPosition,
-            trackCheck: trackCheckResult
-        };
-    }
 
     function timeText(ms: real): string {
         const seconds = Math.max(0, Math.floor((ms || 0) / 1000));
@@ -135,30 +101,12 @@ Item {
         return cleaned;
     }
 
-    function validLanguageName(md): string {
-        if (!md) {
-            return "";
-        }
-        const langVal = md.value(MediaMetaData.Language);
-        // FFmpeg maps undetermined tags ("und") to Locale.AnyLanguage, whose stringValue is "Default".
-        if (typeof langVal !== "number" || langVal === Locale.AnyLanguage || langVal === Locale.C) {
-            return "";
-        }
-        return sanitizeTrackText(md.stringValue(MediaMetaData.Language));
-    }
-
+    // Without an embedded name, the number alone: Qt names a track's language only in English.
     function formatAudioTrackLabel(md, index: int): string {
-        if (!md) {
-            return i18nc("@item:inlistbox %1 track number", "Track %1", index + 1);
-        }
-        const title = sanitizeTrackText(md.stringValue(MediaMetaData.Title))
-            || sanitizeTrackText(md.stringValue(MediaMetaData.Description));
+        const title = md ? (sanitizeTrackText(md.stringValue(MediaMetaData.Title))
+                            || sanitizeTrackText(md.stringValue(MediaMetaData.Description))) : "";
         if (title.length > 0) {
             return i18nc("@item:inlistbox %1 track number, %2 embedded track name", "%1 · %2", index + 1, title);
-        }
-        const language = validLanguageName(md);
-        if (language.length > 0) {
-            return i18nc("@item:inlistbox %1 track number, %2 language name", "Track %1 (%2)", index + 1, language);
         }
         return i18nc("@item:inlistbox %1 track number", "Track %1", index + 1);
     }
@@ -253,6 +201,8 @@ Item {
             return;
         }
         const actual = player.activeAudioTrack;
+        // A backend that keeps the previous track without reporting an error: show the track that
+        // still plays and the inline note offering Open with. No tested Linux backend does this.
         if (actual !== index) {
             trackSwitchRejected = true;
             selectedAudioTrackIndex = (actual >= 0 && actual < count) ? actual : -1;
@@ -288,8 +238,6 @@ Item {
         trackSwitchRejected = false;
         pendingSeekTarget = -1;
         pendingSeekTimeMs = 0;
-        phase1MinPosition = -1;
-        trackCheckResult = ({});
         if (trackSelector.currentIndex !== -1) {
             trackSelector.currentIndex = -1;
         }
@@ -312,67 +260,6 @@ Item {
         }
         syncAudioTracks();
         player.play();
-    }
-
-    function testPhase1Ready(): bool {
-        if (failed || audioTrackLabels.length < 2 || player.playbackState !== MediaPlayer.PlayingState) {
-            return true;
-        }
-        const pos = player.position;
-        if (phase1MinPosition < 0 || pos < phase1MinPosition) {
-            phase1MinPosition = pos;
-        }
-        const before = trackCheckResult.playingPositionBefore;
-        return typeof before !== "number" || pos >= before + 200;
-    }
-
-    // Tests (--test-report phase 0): switch tracks while playing; phase 1 observes the async result.
-    function testAction(): void {
-        if (failed || audioTrackLabels.length < 2) {
-            return;
-        }
-        const initialTrack = selectedAudioTrack;
-        // Seek past the 1200 ms bounded wait window so playback from 0 ms can never catch up if lost.
-        const playTarget = Math.min(1800, Math.floor(player.duration * 0.6));
-        if (player.seekable && playTarget > 0) {
-            seekTo(playTarget);
-        }
-        const playingPositionBefore = player.position;
-        const playingStateBefore = playbackStateText();
-        selectAudioTrack(1);
-        phase1MinPosition = player.position;
-        trackCheckResult = {
-            initialTrack: initialTrack,
-            playingPositionBefore: playingPositionBefore,
-            playingStateBefore: playingStateBefore
-        };
-    }
-
-    // Tests (--test-report phase 1 -> 2): pause, seek, switch to the silent track, and reject an
-    // invalid index; phase 2 observes the async result 500 ms later.
-    function testFollowUp(): bool {
-        if (failed || audioTrackLabels.length < 2) {
-            return false;
-        }
-        player.pause();
-        const pauseTarget = Math.min(1200, Math.floor(player.duration * 0.4));
-        if (player.seekable && pauseTarget > 0) {
-            seekTo(pauseTarget);
-        }
-        const pausedPositionBefore = player.position;
-        const pausedStateBefore = playbackStateText();
-        const nextIndex = audioTrackLabels.length > 2 ? 2 : 0;
-        selectAudioTrack(nextIndex);
-        selectAudioTrack(99);
-        trackCheckResult = {
-            initialTrack: trackCheckResult.initialTrack,
-            playingPositionBefore: trackCheckResult.playingPositionBefore,
-            playingStateBefore: trackCheckResult.playingStateBefore,
-            pausedPositionBefore: pausedPositionBefore,
-            pausedStateBefore: pausedStateBefore,
-            invalidTrackKept: selectedAudioTrack
-        };
-        return true;
     }
 
     onItemChanged: {
@@ -541,19 +428,11 @@ Item {
                         : Math.min(Kirigami.Units.gridUnit * 18, Math.max(Kirigami.Units.gridUnit * 10, viewer.width * 0.4))
                     model: viewer.audioTrackLabels
                     wheelEnabled: false
-                    Accessible.name: trackSelectorLabel.text
-                    QQC2.ToolTip.text: i18nc("@info:tooltip", "Audio track")
-                    QQC2.ToolTip.visible: hovered && !popup.visible
-                    // Keep active focus on the ComboBox when its popup opens via touch or pointer so
-                    // keyboard Escape, Enter, and arrows always reach QQuickComboBox directly.
-                    Connections {
-                        target: trackSelector.popup
-                        function onVisibleChanged() {
-                            if (trackSelector.popup.visible && !trackSelector.activeFocus && trackSelector.visible && trackSelector.enabled) {
-                                trackSelector.forceActiveFocus();
-                            }
-                        }
-                    }
+                    // An explicit name replaces the one Qt Quick gives a ComboBox (its current text),
+                    // so carry the track too: Qt 6.8 has no Accessible.labelledBy.
+                    Accessible.name: displayText.length > 0
+                        ? i18nc("@label:listbox %1 the selected audio track", "Audio track: %1", displayText)
+                        : trackSelectorLabel.text
                     // Plain-text delegate avoids org.kde.desktop MenuItem's rich-text and mnemonic parsing.
                     delegate: QQC2.ItemDelegate {
                         id: trackOption
