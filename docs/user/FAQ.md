@@ -82,7 +82,15 @@ the feature. The arrow opens its options.
 - **Presentation:** configure **Exclude sensitive apps** and turn on
   **Presentation Privacy Curtain** on that page. The tile face and keyboard
   shortcut use the default switches and the saved app list, ignoring unsaved
-  changes. On stock KWin 6.8.4, matching windows are
+  changes. If the shortcut shows **Check Presentation settings**, open the
+  page before sharing. **Partial** means a setting failed. Choose **Retry
+  failed settings** when offered. **Unverified** means Fusion could not
+  confirm the status or has a warning for you. Review the warnings and
+  choose **Check again** to refresh the status. If turning Presentation
+  off leaves **Restore failed**, some protections may already be off.
+  Choose **Retry restore** to finish. With an older helper, turn Presentation
+  off again to retry the restore.
+  On stock KWin 6.8.4, matching windows are
   hidden in full-screen and region captures and screenshots.
   **Directly sharing a single window over PipeWire
   requires Full for exclusion.** Check the shared view before showing private

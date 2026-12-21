@@ -278,6 +278,7 @@ packages/plasmoids/org.plasmafusion.quicksettings/
   contents/ui/AccessibilityPage.qml Accessibility and Bedside grayscale drill-down
   contents/ui/PreCallPage.qml       Pre-Call Check and Global Mic & Camera Kill Switch drill-down
   contents/ui/PresentationPage.qml  Presentation Privacy Curtain master toggle and subsystem controls
+  contents/ui/PresentationController.qml  Shared status, recovery and shortcut feedback
   contents/ui/AudioPage.qml         output and input device chooser, each device's ports and profiles menu
   contents/ui/DisplayPage.qml       brightness of every display and the keyboard backlight
   contents/ui/NotificationEntry.qml one row of the history: an app's group header or a card,
@@ -1866,6 +1867,71 @@ adds a new `plasma5support` `executable` DataSource: both reuse `Backend.execSer
 
 ### Presentation Privacy Curtain (`PresentationPage.qml`, `plasma-fusion-presentation`)
 
+- The page and tile use the same `PresentationController.qml` even when the page closes during
+  a request. **Partial** means a requested setting failed. **Unverified** covers other warnings,
+  unreadable status and an exclusion that cannot be confirmed. **Restore failed** takes priority
+  over activation warnings and stays through a failed check until a readable status shows the
+  restore finished. The tile uses its full foreground color for the status to maintain
+  contrast on an active tile. **Active** describes the mode; always check the receiving view.
+- The page lists warnings before virtual-screen tips. **Check again** reads status only.
+  **Retry failed settings** and **Retry restore** appear when the helper supports those actions.
+  With the sheet closed, a shortcut that needs attention shows **Check Presentation settings**
+  once. Only this fixed, translated message goes to Plasma's on-screen display. Passive checks,
+  successful toggles and virtual-screen instructions alone stay quiet.
+- `status` reports `partial`, `failedEnterSteps` and `canRetry` for pending activation steps.
+  `retry` takes the session lock and retries only those steps, using the original snapshot and
+  any pending app list. It cannot start a new session. After a failed `exit`, `status` reports
+  the remaining `failedSteps` and `canRetryRestore` until `exit` finishes restoration.
+  `retry --restore` resumes an unfinished exit only, so a stale retry cannot end a session that
+  nobody turned off. Each new snapshot has a random `session` identifier of 16 hex digits, which
+  `status` reports. The page passes it to `retry --session`, and under the lock the helper changes
+  nothing unless the snapshot has the same identifier; the reply then sets `retrySkipped` and
+  describes the current session. A snapshot without an identifier comes from an older helper,
+  which did not mark a failed exit, so `status` still lists its failed steps but `retry` does not
+  reapply them; turning Presentation off resumes the restore.
+  Activation retry also needs an empty, private marker file for the session,
+  `plasmafusion-presentation-<session>.retry`, next to the snapshot, so every process that uses
+  the snapshot finds it. It does not expire when the user logs out; it lasts until `exit` removes
+  it. `enter` creates it after saving its first snapshot and before changing any setting; if it
+  cannot, the session offers no activation retry. Without an identifier or marker, `retry` and
+  `enter` reapply nothing for the active session, and `enter` with a list saves nothing and
+  returns `retry_unavailable` with exit status 1. The page then offers no retry and asks the user
+  to turn Presentation off, not to turn it back on. Before changing anything, `exit` removes the
+  marker under the lock and records the restore step `exit_interrupted` unless restore steps are
+  already recorded, so an exit stopped partway resumes as a restore. If that checkpoint cannot be
+  saved, the exit goes on. Removing the marker needs no room for a new file, so when only the
+  checkpoint fails, an exit stopped partway is still not offered as a retry. If the marker cannot
+  be removed either, it can be; no record helps when every write and removal fails. `status` does
+  not take the lock, so it can show this step while another process is still turning Presentation
+  off. During an unfinished restore, `enter` with a list saves nothing and returns
+  `restore_pending` with exit status 1; `update-apps` still saves it.
+  The snapshot records the desktop switch, app exclusion key and both Do Not Disturb keys
+  separately. A partial restore leaves completed operations alone on the next attempt. If the
+  helper disabled the plugin, it waits for confirmation that the script unloaded. If a later
+  attempt finds the script enabled in KWin since then, it leaves that script loaded and ends only
+  the wait; an absent, false or unreadable setting keeps the wait. An older helper ignores these
+  checkpoints and records no restore marker of its own, so turn Presentation off with the newer
+  helper and confirm the snapshot is gone before downgrading.
+- `excludedAppsKnown` distinguishes an unreadable list from an unset key with valid defaults.
+  The page sends a list on entry only after an edit. If KWin cannot reload a live list change,
+  `excludeApps` stays in `failedEnterSteps` for retry. A failed restore takes priority over
+  activation failures and hides the earlier switch positions, since some settings may be off.
+  The active flag alone does not confirm that all settings took effect. `update-apps` and a list
+  passed to `enter` during a session also reload a script the user enabled in KWin without
+  Presentation. In that case `excludeApps` stands only for a list that could not be saved or a
+  reload KWin may not have done: retry saves the list and reloads the script without enabling it
+  or recording it as Presentation's. A script that is not loaded needs no reload, and an unknown
+  state counts as a failed one.
+- Before each save the helper reads the list it is about to replace. A list that could not be
+  saved stays pending with a fixed-size digest of that earlier list, which also tells an absent
+  key from any saved list, and keeps it after further failed attempts. A retry reads the saved
+  list again and writes only if it still matches. If it has changed, also through the script's own
+  settings in KWin, or the earlier list could not be read, the pending list is dropped with a
+  warning instead. A failed read at retry keeps it pending without writing, and a list that a
+  reported failure saved anyway counts as saved. KWin's settings can still change between that
+  read and the write, outside the helper's lock. The newest list from `enter` or `update-apps`
+  replaces an older pending one, even if it could not be saved either, and a pending list ends
+  with its session.
 - **Five reversible privacy controls (`packages/presentation/plasma-fusion-presentation`):**
   persists an atomic `0600` (`O_NOFOLLOW`) restoration snapshot to
   `${XDG_CONFIG_HOME:-~/.config}/plasmafusion-presentation-state.json` before mutating any session

@@ -124,7 +124,7 @@ Item {
     opacity: available || editing ? 1 : 0.55
 
     readonly property color foreground: checked ? pal.accentText : pal.text
-    readonly property color subForeground: checked ? pal.accentTextSecondary : pal.secondary
+    property color subForeground: checked ? pal.accentTextSecondary : pal.secondary
     readonly property bool hovered: mainArea.hovered || chevronArea.hovered
     readonly property bool pressed: mainArea.down || chevronArea.down
 

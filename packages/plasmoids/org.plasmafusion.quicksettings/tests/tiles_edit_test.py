@@ -34,6 +34,7 @@ os.environ["HOME"] = HOME
 
 from PySide6.QtCore import QDate, QDateTime, QMetaObject, QObject, QPoint, QPointF, Q_ARG, Q_RETURN_ARG, Qt, QTime, QUrl, Slot  # noqa: E402
 from PySide6.QtGui import QGuiApplication  # noqa: E402
+from PySide6.QtQml import QQmlExpression, qmlContext  # noqa: E402
 from PySide6.QtQuick import QQuickItem, QQuickView  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
 
@@ -441,6 +442,19 @@ check("accessibility" not in shown() and "presentation" not in shown() and "prec
 click(find("add-presentation"))
 check("presentation" in shown() and stored_added() == ["presentation"],
       "adding Presentation shows it in the grid and records it in addedTiles")
+presentation = find("tile-presentation")
+probe = QQmlExpression(qmlContext(backend), backend, """
+    backend.presentation.finish(0, JSON.stringify({active:true, partial:true, failedEnterSteps:["hideIcons"]}), false)
+""")
+probe.evaluate()
+check(not probe.hasError() and presentation.property("subtitle") == "Partial",
+      "a failed presentation setting is visible on the real tile")
+contrast = QQmlExpression(qmlContext(presentation), presentation, """
+    [pal.primaryTop, pal.primaryBottom, pal.primaryHoverTop, pal.primaryHoverBottom, pal.primaryPress]
+        .every(bg => pal.contrastRatio(Qt.tint(bg, subForeground), bg) >= 4.5)
+""")
+check(contrast.evaluate()[0] is True and not contrast.hasError(),
+      "Presentation status keeps 4.5:1 contrast across the active tile")
 click(find("remove-presentation"))
 check("presentation" not in shown() and stored_added() == [],
       "removing Presentation drops it from addedTiles cleanly")

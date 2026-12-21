@@ -23,10 +23,13 @@ var ALLOWED_ACTIONS = {
     "status": true,
     "enter": true,
     "exit": true,
+    "retry": true,
     "toggle": true,
     "update-apps": true,
 };
 var SAFE_APP_TOKEN_RE = /^[A-Za-z0-9._-]+$/;
+// The helper's random per-session identifier. A retry names it so a later session is left alone.
+var SESSION_RE = /^[0-9a-f]{16}$/;
 
 function defaultOptions() {
     return {
@@ -42,10 +45,18 @@ function defaultOptions() {
 function defaultState() {
     return {
         active: false,
+        partial: false,
+        failedEnterSteps: [],
+        failedSteps: [],
+        canRetry: false,
+        canRetryRestore: false,
+        exclusionUnverified: false,
+        excludedAppsKnown: false,
         reducedMotion: false,
         cursorFxSkippedReducedMotion: false,
         virtualScreenSupported: false,
         excludedApps: DEFAULT_EXCLUDED_APPS,
+        session: "",
         options: defaultOptions(),
         virtualDesktopId: "",
         virtualScreen: {
@@ -139,6 +150,16 @@ function buildHelperArgs(action, options) {
         if (opts.dryRun === true) {
             args.push("--dry-run");
         }
+    } else if (act === "retry") {
+        if (opts.restore === true) {
+            args.push("--restore");
+        }
+        if (opts.session !== undefined && opts.session !== null) {
+            if (typeof opts.session !== "string" || !SESSION_RE.test(opts.session)) {
+                return null;
+            }
+            args.push("--session", opts.session);
+        }
     } else if (act === "update-apps") {
         if (opts.excludedApps === undefined || opts.excludedApps === null) {
             return null;
@@ -201,6 +222,36 @@ function updateAppsCommand(excludedApps, options) {
     });
 }
 
+function statusKind(result) {
+    if (!result) {
+        return "unverified";
+    }
+    const st = result.state;
+    if (result.error === "restore_failed" || st.failedSteps.length > 0) {
+        return "restore";
+    }
+    if (!result.ok) {
+        return "unverified";
+    }
+    if (st.partial || st.failedEnterSteps.length > 0
+            || (st.active && st.virtualScreen.requested && st.virtualScreen.status === "unsupported")) {
+        return "partial";
+    }
+    if (st.exclusionUnverified || st.warnings.length > 0) {
+        return "unverified";
+    }
+    return st.active ? "active" : "off";
+}
+
+function messages(values) {
+    return [...new Set(values || [])];
+}
+
+function validMessages(values) {
+    return values === undefined || (Array.isArray(values)
+        && values.every(value => typeof value === "string" && value.trim().length > 0));
+}
+
 function parseHelperResult(exitCode, stdout) {
     const fallback = defaultState();
     const raw = String(stdout === undefined || stdout === null ? "" : stdout).trim();
@@ -225,7 +276,11 @@ function parseHelperResult(exitCode, stdout) {
             state: fallback,
         };
     }
-    if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+    if (!payload || typeof payload !== "object" || Array.isArray(payload) || typeof payload.active !== "boolean"
+            || (payload.partial !== undefined && typeof payload.partial !== "boolean")
+            || (payload.error !== undefined && typeof payload.error !== "string")
+            || !validMessages(payload.warnings) || !validMessages(payload.failedSteps)
+            || !validMessages(payload.failedEnterSteps)) {
         return {
             ok: false,
             missingHelper: false,
@@ -234,38 +289,31 @@ function parseHelperResult(exitCode, stdout) {
             state: fallback,
         };
     }
-    if (typeof payload.error === "string" && payload.error.length > 0) {
-        return {
-            ok: false,
-            missingHelper: payload.error === "missing_helper",
-            error: payload.error,
-            message: typeof payload.message === "string" ? payload.message : "",
-            state: fallback,
-        };
-    }
-    if (exitCode !== 0) {
-        return {
-            ok: false,
-            missingHelper: false,
-            error: "failed",
-            message: typeof payload.message === "string" ? payload.message : "",
-            state: fallback,
-        };
-    }
-
+    // Failed exits also carry the state needed to finish restoring the session.
+    const error = (typeof payload.error === "string" && payload.error) || (exitCode !== 0 ? "failed" : "");
     const optsIn = payload.options && typeof payload.options === "object" ? payload.options : {};
     const vsIn = payload.virtualScreen && typeof payload.virtualScreen === "object" ? payload.virtualScreen : {};
-    const warnings = [];
-    if (Array.isArray(payload.warnings)) {
-        for (let i = 0; i < payload.warnings.length; ++i) {
-            if (typeof payload.warnings[i] === "string" && payload.warnings[i].length > 0) {
-                warnings.push(payload.warnings[i]);
-            }
-        }
-    }
-
+    const failedSteps = messages(payload.failedSteps);
+    const failedEnterSteps = messages(payload.failedEnterSteps);
+    const restoring = error === "restore_failed" || failedSteps.length > 0;
+    const listKnown = typeof payload.excludedApps === "string"
+        && (payload.excludedAppsKnown === undefined || payload.excludedAppsKnown === true);
+    const checkExclusions = !restoring && optsIn.excludeApps !== false;
+    // Without an identifier the retry cannot be bound to this session; recovery stays manual.
+    const session = typeof payload.session === "string" && SESSION_RE.test(payload.session) ? payload.session : "";
     const state = {
         active: payload.active === true,
+        partial: payload.partial === true,
+        failedEnterSteps: failedEnterSteps,
+        failedSteps: failedSteps,
+        session: session,
+        canRetry: payload.active && !error && !restoring && payload.canRetry === true && failedEnterSteps.length > 0
+            && session !== "",
+        canRetryRestore: payload.active && restoring && payload.canRetryRestore === true && session !== "",
+        excludedAppsKnown: listKnown,
+        exclusionUnverified: checkExclusions && (payload.excludedAppsKnown === false
+            || (payload.active && (payload.kwinScriptLoaded !== true || payload.kwinScriptActive !== true
+                || !listKnown || !validateExcludedApps(payload.excludedApps).cleaned))),
         reducedMotion: payload.reducedMotion === true,
         cursorFxSkippedReducedMotion: payload.cursorFxSkippedReducedMotion === true,
         virtualScreenSupported: payload.virtualScreenSupported === true,
@@ -286,14 +334,14 @@ function parseHelperResult(exitCode, stdout) {
             status: typeof vsIn.status === "string" ? vsIn.status : "idle",
             message: typeof vsIn.message === "string" ? vsIn.message : "",
         },
-        warnings: warnings,
+        warnings: messages(payload.warnings),
     };
 
     return {
-        ok: true,
-        missingHelper: false,
-        error: "",
-        message: "",
+        ok: !error,
+        missingHelper: error === "missing_helper",
+        error: error,
+        message: typeof payload.message === "string" ? payload.message : "",
         state: state,
     };
 }

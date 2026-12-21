@@ -49,8 +49,7 @@ var ACTION_TOOL_RUNNERS = ["calculator", "unitconverter", "org.kde.datetime"];
 var WINDOWS_RUNNERS = ["windows"];
 var BROWSER_TABS_RUNNER = "browsertabs";
 
-// 12 deterministic offline OS Quick Actions dispatched directly by the launcher without network
-// access or extra privileges.
+// These Quick Actions work offline without extra privileges.
 var BUILTIN_ACTIONS = [
     {
         id: "toggle-nightlight",
@@ -123,6 +122,14 @@ var BUILTIN_ACTIONS = [
         icon: "configure",
         keywords: ["quick", "settings", "control", "center", "centre", "panel"],
         dispatch: { kind: "qs", value: "sheet" },
+    },
+    {
+        id: "open-presentation",
+        title: "Open Presentation",
+        description: "Check privacy settings before sharing your screen",
+        icon: "video-display",
+        keywords: ["presentation", "privacy", "screen", "sharing", "share", "streaming", "screencast"],
+        dispatch: { kind: "qs", value: "presentation" },
     },
     {
         id: "open-notifications",

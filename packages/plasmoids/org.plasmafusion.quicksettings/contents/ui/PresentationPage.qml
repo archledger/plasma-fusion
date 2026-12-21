@@ -10,17 +10,10 @@ import QtQuick.Layouts
 import "components"
 import "../code/presentation.js" as Presentation
 
-// Presentation Privacy Curtain drill-down: one-click master toggle plus per-subsystem controls
-// (Strict DND, zero-position-loss desktop icon hiding, app-class screencast exclusion, temporary
-// Presentation virtual desktop, virtual sharing screen availability, and Reduced-Motion-aware
-// cursor spotlight & click ripples). Uses the injected execService or runExec callback (zero local
-// executable DataSource).
 ColumnLayout {
     id: page
 
-    property var backend: null
-    property var execService: null
-    property var runExec: null
+    required property var backend
     required property FusionPalette pal
     required property FusionMetrics metrics
     property bool tablet: pal.tablet
@@ -28,21 +21,16 @@ ColumnLayout {
 
     signal back()
     signal backRequested()
-    signal presentationStateChanged(bool active)
 
     readonly property Item firstFocusItem: header.backButton
     readonly property bool touchMode: page.pal.touch || page.tablet
-    readonly property var effectiveExec: page.execService
-        ? page.execService
-        : (page.backend && page.backend.execService ? page.backend.execService : null)
-    readonly property bool canExecute: typeof page.runExec === "function"
-        || (page.effectiveExec !== null && page.effectiveExec !== undefined
-            && typeof page.effectiveExec.run === "function")
-
-    property bool ready: false
-    property bool busy: false
-    property bool active: false
-    property bool missingHelper: false
+    readonly property var controller: backend.presentation
+    readonly property var result: controller.result
+    readonly property var report: result ? result.state : Presentation.defaultState()
+    readonly property bool busy: controller.busy || controller.refreshing
+    readonly property bool active: controller.active
+    readonly property bool canExecute: controller.available && !!result
+    readonly property bool restoring: controller.kind === "restore"
     property bool reducedMotion: page.pal.motion.reduced
     property bool cursorFxSkippedReducedMotion: false
     property bool virtualScreenSupported: false
@@ -52,19 +40,9 @@ ColumnLayout {
     property bool optCursorFx: true
     property bool optVirtualDesktop: false
     property bool optVirtualScreen: false
-    property string excludedAppsText: Presentation.DEFAULT_EXCLUDED_APPS
+    property string excludedAppsText: ""
     property string validationError: ""
-    property string errorMessage: ""
-    property string infoMessage: ""
-
-    property int _requestGen: 0
     property bool _userEditedApps: false
-
-    // Independent lifetime token checked by async exec callbacks after page destruction.
-    QtObject {
-        id: life
-        property bool alive: true
-    }
 
     width: pageWidth > 0 ? pageWidth : metrics.px(324)
     spacing: metrics.px(12)
@@ -162,58 +140,16 @@ ColumnLayout {
         }
     }
 
-    function _runCommand(command: string, handler): bool {
-        if (!life.alive || !command || !canExecute) {
-            return false;
-        }
-        const token = life;
-        const gen = ++_requestGen;
-        const wrapped = (exitCode, stdout) => {
-            if (!token || !token.alive || gen !== page._requestGen) {
-                return;
-            }
-            handler(exitCode, stdout);
-        };
-        if (typeof runExec === "function") {
-            runExec(command, wrapped);
-            return true;
-        }
-        if (effectiveExec && typeof effectiveExec.run === "function") {
-            effectiveExec.run(command, wrapped);
-            return true;
-        }
-        return false;
-    }
-
-    function _applyResult(exitCode: int, stdout: string, isStatus: bool, clearEditedApps: bool): void {
-        busy = false;
-        const parsed = Presentation.parseHelperResult(exitCode, stdout);
-        if (!parsed.ok) {
-            ready = true;
-            missingHelper = parsed.missingHelper;
-            if (parsed.missingHelper) {
-                errorMessage = i18nc("@info:status", "The presentation privacy helper is not installed.");
-            } else if (parsed.error === "invalid_excluded_apps") {
-                errorMessage = i18nc("@info:status", "Excluded apps contain invalid characters.");
-            } else {
-                errorMessage = parsed.message.length > 0
-                    ? parsed.message
-                    : i18nc("@info:status", "Could not update Presentation Privacy Curtain.");
-            }
+    function syncOptions(): void {
+        if (!result || (!result.ok && !restoring)) {
             return;
         }
-
-        const st = parsed.state;
-        const prevActive = active;
-        ready = true;
-        missingHelper = false;
-        errorMessage = "";
-        active = st.active;
+        const st = report;
         reducedMotion = st.reducedMotion || page.pal.motion.reduced;
         cursorFxSkippedReducedMotion = st.cursorFxSkippedReducedMotion;
         virtualScreenSupported = st.virtualScreenSupported;
 
-        if (!isStatus || st.active) {
+        if (st.active) {
             optDnd = st.options.dnd;
             optHideIcons = st.options.hideIcons;
             optExcludeApps = st.options.excludeApps;
@@ -221,33 +157,76 @@ ColumnLayout {
             optVirtualDesktop = st.options.virtualDesktop;
             optVirtualScreen = st.options.virtualScreen;
         }
-        if (clearEditedApps) {
+        if (st.excludedAppsKnown && st.excludedApps === excludedAppsText) {
             _userEditedApps = false;
         }
-        if (!_userEditedApps) {
+        if (st.excludedAppsKnown && !_userEditedApps) {
             excludedAppsText = st.excludedApps;
-        }
-        if (st.virtualScreen && st.virtualScreen.requested && st.virtualScreen.message.length > 0) {
-            infoMessage = st.virtualScreen.message;
-        } else if (st.warnings.length > 0) {
-            infoMessage = st.warnings[0];
-        } else {
-            infoMessage = "";
-        }
-        if (prevActive !== active) {
-            presentationStateChanged(active);
         }
     }
 
-    function refreshStatus(): void {
-        if (!canExecute) {
-            return;
+    function impactText(): string {
+        if (!result) {
+            return "";
         }
-        busy = true;
-        const cmd = Presentation.statusCommand();
-        if (!_runCommand(cmd, (code, out) => page._applyResult(code, out, true, false))) {
-            busy = false;
+        const lines = [];
+        if (restoring) {
+            lines.push(i18nc("@info:status", "Privacy settings may already be off."));
+            const steps = report.failedSteps;
+            if (steps.includes("dnd_restore")) {
+                lines.push(i18nc("@info:status", "Do Not Disturb could not be restored."));
+            }
+            if (steps.includes("desktop_show_icons")) {
+                lines.push(i18nc("@info:status", "Desktop icons may still be hidden."));
+            }
+            if (steps.some(step => step.startsWith("kwin_exclude_apps_"))) {
+                lines.push(i18nc("@info:status", "App exclusions could not be restored."));
+            }
+            if (steps.some(step => step.startsWith("virtual_desktop_"))) {
+                lines.push(i18nc("@info:status", "Your previous desktop layout could not be restored."));
+            }
+            if (steps.some(step => step.startsWith("cursor_fx_"))) {
+                lines.push(i18nc("@info:status", "Pointer effects could not be restored."));
+            }
+            if (lines.length === 1) {
+                lines.push(i18nc("@info:status", "Some settings could not be restored."));
+            }
+            if (!report.canRetryRestore) {
+                lines.push(i18nc("@info:status", "Turn Presentation off again to finish restoring your settings."));
+            }
+            if (!result.ok && result.error !== "restore_failed") {
+                lines.push(result.message || i18nc("@info:status", "Could not check Presentation settings."));
+            }
+        } else if (result.missingHelper) {
+            lines.push(i18nc("@info:status", "The presentation privacy helper is not installed."));
+        } else if (!result.ok) {
+            lines.push(result.message || i18nc("@info:status", "Could not check Presentation settings."));
+        } else {
+            const steps = report.failedEnterSteps;
+            if (steps.includes("dnd")) {
+                lines.push(i18nc("@info:status", "Notifications may still appear."));
+            }
+            if (steps.includes("hideIcons")) {
+                lines.push(i18nc("@info:status", "Desktop icons may still be visible."));
+            }
+            if (report.exclusionUnverified && !report.excludedAppsKnown) {
+                lines.push(i18nc("@info:status", "Check the list of excluded apps before sharing."));
+            } else if (report.exclusionUnverified || steps.includes("excludeApps")) {
+                lines.push(i18nc("@info:status", "Excluded apps may still appear. Check the shared view before presenting."));
+            }
+            if (steps.includes("virtualDesktop")) {
+                lines.push(i18nc("@info:status", "Could not switch to a clean desktop."));
+            }
+            if (!lines.length && controller.kind === "partial" && !report.warnings.length) {
+                lines.push(i18nc("@info:status", "Some Presentation settings did not take effect."));
+            }
+            if (steps.length && !report.canRetry) {
+                // The helper offers no retry without a session identifier or its retry marker, which
+                // an exit removes first, so these steps may be settings the user was turning off.
+                lines.push(i18nc("@info:status", "Turn Presentation off to restore your settings."));
+            }
         }
+        return lines.join("\n");
     }
 
     function _currentOptions(): var {
@@ -258,7 +237,8 @@ ColumnLayout {
             cursorFx: optCursorFx,
             virtualDesktop: optVirtualDesktop,
             virtualScreen: optVirtualScreen && virtualScreenSupported,
-            excludedApps: excludedAppsText,
+            // An unreadable or stale list must never replace the saved one on entry.
+            excludedApps: _userEditedApps ? excludedAppsText : undefined,
         };
     }
 
@@ -279,22 +259,12 @@ ColumnLayout {
             if (cmd === "") {
                 return;
             }
-            busy = true;
-            if (!_runCommand(cmd, (code, out) => page._applyResult(code, out, false, true))) {
-                busy = false;
-            }
+            controller.run(cmd, false, false);
             return;
         }
 
         validationError = "";
-        const exitCmd = Presentation.exitCommand();
-        if (exitCmd === "") {
-            return;
-        }
-        busy = true;
-        if (!_runCommand(exitCmd, (code, out) => page._applyResult(code, out, false, false))) {
-            busy = false;
-        }
+        controller.run(Presentation.exitCommand(), false, false);
     }
 
     function applyExcludedApps(): void {
@@ -312,41 +282,15 @@ ColumnLayout {
             // if a global shortcut exited it right beforehand.
             const cmd = Presentation.updateAppsCommand(check.cleaned);
             if (cmd !== "") {
-                busy = true;
-                if (!_runCommand(cmd, (code, out) => page._applyResult(code, out, false, true))) {
-                    busy = false;
-                }
-            }
-        } else if (!active) {
-            _userEditedApps = false;
-        }
-    }
-
-    Connections {
-        target: page.backend && page.backend.presentation ? page.backend.presentation : null
-        function onActiveChanged() {
-            if (!page.busy && page.canExecute && page.backend && page.backend.presentation
-                    && page.active !== page.backend.presentation.active) {
-                page.refreshStatus();
+                controller.run(cmd, false, false);
             }
         }
     }
 
-    onCanExecuteChanged: {
-        if (canExecute && !ready && !busy) {
-            Qt.callLater(refreshStatus);
-        }
-    }
-
+    onReportChanged: syncOptions()
     Component.onCompleted: {
-        if (canExecute) {
-            Qt.callLater(refreshStatus);
-        }
-    }
-
-    Component.onDestruction: {
-        life.alive = false;
-        ++_requestGen;
+        syncOptions();
+        controller.refresh();
     }
 
     PageHeader {
@@ -385,28 +329,77 @@ ColumnLayout {
             pal: page.pal
             metrics: page.metrics
             title: i18nc("@option:check", "Presentation Privacy Curtain")
-            subtitle: {
-                if (!page.active) {
-                    return i18nc("@info", "Silence alerts, hide desktop icons, and exclude sensitive apps");
-                }
-                if (page.infoMessage.length > 0) {
-                    return i18nc("@info:status", "Presentation active — check notice below");
-                }
-                if (page.optDnd && page.optExcludeApps) {
-                    return i18nc("@info:status", "Active — alerts silenced and sensitive content shielded");
-                }
-                return i18nc("@info:status", "Presentation active");
-            }
+            subtitle: page.controller.kind === "off" && !page.busy
+                ? i18nc("@info", "Silence alerts, hide desktop icons, and exclude sensitive apps")
+                : page.controller.subtitle
             checked: page.active
-            switchEnabled: page.canExecute && !page.busy && !page.missingHelper
+            switchEnabled: page.canExecute && !page.busy
             switchObjectName: "presentation-master-switch"
             onToggled: on => page.setCurtainActive(on)
         }
     }
 
+    component Notice: FText {
+        Layout.fillWidth: true
+        Layout.minimumWidth: 0
+        pal: page.pal
+        metrics: page.metrics
+        visible: text.length > 0
+        wrapMode: Text.Wrap
+        elide: Text.ElideNone
+        Accessible.role: Accessible.StaticText
+        Accessible.name: text
+    }
+
+    Notice {
+        objectName: "presentation-impact"
+        text: page.impactText()
+        font.weight: Font.DemiBold
+    }
+
+    Notice {
+        objectName: "presentation-warnings"
+        text: page.report.warnings.join("\n")
+        px: 11.5
+        color: page.pal.body
+    }
+
+    TextButton {
+        objectName: "presentation-retry"
+        Layout.maximumWidth: page.width
+        Layout.minimumWidth: 0
+        pal: page.pal
+        metrics: page.metrics
+        visible: page.report.canRetry || page.report.canRetryRestore
+            || (!!page.result && page.controller.kind === "unverified")
+        enabled: !page.busy && !!page.controller.execService
+        text: page.report.canRetryRestore ? i18nc("@action:button", "Retry restore")
+            : page.report.canRetry ? i18nc("@action:button", "Retry failed settings")
+            : i18nc("@action:button", "Check again")
+        onClicked: {
+            if (page.report.canRetry || page.report.canRetryRestore) {
+                const cmd = Presentation.helperCommand("retry", {
+                    restore: page.report.canRetryRestore,
+                    session: page.report.session,
+                });
+                page.controller.run(cmd, false, false);
+            } else {
+                page.controller.refresh();
+            }
+        }
+    }
+
+    Notice {
+        objectName: "presentation-info-banner"
+        px: 11.5
+        color: page.pal.secondary
+        text: page.report.virtualScreen.requested && !page.restoring ? page.report.virtualScreen.message : ""
+    }
+
     // Individual subsystem toggles (applied on Enter; disabled while busy or while active so the
     // curtain restores cleanly to its captured snapshot).
     ColumnLayout {
+        visible: !page.restoring
         Layout.fillWidth: true
         Layout.minimumWidth: 0
         spacing: page.metrics.px(8)
@@ -539,7 +532,7 @@ ColumnLayout {
         Layout.fillWidth: true
         Layout.minimumWidth: 0
         spacing: page.metrics.px(6)
-        visible: page.optExcludeApps
+        visible: page.optExcludeApps && !page.restoring
 
         FText {
             Layout.fillWidth: true
@@ -568,7 +561,7 @@ ColumnLayout {
                 maximumLength: Presentation.MAX_EXCLUDED_APPS_LENGTH
                 placeholderText: i18nc("@info:placeholder", "keepassxc,1password,bitwarden,signal")
                 Accessible.name: i18nc("@label:textbox", "Excluded apps")
-                enabled: !page.busy
+                enabled: !page.busy && page.report.excludedAppsKnown
                 onTextEdited: {
                     page._userEditedApps = true;
                     page.excludedAppsText = text;
@@ -579,7 +572,7 @@ ColumnLayout {
 
             TextButton {
                 objectName: "presentation-apply-apps-button"
-                visible: page.active && page._userEditedApps
+                visible: page.active && page._userEditedApps && !page.restoring
                 Layout.alignment: Qt.AlignVCenter
                 pal: page.pal
                 metrics: page.metrics
@@ -608,34 +601,6 @@ ColumnLayout {
         }
     }
 
-    FText {
-        objectName: "presentation-error-banner"
-        visible: page.errorMessage.length > 0
-        Layout.fillWidth: true
-        Layout.minimumWidth: 0
-        pal: page.pal
-        metrics: page.metrics
-        px: 11.5
-        color: page.pal.danger
-        text: page.errorMessage
-        wrapMode: Text.WordWrap
-        elide: Text.ElideNone
-    }
-
-    FText {
-        objectName: "presentation-info-banner"
-        visible: page.infoMessage.length > 0 && page.errorMessage.length === 0
-        Layout.fillWidth: true
-        Layout.minimumWidth: 0
-        pal: page.pal
-        metrics: page.metrics
-        px: 11.5
-        color: page.pal.secondary
-        text: page.infoMessage
-        wrapMode: Text.WordWrap
-        elide: Text.ElideNone
-    }
-
     Rectangle {
         Layout.fillWidth: true
         Layout.preferredHeight: page.metrics.hairline
@@ -651,7 +616,7 @@ ColumnLayout {
         metrics: page.metrics
         px: 11
         color: page.pal.secondary
-        text: i18nc("@info", "Full-screen, region, and screenshot captures exclude listed apps on stock KWin 6.8.4; direct per-window PipeWire capture redaction requires full-profile KWin v6.8.4-pf2.")
+        text: i18nc("@info", "Check the shared view. On stock KWin 6.8.4, working exclusions cover full screens, regions and screenshots. Excluding a directly shared PipeWire window requires Full KWin v6.8.4-pf2.")
         wrapMode: Text.WordWrap
         elide: Text.ElideNone
     }

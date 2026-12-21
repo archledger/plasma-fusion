@@ -1303,19 +1303,21 @@ ColumnLayout {
             metrics: page.metrics
             title: i18nc("@title tile", "Presentation")
             subtitle: page.backend.presentation ? page.backend.presentation.subtitle
-                                                : i18nc("@info:status Presentation", "Off")
+                                                : i18nc("@info:status Presentation", "Unverified")
+            subForeground: foreground
             iconPath: Icons.presentation
             checked: Boolean(page.backend.presentation && page.backend.presentation.active)
-            available: !page.backend.presentation || (page.backend.presentation.available && !page.backend.presentation.busy)
+            available: !page.backend.presentation || !page.backend.presentation.busy
             hasDetails: true
             detailsText: i18nc("@action:button", "Show presentation privacy options")
-            toolTip: (page.backend.presentation && page.backend.presentation.errorMessage)
-                ? page.backend.presentation.errorMessage
+            toolTip: (page.backend.presentation && page.backend.presentation.needsAttention)
+                ? i18nc("@info:tooltip", "Open Presentation details to check your settings")
                 : (checked
                     ? i18nc("@info:tooltip", "Click to exit Presentation Privacy Curtain")
                     : i18nc("@info:tooltip", "Click to silence alerts, hide desktop icons, and exclude sensitive apps"))
             onToggled: {
-                if (typeof page.backend.togglePresentation !== "function" || !page.backend.togglePresentation()) {
+                if (!page.backend.presentation || !page.backend.presentation.available
+                        || !page.backend.presentation.toggle(false)) {
                     page.openPage("presentation", presentationTile.mainButton);
                 }
             }
