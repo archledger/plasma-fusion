@@ -1,8 +1,8 @@
 # Quick Look: `plasma-fusion-quicklook` (Space in Dolphin)
 
 Status: shipped since 0.6.0, extended in 0.11.0 with streaming archive listings, rendered Markdown,
-and CSV/TSV tables. Package `plasma-fusion-quicklook` (the fourth compiled part). Last edited
-2026-12-17.
+and CSV/TSV tables, and with embedded audio track selection in `MediaViewer.qml`. Package
+`plasma-fusion-quicklook` (the fourth compiled part). Last edited 2026-12-21.
 
 ## What it is
 
@@ -18,7 +18,7 @@ opening them.
 | `markdown` | `text/markdown`, `text/x-markdown`, or `.md`/`.markdown`/`.mkd` passing BOM-aware `!looksBinaryFile()` | `MarkdownViewer.qml`: GitHub-flavored Markdown rendered via `QTextDocument` (`MarkdownNoHTML`), first 256 KiB, palette-aware styling, all image formats replaced with plain `[alt]` placeholders, non-`http(s)://` links stripped, process-wide deny-all `OfflineNetworkAccessManager`, **Rendered / Source** toggle (`M` or click) with KSyntaxHighlighting in Source mode |
 | `csv` | `text/csv`, `text/tab-separated-values`, or `.csv`/`.tsv` passing BOM-aware `!looksBinaryFile()` | `CsvViewer.qml`: pure C++ RFC 4180 parser (multiline quoted fields, `""` escapes, CRLF/LF/CR, ragged rows, unclosed EOF quotes), fixed `\t` on TSV and quote-aware `,`/`;`/`\t`/`\|` auto-detection on CSV, BOM-aware UTF-8/UTF-16/UTF-32/Latin-1 decoding, bounded to 512 KiB / 2,000 rows / 100 columns / 4,096 chars per cell, frozen horizontally-synchronized header row + virtualized `ListView` |
 | `text` | inherits `text/plain` (or text extension with Unicode BOM) and passes BOM-aware `!looksBinaryFile()` | `TextViewer.qml`: fixed-width font, KSyntaxHighlighting colours for the file name's language (dark or light theme by the window's colours), the first 512 KiB (ending at a line break; one longer line ends before the character the limit cut) with a note when cut; BOM-aware UTF-8/UTF-16/UTF-32, else Latin-1 |
-| `audio`, `video` | `audio/*`, `video/*` | `MediaViewer.qml`: Qt Multimedia, plays at once; a song shows its cover (KIO's thumbnail) or icon; play/pause and the position |
+| `audio`, `video` | `audio/*`, `video/*` | `MediaViewer.qml`: Qt Multimedia, plays at once; a song shows its cover (KIO's thumbnail) or icon; play/pause, position, and a native **Audio track** selector shown only when several audio tracks are embedded (switching in place without losing position or play/pause state, resetting on file change, rendering sanitized one-based numbers and embedded labels as plain text, and directing to **Open with** when playback or track selection is unavailable) |
 | `folder` | a directory | `FolderViewer.qml`: icon and name; the details give the items in it and KIO's size of everything below |
 | `file` | anything else (including `.odt`/`.docx`/`.epub`/`.jar`/`.apk`) | `FileViewer.qml`: KIO's thumbnail (the thumbnailers Dolphin uses: documents, fonts, comics...) or the type's icon, the name and type; also in place of a viewer whose Qt module is missing (a PDF without Qt PDF), asking KIO for the thumbnail then |
 | `missing` | gone since it was selected | `FileViewer.qml`: "This file is no longer there" |
@@ -100,6 +100,25 @@ on 2026-10-15).
 | `tests/quicklookfuzztest.cpp` | `quicklook-fuzz` (seeded adversarial parser fuzz test honoring `PF_FUZZ_SEED` / `PF_FUZZ_COUNT`) |
 | `tests/run-viewers.sh` | `quicklook-viewers`: the program offscreen on sample files of every kind |
 
+### Media track selection limits (Qt Multimedia)
+
+`MediaViewer.qml` uses Qt Multimedia's native `MediaPlayer.audioTracks` and `activeAudioTrack`
+properties without external probing tools or custom container parsers:
+
+- **Container metadata**: Qt 6.11 and 6.12's FFmpeg backend maps stream `title` and `description`
+  (Matroska `.mkv`/`.mka` recordings expose embedded track names directly), but does not map MP4
+  `handler_name`/`name` tags; MP4 streams fall back to one-based track numbers (plus language when
+  present and not undetermined `Locale.AnyLanguage`/`Locale.C`, which Qt formats as `"Default"`).
+- **Backend signals**: Neither the FFmpeg nor the GStreamer Linux backend emits
+  `activeTracksChanged()` when `activeAudioTrack` changes, so `MediaViewer.qml` reads back
+  `player.activeAudioTrack` synchronously after switching and on `tracksChanged`/`mediaStatusChanged`.
+  If the backend rejects a change or exposes audio with no track list, `MediaViewer.qml` keeps the
+  actual state and shows an inline note pointing to **Open with** in the toolbar.
+- **Unavailable backend**: `QMediaPlayer::setSource()` clears the constructor's `ResourceError`
+  when no backend plugin is loaded (`QFallbackIntegration`). `MediaViewer.qml` checks availability
+  before assigning `source` so missing-backend previews fail immediately with **Open with** guidance
+  rather than stalling or reporting track `0`.
+
 ## Build
 
 ```
@@ -138,12 +157,19 @@ wrapped with its QML modules). The main package recommends it (Arch: optdepends)
   500-round seeded run): exercises BOM decoding, archive path sanitization, adversarial bytes into
   `libarchive`, Markdown HTML security invariants (zero `<img>`, zero `<script>`, only `http(s)://`
   hrefs), and RFC 4180 CSV/TSV bounds with `PF_FUZZ_SEED` / `PF_FUZZ_COUNT`.
-- `quicklook-viewers` (`tests/run-viewers.sh`, ctest with dbus-run-session): the program offscreen
-  with `--test-report` shows thirteen samples in turn — adding `archive.zip` (`archiveViewer` with
-  entries and plain-text copy), `readme.md` (`markdownViewer` Rendered + Source toggle, remote image
-  stripped, plain-text copy), and `table.csv` (`csvViewer` semicolon UTF-8 headers/rows and CSV
-  copy) while keeping `letter.odt` in `fileViewer` with its KIO thumbnail, `--test-unavailable text`
-  fallback, 4/3 scaled picture checks, and zero `"Binding loop"` log assertions.
+- `quicklook-viewers` (`tests/run-viewers.sh`, ctest with dbus-run-session and isolated audio):
+  the program offscreen with `--test-report` shows sixteen samples in turn, adding synthetic
+  pure-Python Matroska files (`recording.mkv` with 3 PCM tracks including a silent unnamed track,
+  exercising playing and paused passage-preserving switches plus out-of-range rejection;
+  `recording-edge.mka` verifying new-file reset, duplicate labels, and plain-text ANSI/BiDi/HTML
+  sanitization; and `silent-video.mkv` verifying video-only hiding) alongside `tone.wav`
+  (single-track selector hidden), `archive.zip` (`archiveViewer` with entries and plain-text copy),
+  `readme.md` (`markdownViewer` Rendered + Source toggle, remote image stripped, plain-text copy),
+  `table.csv` (`csvViewer` semicolon UTF-8 headers/rows and CSV copy), `letter.odt` in `fileViewer`
+  with its KIO thumbnail, a no-multimedia-backend `qt.conf` fallback run (immediate error, no false
+  selection), `--test-unavailable text` fallback, 4/3 and 2x scaled picture checks, single-instance
+  D-Bus switching across media and document viewers, and zero `"Binding loop"` or QML runtime error
+  log assertions.
 - Both pass with `-Werror` and under AddressSanitizer and UndefinedBehaviorSanitizer with leak
   detection (`tools/sanitizers/run.sh`); `packaging/build-rpm.sh --compiled` builds the package
   with rpmlint at 0 errors (Fedora 44 container, 2026-10-15).
