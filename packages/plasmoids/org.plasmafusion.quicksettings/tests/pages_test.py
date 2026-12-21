@@ -1124,6 +1124,14 @@ Rectangle {
     function hdmiCardLeaves() { cards.clear(); }
     function toggleHdmi() { favorites.toggle(hdmi); }
     function redactHeadset() { headset.description = "Headset 12:34:56:78:9A:BC"; }
+    // Plasma's default can be a virtual sink that Sound does not list, or during a reconnect an
+    // old object beside the listed one.
+    property Output effects: Output { name: "easyeffects_sink"; description: "Easy Effects Sink" }
+    property Output oldSpeakers: Output { name: "alsa_output.analog"; description: "Speakers" }
+    function useVirtualDefault() { current = effects; }
+    function useOldDefault() { current = oldSpeakers; }
+    function becomeSpeakers() { current = speakers; }
+    function listBothSpeakers() { outputs = [hdmi, headset, speakers, oldSpeakers]; }
 }
 """
 
@@ -1240,6 +1248,7 @@ def test_favorite_outputs():
     test_unavailable_favorites(translator)
     test_card_pending_star(translator)
     test_redacted_label(translator)
+    test_unlisted_default(translator)
 
 
 def test_card_pending_star(translator):
@@ -1299,6 +1308,39 @@ def test_redacted_label(translator):
     act("switched")
     check(array_value(root.property("results")) == [""] and root.property("fallbacks") == 0,
           "A confirmed switch counts once even when its label is withheld")
+    view.close()
+
+
+def test_unlisted_default(translator):
+    view, root = load(FAVORITE_OUTPUTS, translator)
+
+    def act(name):
+        assert QMetaObject.invokeMethod(root, name)
+        QTest.qWait(40)
+
+    def calls():
+        return array_value(root.property("calls"))
+
+    act("clearFavorites")
+    click(view, find(root, "favorite-output-2"))
+    click(view, find(root, "favorite-output-1"))
+    act("useVirtualDefault")
+    act("cycle")
+    check(len(calls()) == 1 and calls()[0].endswith("pactl set-default-sink alsa_output.analog")
+          and root.property("fallbacks") == 0,
+          "A virtual default that Sound does not list switches to the first favorite")
+    act("complete")
+    act("becomeSpeakers")
+    check(array_value(root.property("results")) == ["Speakers"], "Plasma confirms the switch from a virtual default")
+    act("useOldDefault")
+    act("cycle")
+    check(len(calls()) == 1 and root.property("fallbacks") == 1,
+          "An old default object beside a listed output with its name opens Sound")
+    act("becomeSpeakers")
+    act("listBothSpeakers")
+    act("cycle")
+    check(len(calls()) == 1 and root.property("fallbacks") == 2,
+          "A listed default that shares its name with another listed output opens Sound")
     view.close()
 
 

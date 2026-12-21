@@ -77,6 +77,30 @@ assert.strictEqual(nextOutput([a, b], [hdmi, unplugged, cans], hdmi, [], 2), can
     "skip an unavailable active route even when another port is available");
 unplugged.ports[1].availability = 0;
 assert.strictEqual(nextOutput([a, b], [hdmi, unplugged, cans], hdmi, [], 2), unplugged);
+
+// Sound lists no virtual or inactive sink, but Plasma's default can be one.
+const effects = { name: "easyeffects_sink", description: "Easy Effects Sink", index: 30 };
+assert.strictEqual(nextOutput([a, b], devices, effects), speakers,
+    "an unlisted default starts at the first favorite");
+assert.strictEqual(nextOutput([b, a], devices, effects), cans);
+const away = outputKey({ name: "alsa_output.pci-8.analog-stereo" });
+assert.strictEqual(nextOutput([away, a, b], devices, effects), speakers,
+    "the first favorite that is connected");
+const hidden = { name: "alsa_output.pci-4.analog-stereo", description: "Dock", index: 31 };
+assert.strictEqual(nextOutput([a, outputKey(hidden), b], devices, hidden), cans,
+    "a saved unlisted default keeps its place");
+assert.strictEqual(nextOutput([a, b], devices, { ...effects, name: "auto_null" }), null);
+// While an output reconnects, the default can be its old object beside the listed new one.
+assert.strictEqual(nextOutput([a, b], devices, { ...speakers }), null,
+    "an old object with a listed name");
+const oldCans = { ...cans, name: "bluez_output.12_34_56_78_9A_BC.2" };
+assert.strictEqual(nextOutput([a, b], devices, oldCans), null, "an old object with a listed key");
+assert.strictEqual(nextOutput([a, b], [speakers, { ...speakers, index: 15 }, cans], speakers), null,
+    "a listed default whose name another listed output shares");
+// The destination still has to be unique and connected.
+assert.strictEqual(nextOutput([a, b], [speakers, { ...speakers, index: 14 }, cans], effects), null);
+const portLost = { ...speakers, ports: [{ availability: 2 }], activePortIndex: 0 };
+assert.strictEqual(nextOutput([a, b], [hdmi, portLost, cans], effects, [], 2), cans);
 const gone = outputKey({ name: "alsa_output.pci-9.analog-stereo" });
 const goneHeadset = outputKey({ name: "bluez_output.AA_BB_CC_DD_EE_FF.1" });
 assert.deepStrictEqual(unavailableFavorites([a, gone, b, goneHeadset, usbKey],

@@ -131,9 +131,21 @@ function uniqueOutput(devices, key, cards) {
     return matches[0];
 }
 
+// Whether the default may be a sink that Sound does not list, such as a virtual one. A listed
+// output with its name or key means it is an old object while that output reconnects.
+function unlistedDefault(devices, current, here, cards) {
+    const name = sinkName(current);
+    return devices.every(device => sinkName(device) !== name
+        && !(here && outputKey(device, cards) === here));
+}
+
 function nextOutput(keys, devices, current, cards, unavailablePort) {
     const here = outputKey(current, cards);
-    if (!sinkName(current) || !devices.includes(current) || (here && uniqueOutput(devices, here, cards) !== current)) {
+    if (!sinkName(current)) {
+        return null;
+    }
+    if (devices.includes(current) ? here && uniqueOutput(devices, here, cards) !== current
+                                  : !unlistedDefault(devices, current, here, cards)) {
         return null;
     }
     const start = keys.indexOf(here);
