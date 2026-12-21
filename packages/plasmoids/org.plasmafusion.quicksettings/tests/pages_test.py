@@ -1240,10 +1240,14 @@ def test_favorite_outputs():
     click(view, find(root, "favorite-output-1"))
     check(not find(root, "favorite-output-1").property("toggleOn") and root.property("selections") == 0,
           "Unstarring a favorite leaves playback alone")
+    # Keyboard only from here. A pointer left over the star opens its tooltip, a separate window
+    # that takes window focus in the offscreen platform.
+    QTest.mouseMove(view, QPoint(round(view.width()) + 20, round(view.height()) + 20))
     find(root, "sound").setProperty("listMaxHeight", 86)
     QTest.qWait(80)
     bounds = find(root, "sound-device-list")
     find(root, "favorite-output-0").forceActiveFocus(Qt.TabFocusReason)
+    assert QGuiApplication.focusWindow() == view, "another window took focus from the page"
     for _ in range(6):
         QTest.keyClick(view, Qt.Key_Tab)
         QTest.qWait(40)
