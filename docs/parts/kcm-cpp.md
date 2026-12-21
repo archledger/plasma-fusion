@@ -795,6 +795,7 @@ and shared with `plasma-fusion export` / `plasma-fusion import` in `tools/device
   CLI exports; KCM import skips panel replacement cleanly when absent, while v1 still requires both
   `settings` and `layout`).
 - `shortcuts`: allowlisted Plasma Fusion-managed `(component, action)` global shortcuts (including
+  `Plasma Fusion: Next Favorite Output`, whose binding travels without local audio device IDs,
   the three `kwin` scratchpad and sticky-floating actions `Plasma Fusion: Toggle Scratchpad`,
   `Plasma Fusion: Assign Window to Scratchpad`, and
   `Plasma Fusion: Toggle Sticky Floating Window`, plus the 19 dynamic-tiling actions including

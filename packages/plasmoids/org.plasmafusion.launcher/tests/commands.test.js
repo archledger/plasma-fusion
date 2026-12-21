@@ -205,13 +205,24 @@ const mutated = runnersForScope("apps");
 mutated.push("evil");
 assert.deepStrictEqual(runnersForScope("apps"), ["krunner_services"], "returned runner list is a fresh copy");
 
-// 4. BUILTIN_ACTIONS (13 deterministic offline entries).
-assert.strictEqual(BUILTIN_ACTIONS.length, 13, "exactly 13 built-in actions");
+// 4. Built-in actions.
+for (const query of ["next favorite output", "favorite audio", "headphones", "switch speakers"]) {
+    for (const scope of ["actions", "all"]) {
+        const first = matchCommands(query, scope, [])[0];
+        assert.strictEqual(first?.id, "next-favorite-output", query);
+        assert.deepStrictEqual(first.dispatch, { kind: "qs", value: "next-favorite-output" });
+    }
+}
+assert.deepStrictEqual(matchCommands("next favorite output", "apps", []), []);
+assert.strictEqual(matchCommands("bluetooth", "all", [])[0].id, "open-quicksettings",
+    "searching for Bluetooth should open settings without switching audio");
+assert.strictEqual(BUILTIN_ACTIONS.length, 14, "exactly 14 built-in actions");
 const expectedActions = [
     ["toggle-nightlight", "qs", "toggle-nightlight"],
     ["toggle-darkstyle", "qs", "toggle-darkstyle"],
     ["toggle-dnd", "qs", "toggle-dnd"],
     ["toggle-keepawake", "qs", "toggle-keepawake"],
+    ["next-favorite-output", "qs", "next-favorite-output"],
     ["open-clipboard", "qs", "clipboard"],
     ["plain-clipboard", "qs", "plain"],
     ["copy-screen-text", "shortcut", "org.plasmafusion.copytext.desktop"],
@@ -225,7 +236,7 @@ const expectedActions = [
 assert.deepStrictEqual(
     BUILTIN_ACTIONS.map((a) => [a.id, a.dispatch.kind, a.dispatch.value]),
     expectedActions,
-    "all 13 built-in actions match exact id and dispatch contract"
+    "all built-in actions match exact id and dispatch contract"
 );
 for (const action of BUILTIN_ACTIONS) {
     assert.ok(typeof action.title === "string" && action.title.length > 0, action.id + " has title");

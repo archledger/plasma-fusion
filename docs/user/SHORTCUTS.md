@@ -48,7 +48,7 @@ Layouts > Configure**.
 ## Launcher search & scope keys
 
 Open the Launcher with `Meta+Space` or `Meta`. Type to search apps, local files,
-open windows, 13 built-in Quick Actions and your **Quick Keys**. To open a saved
+open windows, 14 built-in Quick Actions and your **Quick Keys**. To open a saved
 Workspace Set, type at least two characters of its name in **All** or **Actions**
 and select the set.
 
@@ -131,11 +131,11 @@ To adopt the Plasma Fusion shortcut set later, run:
 plasma-fusion setup --shortcuts
 ```
 
-## Scratchpad, sticky windows and privacy
+## Scratchpad, sticky windows, privacy and sound
 
-These five actions have no default keys on either profile. In **System Settings >
-Keyboard > Shortcuts > KWin**, search for `scratchpad`, `sticky`, `camera` or
-`presentation`. Assign separate keys to the first two actions.
+These six actions have no default keys on either profile. In **System Settings >
+Keyboard > Shortcuts > KWin**, search for `scratchpad`, `sticky`, `camera`,
+`presentation` or `favorite output`. Assign separate keys to the first two actions.
 
 | KWin action name | What it does |
 |---|---|
@@ -144,6 +144,20 @@ Keyboard > Shortcuts > KWin**, search for `scratchpad`, `sticky`, `camera` or
 | `Plasma Fusion: Toggle Sticky Floating Window` | Keep the active window above others on all workspaces. Repeat to return it to the current workspace. |
 | `Plasma Fusion: Toggle Mic and Camera Kill Switch` | Mute microphones and block PipeWire cameras, or turn the switch off. |
 | `Plasma Fusion: Toggle Presentation Mode` | Start Presentation with the default switches and saved app list, or end it. To apply current edits, activate **Presentation Privacy Curtain** on the Presentation page. |
+| `Plasma Fusion: Next Favorite Output` | Switch the default audio output to the next connected favorite. |
+
+Open Quick Settings (`Meta+A`), choose the arrow beside the volume slider and
+star devices in **Sound > Output**. You can also run **Next Favorite Output**
+from launcher search (`Meta+Space`) by typing `headphones` or `speakers`.
+Both methods follow the order you starred the devices. Remove a star and
+add it again to move that device to the end. A USB device without a serial
+number has no star. You can still select it manually. Use the device menu
+to change ports and Bluetooth profiles. A disconnected favorite
+keeps its place. Sound holds up to 32 favorites. When they are all used
+and some are disconnected, Sound offers to remove the disconnected ones
+after you confirm. If Fusion cannot confirm a switch, it opens **Sound**.
+Automatic switching needs `pactl`. Your app-specific audio routes and
+microphone settings remain under your control.
 
 Check the [camera and capture limits](FAQ.md#what-do-the-privacy-tiles-cover)
 before a call. The camera switch cannot block direct access to `/dev/video*`.

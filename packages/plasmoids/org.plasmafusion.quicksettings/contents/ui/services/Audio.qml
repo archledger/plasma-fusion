@@ -19,6 +19,7 @@ Item {
     readonly property bool muted: available ? sink.muted : true
     readonly property string deviceName: available ? (sink.description || sink.name || "") : ""
     readonly property var sinkModel: sinks
+    readonly property int unavailablePort: Port.Unavailable
     readonly property int sinkCount: sinks.count
     readonly property var source: PreferredDevice.source
     readonly property bool inputAvailable: !!source && source.name !== "auto_null.monitor"

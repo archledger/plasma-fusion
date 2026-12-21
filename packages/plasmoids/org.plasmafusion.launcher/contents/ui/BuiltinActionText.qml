@@ -28,6 +28,10 @@ QtObject {
             "title": i18nc("@action:button launcher quick action", "Toggle Keep Awake"),
             "description": i18nc("@info launcher quick action description", "Prevent screen sleep and locking"),
         },
+        "next-favorite-output": {
+            "title": i18nc("@action:button launcher quick action", "Next Favorite Output"),
+            "description": i18nc("@info launcher quick action description", "Switch to the next connected audio output you starred"),
+        },
         "open-clipboard": {
             "title": i18nc("@action:button launcher quick action", "Open Clipboard & Snippets"),
             "description": i18nc("@info launcher quick action description", "Search clipboard history and saved snippets"),

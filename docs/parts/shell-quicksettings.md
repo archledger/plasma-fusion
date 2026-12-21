@@ -244,6 +244,56 @@ ports (speakers, headphones) and the card's profiles (HDMI, analog, Pro Audio, o
 when there is a choice. The Sound page also selects the default input and exposes per-application playback/recording
 controls. Empty inputs or streams have explicit placeholders and a Sound settings link.
 
+**Favorite outputs.** `FavoriteOutputs.qml` uses the same filtered sink model as Sound.
+The star on each supported Output row is a separate keyboard and touch target. It never
+selects the row. The unbound **Plasma Fusion: Next Favorite Output** shortcut sends
+`next-favorite-output` through `openRequest`. The active screen cycles connected favorites
+in the order they were added, wrapping after the last. When the default is outside that
+list it starts at the first favorite. The default can also be a sink that Sound does not list,
+such as a virtual one; it starts at its own saved place or the first favorite. If another listed
+output has the default's name or key, the default may be an old object during a reconnect, and
+the cycle opens Sound. This holds whether Sound lists the default or not, and for a default
+without a key. If selection needs attention, Sound opens on Output.
+The shared `Instances` singleton stores up to 32 keys in `plasmafusion-audio.ini` in the
+user's configuration directory, outside exported panel layouts. A key uses the sink name and
+device serial when available, or the Bluetooth address in a BlueZ sink name. Audio server
+indices and display names can change or repeat. USB outputs require a serial on the sink or
+its sound card. An ambiguous key or name stops the switch. An unavailable active port skips
+that output even when a different port on it is connected.
+Plasma can list a sink before its card, whose serial would change the key. A row whose card
+index names a card that is not listed shows no star and refuses a toggle until the card is
+there. It can still be selected, and its saved favorite stays. A Bluetooth output and an output
+without a card (`PA_INVALID_INDEX`) get their star at once.
+When all 32 slots are used and some favorites have no output in the list, Sound offers to
+remove those. The button and its confirmation show only the count, and Cancel keeps the list.
+Cancel returns keyboard focus to the offer, or to the Output tab once the missing outputs are
+back. Focus also moves to the Output tab when the focused offer disappears, but not while another
+tab is shown. A hidden offer or a closed confirmation ignores Return.
+A favorite stays while a listed output has its key. A sink key also stays while an output
+with its name is listed, unless that is the only output with the name, its card details have
+arrived (or it has no card) and its serial differs from the saved one. So an unavailable port,
+a shared name, or missing card details or serial keep a favorite, while an older unit of a
+replaced USB device can go. Remove checks the outputs again and drops only offered favorites
+that are still missing. Favorites are never removed automatically, and the change leaves the
+default output and streams alone.
+
+The optional `pactl set-default-sink` command targets one validated symbolic name. This avoids
+the saved stream routing writes in pulseaudio-qt 1.9.0's `Context::setDefaultSink`. The selector
+does not move streams, set a port or profile, change the microphone or adjust volume or mute.
+The audio server decides which streams follow the default. Only one switch can run across the
+bars at a time. If the target disappears, the command retains its reservation until it
+returns or the deadline expires. Success requires both command success and Plasma reporting
+the same live sink as its default. Plasma's `audioshortcutsservice` handles the notification and honors
+the user's preference to hide it. Without that service, Quick Settings shows a single
+confirmation if the same output is still current and no bar has confirmed a later switch.
+The shared `Instances.outputSwitchSequence` counts confirmed switches, so a confirmation that
+waits for the service check cannot announce after another bar's newer switch.
+Missing tools, device removal or no confirmation within three seconds send
+the user to Sound. Test `tests/favorite_outputs_test.py` with `PF_AUDIO_TEST=1` and an explicit
+disposable `PULSE_SERVER` with `pf_test_speakers` as default, `pf_test_headset`, `pf_test_hdmi`
+with a pinned playback stream, and a recording stream on the default `pf_test_input`. The
+outputs have no card. The test counts confirmations and accepts a withheld label.
+
 Keyboard: every control is reachable with Tab and has the design's focus ring (2 px, 2 px gap);
 Space/Return activate, Right/Left moves between a tile and its chevron, Escape goes back a page or
 closes the pop-up (in the tiles' edit mode it first ends that; its keys are in "Editable tiles"). The widget's global shortcut (Plasmoid shortcut) opens and closes the pop-up.
@@ -280,6 +330,7 @@ packages/plasmoids/org.plasmafusion.quicksettings/
   contents/ui/PresentationPage.qml  Presentation Privacy Curtain master toggle and subsystem controls
   contents/ui/PresentationController.qml  Shared status, recovery and shortcut feedback
   contents/ui/AudioPage.qml         output and input device chooser, each device's ports and profiles menu
+  contents/ui/FavoriteOutputs.qml   favorite output selection and default change confirmation
   contents/ui/DisplayPage.qml       brightness of every display and the keyboard backlight
   contents/ui/NotificationEntry.qml one row of the history: an app's group header or a card,
                                     and "Show N More" (the sheet and the Notification Centre)
@@ -442,7 +493,7 @@ Widget options (`[General]` of the widget, `contents/config/main.xml`, also in i
 | `lockedA2dpDevices` | "" | JSON array of up to 32 normalized Bluetooth MAC addresses locked to high-quality A2DP audio output (`contents/code/bluetooth-audio.js`, shared across every bar) |
 | `lastVpnConnection` | "" | NetworkManager connection path of the last VPN or WireGuard profile activated from Quick Settings, used by the VPN tile quick-toggle (shared across every bar) |
 | `clipboardSnippets` | "" | local reusable clipboard snippets as bounded JSON (`contents/code/snippets.js`, max 200 items; shared across every screen's bar via `sharedKeys` and preserved by `ConfigGeneral.qml`) |
-| `openRequest` | "" | written by other shell parts: `MODE:NONCE[:OUTPUT]` with `sheet`, `notifications`, `toggle`, `close`, `clipboard` (the clipboard sheet, or closed when it is open: Meta+V), `plain` (strip formatting from the active Wayland clipboard via `plasma-fusion-clipboard-plain` and Klipper `setClipboardContents` without opening the sheet), `keepawake` (the Keep awake page, opened on its own: the live chips' Keep awake chip, with this widget's output), `vpn` (the VPN and Tailscale exit-node page), `accessibility` (the Accessibility and Bedside grayscale page), `presentation` (the Presentation Privacy Curtain page), `precall` (the Pre-Call Check and Mic & Camera Kill Switch page), `toggle-nightlight` (`Backend.night.toggle()`), `toggle-dnd` (`Backend.dnd.toggle()`), `toggle-darkstyle` (`Backend.darkStyle.toggle()`), `toggle-keepawake` (`Backend.keepAwake.toggle()`), `toggle-grayscale` (`Backend.accessibility.toggle()`), `toggle-osk` (`Backend.osk.toggle()`), `toggle-presentation` (`Backend.togglePresentation()`), and `toggle-killswitch` (`Backend.toggleKillSwitch()`) (direct OS toggles that act without opening the sheet, usable before the sheet has been opened because `Backend.qml` creates those facades unconditionally); without OUTPUT only the widget on KWin's active screen acts, and only the leader when KWin does not answer or names no output (0.5.0; before, every widget did: the sheet opened on every screen); a widget that does not know its bar's output from the bar's screen geometry yet (its name is then the window's guess, which can name another screen) keeps a request that names an output until it does, 2 s at most, and then decides on the guess, where it decided at once and the request was lost (`MODE NONCE` accepted too; `contents/code/requests.js`, `tests/requests.test.js`, `tests/pages_test.py`) |
+| `openRequest` | "" | written by other shell parts: `MODE:NONCE[:OUTPUT]` with `sheet`, `notifications`, `toggle`, `close`, `clipboard` (the clipboard sheet, or closed when it is open: Meta+V), `plain` (strip formatting from the active Wayland clipboard via `plasma-fusion-clipboard-plain` and Klipper `setClipboardContents` without opening the sheet), `keepawake` (the Keep awake page, opened on its own: the live chips' Keep awake chip, with this widget's output), `vpn` (the VPN and Tailscale exit-node page), `accessibility` (the Accessibility and Bedside grayscale page), `presentation` (the Presentation Privacy Curtain page), `precall` (the Pre-Call Check and Mic & Camera Kill Switch page), `next-favorite-output` (cycle favorite audio outputs once across all bars, opening Sound if needed), `toggle-nightlight` (`Backend.night.toggle()`), `toggle-dnd` (`Backend.dnd.toggle()`), `toggle-darkstyle` (`Backend.darkStyle.toggle()`), `toggle-keepawake` (`Backend.keepAwake.toggle()`), `toggle-grayscale` (`Backend.accessibility.toggle()`), `toggle-osk` (`Backend.osk.toggle()`), `toggle-presentation` (`Backend.togglePresentation()`), and `toggle-killswitch` (`Backend.toggleKillSwitch()`) (direct OS toggles that act without opening the sheet, usable before the sheet has been opened because `Backend.qml` creates those facades unconditionally); without OUTPUT only the widget on KWin's active screen acts, and only the leader when KWin does not answer or names no output (0.5.0; before, every widget did: the sheet opened on every screen); a widget that does not know its bar's output from the bar's screen geometry yet (its name is then the window's guess, which can name another screen) keeps a request that names an output until it does, 2 s at most, and then decides on the guess, where it decided at once and the request was lost (`MODE NONCE` accepted too; `contents/code/requests.js`, `tests/requests.test.js`, `tests/pages_test.py`) |
 | `glass` | `full` | written by the settings module and the power service (`full`, `reduced`, `solid`); `solid` draws only the tint behind the Notification Centre (no wallpaper picture) |
 | `debugAction` | "" | testing only: `dump:TAG` logs the sheet geometry and scrolling, every visible target with its centre and size, the history's count and unread count, the output (with "(guess)" while it is not known from the bar's geometry), the tablet policy state, the sheet's window against its content (`frame`: window, padding, the content's place, size and wanted size) and, on the clipboard sheet, its mode, entries shown, stars, current row and search; `keepawake:SECONDS` starts a timed Keep awake that ends after SECONDS (the sheet offers hours) |
 | `lightLookAndFeel` / `darkLookAndFeel` | `org.plasmafusion.light.desktop` / `org.plasmafusion.dark.desktop` | Dark style fallback targets |

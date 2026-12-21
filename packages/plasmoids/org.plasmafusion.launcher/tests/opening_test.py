@@ -61,13 +61,15 @@ Item {
     function refreshWorkspaceSets() { wsRefreshes += 1; }
     property var completion
     property var messages: []
+    readonly property bool dispatchPending: deferredActionTimer.running
     function runExec(command, handler) { completion = handler; }
     function i18nc(context, text, value) { return text.replace("%1", value); }
     function i18ncp(context, one, many, n) { return (n === 1 ? one : many).replace("%1", n); }
     function showOsd(icon, text) { messages.push(text); }
     function sendQuickSettingsRequest(mode) { messages = messages.concat([mode]); }
-    function openPresentation() {
-        runCommand({dispatch: {kind: "qs", value: "presentation"}});
+    function quickAction(mode: string) {
+        messages = [];
+        runCommand({dispatch: {kind: "qs", value: mode}});
     }
     function reopen(code: int, output: string): string {
         messages = [];
@@ -217,10 +219,23 @@ Item {
         app.processEvents()
     root = component.create()
 
-    QMetaObject.invokeMethod(root, "openPresentation")
-    assert root.property("messages").toVariant() == [], "wait for launcher dismissal before opening Presentation"
-    QTest.qWait(160)
-    assert root.property("messages").toVariant() == ["presentation"], "open the page exactly once"
+    for mode in ("presentation", "next-favorite-output"):
+        QMetaObject.invokeMethod(root, "quickAction", Q_ARG(str, mode))
+        assert root.property("messages").toVariant() == [] and root.property("dispatchPending"), \
+            f"wait for launcher dismissal before {mode}"
+        # A second dispatch would restart the timer or leave two messages.
+        for _ in range(100):
+            if root.property("messages").toVariant() and not root.property("dispatchPending"):
+                break
+            QTest.qWait(20)
+        # A separate later request: keep watching for 260 ms, past the longest deferred dispatch
+        # (250 ms). The window is bounded, so a duplicate sent even later would still pass.
+        for _ in range(13):
+            if root.property("messages").toVariant() != [mode]:
+                break
+            QTest.qWait(20)
+        assert root.property("messages").toVariant() == [mode] and not root.property("dispatchPending"), \
+            f"dispatch {mode} exactly once"
 
     def reopen(code, output):
         return json.loads(QMetaObject.invokeMethod(root, "reopen", Qt.DirectConnection,

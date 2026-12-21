@@ -1782,6 +1782,7 @@ const QList<ShortcutActionSpec> &PlasmaFusion::managedShortcuts()
         {u"kwin"_s, u"Plasma Fusion: Toggle Sticky Floating Window"_s},
         {u"kwin"_s, u"Plasma Fusion: Toggle Mic and Camera Kill Switch"_s},
         {u"kwin"_s, u"Plasma Fusion: Toggle Presentation Mode"_s},
+        {u"kwin"_s, u"Plasma Fusion: Next Favorite Output"_s},
         {u"kwin"_s, u"Overview"_s},
         {u"kwin"_s, u"Walk Through Windows"_s},
         {u"kwin"_s, u"Walk Through Windows (Reverse)"_s},

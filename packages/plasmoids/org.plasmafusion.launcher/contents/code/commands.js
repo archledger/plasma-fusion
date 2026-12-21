@@ -84,6 +84,14 @@ var BUILTIN_ACTIONS = [
         dispatch: { kind: "qs", value: "toggle-keepawake" },
     },
     {
+        id: "next-favorite-output",
+        title: "Next Favorite Output",
+        description: "Switch to the next connected audio output you starred",
+        icon: "audio-volume-high",
+        keywords: ["sound", "speakers", "headphones", "headset", "cycle", "favourite"],
+        dispatch: { kind: "qs", value: "next-favorite-output" },
+    },
+    {
         id: "open-clipboard",
         title: "Open Clipboard & Snippets",
         description: "Search clipboard history and saved snippets",

@@ -24,11 +24,11 @@ import xml.etree.ElementTree as ET
 os.environ["QT_QPA_OFFSCREEN_NO_GLX"] = "1"
 os.environ.setdefault("QT_QUICK_BACKEND", "software")
 from PySide6.QtCore import (
-    Q_ARG, QMetaObject, QObject, QPoint, QPointF, Qt, QUrl, Slot,
+    Q_ARG, Q_RETURN_ARG, QMetaObject, QObject, QPoint, QPointF, Qt, QUrl, Slot,
 )  # noqa: E402
 from PySide6.QtGui import QFont, QGuiApplication  # noqa: E402
 from PySide6.QtQuick import QQuickItem, QQuickView  # noqa: E402
-from PySide6.QtQml import QQmlExpression, qmlContext  # noqa: E402
+from PySide6.QtQml import QQmlComponent, QQmlExpression, qmlContext  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
 import shiboken6  # noqa: E402
 
@@ -463,12 +463,12 @@ def touch_assert(root, page, what):
           "touch mode: %s reaches 44 x 44 (%d controls, small: %r)" % (what, len(found), small))
 
 
-def load(text):
+def load(text, translator=None):
     tmp = tempfile.NamedTemporaryFile("w", suffix=".qml", delete=False)
     tmp.write(text % {"ui": UI.as_uri()})
     tmp.close()
     view = QQuickView()
-    view.rootContext().setContextObject(context)
+    view.rootContext().setContextObject(translator or context)
     view.setSource(QUrl.fromLocalFile(tmp.name))
     os.unlink(tmp.name)
     if view.status() == QQuickView.Error:
@@ -998,6 +998,543 @@ check(not row.property("expanded") and field.property("text") == "",
       "a profile saved elsewhere clears the old password attempt")
 view.close()
 
+FAVORITE_OUTPUTS = """
+import QtQuick
+import "%(ui)s"
+import "%(ui)s/components"
+import "%(ui)s/global"
+Rectangle {
+    id: root
+    width: 324
+    height: 430
+    color: colors.dark ? "#192030" : "#f4f6fc"
+    property bool dark: true
+    property bool touch: false
+    property int selections: 0
+    property alias favoriteOutputs: favorites
+    FusionPalette { id: colors; dark: root.dark; touch: root.touch }
+    FusionMetrics { id: sizes }
+    property QtObject audio: QtObject {
+        readonly property ListModel sinkModel: ListModel {}
+        readonly property ListModel sourceModel: ListModel {}
+        readonly property ListModel cardModel: ListModel {}
+        readonly property var playbackModel: []
+        readonly property var recordingModel: []
+        function setDefault(device) { root.selections++; }
+        function openSettings() {}
+    }
+    Component.onCompleted: {
+        for (const output of outputs) {
+            audio.sinkModel.append({Name: output.name, Description: output.description, PulseObject: output, Muted: false});
+        }
+        audio.sourceModel.append({Name: "mic", Description: "Microphone", Muted: false});
+    }
+    AudioPage {
+        objectName: "sound"
+        width: root.width
+        backend: root
+        pal: colors
+        metrics: sizes
+    }
+    component Output: QtObject {
+        property string name
+        property string description
+        property var ports: []
+        property int activePortIndex: 0
+        property var properties
+        property var cardIndex
+    }
+    property Output speakers: Output { name: "alsa_output.analog"; description: "Speakers" }
+    property Output headset: Output { name: "bluez_output.12_34_56_78_9A_BC.1"; description: "Headset" }
+    property Output hdmi: Output { name: "alsa_output.hdmi"; description: "HDMI" }
+    property var outputs: [hdmi, headset, speakers]
+    property var current: speakers
+    property var calls: []
+    property var callbacks: []
+    property var results: []
+    property int fallbacks: 0
+    QtObject {
+        id: runner
+        function run(command, callback) {
+            root.calls = root.calls.concat([command]);
+            root.callbacks.push(callback);
+        }
+    }
+    ListModel { id: cards }
+    FavoriteOutputs {
+        id: favorites
+        unavailablePort: 2
+        cardModel: cards
+        current: root.current
+        outputs: root.outputs
+        execService: runner
+        onConfirmed: label => root.results = root.results.concat([label])
+        onShowSound: root.fallbacks++
+    }
+    function cycle() { favorites.cycle(); }
+    function complete() { callbacks.shift()(0, ""); }
+    function refuse() { callbacks.shift()(1, ""); }
+    function switched() { current = headset; }
+    function unplug() { speakers.ports = [{ availability: 2 }, { availability: 1 }]; }
+    function plug() { speakers.ports = []; }
+    function disconnect() { outputs = [hdmi, headset]; }
+    function reconnect() { outputs = [headset, speakers]; }
+    // Fills the 32 slots: disconnected outputs only, or after the live speakers and HDMI.
+    function fill(live: bool) {
+        const saved = live ? [favorites.keyFor(speakers), favorites.keyFor(hdmi)] : [];
+        for (let i = 0; saved.length < 32; ++i) {
+            saved.push("sink:gone_" + i);
+        }
+        Instances.saveFavoriteOutputs(JSON.stringify(saved));
+    }
+    function saved(): string { return Instances.favoriteOutputs; }
+    property Output dock: Output { name: "gone_0"; description: "Dock" }
+    // One offered output returns and the live HDMI output disappears before the confirmation.
+    function swapOutputs() { outputs = [headset, speakers, dock]; }
+    // Saves units 0 to 31 of a USB dock model; the listed unit waits for its card details.
+    property Output usbDock: Output {
+        name: "alsa_output.usb-dock.stereo"
+        description: "USB dock"
+        cardIndex: 9
+        properties: ({ "device.bus": "usb" })
+    }
+    function fillDocks() {
+        const saved = [];
+        for (let n = 0; n < 32; ++n) {
+            saved.push("sink:" + usbDock.name + "/unit" + n);
+        }
+        Instances.saveFavoriteOutputs(JSON.stringify(saved));
+        outputs = [usbDock];
+    }
+    QtObject {
+        id: dockCard
+        property int index: 9
+        property var properties: ({ "device.serial": "unit5" })
+    }
+    function cardArrives() { cards.append({ PulseObject: dockCard }); }
+    function clearFavorites() { Instances.saveFavoriteOutputs("[]"); }
+    // HDMI waits for its card; the headset's card and the cardless speakers never hold a star back.
+    function awaitCards() { hdmi.cardIndex = 7; headset.cardIndex = 3; speakers.cardIndex = 4294967295; }
+    QtObject {
+        id: hdmiCard
+        property int index: 7
+        property var properties: ({ "device.serial": "hdmi-unit" })
+    }
+    function hdmiCardArrives() { cards.append({ PulseObject: hdmiCard }); }
+    function hdmiCardLeaves() { cards.clear(); }
+    function toggleHdmi() { favorites.toggle(hdmi); }
+    function redactHeadset() { headset.description = "Headset 12:34:56:78:9A:BC"; }
+    // Plasma's default can be a virtual sink that Sound does not list, or during a reconnect an
+    // old object beside the listed one.
+    property Output effects: Output { name: "easyeffects_sink"; description: "Easy Effects Sink" }
+    property Output oldSpeakers: Output { name: "alsa_output.analog"; description: "Speakers" }
+    function useVirtualDefault() { current = effects; }
+    function useOldDefault() { current = oldSpeakers; }
+    function becomeSpeakers() { current = speakers; }
+    function listBothSpeakers() { outputs = [hdmi, headset, speakers, oldSpeakers]; }
+    // The dock reconnects: its old object lost the card and has no key; the new one has its card.
+    property Output oldDock: Output {
+        name: "alsa_output.usb-dock.stereo"
+        description: "USB dock"
+        cardIndex: 8
+        properties: ({ "device.bus": "usb" })
+    }
+    function useOldDock() {
+        cardArrives();
+        const saved = [favorites.keyFor(speakers), favorites.keyFor(usbDock), favorites.keyFor(headset)];
+        Instances.saveFavoriteOutputs(JSON.stringify(saved));
+        outputs = [hdmi, headset, speakers, usbDock, oldDock];
+        current = oldDock;
+    }
+    function listOldDockOnly() { outputs = [hdmi, headset, speakers, oldDock]; }
+    // Lists the speakers and the first n outputs that fill(false) saved.
+    function connectGone(n: int) {
+        const listed = [speakers];
+        for (let i = 0; i < n; ++i) {
+            listed.push({ name: "gone_" + i, description: "Gone" });
+        }
+        outputs = listed;
+    }
+}
+"""
+
+
+def test_favorite_outputs():
+    class SoundContext(QObject):
+        @Slot(str, result=str)
+        def i18n(self, text):
+            return text
+
+        @Slot(str, str, result=str)
+        @Slot(str, str, str, result=str)
+        def i18nc(self, context, text, value=""):
+            return text.replace("%1", value)
+
+        @Slot(str, str, str, int, result=str)
+        def i18ncp(self, context, singular, plural, count):
+            return (singular if count == 1 else plural).replace("%1", str(count))
+
+    translator = SoundContext()
+    view, root = load(FAVORITE_OUTPUTS, translator)
+
+    def act(name):
+        assert QMetaObject.invokeMethod(root, name)
+        QTest.qWait(20)
+
+    act("cycle")
+    check(root.property("fallbacks") == 1 and not array_value(root.property("calls")),
+          "With no favorites the cycle opens Sound without a write")
+    sound = find(root, "sound")
+    tabs = next(i for i in items(sound) if "QQuickTabBar" in classes(i))
+    stars = [find(root, "favorite-output-" + str(i)) for i in range(3)]
+    check(all(stars) and all(not star.property("toggleOn") for star in stars),
+          "Sound offers an independent star on each output")
+    check("Speakers" in evaluated(stars[2], "Accessible.name"), "Favorite control names the device")
+    hint = find(root, "favorite-output-hint")
+    check(hint and "Star" in hint.property("text"), "Sound explains how to add favorites")
+    click(view, stars[2])
+    stars[1].forceActiveFocus(Qt.TabFocusReason)
+    QTest.keyClick(view, Qt.Key_Return)
+    QTest.qWait(80)
+    check(stars[1].property("toggleOn") and stars[2].property("toggleOn")
+          and not stars[0].property("toggleOn") and root.property("selections") == 0,
+          "Mouse and keyboard star devices without switching")
+    root.setProperty("touch", True)
+    root.setProperty("dark", False)
+    QTest.qWait(80)
+    check(all(star.width() >= 44 and star.height() >= 44 for star in stars), "Stars reach 44 px in touch mode")
+    bounds = find(root, "sound-device-list")
+    for star in (stars[0], stars[-1]):
+        star.forceActiveFocus(Qt.TabFocusReason)
+        QTest.qWait(30)
+        corner = star.mapToItem(bounds, QPointF(0, 0))
+        check(corner.x() + star.width() + 4 <= bounds.width() + 0.5 and corner.y() >= 3.5
+              and corner.y() + star.height() + 4 <= bounds.height() + 0.5,
+              "The list leaves room for the star's keyboard focus ring")
+    tabs.setProperty("currentIndex", 1)
+    QTest.qWait(60)
+    check(find(root, "favorite-output-0") is None, "Input devices cannot join the output cycle")
+    act("cycle")
+    act("cycle")
+    calls = array_value(root.property("calls"))
+    check(len(calls) == 1 and calls[0].endswith("pactl set-default-sink bluez_output.12_34_56_78_9A_BC.1"),
+          "Rapid requests issue one named output switch")
+    act("complete")
+    check(not array_value(root.property("results")), "Command success alone never announces a switch")
+    act("switched")
+    check(array_value(root.property("results")) == ["Headset"], "Plasma confirms the current output")
+    act("cycle")
+    act("refuse")
+    check(root.property("fallbacks") == 2, "A refused switch opens Sound")
+    check(tabs.property("currentIndex") == 0 and find(root, "favorite-output-hint"),
+          "A refusal returns an open Sound page to Output and shows guidance")
+    act("cycle")
+    act("disconnect")
+    check(root.property("fallbacks") == 3, "A target that disappears opens Sound")
+    act("reconnect")
+    act("cycle")
+    check(len(array_value(root.property("calls"))) == 3, "A lost target keeps the pending command reserved")
+    act("complete")
+    check(array_value(root.property("results")) == ["Headset"] and root.property("fallbacks") == 3,
+          "A stale completion cannot announce or retry a lost device")
+    act("cycle")
+    act("complete")
+    act("unplug")
+    check(root.property("fallbacks") == 4 and array_value(root.property("results")) == ["Headset"],
+          "Losing the active port while waiting for the default invalidates confirmation")
+    act("plug")
+    act("cycle")
+    act("complete")
+    QTest.qWait(3200)
+    check(root.property("fallbacks") == 5 and array_value(root.property("results")) == ["Headset"],
+          "An unconfirmed switch times out and opens Sound without announcing success")
+    view.close()
+    view, root = load(FAVORITE_OUTPUTS, translator)
+    check(find(root, "favorite-output-1").property("toggleOn") and find(root, "favorite-output-2").property("toggleOn"),
+          "A fresh engine reloads the saved favorites")
+    click(view, find(root, "favorite-output-1"))
+    check(not find(root, "favorite-output-1").property("toggleOn") and root.property("selections") == 0,
+          "Unstarring a favorite leaves playback alone")
+    # Keyboard only from here. A pointer left over the star opens its tooltip, a separate window
+    # that takes window focus in the offscreen platform.
+    QTest.mouseMove(view, QPoint(round(view.width()) + 20, round(view.height()) + 20))
+    find(root, "sound").setProperty("listMaxHeight", 86)
+    QTest.qWait(80)
+    bounds = find(root, "sound-device-list")
+    find(root, "favorite-output-0").forceActiveFocus(Qt.TabFocusReason)
+    assert QGuiApplication.focusWindow() == view, "another window took focus from the page"
+    for _ in range(6):
+        QTest.keyClick(view, Qt.Key_Tab)
+        QTest.qWait(40)
+        if view.activeFocusItem() == find(root, "favorite-output-2"):
+            break
+    last = find(root, "favorite-output-2")
+    check(last and last.hasActiveFocus() and last.mapToItem(bounds, QPointF(0, last.height() + 4)).y() <= bounds.height() + .5,
+          "Tab scrolls the focused star and ring into view")
+    view.close()
+    test_unavailable_favorites(translator)
+    test_card_pending_star(translator)
+    test_redacted_label(translator)
+    test_unlisted_default(translator)
+    test_cleanup_focus(translator)
+
+
+def test_card_pending_star(translator):
+    view, root = load(FAVORITE_OUTPUTS, translator)
+
+    def act(name):
+        assert QMetaObject.invokeMethod(root, name)
+        QTest.qWait(40)
+
+    def saved():
+        return json.loads(QMetaObject.invokeMethod(root, "saved", Qt.DirectConnection, Q_RETURN_ARG(str)))
+
+    def star(index):
+        item = find(root, "favorite-output-" + str(index))
+        return item if item is not None and item.isVisible() else None
+
+    act("clearFavorites")
+    act("awaitCards")
+    check(star(0) is None and star(1) is not None and star(2) is not None,
+          "Only the output whose card is loading waits for a star; Bluetooth and cardless outputs keep theirs")
+    act("toggleHdmi")
+    hint = find(root, "favorite-output-hint")
+    check(saved() == [] and (hint is None or "Remove a favorite" not in hint.property("text")),
+          "Starring an output whose card is loading saves nothing")
+    row = next(i for i in items(find(root, "sound")) if any("ListRow" in c for c in classes(i))
+               and i.property("text") == "HDMI")
+    click(view, row)
+    check(root.property("selections") == 1, "An output whose card is loading can still be selected")
+    act("hdmiCardArrives")
+    check(star(0) is not None and not star(0).property("toggleOn"), "The star appears once the card arrives")
+    click(view, star(0))
+    check(saved() == ["sink:alsa_output.hdmi/hdmi-unit"] and star(0).property("toggleOn"),
+          "The star saves the key with the card's serial")
+    act("hdmiCardLeaves")
+    act("toggleHdmi")
+    check(star(0) is None and saved() == ["sink:alsa_output.hdmi/hdmi-unit"],
+          "When the card leaves, the star hides and the favorite stays")
+    act("hdmiCardArrives")
+    check(star(0) is not None and star(0).property("toggleOn"), "The favorite returns with its card")
+    check(not array_value(root.property("calls")), "Stars never switch the output")
+    view.close()
+
+
+def test_redacted_label(translator):
+    view, root = load(FAVORITE_OUTPUTS, translator)
+
+    def act(name):
+        assert QMetaObject.invokeMethod(root, name)
+        QTest.qWait(40)
+
+    act("clearFavorites")
+    click(view, find(root, "favorite-output-2"))
+    click(view, find(root, "favorite-output-1"))
+    act("redactHeadset")
+    act("cycle")
+    act("complete")
+    act("switched")
+    check(array_value(root.property("results")) == [""] and root.property("fallbacks") == 0,
+          "A confirmed switch counts once even when its label is withheld")
+    view.close()
+
+
+def test_unlisted_default(translator):
+    view, root = load(FAVORITE_OUTPUTS, translator)
+
+    def act(name):
+        assert QMetaObject.invokeMethod(root, name)
+        QTest.qWait(40)
+
+    def calls():
+        return array_value(root.property("calls"))
+
+    act("clearFavorites")
+    click(view, find(root, "favorite-output-2"))
+    click(view, find(root, "favorite-output-1"))
+    act("useVirtualDefault")
+    act("cycle")
+    check(len(calls()) == 1 and calls()[0].endswith("pactl set-default-sink alsa_output.analog")
+          and root.property("fallbacks") == 0,
+          "A virtual default that Sound does not list switches to the first favorite")
+    act("complete")
+    act("becomeSpeakers")
+    check(array_value(root.property("results")) == ["Speakers"], "Plasma confirms the switch from a virtual default")
+    act("useOldDefault")
+    act("cycle")
+    check(len(calls()) == 1 and root.property("fallbacks") == 1,
+          "An old default object beside a listed output with its name opens Sound")
+    act("becomeSpeakers")
+    act("listBothSpeakers")
+    act("cycle")
+    check(len(calls()) == 1 and root.property("fallbacks") == 2,
+          "A listed default that shares its name with another listed output opens Sound")
+    act("useOldDock")
+    check(json.loads(QMetaObject.invokeMethod(root, "saved", Qt.DirectConnection, Q_RETURN_ARG(str)))[1]
+          == "sink:alsa_output.usb-dock.stereo/unit5", "The dock's new object has a key")
+    act("cycle")
+    check(len(calls()) == 1 and root.property("fallbacks") == 3,
+          "An old default without a key beside the listed new object with its name opens Sound")
+    act("listOldDockOnly")
+    act("cycle")
+    check(len(calls()) == 2 and calls()[1].endswith("pactl set-default-sink alsa_output.analog") and root.property("fallbacks") == 3,
+          "A listed default without a key and with its own name switches to the first favorite")
+    view.close()
+
+
+def test_cleanup_focus(translator):
+    view, root = load(FAVORITE_OUTPUTS, translator)
+    sound = find(root, "sound")
+    tabs = next(i for i in items(sound) if "QQuickTabBar" in classes(i))
+    # Keyboard only. A pointer left over the header's back button opens its tooltip, a separate
+    # window that takes window focus in the offscreen platform.
+    QTest.mouseMove(view, QPoint(round(view.width()) + 20, round(view.height()) + 20))
+
+    def act(name, *args):
+        assert QMetaObject.invokeMethod(root, name, *args)
+        QTest.qWait(60)
+
+    def press_return():
+        assert QGuiApplication.focusWindow() == view, "another window took focus from the page"
+        QTest.keyClick(view, Qt.Key_Return)
+        QTest.qWait(80)
+
+    def named(name):
+        return next(i for i in items(root) if i.objectName() == name)
+
+    def on_output_tab():
+        focused = view.activeFocusItem()
+        return (focused is not None and focused.isVisible() and focused.property("text") == "Output"
+                and any("TabButton" in c for c in classes(focused)))
+
+    def nothing_offered():
+        return (evaluated(sound, "cleanupOffer === null") is True
+                and len(json.loads(QMetaObject.invokeMethod(root, "saved", Qt.DirectConnection, Q_RETURN_ARG(str)))) == 32)
+
+    def focus_offer():
+        act("connectGone", Q_ARG(int, 31))
+        offer = find(root, "favorite-output-cleanup")
+        assert offer is not None and offer.property("text") == "Remove 1 unavailable favorite"
+        offer.forceActiveFocus(Qt.TabFocusReason)
+
+    act("fill", Q_ARG(bool, False))
+    focus_offer()
+    press_return()
+    act("connectGone", Q_ARG(int, 32))
+    press_return()
+    check(on_output_tab(), "When the last unavailable output returns during confirmation, Cancel focuses the Output tab")
+    press_return()
+    check(nothing_offered(), "Return there opens no empty confirmation")
+    focus_offer()
+    act("connectGone", Q_ARG(int, 32))
+    check(on_output_tab(), "When the focused offer disappears, focus moves to the Output tab")
+    press_return()
+    check(nothing_offered(), "Return on the vanished offer removes and asks nothing")
+    focus_offer()
+    # Emitting the click runs no queued calls, so moving focus to Cancel is still pending.
+    QMetaObject.invokeMethod(find(root, "favorite-output-cleanup"), "clicked")
+    assert not named("favorite-output-cleanup-cancel").hasActiveFocus()
+    tabs.setProperty("currentIndex", 1)
+    QTest.qWait(80)
+    check(not named("favorite-output-cleanup-cancel").hasActiveFocus() and not on_output_tab(),
+          "A tab change before the deferred focus neither focuses hidden Cancel nor returns to Output")
+    press_return()
+    check(nothing_offered() and tabs.property("currentIndex") == 1, "Return on another tab opens no cleanup")
+    tabs.setProperty("currentIndex", 0)
+    focus_offer()
+    press_return()
+    named("favorite-output-cleanup-remove").forceActiveFocus(Qt.TabFocusReason)
+    tabs.setProperty("currentIndex", 1)
+    act("connectGone", Q_ARG(int, 32))
+    press_return()
+    check(nothing_offered() and evaluated(root, "favorites.message") == "",
+          "Return on Remove after its confirmation closed does nothing")
+    view.close()
+
+
+def test_unavailable_favorites(translator):
+    view, root = load(FAVORITE_OUTPUTS, translator)
+
+    def act(name, *args):
+        assert QMetaObject.invokeMethod(root, name, *args)
+        QTest.qWait(40)
+
+    def saved():
+        return json.loads(QMetaObject.invokeMethod(root, "saved", Qt.DirectConnection, Q_RETURN_ARG(str)))
+
+    act("fill", Q_ARG(bool, False))
+    offer = find(root, "favorite-output-cleanup")
+    check(offer is not None and "32" in offer.property("text"),
+          "Sound offers to remove 32 favorites when none of them is connected")
+    click(view, find(root, "favorite-output-1"))
+    check(not find(root, "favorite-output-1").property("toggleOn")
+          and "Remove a favorite" in find(root, "favorite-output-hint").property("text"),
+          "A full list still refuses a new star")
+    act("fill", Q_ARG(bool, True))
+    act("unplug")
+    offer = find(root, "favorite-output-cleanup")
+    check(offer is not None and "30" in offer.property("text"),
+          "Live favorites, also one whose active port is unavailable, are not offered for removal")
+    offer.forceActiveFocus(Qt.TabFocusReason)
+    QTest.keyClick(view, Qt.Key_Return)
+    QTest.qWait(60)
+    question = find(root, "favorite-output-cleanup-question")
+    cancel = find(root, "favorite-output-cleanup-cancel")
+    check(question is not None and "30" in question.property("text") and cancel is not None and cancel.hasActiveFocus()
+          and find(root, "favorite-output-cleanup") is None,
+          "The keyboard opens a confirmation that names the count and starts on Cancel")
+    shown = " ".join(str(i.property("text") or "") for i in items(find(root, "sound")) if i.isVisible())
+    check("gone_" not in shown and "sink:" not in shown, "Removal shows a count, never saved device keys")
+    QTest.keyClick(view, Qt.Key_Return)
+    QTest.qWait(60)
+    offer = find(root, "favorite-output-cleanup")
+    check(find(root, "favorite-output-cleanup-question") is None and len(saved()) == 32 and offer is not None
+          and offer.hasActiveFocus(), "Cancel keeps every favorite and returns to the offer")
+    QTest.keyClick(view, Qt.Key_Space)
+    QTest.qWait(60)
+    root.setProperty("touch", True)
+    QTest.qWait(80)
+    buttons = [find(root, "favorite-output-cleanup-" + name) for name in ("cancel", "remove")]
+    check(all(b is not None and b.width() >= 44 and b.height() >= 44 for b in buttons),
+          "Both confirmation buttons reach 44 px in touch mode")
+    act("swapOutputs")
+    remove = find(root, "favorite-output-cleanup-remove")
+    remove.forceActiveFocus(Qt.TabFocusReason)
+    QTest.keyClick(view, Qt.Key_Return)
+    QTest.qWait(80)
+    check(saved() == ["sink:alsa_output.analog", "sink:alsa_output.hdmi", "sink:gone_0"],
+          "Removing rechecks the outputs: it keeps live and returning favorites and only removes what it offered")
+    check(root.property("selections") == 0 and not array_value(root.property("calls")),
+          "Removing favorites leaves playback alone")
+    hint = find(root, "favorite-output-hint")
+    check(find(root, "favorite-output-cleanup") is None and hint is not None and "29" in hint.property("text"),
+          "Sound reports the removal and the offer goes away")
+    focused = view.activeFocusItem()
+    check(focused is not None and focused.isVisible() and focused in list(items(find(root, "sound"))),
+          "Keyboard focus stays on the Sound page after removal")
+    click(view, find(root, "favorite-output-1"))
+    check(find(root, "favorite-output-1").property("toggleOn"), "The freed slot takes a new favorite")
+    act("fillDocks")
+    check(find(root, "favorite-output-cleanup") is None,
+          "A listed USB output without card details keeps every saved unit with its name")
+    act("cardArrives")
+    offer = find(root, "favorite-output-cleanup")
+    check(offer is not None and "31" in offer.property("text"),
+          "When the card names another unit, saved units with that name are offered, the listed one is not")
+    view.close()
+
+
+with tempfile.TemporaryDirectory(prefix="pf-output-settings-") as settings_home:
+    original_config = os.environ.get("XDG_CONFIG_HOME")
+    os.environ["XDG_CONFIG_HOME"] = settings_home
+    try:
+        test_favorite_outputs()
+    finally:
+        if original_config is None:
+            os.environ.pop("XDG_CONFIG_HOME")
+        else:
+            os.environ["XDG_CONFIG_HOME"] = original_config
+
 # ---- openRequest OS toggle hooks: main.qml performRequest + real Backend.qml facade contract
 main_qml_text = (UI / "main.qml").read_text(encoding="utf-8")
 open_req_block = main_qml_text.split("    // ---- openRequest:", 1)[1].split("    // ---- Testing hook", 1)[0]
@@ -1010,6 +1547,7 @@ open_req_logic = (
 
 OPEN_REQUESTS = """
 import QtQuick
+import "%(ui)s/global"
 import "%(ui)s/../code/requests.js" as Requests
 
 Item {
@@ -1024,6 +1562,7 @@ Item {
     property bool clipboardShown: false
     property string requestedPage: ""
     property int popupOpenCalls: 0
+    property bool noFavorites: false
     property int notificationCentreCalls: 0
     property QtObject config: QtObject {
         property string openRequest: ""
@@ -1045,6 +1584,7 @@ Item {
     QtObject {
         id: backend
         property bool showEmptyNotifications: false
+        property string audioPage: "input"
         property QtObject night: QtObject {
             function toggle() { root.log("night.toggle"); }
         }
@@ -1067,6 +1607,13 @@ Item {
             function stripFormatting() { root.log("clipboard.stripFormatting"); }
         }
         function togglePresentation() { root.log("togglePresentation"); }
+        property QtObject favoriteOutputs: QtObject {
+            signal showSound()
+            function cycle() {
+                root.log("favoriteOutputs.cycle");
+                if (root.noFavorites) showSound();
+            }
+        }
         function toggleKillSwitch() { root.log("toggleKillSwitch"); }
     }
     function log(text: string) {
@@ -1097,6 +1644,10 @@ Item {
     function sendRequest(value: string) {
         config.openRequest = value;
     }
+    function failedSwitch(): string {
+        backend.favoriteOutputs.showSound();
+        return backend.audioPage;
+    }
     function resetState() {
         calls = "";
         popupOpen = false;
@@ -1119,6 +1670,7 @@ toggle_cases = [
     ("toggle-grayscale", "accessibility.toggle"),
     ("toggle-osk", "osk.toggle"),
     ("toggle-presentation", "togglePresentation"),
+    ("next-favorite-output", "favoriteOutputs.cycle"),
     ("toggle-killswitch", "toggleKillSwitch"),
 ]
 nonce = 1
@@ -1149,6 +1701,30 @@ for mode, expected_call in toggle_cases:
         and root.property("popupOpenCalls") == 0,
         f"openRequest {mode} without output calls {expected_call} on active output without opening popup",
     )
+
+QMetaObject.invokeMethod(root, "resetState")
+tab = QMetaObject.invokeMethod(root, "failedSwitch", Qt.DirectConnection, Q_RETURN_ARG(str))
+check(root.property("requestedPage") == "audio" and root.property("popupOpenCalls") == 1 and tab == "output",
+      "An unavailable favorite opens Sound on Output, even after an input visit")
+
+# The second bar guesses the same output until its geometry arrives, after the first switch.
+second_bar = QQmlComponent(view.engine())
+second_bar.setData((OPEN_REQUESTS % {"ui": UI.as_uri()}).encode(), QUrl.fromLocalFile(str(UI / "Second.qml")))
+late = second_bar.create()
+assert late is not None, second_bar.errors()
+late.setProperty("leader", False)
+late.setProperty("screenSettled", False)
+for missing in (False, True):
+    for bar in (late, root):
+        QMetaObject.invokeMethod(bar, "resetState")
+        bar.setProperty("noFavorites", missing)
+        QMetaObject.invokeMethod(bar, "sendRequest", Q_ARG(str, f"next-favorite-output:{nonce}"))
+    nonce += 1
+    QMetaObject.invokeMethod(late, "runWaitingRequest", Q_ARG(bool, True))
+    check(root.property("calls").count("favoriteOutputs.cycle") == 1 and root.property("popupOpenCalls") == int(missing)
+          and late.property("calls") == "", "A delayed second bar cannot repeat a switch or open a second Sound page")
+late.deleteLater()
+del late, second_bar
 
 # Mismatched output skips toggle and keeps popup closed.
 QMetaObject.invokeMethod(root, "resetState")
@@ -1220,7 +1796,8 @@ class Ctx(QObject):
     @Slot(str, result=str)
     def i18n(self, t): return t
     @Slot(str, str, result=str)
-    def i18nc(self, c, t): return t
+    @Slot(str, str, str, result=str)
+    def i18nc(self, c, t, value=""): return t.replace("%1", value)
     @Slot(str, str, str, int, result=str)
     def i18ncp(self, c, s, p, n): return s if n == 1 else p
 
@@ -1416,6 +1993,95 @@ assert len(cmds2) == 3 and "plasma-apply-lookandfeel" in cmds2[2] and "org.gnome
     f"fallback darkStyle.toggle must clear portal high-contrast, got {{cmds2!r}}"
 )
 assert a11y_item.property("highContrastActive") is False, "fallback darkStyle.toggle must clear highContrastActive on success"
+
+# Plasma's audio service already shows default changes, including mute and battery information.
+import dbus, dbus.service
+from dbus.mainloop.glib import DBusGMainLoop
+DBusGMainLoop(set_as_default=True)
+bus = dbus.SessionBus()
+daemon = dbus.service.BusName("org.kde.kded6", bus, do_not_queue=True)
+shell = dbus.service.BusName("org.kde.plasmashell", bus, do_not_queue=True)
+modules = ["audioshortcutsservice"]
+notices = []
+held = None
+class Daemon(dbus.service.Object):
+    @dbus.service.method("org.kde.kded6", out_signature="as", async_callbacks=("reply", "error"))
+    def loadedModules(self, reply, error):
+        if held is None:
+            reply(modules)
+        else:
+            held.append(reply)
+class Osd(dbus.service.Object):
+    @dbus.service.method("org.kde.osdService", in_signature="ss")
+    def showText(self, icon, text):
+        notices.append(str(text))
+service = Daemon(bus, "/kded")
+osd = Osd(bus, "/org/kde/osdService")
+def confirm(extra=""):
+    expression = QQmlExpression(bctx, backend, '''
+        backend.favoriteOutputs.current = {{ name: "test_sink" }};
+        backend.favoriteOutputs.confirmed("Headset");
+    ''' + extra)
+    expression.evaluate()
+    assert not expression.hasError(), expression.error().toString()
+    QTest.qWait(150)
+confirm()
+assert not notices, f"duplicate output notification: {{notices}}"
+modules.clear()
+confirm("backend.favoriteOutputs.current = null")
+assert not notices, "a delayed reply should not announce a vanished output"
+confirm()
+assert len(notices) == 1 and "Headset" in notices[0], f"missing fallback notice without the audio service: {{notices}}"
+expression = QQmlExpression(bctx, backend, '''
+    backend.favoriteOutputs.current = {{ name: "usb_device", description: "DAC Unit 4819",
+        properties: {{ "device.serial": "Unit_4819" }} }};
+    backend.favoriteOutputs.target = {{ device: backend.favoriteOutputs.current }};
+    backend.favoriteOutputs.finish(true, false);
+''')
+expression.evaluate()
+assert not expression.hasError(), expression.error().toString()
+QTest.qWait(150)
+assert len(notices) == 2 and notices[-1] and "4819" not in notices[-1], "serial in fallback OSD"
+print("OUTPUT_FEEDBACK_OK")
+
+# Each top bar has its own backend. Bar A confirms B, then bar B switches to C and back to B
+# before the audio service's reply reaches bar A.
+other = comp.create()
+assert other is not None, [e.toString() for e in comp.errors()]
+other_loader = other.findChild(QObject, "clipboardLoader")
+if other_loader is not None:
+    other_loader.setProperty("active", False)
+engine.rootContext().setContextProperty("otherBar", other)
+latest = []
+for loaded in ([], ["audioshortcutsservice"]):
+    modules[:] = loaded
+    held = []
+    del notices[:]
+    expression = QQmlExpression(bctx, backend, '''
+        const b = {{ name: "sink_b", description: "B" }};
+        const c = {{ name: "sink_c", description: "C" }};
+        const bars = [backend.favoriteOutputs, otherBar.favoriteOutputs];
+        const confirm = (bar, device) => {{
+            for (const each of bars) {{
+                each.current = device;
+            }}
+            bar.target = {{ device: device }};
+            bar.finish(true, false);
+        }};
+        confirm(bars[0], b);
+        confirm(bars[1], c);
+        confirm(bars[1], b);
+    ''')
+    expression.evaluate()
+    assert not expression.hasError(), expression.error().toString()
+    QTest.qWait(150)
+    waiting, held = held, None
+    for reply in waiting:
+        reply(modules)
+    QTest.qWait(150)
+    latest.append((len(waiting), list(notices)))
+expected = [(3, ["Audio output: B"]), (3, [])]
+print("OUTPUT_LATEST_OK" if latest == expected else f"OUTPUT_LATEST_FAILED {{latest!r}}")
 print("BACKEND_TOGGLES_OK")
 """,
         ],
@@ -1429,6 +2095,10 @@ check(
     f"real Backend.qml exposes callable toggle() for all four toggle hooks before popup open "
     f"(rc={backend_probe.returncode}, stderr={backend_probe.stderr.strip()[-240:]!r})",
 )
+check("OUTPUT_FEEDBACK_OK" in backend_probe.stdout, "Only announce confirmed switches without native output feedback")
+latest_line = next((line for line in backend_probe.stdout.splitlines() if line.startswith("OUTPUT_LATEST")), "")
+check(latest_line == "OUTPUT_LATEST_OK",
+      f"Across bars only the latest confirmed switch announces its output, never beside Plasma's ({latest_line!r})")
 
 # Verify main.xml documents the four openRequest toggle modes.
 main_xml_root = ET.parse(UI.parent / "config/main.xml").getroot()

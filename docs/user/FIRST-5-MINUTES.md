@@ -53,7 +53,7 @@ press the assignment shortcut again.
 
 [Watch the scratchpad](../assets/screenshots/scratchpad-anim.webp).
 To keep a different window above other apps on every desktop, bind
-**Toggle Sticky Floating Window** in the same [shortcut list](SHORTCUTS.md#scratchpad-sticky-windows-and-privacy).
+**Toggle Sticky Floating Window** in the same [shortcut list](SHORTCUTS.md#scratchpad-sticky-windows-privacy-and-sound).
 
 ## Collect files on the Drag Shelf
 
