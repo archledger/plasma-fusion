@@ -603,7 +603,9 @@ packages or background daemons:
   first time a review is asked for), so closing the card or the sheet, their deactivation and
   a posture change leave it open. Choosing the row again starts a new review in the same window; during a retry it
   says that moves may have been made, since that answer is dropped. Escape, Close and
-  minimizing close it and drop everything shown.
+  minimizing close it and drop everything shown. Closed during a retry, it drops that answer
+  too, and the next opening says that moves may have been made (for another set: that an earlier
+  retry of another set got no answer); nothing is sent again.
 - **Review:** opening runs only `plasma-fusion-workspace-set review <id> --json` (the helper
   found through `HELPER_DIRS`, the validated ID as a positional argument; formats in
   [`apppairs.md`](apppairs.md)). `parseWorkspaceReview()` accepts exactly the helper's fields
@@ -632,6 +634,9 @@ packages or background daemons:
   says that some moves may have been made; so does an answer that names other apps than were
   chosen (the helper's *set-changed* after the set was saved again), which is not shown and
   leaves what was done unconfirmed. Exit 2 or a missing helper says that nothing was sent.
+  If the review that follows a retry fails, the reviewed apps stay with the retry's answers, each
+  *Not checked* and without choices, and the window says only that it could not check where the
+  apps are now: neither that nothing changed nor that the list is current.
   Nothing is retried or sent without the user pressing *Retry*.
 - **Expiry and activity:** the review stops taking choices 3 s before KWin's 2 minutes end and
   offers *Review Again*. When the current activity changes, the shown review is dropped (its
@@ -639,7 +644,9 @@ packages or background daemons:
   stay in the window's memory and the helper's arguments; nothing is logged.
 - **Look:** the launcher's palette, type, focus ring and pills; slots are separated by hairlines,
   not cards. With touch input every target is at least 44 x 44 px; on a narrow screen the
-  status moves under the app. The window uses the Plasma style's solid dialog background
+  status moves under the app. When the list scrolls, it leaves the scroll bar (an overlay, 9 px)
+  a gutter of its width plus 4 px, so no status, answer, choice or focus ring lies under it.
+  The window uses the Plasma style's solid dialog background
   (`SolidBackground`): the standard one is 85 % opaque, and a white desktop behind a dark style
   took the muted text to 4.21:1 (Breeze Dark over white, measured in a guest).
 - **Size:** the window is as tall as its content asks (at most the free area's height less 32 px;
@@ -665,9 +672,12 @@ packages or background daemons:
   before or while the review is shown, and a panel moved while it is shown);
   `tests/views_test.py` (a stand-in `runExec`: read-only open, keyboard, explicit choices, the
   confirmation, retry argv, partial and lost answers, the recheck, answers after the set was
-  saved again (before the recheck and before *Retry*), *Review Again*, a delayed launch, expiry,
-  Escape and late answers, an activity switch through the private activity manager, 44 px touch
-  targets, a narrow screen, large text and a dark colour scheme in their own processes with WCAG
+  saved again (before the recheck and before *Retry*), *Review Again*, the recheck failing after
+  a retry (no answer, unreadable), Escape or Close during a retry and opening again (the same set,
+  another set, the late answer), the scroll bar clear of every row (short and narrow screens,
+  touch, large text), the window inside the free area with a bottom, top or left panel, a delayed
+  launch, expiry, Escape and late answers, an activity switch through the private activity
+  manager, 44 px touch targets, a narrow screen, large text and a dark colour scheme in their own processes with WCAG
   AA text, also as drawn: the window rendered over a white and a black desktop, text, text on a
   hovered row, boxes and the focus ring on its most common pixel; the window's height from a
   fresh window's first open through loading, the review and

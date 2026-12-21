@@ -714,6 +714,27 @@ Item {
             scrolls: flick !== null && flick.contentHeight > flick.height + 0.5,
         });
     }
+    // The list's scroll bar (an overlay on the list's right edge) and the rightmost edge of
+    // anything in the list a user reads or uses: statuses, answers, choices and their reasons.
+    function gutter() {
+        const choice = find(review.contentItem, "reviewChoice-0-0") || find(review.contentItem, "reviewLaunch-2");
+        let flick = choice ? choice.parent : null;
+        while (flick && flick.contentY === undefined) flick = flick.parent;
+        if (!flick) return JSON.stringify({ bar: false });
+        let bar = null;
+        for (const kid of flick.children) {
+            if (kid.orientation !== undefined && kid.size !== undefined && kid.position !== undefined) bar = kid;
+        }
+        let right = 0;
+        let rightmost = "";
+        for (const item of all(flick.contentItem, [])) {
+            if (!shown(item) || !/^review(SlotStatus|SlotResult|Choice|Launch|Reason)/.test(item.objectName)) continue;
+            const edge = item.mapToItem(flick, item.width, 0).x;
+            if (edge > right) { right = edge; rightmost = item.objectName; }
+        }
+        return JSON.stringify({ bar: bar !== null && shown(bar) && bar.size < 1, barX: bar ? bar.x : -1,
+                                barWidth: bar ? bar.width : 0, right: right, rightmost: rightmost, list: flick.width });
+    }
     function commands() { return JSON.stringify(calls); }
     // The colours the review draws with, and the theme's window background under them.
     function palette() {
@@ -935,6 +956,11 @@ def run_review_checks(launcher_window):
     def now_ms():
         return int(time.time() * 1000)
 
+    def clear_of_bar(host, what):
+        g = json.loads(call(host, "gutter"))
+        check(g["bar"] and g["right"] <= g["barX"] - 1,
+              "review: %s: the list scrolls and its scroll bar covers nothing (%s)" % (what, g))
+
     def sized(host, what, extra=lambda g: True):
         window = next(w for h, w in hosts if h is host)
         ok, message, g = review_size(call(host, "geometry"), what, window)
@@ -978,6 +1004,7 @@ def run_review_checks(launcher_window):
     sized(h_host, "a short screen: capped, the list scrolls", lambda g: g["need"] > g["cap"] and g["scrolls"])
     stale_main_item_size(h_host, h_review, h_loading["window"])
     sized(h_host, "a short screen, after the loading height was written back", lambda g: g["scrolls"])
+    clear_of_bar(h_host, "a short screen")
     shot(h_review, "review-short-screen.png")
     h_review.hide()
 
@@ -1048,6 +1075,90 @@ def run_review_checks(launcher_window):
     check(s["phase"] == "ready" and not shown and "not confirmed" in notice,
           "review: the recheck keeps that notice (%r, %r)" % (shown, notice))
     r_review.hide()
+
+    # The recheck after a retry fails (no answer from KWin, or unreadable): the answers stay beside
+    # the apps they were asked for, nothing says that nothing changed, and nothing says that the
+    # list shows where things are now.
+    f_host, f_review = make()
+    call(f_host, "start", "coding", "Coding Studio")
+    finish(f_host, 0, 0, review_reply(now_ms() + 120000))
+    call(f_host, "toggle", 2, -1)
+    QTest.qWait(80)
+    click(f_host, f_review, "reviewRetry")
+    finish(f_host, 1, 0, json.dumps({"available": True, "set": "coding", "results": [
+        {"index": 2, "app": "org.kde.dolphin.desktop", "action": "launch", "outcome": "requested", "reason": None}]}))
+    finish(f_host, 2, 1, json.dumps({"available": False, "reason": "timeout"}))
+    s, shown, notice = answers(f_host)
+    c = s["controls"]
+    status = c["reviewStatus"]["text"]
+    check(s["phase"] == "error" and shown == {2: "Last retry: start requested"},
+          "review: the recheck timed out: the retry's answer stays beside its app (%s, %r)" % (s["phase"], shown))
+    check("Nothing changed" not in status and "Your choices were sent" in notice and "where things are now" not in notice
+          and "where things are now" not in status,
+          "review: and nothing claims that nothing changed or that the list is current (%r, %r)" % (status, notice))
+    check(c.get("reviewSlotStatus-2", {}).get("text") == "Not checked"
+          and not any(n.startswith(("reviewChoice", "reviewLaunch", "reviewReason")) for n in c),
+          "review: no app shows a status or a choice from before the retry (%r)" % sorted(c))
+    shot(f_review, "review-recheck-failed.png")
+    click(f_host, f_review, "reviewAgain")
+    finish(f_host, 3, 0, review_reply(now_ms() + 120000))
+    s, shown, notice = answers(f_host)
+    check(s["phase"] == "ready" and not shown and notice == "", "review: Review Again after it starts afresh")
+    # No answer to the retry, then an unreadable recheck: moves may still have been made.
+    call(f_host, "toggle", 2, -1)
+    QTest.qWait(80)
+    click(f_host, f_review, "reviewRetry")
+    finish(f_host, 4, 1, json.dumps({"available": False, "reason": "timeout"}))
+    finish(f_host, 5, 0, "Traceback (most recent call last)")
+    s, shown, notice = answers(f_host)
+    status = s["controls"]["reviewStatus"]["text"]
+    check(s["phase"] == "error" and "Nothing changed" not in status and "may have been made" in notice,
+          "review: a lost retry and an unreadable recheck keep the warning (%r, %r)" % (status, notice))
+    f_review.hide()
+
+    # Closed while the retry runs (Escape), then opened again: its answer is not known, so moves
+    # may have been made; the old answer arriving late changes nothing, and nothing is sent again.
+    e_host, e_review = make()
+    call(e_host, "start", "coding", "Coding Studio")
+    e_review.requestActivate()
+    QTest.qWaitForWindowActive(e_review)
+    finish(e_host, 0, 0, review_reply(now_ms() + 120000))
+    call(e_host, "toggle", 2, -1)
+    QTest.qWait(80)
+    click(e_host, e_review, "reviewRetry")
+    check(st(e_host)["phase"] == "retrying", "review: a retry runs")
+    QTest.keyClick(e_review, Qt.Key_Escape)
+    QTest.qWait(80)
+    check(not e_review.isVisible(), "review: Escape closes the window during the retry")
+    call(e_host, "start", "coding", "Coding Studio")
+    s, shown, notice = answers(e_host)
+    check(s["visible"] and "may have been made" in notice and not shown,
+          "review: opened again, it says the retry's moves may have been made (%r)" % notice)
+    finish(e_host, 1, 0, json.dumps({"available": True, "set": "coding", "results": [
+        {"index": 2, "app": "org.kde.dolphin.desktop", "action": "launch", "outcome": "requested", "reason": None}]}))
+    finish(e_host, 2, 0, review_reply(now_ms() + 120000))
+    s, shown, notice = answers(e_host)
+    cmds = commands(e_host)
+    check(s["phase"] == "ready" and not shown and "may have been made" in notice and len(cmds) == 3
+          and " review " in cmds[2] and "--token" not in cmds[2],
+          "review: the late answer is dropped and nothing is sent again (%r, %r, %d commands)" % (shown, notice, len(cmds)))
+    # Closed during a retry, then another set opened: the warning is not about this set's apps.
+    call(e_host, "toggle", 2, -1)
+    QTest.qWait(80)
+    click(e_host, e_review, "reviewRetry")
+    click(e_host, e_review, "reviewClose")
+    call(e_host, "start", "writing", "Writing")
+    finish(e_host, 3, 0, json.dumps({"available": True, "set": "coding", "results": [
+        {"index": 2, "app": "org.kde.dolphin.desktop", "action": "launch", "outcome": "requested", "reason": None}]}))
+    other = json.loads(review_reply(now_ms() + 120000))
+    other["set"] = "writing"
+    finish(e_host, 4, 0, json.dumps(other))
+    s, shown, notice = answers(e_host)
+    cmds = commands(e_host)
+    check(s["phase"] == "ready" and not shown and "another set" in notice and "'writing' '--json'" in cmds[4]
+          and len(cmds) == 5,
+          "review: another set opened after it: a warning about the other set, no answer shown (%r, %r)" % (shown, notice))
+    e_review.hide()
 
     host, review = make()
     call(host, "start", "coding", "Coding Studio")
@@ -1300,6 +1411,7 @@ def run_review_checks(launcher_window):
              and (ctl["width"] < 44 or ctl["height"] < 44)}
     check(not small, "review: tablet targets reach 44 x 44 (%r)" % small)
     sized(t_host, "tablet")
+    clear_of_bar(t_host, "tablet")
     shot(t_review, "review-tablet-light.png")
     t_review.hide()
 
@@ -1310,8 +1422,23 @@ def run_review_checks(launcher_window):
     check(s["width"] <= 360 - 16 and s["height"] <= 640 and s["x"] >= 0 and s["y"] >= 0,
           "review: a narrow screen keeps the window on it (%sx%s at %s,%s)" % (s["width"], s["height"], s["x"], s["y"]))
     sized(n_host, "a narrow screen")
+    clear_of_bar(n_host, "a narrow screen")
     shot(n_review, "review-narrow-light.png")
     n_review.hide()
+
+    # Panels: main.qml passes the part of the screen they leave free as `area`; the window, its
+    # title and its footer stay inside it.
+    for label, area in (("a 46 px bottom panel", (0, 0, 1440, 754)), ("a 46 px top panel", (0, 46, 1440, 754)),
+                        ("a 60 px left panel", (60, 0, 1380, 800))):
+        p_host, p_review = make(area=area)
+        call(p_host, "start", "coding", "Coding Studio")
+        finish(p_host, 0, 0, review_reply(now_ms() + 120000))
+        s = st(p_host)
+        check(s["x"] >= area[0] and s["y"] >= area[1] and s["x"] + s["width"] <= area[0] + area[2]
+              and s["y"] + s["height"] <= area[1] + area[3],
+              "review: %s: the window stays in the free area (%sx%s at %s,%s)" % (label, s["width"], s["height"], s["x"], s["y"]))
+        sized(p_host, label)
+        p_review.hide()
 
     # Large text and a dark colour scheme: Kirigami reads the font and the colours once, so each
     # runs in its own process (as the luxury checks).
@@ -1432,7 +1559,10 @@ def run_review_visual(variant, stage_dir, shots):
                   % (s["ts"], s["width"], s["height"], s["phase"]))
             sized_ok, message, _ = review_size(jcall("geometry"), "large text", window)
             print(("PASS" if sized_ok else "FAIL"), message)
-            good = good and sized_ok
+            g = json.loads(jcall("gutter"))
+            clear = g["bar"] and g["right"] <= g["barX"] - 1
+            print(("PASS" if clear else "FAIL"), "review: large text: the list scrolls and its scroll bar covers nothing (%s)" % g)
+            good = good and sized_ok and clear
         else:
             good = review_contrast(json.loads(jcall("palette")), dark=True) and jcall("choose") is True
             QTest.qWait(100)

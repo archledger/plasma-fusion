@@ -41,10 +41,14 @@ PlasmaCore.Dialog {
     // The selection the user confirmed the moves for (Commands.workspaceConsentKey).
     property string consentKey: ""
     // The last retry's answers by slot index, each with the saved place it was asked for, and how
-    // it ended: complete, partial, lost, not-sent, mismatch (an answer about other apps) or
-    // changed (answers dropped because the set changed since).
+    // it ended: complete, partial, lost, lost-other (another set's retry), not-sent, mismatch (an
+    // answer about other apps) or changed (answers dropped because the set changed since).
     property var results: ({})
     property string notice: ""
+    // A retry was sent and its answer was not read (it still runs, or the window was closed
+    // during it, which drops the answer): kept while the window is hidden, for the next start().
+    property bool retryUnanswered: false
+    property string retrySet: ""
     property var apps: ({})
     // Every review and retry has its own number; an answer for an older one is dropped.
     property int serial: 0
@@ -69,13 +73,15 @@ PlasmaCore.Dialog {
     y: Math.round(area.y + (area.height - height) / 2)
 
     function start(id: string, name: string): void {
-        // Opened again while a retry runs: its answer is dropped, and moves may have been made.
-        const wasRetrying = phase === "retrying";
+        // Opened again while a retry runs, or after the window was closed during one: its answer is
+        // dropped, and moves may have been made (by that set's retry, also when this is another set).
+        const unanswered = retryUnanswered;
+        retryUnanswered = false;
         setId = id;
         setName = name;
         review = null;
         results = ({});
-        notice = wasRetrying ? "lost" : "";
+        notice = !unanswered ? "" : retrySet === id ? "lost" : "lost-other";
         focusOnReady = true;
         visible = true;
         requestActivate();
@@ -138,7 +144,11 @@ PlasmaCore.Dialog {
         }
         const r = Commands.parseWorkspaceReview(code, out);
         if (!r || !r.available || r.set !== setId) {
-            review = null;
+            // A failed recheck after a retry keeps the reviewed apps for the retry's answers; no
+            // status or choice from before the retry is shown (statusText(), the rows).
+            if (Object.keys(results).length === 0) {
+                review = null;
+            }
             phase = "error";
             return;
         }
@@ -211,6 +221,8 @@ PlasmaCore.Dialog {
         const asked = { "review": review, "selection": selection };
         const s = ++serial;
         expiry.stop();
+        retryUnanswered = true;
+        retrySet = setId;
         phase = "retrying";
         focusOnReady = true;
         launcher.runExec(command, (code, out) => {
@@ -222,6 +234,7 @@ PlasmaCore.Dialog {
 
     // An answer is never taken for placement: a fresh review shows where things are now.
     function retryArrived(code: int, out: string, asked: var): void {
+        retryUnanswered = false;
         const r = Commands.parseWorkspaceRetry(code, out, asked.review, asked.selection);
         const byIndex = {};
         if (r && r.available) {
@@ -247,6 +260,9 @@ PlasmaCore.Dialog {
     // Another activity's windows are not shown, and an answer for the old one is dropped.
     function leaveActivity(): void {
         const wasRetrying = phase === "retrying";
+        if (wasRetrying) {
+            retryUnanswered = false;
+        }
         ++serial;
         expiry.stop();
         review = null;
@@ -322,7 +338,9 @@ PlasmaCore.Dialog {
         case "expired":
             return i18nc("@info review status", "This review has expired. Review again to choose.");
         case "error":
-            return i18nc("@info review status", "Could not check where the apps are. Nothing changed. Try Review Again.");
+            // After a retry something may have changed: no claim either way.
+            return notice !== "" ? i18nc("@info review status", "Could not check where the apps are now. Try Review Again.")
+                                 : i18nc("@info review status", "Could not check where the apps are. Nothing changed. Try Review Again.");
         case "activity":
             return i18nc("@info review status", "The activity changed. Review again to see this activity's windows.");
         }
@@ -332,11 +350,16 @@ PlasmaCore.Dialog {
     function noticeText(): string {
         switch (notice) {
         case "complete":
-            return i18nc("@info after a retry", "Your choices were sent. Each app shows the answer; the list shows where things are now.");
+            // Only a recheck that arrived shows where things are now.
+            return phase === "ready" || phase === "expired"
+                ? i18nc("@info after a retry", "Your choices were sent. Each app shows the answer; the list shows where things are now.")
+                : i18nc("@info after a retry", "Your choices were sent. Each app shows the answer.");
         case "partial":
             return i18nc("@info after a retry", "Some choices were not done. Each app shows what happened.");
         case "lost":
             return i18nc("@info after a retry", "No answer came back, so some moves may have been made. Review again to see where things are.");
+        case "lost-other":
+            return i18nc("@info after a retry", "An earlier retry of another set got no answer, so some of its moves may have been made.");
         case "not-sent":
             return i18nc("@info after a retry", "Nothing was sent, so nothing changed.");
         case "mismatch":
@@ -350,6 +373,9 @@ PlasmaCore.Dialog {
     function statusText(slot: var): string {
         if (phase === "loading" || phase === "retrying") {
             return i18nc("@info a saved app's status", "Checking");
+        }
+        if (phase === "error") {
+            return i18nc("@info a saved app's status", "Not checked");
         }
         switch (slot.status) {
         case "placed":
@@ -632,13 +658,15 @@ PlasmaCore.Dialog {
                 clip: true
 
                 T.ScrollBar.vertical: ThinScrollBar {
+                    id: slotBar
                     pal: colors
                     visible: size < 1.0
                 }
 
                 ColumnLayout {
                     id: slotColumn
-                    width: flick.width
+                    // The scroll bar lies over the list's right edge: leave it a gutter.
+                    width: flick.width - (slotBar.visible ? slotBar.width + fusionMetrics.px(4) : 0)
                     spacing: fusionMetrics.px(10)
 
                     Repeater {
@@ -754,7 +782,7 @@ PlasmaCore.Dialog {
 
                             Repeater {
                                 id: candidateRepeater
-                                model: block.slot.candidates
+                                model: window.phase === "error" ? [] : block.slot.candidates
 
                                 delegate: ColumnLayout {
                                     id: candidateBlock
@@ -807,7 +835,7 @@ PlasmaCore.Dialog {
                                 readonly property var choice: window.choiceFor(block.slot.index, -1)
                                 objectName: "reviewLaunch-" + block.slot.index
                                 Layout.fillWidth: true
-                                visible: block.launchable
+                                visible: block.launchable && window.phase !== "error"
                                 pal: colors
                                 metrics: fusionMetrics
                                 enabled: window.phase === "ready" && launchRow.choice.available
@@ -834,7 +862,7 @@ PlasmaCore.Dialog {
 
                             FusionText {
                                 Layout.fillWidth: true
-                                visible: block.slot.omitted > 0
+                                visible: block.slot.omitted > 0 && window.phase !== "error"
                                 text: i18ncp("@info", "%1 more window of this app is not listed", "%1 more windows of this app are not listed",
                                              block.slot.omitted)
                                 color: colors.muted
