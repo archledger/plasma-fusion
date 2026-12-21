@@ -49,7 +49,7 @@ to itself (`../share/plasma-fusion`), so the same script serves `/usr` and a Nix
 | `plasma-fusion status` | version, each compiled part and what it was built against (navigation is compared with the installed KWin, the decoration with the installed KDecoration), the tested Plasma series, the profile (stock, or full with the pinned KWin and its fork tag), the installed KWin version and the capabilities of the KWin running in this session, the version this account was set up with, per-user copies that hide the package, the login screen state, and the full login check status (no line truncation; the login check itself bounds `last runs:` to 8 lines) |
 | `plasma-fusion gate [status\|check]` | inspect the login check without typing script paths: `status` (default) prints the tested record, switched-off parts and recent runs; `check` previews what the next login would do without modifying anything (works outside a Plasma session) |
 | `plasma-fusion restore [OPTIONS]` | `fusion-restore.sh` (by default the state before Plasma Fusion; `--latest`, `--list`, `--dry-run`; `-h`/`--help` and `--list` work outside a session, while `--dry-run` still requires a Plasma session because `fusion-restore.sh` queries plasmashell, kglobalaccel and systemd on the session bus) |
-| `plasma-fusion export [FILE] [--section S ...] [--no-layout]` | export a shared schema v2 JSON profile (`tools/device/profile-io.py`: settings, panel layout, allowlisted shortcuts, App Pairs, Quick Settings tile layout/width, and clipboard snippets) to stdout or atomically to `FILE` (`0600`, refusing symlinks and files over 8 MiB; works online or offline) |
+| `plasma-fusion export [FILE] [--section S ...] [--no-layout] [--for-sharing [--include-snippets] [--include-workspace-sets]] [--dry-run]` | export a shared schema v2 JSON profile (`tools/device/profile-io.py`: settings, panel layout, allowlisted shortcuts, App Pairs, Quick Settings tile layout/width, and clipboard snippets) to stdout or atomically to `FILE` (`0600`, refusing symlinks and files over 8 MiB; works online or offline); `--for-sharing` makes a copy without snippets and Workspace Sets, `--dry-run` lists the sections with counts and writes nothing ("A copy to share" below) |
 | `plasma-fusion import FILE [--dry-run] [--section S ...]` | validate and import a schema v1 or v2 JSON profile (`FILE` or `-` for stdin; `--section` accepts `settings`, `layout`, `shortcuts`, `app-pairs`, `quick-settings`, `snippets`; refuses symlinks, non-regular files, files over 8 MiB, non-allowlisted shortcuts, and `Exec` injection; writes KConfig via `plasma-fusion-config-write`) |
 | `plasma-fusion tiling-shortcuts [status\|check <vim\|arrows>\|apply <vim\|arrows> [--dry-run] [--force]\|clear [--all] [--dry-run]]` | inspect, conflict-check, apply, or clear guided zero-collision shortcut presets (`vim` / `arrows`) for the 8 unbound dynamic-tiling KWin actions via 4-int `(ai)` KGlobalAccel calls, preserving custom user bindings and reporting `<component> / <action>` conflicts without stealing keys |
 | `plasma-fusion wallpaper-video fit FILE [--width W --height H]` | fit a video to the screen's device pixels and frame rate (capped at 60 fps) into the user's wallpaper cache (`tools/device/wallpaper-video.sh`); `-h`/`--help` and `fit --help` print usage to stdout and exit 0 |
@@ -62,6 +62,29 @@ mutates files) and rejects unrecognized flags with exit 2 (including `drop-user-
 `wallpaper-video`). Covered offline by `tools/tests/cli-help-test.sh` (run via
 `tools/device/tests/help-unit.sh`) and end-to-end offline/private-bus by
 `tools/device/tests/profile_io_test.py`.
+
+**A copy to share (`export --for-sharing`).** The profile is built as for a full export, then the
+clipboard snippets and the Workspace Sets are left out before the size check and the write. A
+set's ID is a slug of its name by default, so the panel settings that open a set go too: Quick Keys
+whose entry names a set (the launcher's `quickKeys`, a JSON array), and the entries of the dock's
+`launchers` and `launcherFallbacks` and the launcher's `favorites` and `hiddenApplications` (KConfig
+lists, split at the commas no backslash escapes, as KF 6.33's `deserializeList` does) that name
+`org.plasmafusion.workspaceset-ID.desktop` or `workspace-set:ID` in any letter case. The other
+entries keep their exact text. A set named anywhere else in the panels or in another section (an
+App Pair that opens one, for example), or Quick Keys that are not a JSON array, stops the export
+with exit 1 and a message naming the widget type and key or the section, never the value.
+`--include-snippets` and `--include-workspace-sets` keep either section. They need
+`--for-sharing`, and `--for-sharing --section snippets` or `--section workspace-sets` without them
+exits 2 before anything is read or written. Other widget settings stay in the panel layout, and
+the export warns that they can contain personal details such as pinned files or Quick Key labels.
+Importing such a file keeps the recipient's own snippets and Workspace Sets, since sections a file
+does not have are skipped as before. `--dry-run`, with or without `FILE`, prints one line per
+section with a count, such as `[dry-run] snippets: left out for sharing (3 saved; add with
+--include-snippets)` and the number of set references removed from the layout, and writes nothing.
+It never prints snippet text, set names or paths. Without `--for-sharing` the export is unchanged.
+Tests: `SharingFilterUnitTests`, `SharingExportOfflineTests` and `SharingExportOnlineTests` in
+`profile_io_test.py` seed distinct markers in every place a snippet or set appears and search the
+whole output, the preview and the messages for them in any letter case.
 
 The order of a run: backup, "My previous desktop", install, Global Theme, **layout migration**
 (inside the plasmashell restart the run needs anyway), fonts and cursor (first run only), workspaces,
