@@ -118,51 +118,103 @@ QtObject {
     // The last answer showed Presentation off. It starts false: until the helper has answered, the
     // session is not known to be off.
     property bool presentationOffConfirmed: false
-    // The last readable answer showed a session on (also one only partly applied, or not fully
-    // ended).
-    property bool presentationOn: false
+    // The helper's name for the session last seen, empty for none and when it gives none.
+    property string presentationSession: ""
     // Every request of every bar and every change takes the next number. An answer counts only
     // while nothing newer came after it, or it describes a state that is already past.
     property int presentationOrder: 0
     property int presentationApplied: 0
+    // Starts asked for on any bar that have not answered. The helper may carry a request out in
+    // another order than the bars made them, so while one is on its way no check can show Off.
+    property int presentationStarting: 0
+    // The requests on their way, by number: whether a start was already on its way when the
+    // request was made, and whether the request may start Presentation itself.
+    property var presentationPending: ({})
     // True while a session is on, is being started, or is not known to be off.
     readonly property bool clipboardProtected: hideClipboardPreviews && !presentationOffConfirmed
     // The protection periods so far. A view that was revealed belongs to the period of its reveal.
     property int clipboardProtection: 0
     onClipboardProtectedChanged: if (clipboardProtected) ++clipboardProtection
 
-    function setHideClipboardPreviews(on: bool): void {
+    // Changes the preference only while Presentation is known to be off. Says whether it did.
+    function setHideClipboardPreviews(on: bool): bool {
+        if (!presentationOffConfirmed) {
+            return false;
+        }
         privacySettings.setValue("hideClipboardPreviews", on);
         privacySettings.sync();
         hideClipboardPreviews = on;
+        return true;
     }
-    // Before a request that may start Presentation: every bar's view covers at once, and a reveal
-    // given while the state was uncertain ends with the period it belongs to.
-    function clipboardProtectionStarted(): void {
+    // A widget asks the helper. One that may start Presentation covers every bar first, and a
+    // reveal given while the state was uncertain ends with the period it belongs to. The result
+    // is the request's number, for its answer.
+    function presentationRequested(activating: bool): int {
+        const afterStart = presentationStarting > 0;
         const wasProtected = clipboardProtected;
-        presentationOffConfirmed = false;
-        presentationApplied = ++presentationOrder;
-        if (wasProtected) {
-            ++clipboardProtection;
+        if (activating) {
+            ++presentationStarting;
+            presentationOffConfirmed = false;
+            // What was asked before may describe the state before this start.
+            presentationApplied = ++presentationOrder;
+            if (wasProtected) {
+                ++clipboardProtection;
+            }
         }
+        const order = ++presentationOrder;
+        presentationPending[order] = { activating: activating, afterStart: afterStart };
+        return order;
     }
     // The answer to the request that took `order`. `known` is false when the helper could not read
-    // its state: the session then stays uncertain, which is not off.
-    function presentationAnswered(order: int, activating: bool, known: bool, active: bool): void {
+    // its state: the session then stays uncertain, which is not off. `session` is the helper's
+    // name for the session, empty when it gives none.
+    function presentationAnswered(order: int, known: bool, active: bool, session: string): void {
+        const request = presentationPending[order];
+        if (!request) {
+            return;
+        }
+        delete presentationPending[order];
+        if (request.activating) {
+            --presentationStarting;
+        }
+        // Made or answered while a start was on its way, the answer may describe the state before
+        // that start, so it cannot show Off.
+        if (request.afterStart || presentationStarting > 0) {
+            return;
+        }
         if (order <= presentationApplied) {
             return;
         }
-        const wasProtected = clipboardProtected;
         presentationApplied = order;
+        const wasProtected = clipboardProtected;
         presentationOffConfirmed = known && !active;
         if (!known) {
             return;
         }
-        // A session first seen by a request that did not ask for it was started elsewhere. A view
-        // that was already covered because the state was uncertain gets a new period for it.
-        if (active && !presentationOn && !activating && wasProtected) {
+        if (!active) {
+            presentationSession = "";
+            return;
+        }
+        // A session other than the one last seen is a new period, also when no Off was seen in
+        // between. Without a name it cannot vouch for the same session. A request that may have
+        // started Presentation opened a period already.
+        const same = session !== "" && session === presentationSession;
+        presentationSession = session;
+        if (!request.activating && !same && wasProtected) {
             ++clipboardProtection;
         }
-        presentationOn = active;
+    }
+    // The widget that made request `order` left, or the request was replaced: it never answers.
+    // What the helper did with a start is then not known, so nothing shows Off until a request
+    // made since, with nothing on its way, answers.
+    function presentationAbandoned(order: int): void {
+        const request = presentationPending[order];
+        if (!request) {
+            return;
+        }
+        delete presentationPending[order];
+        if (request.activating) {
+            --presentationStarting;
+        }
     }
 }

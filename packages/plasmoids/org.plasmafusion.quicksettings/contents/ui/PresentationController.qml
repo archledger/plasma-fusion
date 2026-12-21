@@ -21,6 +21,8 @@ QtObject {
     property bool refreshing: false
     property var pendingToggles: []
     property int generation: 0
+    // The request on its way, by its number in the shared protection; 0 when none is.
+    property int outstanding: 0
     readonly property var life: QtObject { property bool alive: true }
     readonly property string kind: Presentation.statusKind(result)
     readonly property bool available: !!execService && (!result || !result.missingHelper)
@@ -43,7 +45,10 @@ QtObject {
         }
     }
 
-    Component.onDestruction: life.alive = false
+    Component.onDestruction: {
+        life.alive = false;
+        forget();
+    }
     onExecServiceChanged: Qt.callLater(drain)
     onLoadingChanged: Qt.callLater(drain)
 
@@ -53,7 +58,18 @@ QtObject {
         }
     }
 
-    function finish(code: int, stdout: string, shortcut: bool, order: int, activating: bool): void {
+    // The request on its way will not answer after all (the widget left, or a newer request
+    // replaced it): the shared protection must not wait for it.
+    function forget(): void {
+        if (outstanding) {
+            Instances.presentationAbandoned(outstanding);
+            outstanding = 0;
+        }
+    }
+
+    function finish(code: int, stdout: string, shortcut: bool): void {
+        const order = outstanding;
+        outstanding = 0;
         busy = false;
         refreshing = false;
         const parsed = Presentation.parseHelperResult(code, stdout);
@@ -64,8 +80,8 @@ QtObject {
             parsed.state = result.state;
         }
         result = parsed;
-        const known = parsed.ok || parsed.error === "restore_failed";
-        Instances.presentationAnswered(order, activating, known, parsed.state.active);
+        Instances.presentationAnswered(order, parsed.ok || parsed.error === "restore_failed",
+                                       parsed.state.active, parsed.state.session);
         // Screen shares can include the OSD. Never pass through helper diagnostics.
         if (needsAttention && !popupOpen && (shortcut || (!parsed.ok && pendingToggles.includes(true)))) {
             attentionRequested(i18nc("@info:osd", "Check Presentation settings"));
@@ -81,19 +97,17 @@ QtObject {
     function run(command: string, status: bool, shortcut: bool, activating: bool): void {
         const token = life;
         const current = ++generation;
+        forget();
+        outstanding = Instances.presentationRequested(activating);
         refreshing = status;
         busy = !status;
-        if (activating) {
-            Instances.clipboardProtectionStarted();
-        }
-        const order = ++Instances.presentationOrder;
         if (!execService || !command) {
-            finish(1, "", shortcut, order, activating);
+            finish(1, "", shortcut);
             return;
         }
         execService.run(command, (code, output) => {
             if (token && token.alive && current === controller.generation) {
-                controller.finish(code, output, shortcut, order, activating);
+                controller.finish(code, output, shortcut);
             }
         });
     }

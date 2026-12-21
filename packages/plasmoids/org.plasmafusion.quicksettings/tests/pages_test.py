@@ -8,11 +8,13 @@ QT_QPA_PLATFORM=offscreen dbus-run-session -- python3 pages_test.py STAGE_HOME
 blocks the build copies into contents/ui/components.) The suite runs in a throw-away HOME.
 """
 
+import atexit
 import gc
 import json
 import os
 from pathlib import Path
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -23,11 +25,6 @@ import xml.etree.ElementTree as ET
 # X11 and crashes on the missing connection (clipboard_sheet_test.py does the same).
 os.environ["QT_QPA_OFFSCREEN_NO_GLX"] = "1"
 os.environ.setdefault("QT_QUICK_BACKEND", "software")
-# Presentation's clipboard preference is a file of the HOME the widgets find (global/Instances.qml).
-HOME = tempfile.mkdtemp(prefix="pf-qs-pages-")
-for key in ("HOME", "XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME"):
-    os.environ.pop(key, None)
-os.environ["HOME"] = HOME
 from PySide6.QtCore import (
     Q_ARG, Q_RETURN_ARG, QMetaObject, QObject, QPoint, QPointF, Qt, QUrl, Slot,
 )  # noqa: E402
@@ -36,6 +33,15 @@ from PySide6.QtQuick import QQuickItem, QQuickView  # noqa: E402
 from PySide6.QtQml import QQmlComponent, QQmlExpression, qmlContext  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
 import shiboken6  # noqa: E402
+
+# Presentation's clipboard preference is a file of the HOME the widgets find (global/Instances.qml),
+# so the suite runs in a throw-away HOME. It is made before the application below reads a path, and
+# it goes when the process ends, also after a failed assertion.
+HOME = tempfile.mkdtemp(prefix="pf-qs-pages-")
+for key in ("HOME", "XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME"):
+    os.environ.pop(key, None)
+os.environ["HOME"] = HOME
+atexit.register(shutil.rmtree, HOME, ignore_errors=True)
 
 
 class Context(QObject):
@@ -698,6 +704,7 @@ test_presentation()
 
 # Two bars of one plasmashell: each widget's controller asks the helper with its own runner, and
 # both share Instances, which holds the clipboard protection every bar's clipboard view follows.
+# Bar 1 sits in a Loader so that its widget can go, and bar 2 has no command runner at all.
 PROTECTION = """
 import QtQuick
 import "%(ui)s"
@@ -737,7 +744,10 @@ Rectangle {
         }
     }
     function ask(bar: int, operation: string): void {
-        const controller = bar === 0 ? first : second;
+        const controller = bar === 0 ? first : (bar === 2 ? bare : secondBar.item);
+        if (!controller) {
+            return;
+        }
         if (operation === "toggle") {
             controller.toggle(true);
         } else if (operation === "refresh") {
@@ -756,6 +766,14 @@ Rectangle {
             root.pending1 = root.replies[1].length;
         }
     }
+    function dropBar(): void {
+        secondBar.active = false;
+        // What it asked is never answered.
+        root.replies[1] = [];
+        root.pending1 = 0;
+    }
+    function restoreBar(): void { secondBar.active = true; }
+    function setHidden(on: bool): bool { return Instances.setHideClipboardPreviews(on); }
 
     // What the clipboard service could be asked for: the protection must ask for none of it.
     property QtObject clipboard: QtObject {
@@ -776,13 +794,19 @@ Rectangle {
         execService: firstRunner
         popupOpen: true
     }
-    QtObject {
-        id: secondRunner
-        function run(command, callback): void { root.send(1, command, callback); }
+    Loader {
+        id: secondBar
+        active: true
+        sourceComponent: PresentationController {
+            execService: QtObject {
+                function run(command, callback): void { root.send(1, command, callback); }
+            }
+            popupOpen: true
+        }
     }
     PresentationController {
-        id: second
-        execService: secondRunner
+        id: bare
+        execService: null
         popupOpen: true
     }
     PresentationPage {
@@ -797,11 +821,24 @@ Rectangle {
 """
 
 
+def same_item(a, b):
+    return a is not None and b is not None and shiboken6.getCppPointer(a)[0] == shiboken6.getCppPointer(b)[0]
+
+
+def labels_in(row):
+    """The title and the subtitle of a SwitchRow, in reading order."""
+    texts = {i.property("text"): i for i in items(row)
+             if any(c.startswith("QQuickText") for c in classes(i)) and i.property("text")}
+    return [texts["Hide clipboard previews"], next(i for text, i in texts.items()
+                                                   if text.startswith("Cover the clipboard sheet"))]
+
+
 def test_clipboard_protection():
     off = dict(active=False)
     good = dict(active=True, options={"excludeApps": True}, excludedApps="editor",
                 kwinScriptActive=True, kwinScriptLoaded=True, warnings=[], session="0123456789abcdef")
     partial = dict(good, partial=True, failedEnterSteps=["hideIcons"], canRetry=True)
+    later = "fedcba9876543210"
     preference_file = Path(HOME, ".config", "plasmafusion-privacy.ini")
 
     def state(root):
@@ -815,12 +852,31 @@ def test_clipboard_protection():
         QMetaObject.invokeMethod(root, "reply", Q_ARG(int, bar), Q_ARG(int, code), Q_ARG(str, json.dumps(data)))
         QTest.qWait(20)
 
+    def set_hidden(root, on):
+        """The shared setter itself, as any other part of the shell would call it."""
+        return QMetaObject.invokeMethod(root, "setHidden", Q_RETURN_ARG(bool), Q_ARG(bool, on))
+
+    def keys(view, *keys_):
+        for key in keys_:
+            QTest.keyClick(view, key)
+
+    def stored():
+        return preference_file.read_text() if preference_file.exists() else None
+
     view, root = load(PROTECTION)
     hidden, covered, first_period = state(root)
     check(hidden and covered, "Clipboard views are covered until the helper says Presentation is off")
+    switch = find(root, "presentation-hide-clipboard-switch")
+    check(not switch.isEnabled(), "Hide clipboard previews is locked while the state of Presentation is unknown")
+    before = stored()
+    click(view, switch)
+    keys(view, Qt.Key_Space, Qt.Key_Return)
+    check(state(root)[0] and not set_hidden(root, False) and stored() == before,
+          "Neither a click, keys nor the shared setter change the preference before Presentation is known off")
     ask(root, 0, "refresh")
     reply(root, 0, off)
     check(state(root) == (True, False, first_period), "A reply that Presentation is off uncovers every bar's view")
+    check(switch.isEnabled() and set_hidden(root, True), "With Presentation off the shared setter accepts the preference")
 
     ask(root, 1, "enter")
     covered_before_helper_reply = bool(root.property("covered"))
@@ -845,6 +901,68 @@ def test_clipboard_protection():
     reply(root, 1, off)
     check(not state(root)[1], "The shortcut's answer that Presentation ended uncovers every bar")
 
+    # A start on bar 1 is on its way, and bar 0's check, asked after it, answers before it does:
+    # which request was made first does not say which the helper carried out first.
+    generation = state(root)[2]
+    ask(root, 1, "enter")
+    ask(root, 0, "refresh")
+    reply(root, 0, off)
+    check(state(root)[1:] == (True, generation + 1),
+          "A check that answers Off while another bar's start is pending cannot uncover")
+    reply(root, 1, good)
+    check(state(root)[1:] == (True, generation + 1),
+          "The start's own answer keeps every bar covered, also when a newer check was made")
+    # The other order: the start answers first, then the check that was made during it.
+    ask(root, 1, "exit")
+    reply(root, 1, off)
+    check(not state(root)[1], "The exit's answer uncovers every bar")
+    generation = state(root)[2]
+    ask(root, 1, "enter")
+    ask(root, 0, "refresh")
+    reply(root, 1, good)
+    check(state(root)[1:] == (True, generation + 1), "The start's answer covers every bar")
+    reply(root, 0, off)
+    check(state(root)[1:] == (True, generation + 1),
+          "A check made during another bar's start cannot uncover after the start answered")
+
+    # A start that fails leaves the session uncertain. The check made during it cannot show Off;
+    # one made afterwards, when nothing is on its way, reconciles without anything polling.
+    ask(root, 1, "exit")
+    reply(root, 1, off)
+    generation = state(root)[2]
+    ask(root, 1, "enter")
+    ask(root, 0, "refresh")
+    asked = int(root.property("requests"))
+    reply(root, 1, dict(active=False, error="lock_failed", message="private detail"), 1)
+    check(state(root)[1:] == (True, generation + 1), "A start that fails leaves the session uncertain and covered")
+    reply(root, 0, off)
+    check(state(root)[1], "A check made during the failed start cannot uncover the uncertain session")
+    check(int(root.property("requests")) == asked, "Nothing else is asked while the state is uncertain")
+    ask(root, 0, "refresh")
+    reply(root, 0, off)
+    check(not state(root)[1], "A check made after the failed start shows Off and uncovers every bar")
+
+    # A bar's widget goes while its start is on its way: the answer never comes.
+    ask(root, 1, "enter")
+    ask(root, 0, "refresh")
+    QMetaObject.invokeMethod(root, "dropBar")
+    QTest.qWait(20)
+    check(state(root)[1], "A bar that leaves with its start on its way leaves the session covered")
+    reply(root, 0, off)
+    check(state(root)[1], "A check made during the lost start cannot uncover what it may have begun")
+    ask(root, 0, "refresh")
+    reply(root, 0, off)
+    check(not state(root)[1], "A check made after the bar left shows Off and uncovers every bar")
+    QMetaObject.invokeMethod(root, "restoreBar")
+    QTest.qWait(20)
+
+    # A start that cannot even be asked (no command runner) fails at once: uncertain, then reconciled.
+    ask(root, 2, "enter")
+    check(state(root)[1], "A start that cannot be sent leaves the session uncertain and covered")
+    ask(root, 0, "refresh")
+    reply(root, 0, off)
+    check(not state(root)[1], "The next check uncovers every bar again")
+
     # Bar 0 asked before bar 1 started Presentation: its answer describes the state before that.
     ask(root, 0, "refresh")
     ask(root, 1, "toggle")
@@ -867,12 +985,29 @@ def test_clipboard_protection():
     ask(root, 0, "refresh")
     reply(root, 0, good)
     check(state(root)[1:] == (True, generation + 1), "A session started elsewhere is covered by the first check that sees it")
-    check(not switch.isEnabled(), "While a session is on, Hide clipboard previews cannot change")
+    check(not switch.isEnabled() and not set_hidden(root, False),
+          "While a session is on, neither the switch nor the shared setter changes the preference")
     ask(root, 0, "refresh")
     reply(root, 0, good)
     check(state(root)[2] == generation + 1, "The next check of the same session starts no new period")
+    # Another session, with no Off observed in between: the helper names each one.
+    ask(root, 0, "refresh")
+    reply(root, 0, dict(good, session=later))
+    check(state(root)[1:] == (True, generation + 2),
+          "A different helper session starts a new protection period without an Off in between")
+    ask(root, 0, "refresh")
+    reply(root, 0, dict(good, session=later))
+    check(state(root)[2] == generation + 2, "The same session seen again keeps the period")
+    ask(root, 0, "refresh")
+    reply(root, 0, {k: v for k, v in good.items() if k != "session"})
+    check(state(root)[1:] == (True, generation + 3),
+          "An active answer without a session identity cannot vouch for the same session")
+    ask(root, 0, "refresh")
+    reply(root, 0, dict(good, session="not-a-session"))
+    check(state(root)[1:] == (True, generation + 4), "Nor can one with an invalid session identity")
     ask(root, 1, "exit")
     reply(root, 1, off)
+    check(not state(root)[1] and switch.isEnabled(), "The exit's answer uncovers every bar and unlocks the switch")
     ask(root, 0, "refresh")
     reply(root, 0, dict(active=False, error="state_read_failed", message="Could not read state file"), 1)
     generation = state(root)[2]
@@ -883,7 +1018,7 @@ def test_clipboard_protection():
           "A session first seen while the state was uncertain starts a new period")
     ask(root, 1, "exit")
     reply(root, 1, off)
-    check(not state(root)[1] and switch.isEnabled(), "The exit's answer uncovers every bar and unlocks the switch")
+    check(not state(root)[1] and switch.isEnabled(), "The exit's answer uncovers every bar and unlocks the switch again")
 
     ask(root, 1, "toggle")
     reply(root, 1, partial)
@@ -903,6 +1038,11 @@ def test_clipboard_protection():
     check(state(root)[1:] == (True, generation + 1),
           "A failed check covers again until a reply confirms Presentation is off")
     check(not switch.isEnabled(), "Hide clipboard previews waits as well while the state of Presentation is unknown")
+    before = stored()
+    click(view, switch)
+    keys(view, Qt.Key_Space, Qt.Key_Return)
+    check(state(root)[0] and not set_hidden(root, False) and stored() == before,
+          "While the state is unknown, neither click, keys nor the shared setter change the preference")
     ask(root, 0, "refresh")
     reply(root, 0, off)
     check(not state(root)[1] and switch.isEnabled(), "The next good check uncovers again and unlocks the switch")
@@ -913,8 +1053,15 @@ def test_clipboard_protection():
     reply(root, 1, off)
     ask(root, 0, "refresh")
     reply(root, 0, dict(active=False, error="missing_helper", message="private detail"), 1)
-    check(state(root)[1] and switch.isEnabled(),
-          "Without the helper the views stay covered, and the switch can still be turned off")
+    # Only a confirmed Off permits changing the preference, and a missing helper cannot establish
+    # Off: the switch stays locked, and Reveal once, per view, is the way to the sheet then.
+    check(state(root)[1] and not switch.isEnabled(),
+          "Without the helper the views stay covered and Hide clipboard previews stays locked")
+    before = stored()
+    click(view, switch)
+    keys(view, Qt.Key_Space, Qt.Key_Return)
+    check(state(root)[0] and not set_hidden(root, False) and stored() == before,
+          "Without the helper, neither click, keys nor the shared setter change the preference")
     ask(root, 0, "refresh")
     reply(root, 0, off)
     check(not state(root)[1], "A helper that answers again uncovers every bar")
@@ -945,6 +1092,7 @@ def test_clipboard_protection():
     ask(root, 1, "toggle")
     reply(root, 1, good)
     check(state(root)[:2] == (False, False), "The opt-out holds while Presentation is on")
+    # The page is on bar 0, which never heard of bar 1's session: the lock follows the shared answer.
     check(not switch.isEnabled(), "Hide clipboard previews cannot change while Presentation is on")
     click(view, switch)
     check(not state(root)[0], "A click on the disabled switch changes nothing")
@@ -961,9 +1109,12 @@ def test_clipboard_protection():
 
     # The next plasmashell (a new engine) reads the file, not the widgets that just left.
     view, root = load(PROTECTION)
+    switch = find(root, "presentation-hide-clipboard-switch")
     check(state(root) == (True, True, first_period), "A new start begins covered with the preference from the file")
+    click(view, switch)
+    check(state(root)[0] and not switch.isEnabled(), "After a start, the switch is locked until Presentation is known off")
     reply(root, 0, off)
-    click(view, find(root, "presentation-hide-clipboard-switch"))
+    click(view, switch)
     check(state(root)[:2] == (False, False), "The opt-out holds for every opening and bar")
     view.close()
     view, root = load(PROTECTION)
@@ -981,6 +1132,55 @@ def test_clipboard_protection():
           "Nothing is asked of the helper while idle")
     check(int(root.property("clipboardCalls")) == 0, "The protection never touches the clipboard service")
     view.close()
+
+    # The row in the sheet's narrowest and widest text: it wraps, the switch stays inside the row
+    # and reachable by Tab, and its keys work.
+    small_font = app.font()
+    for what, width, points, dark, touch in (("narrow", 240, 8, True, False),
+                                             ("large text", 324, 15, False, False),
+                                             ("narrow, large text and touch", 260, 15, False, True)):
+        app.setFont(QFont(small_font.family(), points))
+        view, root = load(PROTECTION.replace("width: 324", "width: %d" % width))
+        root.setProperty("dark", dark)
+        root.setProperty("touch", touch)
+        QTest.qWait(40)
+        reply(root, 0, off)
+        row = find(root, "presentation-hide-clipboard-row")
+        switch = find(root, "presentation-hide-clipboard-switch")
+        labels = labels_in(row) if row is not None else []
+        check(row is not None and switch is not None and switch.isEnabled() and len(labels) == 2,
+              "Hide clipboard previews is there and unlocked (%s)" % what)
+        check(labels[1].property("text").startswith("Cover the clipboard sheet")
+              and all(i.property("truncated") is False and i.property("paintedWidth") <= i.width() + 1 for i in labels)
+              and labels[0].height() > 0 and labels[1].y() >= labels[0].y() + labels[0].height() - 1,
+              "Title and subtitle wrap inside the row (%s)" % what)
+        right = switch.mapToItem(row, switch.width(), 0).x()
+        check(0 <= switch.x() and right <= row.width() + 0.5 and switch.y() >= -0.5
+              and switch.y() + switch.height() <= row.height() + 0.5
+              and switch.height() >= (44 if touch else 22) and switch.width() >= (44 if touch else 40),
+              "The switch stays inside the row (%s)" % what)
+        check(row.width() <= root.width() + 0.5 and find(root, "presentation").width() <= root.width() + 0.5,
+              "The row and the page stay as wide as the sheet (%s)" % what)
+        if not touch:
+            # The option before it: the cursor effects one, or the one before that if Reduce motion
+            # disables it.
+            for name in ("presentation-cursor-fx-switch", "presentation-virtual-screen-switch",
+                         "presentation-virtual-desktop-switch"):
+                previous = find(root, name)
+                previous.forceActiveFocus(Qt.TabFocusReason)
+                if same_item(view.activeFocusItem(), previous):
+                    break
+            check(same_item(view.activeFocusItem(), previous), "An option before it takes the focus (%s)" % what)
+            QTest.keyClick(view, Qt.Key_Tab)
+            check(same_item(view.activeFocusItem(), switch),
+                  "Tab reaches Hide clipboard previews after the last option (%s)" % what)
+            check(bool(switch.property("visualFocus")), "The focused switch shows its focus ring (%s)" % what)
+            QTest.keyClick(view, Qt.Key_Space)
+            check(state(root)[0] is False, "Space turns Hide clipboard previews off (%s)" % what)
+            QTest.keyClick(view, Qt.Key_Return)
+            check(state(root)[0] is True, "Return turns it on again (%s)" % what)
+        view.close()
+    app.setFont(small_font)
 
 
 test_clipboard_protection()

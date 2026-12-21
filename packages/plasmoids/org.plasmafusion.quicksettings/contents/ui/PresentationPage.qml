@@ -534,7 +534,8 @@ ColumnLayout {
         }
 
         // A preference of this computer (Instances.hideClipboardPreviews), not of the session: it
-        // changes only while Presentation is off, as the bars last heard from the helper.
+        // changes only while Presentation is known to be off, as the bars last heard from the
+        // helper. A missing helper is not an Off, so the switch stays locked then.
         SwitchRow {
             objectName: "presentation-hide-clipboard-row"
             Layout.fillWidth: true
@@ -544,9 +545,7 @@ ColumnLayout {
             title: i18nc("@option:check", "Hide clipboard previews")
             subtitle: i18nc("@info", "Cover the clipboard sheet until you reveal it once. Remembered on this computer")
             checked: Instances.hideClipboardPreviews
-            // Without the helper no answer can come, so there is nothing to wait for.
-            switchEnabled: !page.busy
-                && (Instances.presentationOffConfirmed || !controller.available)
+            switchEnabled: !page.busy && Instances.presentationOffConfirmed
             switchObjectName: "presentation-hide-clipboard-switch"
             onToggled: on => Instances.setHideClipboardPreviews(on)
         }

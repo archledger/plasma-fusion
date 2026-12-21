@@ -2058,15 +2058,16 @@ adds a new `plasma5support` `executable` DataSource: both reuse `Backend.execSer
   `archledger/kwin` `v6.8.4-pf2`.
 - **Hide clipboard previews** (`presentation-hide-clipboard-row`): on by default. It is a
   preference of this computer, not a setting of the session, and it changes only while
-  Presentation is off. The widgets keep it with QtCore Settings in `plasmafusion-privacy.ini` in
-  the config directory (`$XDG_CONFIG_HOME`, `~/.config` by default; `hideClipboardPreviews=false`
-  in group `General` after an opt-out), outside the panel layouts and every export. An opt-out made
-  on one bar therefore holds on all of them and after a restart, and a missing or unreadable value
-  means on. The switch is enabled while the last answer any bar had from the helper showed
-  Presentation off (`Instances.presentationOffConfirmed`) and no request is on its way. It stays
-  disabled while a session is on, is being started, or a check failed. It is enabled when
-  Presentation cannot be started from this shell (no helper, or no command runner for it), since
-  no answer can come then.
+  Presentation is known to be off. The widgets keep it with QtCore Settings in
+  `plasmafusion-privacy.ini` in the config directory (`$XDG_CONFIG_HOME`, `~/.config` by default;
+  `hideClipboardPreviews=false` in group `General` after an opt-out), outside the panel layouts and
+  every export. An opt-out made on one bar therefore holds on all of them and after a restart, and
+  a missing or unreadable value means on. The switch is enabled only while the last answer any bar
+  had from the helper showed Presentation off (`Instances.presentationOffConfirmed`) and no request
+  is on its way, and `Instances.setHideClipboardPreviews()` changes nothing unless it did. The
+  switch therefore stays disabled after a start, while a session is on, is being started or a
+  check failed, and without the helper, which cannot establish Off. In these cases only the view's
+  own Reveal once leads to the sheet's content.
 - **The protection every bar shares** (`global/Instances.qml`; `Backend.clipboardProtected` and
   `Backend.clipboardProtection` for this bar's view): a session belongs to the whole desktop, but
   the helper answers only the widget that asked, so `PresentationController` gives each request
@@ -2078,9 +2079,21 @@ adds a new `plasma5support` `executable` DataSource: both reuse `Backend.execSer
     enter) covers first and asks the helper after. A request to end leaves the state covered until
     the answer confirms off. An unfinished restore (`restore_failed`), a partly applied session and
     a failed check keep it covered, and a missing helper does not count as off.
+  - The helper may carry requests out in another order than the bars made them, so the order of
+    the requests proves nothing. Every start asked for is counted while it is on its way, on every
+    bar, and each request remembers whether a start was already on its way when it was made. An
+    answer made or arriving in that state cannot show Off, whichever order the answers come in: a
+    check cannot uncover a session another bar is starting or has just started, and the start's
+    own answer still counts. A bar whose widget leaves, and a request that a newer one replaces,
+    never answer: they leave the count at once, and what such a start did is not known. In each of
+    these cases the state stays covered until a request made since, with nothing on its way,
+    answers: the next opening check, or Check again. Nothing is asked to find out.
   - `clipboardProtection` counts the protection periods. It changes whenever the cover starts
-    again: a start, a session a check sees for the first time, or an uncertain answer after the
-    state was known off. A reveal belongs to one period, one view and one opening.
+    again: a start, an uncertain answer after the state was known off, or a check that sees another
+    session. The helper names each session (`session`). A check that sees a name other than the
+    one last seen starts a new period with no Off in between, the same name again does not, and an
+    active answer without a valid name cannot vouch for the same session, so it starts one as
+    well. A reveal belongs to one period, one view and one opening.
   - Every request of every bar and every change takes a number, and an answer counts only while
     nothing newer came after it. A status reply asked for before another bar started Presentation
     cannot uncover that session, and a reply that still sees an ended session cannot cover again.
@@ -2088,11 +2101,17 @@ adds a new `plasma5support` `executable` DataSource: both reuse `Backend.execSer
     changes on requests and answers only. A session started or ended without Fusion (the helper run
     by hand) shows at the next request of any bar, and each bar's tile still shows its own last
     answer. `restore-profile.sh` leaves the preference file in place.
-- Tests: `tests/pages_test.py`, `test_clipboard_protection` (47 checks) runs two controllers on the
-  shared `Instances` with scripted helper answers: covered until the first answer, a start covering
-  before its reply, two bars, partial, failed and missing-helper answers, an unfinished restore,
-  replies that arrive after a newer request or change, a session started elsewhere, the opt-out
-  while off and its file, the switch disabled while a session is on or uncertain, the opt-out read
-  by a new engine, a touch-sized switch, nothing asked while idle, and no call to the clipboard
-  service. The suite's backend probe checks `Backend.qml` for both properties before any popup
-  exists. The suite runs in a throw-away HOME because the preference is a file of the HOME.
+- Tests: `tests/pages_test.py`, `test_clipboard_protection` (94 checks) runs two controllers on the
+  shared `Instances` with scripted helper answers: covered until the first answer and the switch
+  locked until then, a start covering before its reply, two bars, a check answering Off during
+  another bar's pending start in both answer orders, a failed start, a bar leaving with its start
+  pending, a start that cannot be sent, and the later check that reconciles each, partial, failed
+  and missing-helper answers, an unfinished restore, replies that arrive after a newer request or
+  change, a session started elsewhere and sessions with another, the same, no or an invalid name,
+  the switch and the shared setter refusing changes before Off is confirmed, while unknown, without
+  the helper and while another bar's session is on, the opt-out while off and its file, the
+  opt-out read by a new engine, the row at a narrow width, with large text and in touch mode, Tab,
+  Space and Return on the switch, nothing asked while idle, and no call to the clipboard service.
+  The suite's backend probe checks `Backend.qml` for both properties before any popup exists. The
+  suite runs in a throw-away HOME, because the preference is a file of the HOME, and removes it
+  when the process ends, also after a failed assertion.
