@@ -157,19 +157,21 @@ wrapped with its QML modules). The main package recommends it (Arch: optdepends)
   500-round seeded run): exercises BOM decoding, archive path sanitization, adversarial bytes into
   `libarchive`, Markdown HTML security invariants (zero `<img>`, zero `<script>`, only `http(s)://`
   hrefs), and RFC 4180 CSV/TSV bounds with `PF_FUZZ_SEED` / `PF_FUZZ_COUNT`.
-- `quicklook-viewers` (`tests/run-viewers.sh`, ctest with dbus-run-session and isolated audio):
+- `quicklook-viewers` (`tests/run-viewers.sh`, ctest with a short private `XDG_RUNTIME_DIR`,
+  no-activation private D-Bus session config, and isolated PipeWire/PulseAudio/ALSA environment):
   the program offscreen with `--test-report` shows sixteen samples in turn, adding synthetic
   pure-Python Matroska files (`recording.mkv` with 3 PCM tracks including a silent unnamed track,
-  exercising playing and paused passage-preserving switches plus out-of-range rejection;
-  `recording-edge.mka` verifying new-file reset, duplicate labels, and plain-text ANSI/BiDi/HTML
-  sanitization; and `silent-video.mkv` verifying video-only hiding) alongside `tone.wav`
-  (single-track selector hidden), `archive.zip` (`archiveViewer` with entries and plain-text copy),
-  `readme.md` (`markdownViewer` Rendered + Source toggle, remote image stripped, plain-text copy),
-  `table.csv` (`csvViewer` semicolon UTF-8 headers/rows and CSV copy), `letter.odt` in `fileViewer`
-  with its KIO thumbnail, a no-multimedia-backend `qt.conf` fallback run (immediate error, no false
-  selection), `--test-unavailable text` fallback, 4/3 and 2x scaled picture checks, single-instance
-  D-Bus switching across media and document viewers, and zero `"Binding loop"` or QML runtime error
-  log assertions.
+  exercising asynchronous playing and paused passage-preserving switches across event-loop turns
+  plus out-of-range rejection; `recording-edge.mka` verifying new-file reset, duplicate labels,
+  plain-text ANSI/BiDi/HTML sanitization, and audio-only async switches; and `silent-video.mkv`
+  verifying video-only hiding) alongside `tone.wav` (single-track selector hidden), `archive.zip`
+  (`archiveViewer` with entries and plain-text copy), `readme.md` (`markdownViewer` Rendered +
+  Source toggle, remote image stripped, plain-text copy), `table.csv` (`csvViewer` semicolon UTF-8
+  headers/rows and CSV copy), `letter.odt` in `fileViewer` with its KIO thumbnail, a
+  no-multimedia-backend `qt.conf` fallback run with `QT_PLUGIN_PATH` unset (immediate error, no
+  false selection), `--test-unavailable text` fallback, 4/3 and 2x scaled picture checks,
+  single-instance D-Bus switching across media and document viewers, and zero `"Binding loop"` or
+  QML runtime error log assertions.
 - Both pass with `-Werror` and under AddressSanitizer and UndefinedBehaviorSanitizer with leak
   detection (`tools/sanitizers/run.sh`); `packaging/build-rpm.sh --compiled` builds the package
   with rpmlint at 0 errors (Fedora 44 container, 2026-10-15).

@@ -37,20 +37,11 @@ Item {
     readonly property int controlMinHeight: (Kirigami.Settings.tabletMode || Kirigami.Settings.hasTransientTouchInput)
         ? Math.round(Kirigami.Units.gridUnit * 2.5)
         : Kirigami.Units.gridUnit * 2
-    readonly property string playbackStateName: {
-        if (player.playbackState === MediaPlayer.PlayingState) {
-            return "playing";
-        }
-        if (player.playbackState === MediaPlayer.PausedState) {
-            return "paused";
-        }
-        return "stopped";
-    }
+    // Avoid binding player.position here so ordinary playback allocates nothing per tick;
+    // --test-report snapshots transient playback fields on demand via captureReport().
     readonly property var report: ({
         status: failed ? "error" : "ready",
         duration: player.duration,
-        position: player.position,
-        playbackState: playbackStateName,
         hasVideo: player.hasVideo,
         hasAudio: player.hasAudio,
         error: effectiveErrorString,
@@ -59,10 +50,40 @@ Item {
         audioTrackLabels: audioTrackLabels,
         selectedAudioTrack: selectedAudioTrack,
         trackSelectorVisible: trackSelector.visible,
-        trackSelectionUnavailable: trackSelectionUnavailable,
-        trackCheck: trackCheckResult
+        trackSelectionUnavailable: trackSelectionUnavailable
     })
     readonly property string extra: !failed && player.duration > 0 ? timeText(player.duration) : ""
+
+    function playbackStateText(): string {
+        if (player.playbackState === MediaPlayer.PlayingState) {
+            return "playing";
+        }
+        if (player.playbackState === MediaPlayer.PausedState) {
+            return "paused";
+        }
+        return "stopped";
+    }
+
+    function captureReport(): var {
+        return {
+            status: failed ? "error" : "ready",
+            duration: player.duration,
+            position: player.position,
+            playbackState: playbackStateText(),
+            hasVideo: player.hasVideo,
+            hasAudio: player.hasAudio,
+            error: effectiveErrorString,
+            backendUnavailable: backendUnavailable,
+            audioTrackCount: audioTrackLabels.length,
+            audioTrackLabels: audioTrackLabels,
+            selectedAudioTrack: selectedAudioTrack,
+            actualAudioTrack: player.activeAudioTrack,
+            comboIndex: trackSelector.currentIndex,
+            trackSelectorVisible: trackSelector.visible,
+            trackSelectionUnavailable: trackSelectionUnavailable,
+            trackCheck: trackCheckResult
+        };
+    }
 
     function timeText(ms: real): string {
         const seconds = Math.floor(ms / 1000);
@@ -152,10 +173,6 @@ Item {
             }
             return;
         }
-        const wasPlaying = player.playbackState === MediaPlayer.PlayingState;
-        const wasPaused = player.playbackState === MediaPlayer.PausedState;
-        const savedPosition = player.position;
-
         // Qt's Linux FFmpeg and GStreamer backends update activeAudioTrack synchronously without
         // emitting activeTracksChanged, so read back the real index immediately.
         player.activeAudioTrack = index;
@@ -172,16 +189,6 @@ Item {
         selectedAudioTrackIndex = actual;
         if (trackSelector.currentIndex !== actual) {
             trackSelector.currentIndex = actual;
-        }
-
-        // Preserve passage and play/pause state only if a backend dropped them during the switch.
-        if (savedPosition > 250 && player.seekable && player.position === 0) {
-            player.position = savedPosition;
-        }
-        if (wasPlaying && player.playbackState !== MediaPlayer.PlayingState) {
-            player.play();
-        } else if (wasPaused && player.playbackState === MediaPlayer.PlayingState) {
-            player.pause();
         }
     }
 
@@ -214,61 +221,51 @@ Item {
         player.play();
     }
 
-    // Tests (--test-report): verify playing and paused track switches preserve passage and state.
+    // Tests (--test-report phase 0): switch tracks while playing; phase 1 observes the async result.
     function testAction(): void {
         if (failed || audioTrackLabels.length < 2) {
             return;
         }
         const initialTrack = selectedAudioTrack;
-        const playTarget = Math.min(900, Math.floor(player.duration / 2));
+        const playTarget = Math.min(900, Math.floor(player.duration / 3));
         if (player.seekable && playTarget > 0) {
             player.position = playTarget;
         }
         const playingPositionBefore = player.position;
-        const playingStateBefore = playbackStateName;
+        const playingStateBefore = playbackStateText();
         selectAudioTrack(1);
-        const playingTrackAfter = selectedAudioTrack;
-        const playingActualTrackAfter = player.activeAudioTrack;
-        const playingComboIndex = trackSelector.currentIndex;
-        const playingPositionAfter = player.position;
-        const playingStateAfter = playbackStateName;
+        trackCheckResult = {
+            initialTrack: initialTrack,
+            playingPositionBefore: playingPositionBefore,
+            playingStateBefore: playingStateBefore
+        };
+    }
 
+    // Tests (--test-report phase 1 -> 2): pause, seek, switch to the silent track, and reject an
+    // invalid index; phase 2 observes the async result 500 ms later.
+    function testFollowUp(): bool {
+        if (failed || audioTrackLabels.length < 2) {
+            return false;
+        }
         player.pause();
-        const pauseTarget = Math.min(1250, Math.floor(player.duration * 0.6));
+        const pauseTarget = Math.min(1200, Math.floor(player.duration * 0.4));
         if (player.seekable && pauseTarget > 0) {
             player.position = pauseTarget;
         }
         const pausedPositionBefore = player.position;
-        const pausedStateBefore = playbackStateName;
-        const silentOrThird = audioTrackLabels.length > 2 ? 2 : 0;
-        selectAudioTrack(silentOrThird);
-        const pausedTrackAfter = selectedAudioTrack;
-        const pausedActualTrackAfter = player.activeAudioTrack;
-        const pausedComboIndex = trackSelector.currentIndex;
-        const pausedPositionAfter = player.position;
-        const pausedStateAfter = playbackStateName;
-
+        const pausedStateBefore = playbackStateText();
+        const nextIndex = audioTrackLabels.length > 2 ? 2 : 0;
+        selectAudioTrack(nextIndex);
         selectAudioTrack(99);
-        const invalidTrackKept = selectedAudioTrack;
-
         trackCheckResult = {
-            initialTrack: initialTrack,
-            playingPositionBefore: playingPositionBefore,
-            playingPositionAfter: playingPositionAfter,
-            playingStateBefore: playingStateBefore,
-            playingStateAfter: playingStateAfter,
-            playingTrackAfter: playingTrackAfter,
-            playingActualTrackAfter: playingActualTrackAfter,
-            playingComboIndex: playingComboIndex,
+            initialTrack: trackCheckResult.initialTrack,
+            playingPositionBefore: trackCheckResult.playingPositionBefore,
+            playingStateBefore: trackCheckResult.playingStateBefore,
             pausedPositionBefore: pausedPositionBefore,
-            pausedPositionAfter: pausedPositionAfter,
             pausedStateBefore: pausedStateBefore,
-            pausedStateAfter: pausedStateAfter,
-            pausedTrackAfter: pausedTrackAfter,
-            pausedActualTrackAfter: pausedActualTrackAfter,
-            pausedComboIndex: pausedComboIndex,
-            invalidTrackKept: invalidTrackKept
+            invalidTrackKept: selectedAudioTrack
         };
+        return true;
     }
 
     onItemChanged: {

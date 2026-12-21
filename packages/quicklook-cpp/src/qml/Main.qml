@@ -202,7 +202,8 @@ QQC2.ApplicationWindow {
 
     // ---- tests (--test-report): every file in turn, once its viewer is ready: its report, Copy
     // after the viewer's own test action, its report again in a window 240 px wider and, for a
-    // viewer that zooms (testZoom()), once more after a zoom and the window narrowed back
+    // viewer that zooms (testZoom()) or runs an async follow-up (testFollowUp()), once more after
+    // another wait. Viewers may provide captureReport() to snapshot transient fields on demand.
     property var reports: []
     Timer {
         id: testStep
@@ -211,8 +212,20 @@ QQC2.ApplicationWindow {
         running: root.testReport.length > 0
         property int waited: 0
         property var entry: null
-        // 0: waiting for the viewer, 1: wider, 2: zoomed and narrower again.
+        // 0: waiting for the viewer, 1: wider, 2: zoomed or async follow-up.
         property int phase: 0
+        property string phase2Key: "zoomed"
+
+        function readViewerReport() {
+            if (!viewer.item) {
+                return ({});
+            }
+            if (typeof viewer.item.captureReport === "function") {
+                return viewer.item.captureReport();
+            }
+            return viewer.item.report ? viewer.item.report : ({});
+        }
+
         onTriggered: {
             waited += interval;
             if (phase === 0) {
@@ -233,7 +246,7 @@ QQC2.ApplicationWindow {
                     ready: !!ready,
                     details: root.item ? root.item.details : "",
                     extra: viewer.item && viewer.item.extra ? viewer.item.extra : "",
-                    report: viewer.item && viewer.item.report ? viewer.item.report : ({}),
+                    report: readViewerReport(),
                     copied: copy.enabled ? root.session.clipboardText() : ""
                 };
                 root.width = root.width + 240;
@@ -244,18 +257,25 @@ QQC2.ApplicationWindow {
             if (waited < 500) {
                 return;
             }
-            const report = viewer.item && viewer.item.report ? viewer.item.report : ({});
+            const report = readViewerReport();
             if (phase === 1) {
                 entry.resized = report;
                 root.width = root.width - 240;
                 if (viewer.item && typeof viewer.item.testZoom === "function") {
                     viewer.item.testZoom();
+                    phase2Key = "zoomed";
+                    phase = 2;
+                    waited = 0;
+                    return;
+                }
+                if (viewer.item && typeof viewer.item.testFollowUp === "function" && viewer.item.testFollowUp()) {
+                    phase2Key = "followUp";
                     phase = 2;
                     waited = 0;
                     return;
                 }
             } else {
-                entry.zoomed = report;
+                entry[phase2Key] = report;
             }
             root.reports = root.reports.concat([entry]);
             entry = null;

@@ -11,8 +11,84 @@ set -euo pipefail
 APP=${1:?usage: run-viewers.sh APP WORKDIR}
 WORK=${2:?usage: run-viewers.sh APP WORKDIR}
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
+
+# Keep XDG_RUNTIME_DIR short so KIO's QLocalServer sockets stay well under Linux's 108-byte limit,
+# and isolate every run from the host's PipeWire, PulseAudio, ALSA, Wayland, and X11 sockets.
+RT_BASE=${TMPDIR:-/tmp}
+if [ ! -d "$RT_BASE" ] || [ "${#RT_BASE}" -gt 40 ]; then
+  RT_BASE=/tmp
+fi
+RUNTIME_DIR=$(mktemp -d "$RT_BASE/pf-ql-XXXXXX")
+chmod 700 "$RUNTIME_DIR"
+
+cleanup() {
+  local p pids=()
+  for p in /proc/[0-9]*; do
+    [ -r "$p/environ" ] || continue
+    if grep -Fxz "XDG_RUNTIME_DIR=$RUNTIME_DIR" "$p/environ" >/dev/null 2>&1; then
+      [ "${p#/proc/}" != "$$" ] && pids+=("${p#/proc/}")
+    fi
+  done
+  if [ "${#pids[@]}" -gt 0 ]; then
+    kill "${pids[@]}" 2>/dev/null || true
+    for _ in $(seq 1 15); do
+      local alive=0 pid
+      for pid in "${pids[@]}"; do [ -d "/proc/$pid" ] && alive=1; done
+      [ "$alive" -eq 0 ] && break
+      sleep 0.1
+    done
+  fi
+  rm -rf "$RUNTIME_DIR"
+}
+trap cleanup EXIT
+
+# Private session bus with no service activation so portals/ksecretd are never spawned in test HOME.
+cat >"$RUNTIME_DIR/session-bus.conf" <<EOF
+<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
+<busconfig>
+  <type>session</type>
+  <keep_umask/>
+  <listen>unix:tmpdir=$RUNTIME_DIR</listen>
+  <auth>EXTERNAL</auth>
+  <policy context="default">
+    <allow send_destination="*" eavesdrop="true"/>
+    <allow eavesdrop="true"/>
+    <allow own="*"/>
+  </policy>
+</busconfig>
+EOF
+
+# Route any ALSA fallback (e.g. builds without PulseAudio) to the null PCM instead of host hardware.
+cat >"$RUNTIME_DIR/alsa-null.conf" <<'EOF'
+pcm.!default { type null }
+ctl.!default { type null }
+EOF
+
+run_isolated() {
+  local home_dir=$1
+  shift
+  env -u DISPLAY -u WAYLAND_DISPLAY -u WAYLAND_SOCKET -u QT_MEDIA_BACKEND \
+    HOME="$home_dir" \
+    XDG_CONFIG_HOME="$home_dir/.config" \
+    XDG_CACHE_HOME="$home_dir/.cache" \
+    XDG_DATA_HOME="$home_dir/.local/share" \
+    XDG_RUNTIME_DIR="$RUNTIME_DIR" \
+    PIPEWIRE_RUNTIME_DIR="$RUNTIME_DIR" \
+    PIPEWIRE_REMOTE="pf-quicklook-disabled" \
+    PULSE_RUNTIME_PATH="$RUNTIME_DIR" \
+    PULSE_SERVER="unix:$RUNTIME_DIR/no-pulse" \
+    PULSE_COOKIE="$RUNTIME_DIR/no-pulse-cookie" \
+    QT_AUDIO_BACKEND=pulseaudio \
+    ALSA_CONFIG_PATH="$RUNTIME_DIR/alsa-null.conf" \
+    QT_QPA_PLATFORM=offscreen \
+    LANG=C.UTF-8 \
+    QT_FORCE_STDERR_LOGGING=1 \
+    "$@"
+}
+
 rm -rf "$WORK"
-mkdir -p "$WORK/samples/folder/sub" "$WORK/home/.cache/thumbnails"
+mkdir -p "$WORK/samples/folder/sub" "$WORK/home/.cache/thumbnails" "$WORK/home-2x/.cache/thumbnails"
 S=$WORK/samples
 
 python3 - "$S" "$SCRIPT_DIR/fixtures/exif-rotate90.jpg" <<'PY'
@@ -168,18 +244,18 @@ def write_matroska(path, audio_tracks, video_jpeg=None, sample_rate=8000, durati
         f.write(ebml + ebml_elem(b"\x18\x53\x80\x67", info + tracks_el + clusters))
 
 jpeg_frame = open(jpg_path, "rb").read()
-# Three-track video recording: two distinct tones with embedded names plus an unnamed silent track.
+# Three-track video recording (3 s): two distinct tones with embedded names plus an unnamed silent track.
 write_matroska(s + "/recording.mkv", [
     ("Game Audio", "eng", 440),
     ("Microphone", "und", 880),
     (None, "und", None),
-], video_jpeg=jpeg_frame)
-# Edge-case metadata: duplicate names plus ANSI, BiDi, newline, and HTML-like text.
+], video_jpeg=jpeg_frame, duration_ms=3000)
+# Edge-case metadata (3 s): duplicate names plus ANSI, BiDi, newline, and HTML-like text.
 write_matroska(s + "/recording-edge.mka", [
     ("Mic", "und", 440),
     ("Mic", "und", 880),
     ("\x1b[31m<b>Voice\u202e</b>\nLine2", "und", None),
-])
+], duration_ms=3000)
 # Video-only recording with no audio tracks.
 write_matroska(s + "/silent-video.mkv", [], video_jpeg=jpeg_frame)
 
@@ -213,12 +289,10 @@ FILES=(picture.png moving.gif drawing.svg notes.txt script.py readme.md table.cs
 args=()
 for f in "${FILES[@]}"; do args+=("$S/$f"); done
 
-# A HOME of its own (KIO's thumbnail cache, the configuration) and isolated audio (no host output).
-env -u PIPEWIRE_REMOTE -u PIPEWIRE_RUNTIME_DIR HOME="$WORK/home" XDG_CONFIG_HOME="$WORK/home/.config" \
-  XDG_CACHE_HOME="$WORK/home/.cache" XDG_DATA_HOME="$WORK/home/.local/share" \
-  QT_AUDIO_BACKEND=pulseaudio PULSE_SERVER="unix:$WORK/no-pulse" \
-  QT_QPA_PLATFORM=offscreen LANG=C.UTF-8 QT_FORCE_STDERR_LOGGING=1 \
-  dbus-run-session -- timeout 120 "$APP" --test-report "$WORK/report.json" "${args[@]}" >"$WORK/app.log" 2>&1 || {
+# A HOME and runtime directory of its own (KIO thumbnails, config) and isolated audio/bus.
+run_isolated "$WORK/home" \
+  dbus-run-session --config-file="$RUNTIME_DIR/session-bus.conf" -- \
+  timeout 120 "$APP" --test-report "$WORK/report.json" "${args[@]}" >"$WORK/app.log" 2>&1 || {
   echo "the application failed:"; cat "$WORK/app.log"; exit 1; }
 
 first=0
@@ -276,37 +350,49 @@ check(abs(z.get("scale", 0) - 1.5 * e.get("resized", {}).get("scale", 0)) < 1e-6
 
 rep, e = entry("recording.mkv", "mediaViewer")
 track_count = rep.get("audioTrackCount", 0)
-tc = rep.get("trackCheck", {})
-paused_position_before = tc.get("pausedPositionBefore", -1)
-paused_position_after = tc.get("pausedPositionAfter", -2)
+tc0 = rep.get("trackCheck", {})
+resized_rec = e.get("resized", {})
+follow_rec = e.get("followUp", {})
+tc2 = follow_rec.get("trackCheck", {})
+playing_pos_before = tc0.get("playingPositionBefore", -1)
+playing_pos_async = resized_rec.get("position", -1)
+paused_position_before = tc2.get("pausedPositionBefore", -1)
+paused_position_after = follow_rec.get("position", -2)
 check(rep.get("status") == "ready" and rep.get("hasVideo") is True and rep.get("hasAudio") is True
-      and 1800 <= rep.get("duration", 0) <= 2200,
-      "recording.mkv: 2s video with audio ready (%s)" % json.dumps(rep))
+      and 2800 <= rep.get("duration", 0) <= 3200,
+      "recording.mkv: 3s video with audio ready (%s)" % json.dumps(rep))
 check(track_count == 3 and rep.get("trackSelectorVisible") is True
       and rep.get("trackSelectionUnavailable") is False,
       "recording.mkv: exposes 3 audio tracks and shows selector (%s)" % json.dumps(rep))
 check(rep.get("audioTrackLabels") == ["1 · Game Audio", "2 · Microphone", "Track 3"],
       "recording.mkv: one-based labels with embedded names and empty-title fallback (%s)" % rep.get("audioTrackLabels"))
-check(tc.get("initialTrack") == 0 and tc.get("playingTrackAfter") == 1
-      and tc.get("playingActualTrackAfter") == 1 and tc.get("playingComboIndex") == 1
-      and tc.get("playingStateBefore") == "playing" and tc.get("playingStateAfter") == "playing"
-      and tc.get("playingPositionBefore", 0) >= 500
-      and tc.get("playingPositionAfter", 0) >= tc.get("playingPositionBefore", 0),
-      "recording.mkv: playing track switch preserves state and position (%s)" % json.dumps(tc))
+# Async observation (500 ms later): playing switch 0->1 kept playing and advanced from ~900 ms instead of resetting to 0.
+check(tc0.get("initialTrack") == 0 and tc0.get("playingStateBefore") == "playing"
+      and playing_pos_before >= 800
+      and resized_rec.get("playbackState") == "playing"
+      and resized_rec.get("selectedAudioTrack") == 1
+      and resized_rec.get("actualAudioTrack") == 1
+      and resized_rec.get("comboIndex") == 1
+      and playing_pos_before + 200 <= playing_pos_async < 2900,
+      "recording.mkv: async playing track switch preserves state and advances passage (%s -> %s)"
+      % (json.dumps(tc0), json.dumps(resized_rec)))
+# Async observation (500 ms later): paused switch 1->2 (silent track) kept exact position and paused state.
 check(paused_position_before >= 1000 and paused_position_after == paused_position_before
-      and tc.get("pausedStateBefore") == "paused" and tc.get("pausedStateAfter") == "paused"
-      and tc.get("pausedTrackAfter") == 2 and tc.get("pausedActualTrackAfter") == 2
-      and tc.get("pausedComboIndex") == 2 and tc.get("invalidTrackKept") == 2,
-      "recording.mkv: paused switch to silent track keeps exact position and rejects out-of-range (%s)" % json.dumps(tc))
-resized_rec = e.get("resized", {})
-check(resized_rec.get("playbackState") == "paused" and resized_rec.get("position") == paused_position_before
-      and resized_rec.get("selectedAudioTrack") == 2,
-      "recording.mkv: stays paused at same passage after 500ms without forced playback (%s)" % json.dumps(resized_rec))
+      and tc2.get("pausedStateBefore") == "paused"
+      and follow_rec.get("playbackState") == "paused"
+      and follow_rec.get("selectedAudioTrack") == 2
+      and follow_rec.get("actualAudioTrack") == 2
+      and follow_rec.get("comboIndex") == 2
+      and tc2.get("invalidTrackKept") == 2,
+      "recording.mkv: async paused switch to silent track keeps exact position and rejects out-of-range (%s)"
+      % json.dumps(follow_rec))
 if not (track_count == 3 and paused_position_after == paused_position_before):
     check(False, "recording.mkv invariant: track_count == 3 and paused_position_after == paused_position_before")
 
 rep, e = entry("recording-edge.mka", "mediaViewer")
 edge_tc = rep.get("trackCheck", {})
+edge_resized = e.get("resized", {})
+edge_follow = e.get("followUp", {})
 edge_labels = rep.get("audioTrackLabels", [])
 check(rep.get("audioTrackCount") == 3 and rep.get("trackSelectorVisible") is True
       and edge_tc.get("initialTrack") == 0,
@@ -316,6 +402,12 @@ check(len(edge_labels) == 3 and len(set(edge_labels)) == 3
       and edge_labels[2] == "3 · <b>Voice</b> Line2"
       and all("\x1b" not in lbl and "\u202e" not in lbl and "\n" not in lbl for lbl in edge_labels),
       "recording-edge.mka: duplicate and control-filled metadata sanitized as plain text (%s)" % edge_labels)
+check(edge_resized.get("playbackState") == "playing" and edge_resized.get("selectedAudioTrack") == 1
+      and edge_resized.get("position", 0) >= edge_tc.get("playingPositionBefore", 9999) + 200
+      and edge_follow.get("playbackState") == "paused" and edge_follow.get("selectedAudioTrack") == 2
+      and edge_follow.get("position") == edge_follow.get("trackCheck", {}).get("pausedPositionBefore"),
+      "recording-edge.mka: audio-only async playing and paused switches preserve passage (%s / %s)"
+      % (json.dumps(edge_resized), json.dumps(edge_follow)))
 
 rep, e = entry("tone.wav", "mediaViewer")
 check(rep.get("status") == "ready" and 900 <= rep.get("duration", 0) <= 1100 and rep.get("hasAudio") is True,
@@ -367,9 +459,21 @@ if [ -z "$qt_plugins" ] || [ ! -d "$qt_plugins" ]; then
     [ -d "$d" ] && { qt_plugins=$d; break; }
   done
 fi
+if [ -z "$qt_plugins" ] && [ -n "${QT_PLUGIN_PATH:-}" ]; then
+  IFS=: read -r -a plugin_candidates <<<"$QT_PLUGIN_PATH"
+  for d in "${plugin_candidates[@]}"; do
+    [ -d "$d/platforms" ] && { qt_plugins=$d; break; }
+  done
+fi
 if [ -z "$qt_qml" ] || [ ! -d "$qt_qml" ]; then
   for d in /usr/lib64/qt6/qml /usr/lib/qt6/qml /usr/lib/x86_64-linux-gnu/qt6/qml; do
     [ -d "$d" ] && { qt_qml=$d; break; }
+  done
+fi
+if [ -z "$qt_qml" ] && [ -n "${QML_IMPORT_PATH:-${QML2_IMPORT_PATH:-}}" ]; then
+  IFS=: read -r -a qml_candidates <<<"${QML_IMPORT_PATH:-${QML2_IMPORT_PATH:-}}"
+  for d in "${qml_candidates[@]}"; do
+    [ -d "$d/QtMultimedia" ] && { qt_qml=$d; break; }
   done
 fi
 [ -d "$qt_plugins" ] && [ -d "$qt_qml" ] || { echo "could not locate Qt6 plugins/qml directories"; exit 1; }
@@ -381,11 +485,11 @@ for entry_dir in "$qt_plugins"/*; do
 done
 printf '[Paths]\nPlugins = %s\nQmlImports = %s\n' "$WORK/nobackend/plugins" "$qt_qml" >"$WORK/nobackend/qt.conf"
 cp "$APP" "$WORK/nobackend/plasma-fusion-quicklook"
-env -u PIPEWIRE_REMOTE -u PIPEWIRE_RUNTIME_DIR HOME="$WORK/home" XDG_CONFIG_HOME="$WORK/home/.config" \
-  XDG_CACHE_HOME="$WORK/home/.cache" XDG_DATA_HOME="$WORK/home/.local/share" \
-  QT_AUDIO_BACKEND=pulseaudio PULSE_SERVER="unix:$WORK/no-pulse" \
-  QT_QPA_PLATFORM=offscreen LANG=C.UTF-8 QT_FORCE_STDERR_LOGGING=1 \
-  dbus-run-session -- timeout 30 "$WORK/nobackend/plasma-fusion-quicklook" \
+# Unset QT_PLUGIN_PATH so an inherited plugin search path cannot re-add the multimedia backend.
+run_isolated "$WORK/home" \
+  env -u QT_PLUGIN_PATH -u QT_QPA_PLATFORM_PLUGIN_PATH -u QML2_IMPORT_PATH -u QML_IMPORT_PATH \
+  dbus-run-session --config-file="$RUNTIME_DIR/session-bus.conf" -- \
+  timeout 30 "$WORK/nobackend/plasma-fusion-quicklook" \
     --test-report "$WORK/nobackend.json" "$S/recording.mkv" >"$WORK/nobackend.log" 2>&1 || {
   echo "the application failed (nobackend):"; cat "$WORK/nobackend.log"; exit 1; }
 python3 - "$WORK/nobackend.json" <<'PY' || first=1
@@ -401,9 +505,9 @@ PY
 
 # The text viewer taken as missing (as without its Qt module): the file view shows the text file's
 # KIO thumbnail instead (kio-extras' text thumbnailer).
-env HOME="$WORK/home" XDG_CONFIG_HOME="$WORK/home/.config" XDG_CACHE_HOME="$WORK/home/.cache" \
-  XDG_DATA_HOME="$WORK/home/.local/share" QT_QPA_PLATFORM=offscreen LANG=C.UTF-8 QT_FORCE_STDERR_LOGGING=1 \
-  dbus-run-session -- timeout 120 "$APP" --test-report "$WORK/fallback.json" --test-unavailable text "$S/notes.txt" \
+run_isolated "$WORK/home" \
+  dbus-run-session --config-file="$RUNTIME_DIR/session-bus.conf" -- \
+  timeout 120 "$APP" --test-report "$WORK/fallback.json" --test-unavailable text "$S/notes.txt" \
   >"$WORK/fallback.log" 2>&1 || { echo "the application failed (fallback):"; cat "$WORK/fallback.log"; exit 1; }
 python3 - "$WORK/fallback.json" <<'PY' || first=1
 import json, sys
@@ -415,28 +519,26 @@ PY
 # Pictures at a fractional scale (4/3, the ThinkPad's 1920 x 1200 at 1440 x 900): one larger than
 # the physical viewport is scaled down into the viewer's area, the small one renders at crisp 1:1
 # native pixels (imageSize / dpr logical), and the choice between the two settles once.
-env HOME="$WORK/home" XDG_CONFIG_HOME="$WORK/home/.config" XDG_CACHE_HOME="$WORK/home/.cache" \
-  XDG_DATA_HOME="$WORK/home/.local/share" QT_QPA_PLATFORM=offscreen LANG=C.UTF-8 QT_FORCE_STDERR_LOGGING=1 \
-  QT_SCALE_FACTOR=1.3333333333 \
-  dbus-run-session -- timeout 120 "$APP" --test-report "$WORK/scaled.json" "$S/picture.png" "$S/large.png" \
+run_isolated "$WORK/home" \
+  env QT_SCALE_FACTOR=1.3333333333 \
+  dbus-run-session --config-file="$RUNTIME_DIR/session-bus.conf" -- \
+  timeout 120 "$APP" --test-report "$WORK/scaled.json" "$S/picture.png" "$S/large.png" \
   >"$WORK/scaled.log" 2>&1 || { echo "the application failed (scaled):"; cat "$WORK/scaled.log"; exit 1; }
 
 # Pictures and KIO thumbnails at 2.0x HiDPI: small and medium rasters render at crisp 1:1 native
 # pixels (never 2x upscaled in Image.Pad), large/wide rasters cap sourceSize at min(imageSize,
 # ceil(displaySize * dpr)), SVG rasterizes at 2.0x physical pixels, and KIO thumbnails scale by dpr.
-env HOME="$WORK/home-2x" XDG_CONFIG_HOME="$WORK/home-2x/.config" XDG_CACHE_HOME="$WORK/home-2x/.cache" \
-  XDG_DATA_HOME="$WORK/home-2x/.local/share" QT_QPA_PLATFORM=offscreen LANG=C.UTF-8 QT_FORCE_STDERR_LOGGING=1 \
-  QT_SCALE_FACTOR=2 \
-  dbus-run-session -- timeout 120 "$APP" --test-report "$WORK/hidpi2x.json" \
+run_isolated "$WORK/home-2x" \
+  env QT_SCALE_FACTOR=2 \
+  dbus-run-session --config-file="$RUNTIME_DIR/session-bus.conf" -- \
+  timeout 120 "$APP" --test-report "$WORK/hidpi2x.json" \
   "$S/picture.png" "$S/medium.png" "$S/wide.png" "$S/large.png" "$S/drawing.svg" "$S/hidpi.odt" \
   >"$WORK/hidpi2x.log" 2>&1 || { echo "the application failed (hidpi2x):"; cat "$WORK/hidpi2x.log"; exit 1; }
 # Single-instance D-Bus switching across the Markdown, media, CSV, archive, and image viewers:
 # replacing the session's items tears down each prior viewer cleanly without QML TypeErrors.
-env -u PIPEWIRE_REMOTE -u PIPEWIRE_RUNTIME_DIR HOME="$WORK/home" XDG_CONFIG_HOME="$WORK/home/.config" \
-  XDG_CACHE_HOME="$WORK/home/.cache" XDG_DATA_HOME="$WORK/home/.local/share" \
-  QT_AUDIO_BACKEND=pulseaudio PULSE_SERVER="unix:$WORK/no-pulse" \
-  QT_QPA_PLATFORM=offscreen LANG=C.UTF-8 QT_FORCE_STDERR_LOGGING=1 \
-  dbus-run-session -- timeout 60 bash -c '
+run_isolated "$WORK/home" \
+  dbus-run-session --config-file="$RUNTIME_DIR/session-bus.conf" -- \
+  timeout 60 bash -c '
     set -euo pipefail
     "$1" "$2/readme.md" &
     pid=$!
