@@ -60,6 +60,7 @@ from PySide6.QtCore import (  # noqa: E402
     qInstallMessageHandler,
 )
 from PySide6.QtGui import (  # noqa: E402
+    QAccessible,
     QDragEnterEvent,
     QDragLeaveEvent,
     QDropEvent,
@@ -912,6 +913,15 @@ def test_content(ui_dir, i18n):
         kinds = [e[0] for e in json.loads(h.getEvents())]
         check(kinds == ["reveal", "copy", "zip", "action", "kdeconnect", "localsend", "remove", "clearAll"],
               f"every ShelfContent button emitted its expected signal ({kinds})")
+        targets = js_val(h, "sendTargets")
+        h.setProperty("sendTargets", {})
+        h.resetEvents()
+        QTest.qWait(40)
+        check(not h.triggerButton("localSendButton") and not h.triggerButton("kdeConnectDeviceButton")
+              and h.triggerButton("copyPathsButton") and h.triggerButton("createZipButton")
+              and [event[0] for event in json.loads(h.getEvents())] == ["copy", "zip"],
+              "Copy Paths and Create ZIP work without sharing tools")
+        h.setProperty("sendTargets", targets)
 
         # Overflowing body + visible status banner must fit within maxHeight without clipping quickActionsRow.
         many_items = [
@@ -1019,7 +1029,9 @@ def _build_main_harness(pkg_dir, home_dir):
     (plasmoid_mod / "Plasmoid.qml").write_text(
         "pragma Singleton\n"
         "import QtQuick\n"
+        "import org.kde.plasma.core as PlasmaCore\n"
         "QtObject {\n"
+        "    property int formFactor: PlasmaCore.Types.Horizontal\n"
         "    property var containment: ({\n"
         "        screenGeometry: Qt.rect(0, 0, 1440, 900),\n"
         "        availableScreenRect: Qt.rect(0, 32, 1440, 868)\n"
@@ -1039,6 +1051,7 @@ def _build_main_harness(pkg_dir, home_dir):
         "import QtQuick\n"
         "import QtQuick.Window\n"
         "import org.kde.plasma.plasmoid\n"
+        "import org.kde.plasma.core as PlasmaCore\n"
         "Window {\n"
         "    width: 300\n"
         "    height: 40\n"
@@ -1046,16 +1059,22 @@ def _build_main_harness(pkg_dir, home_dir):
         "    readonly property QtObject applet: appletItem\n"
         "    readonly property QtObject pocketObj: appletItem.pocketDialog\n"
         "    readonly property QtObject contentObj: appletItem.pocketDialog.content\n"
-        "    readonly property var chip: compactLoader.item ? compactLoader.item.children[0] : null\n"
+        "    readonly property QtObject representation: viewLoader.item\n"
+        "    readonly property var chip: representation ? representation.children[0] : null\n"
         "    MainApplet { id: appletItem }\n"
         "    Loader {\n"
-        "        id: compactLoader\n"
+        "        id: viewLoader\n"
         "        anchors.centerIn: parent\n"
-        "        sourceComponent: appletItem.compactRepresentation\n"
+        "        sourceComponent: appletItem.preferredRepresentation\n"
+        "    }\n"
+        "    function placeOnDesktop(): void {\n"
+        "        Plasmoid.formFactor = PlasmaCore.Types.Planar;\n"
+        "        viewLoader.width = width = 320;\n"
+        "        viewLoader.height = height = 340;\n"
         "    }\n"
         "    function triggerShortcut(): void { Plasmoid.activated(); }\n"
         "    function chipHeight(): real { return chip ? chip.height : -1; }\n"
-        "    function expectedChipHeight(): real { return compactLoader.item ? compactLoader.item.chipHeight : -1; }\n"
+        "    function expectedChipHeight(): real { return representation ? representation.chipHeight : -1; }\n"
         "    function setScreenGeometry(sx: real, sy: real, sw: real, sh: real, ax: real, ay: real, aw: real, ah: real): void {\n"
         "        Plasmoid.containment = {\n"
         "            screenGeometry: Qt.rect(sx, sy, sw, sh),\n"
@@ -1071,6 +1090,106 @@ def _build_main_harness(pkg_dir, home_dir):
     )
     shutil.copy2(main_qml_path, work_pkg / "contents/ui/MainApplet.qml")
     return harness_path, stubs_dir
+
+
+def test_desktop_picker(harness, root, pocket, invocations, home_dir):
+    sample = Path(home_dir) / "first" / "a.txt"
+    sample.parent.mkdir()
+    sample.touch()
+    pocket.requestClose()
+    root.clearAll()
+    QTest.qWait(300)
+    start = len(invocations())
+    harness.placeOnDesktop()
+    harness.requestActivate()
+    QTest.qWait(150)
+    view = harness.property("representation")
+    add = view.findChild(QQuickItem, "addFilesButton")
+    folder = view.findChild(QQuickItem, "addFolderButton")
+    check(bool(add and folder), "Desktop placement shows both buttons directly on the widget")
+    if not add or not folder:
+        return
+    zone = view.findChild(QQuickItem, "emptyDropZone")
+    check(zone.mapToScene(QPointF(0, zone.height())).y() >= harness.height() - 1,
+          "The empty drop target extends to the bottom of the desktop widget")
+    check(len(invocations()) == start, "The empty desktop shelf starts no helpers")
+    device = QTest.createTouchDevice()
+    for button, dialog_name in ((folder, "shelfFolderDialog"), (add, "shelfFilesDialog")):
+        interface = QAccessible.queryAccessibleInterface(button)
+        check(interface and interface.role() == QAccessible.Role.Button
+              and interface.text(QAccessible.Text.Name) == button.property("accessibleName"),
+              f"{button.objectName()} exposes its name and role")
+        point = button.mapToScene(QPointF(button.width() / 2, button.height() / 2)).toPoint()
+        QTest.touchEvent(harness, device).press(0, point, harness).commit()
+        QTest.qWait(50)
+        QTest.touchEvent(harness, device).release(0, point, harness).commit()
+        QTest.qWait(150)
+        dialog = view.findChild(QObject, dialog_name)
+        check(dialog is not None and dialog.property("visible"), f"Touch opens {dialog_name}")
+        if not dialog:
+            return
+        if button == folder:
+            dialog.reject()
+            QTest.qWait(120)
+            check(button.hasActiveFocus() and len(invocations()) == start,
+                  "Cancelling the desktop chooser restores focus without starting a helper")
+        else:
+            dialog.setProperty("selectedFile", QUrl.fromLocalFile(str(sample)))
+            check(dialog.property("selectedFile").toLocalFile() == str(sample), "Desktop chooser selects the file")
+            dialog.done(1)
+    wait_for(lambda: len(js_val(root, "stagedItems")) == 1, "Desktop file selection reaches inspect")
+    wait_for(lambda: ["send-targets"] in invocations()[start:], "Desktop targets are discovered")
+    check(not pocket.property("actuallyOpen"), "Desktop staging discovers actions in place")
+    harness.triggerShortcut()
+    QTest.qWait(160)
+    check(add.hasActiveFocus() and not pocket.property("actuallyOpen"),
+          "Desktop activation focuses the file button in place")
+    point = QPointF(160, 135)
+    urls = [sample.as_uri(), "file:///tmp/second/b.txt", "file:///tmp/third/c.txt"]
+    root.setProperty("configOverride", {"maxItems": 2})
+    check(send_drag_enter(harness, point, urls) and not add.isEnabled(),
+          "Desktop file drag disables the picker")
+    check(send_drop(harness, point, urls), "The desktop shelf accepts local drops")
+    wait_for(lambda: len(js_val(root, "stagedItems")) == 2, "Desktop batch appended", 1.5)
+    check([it["path"] for it in js_val(root, "stagedItems")] == [str(sample), "/tmp/second/b.txt"]
+          and "Shelf limit reached" in root.property("statusMessage") and not pocket.property("actuallyOpen"),
+          "Picking then dropping preserves order, removes duplicates and enforces the configured limit")
+    check(not any(call[0] in ("send-localsend", "send-kdeconnect") for call in invocations()[start:]),
+          "Selecting files never starts a transfer")
+    zip_button = view.findChild(QQuickItem, "createZipButton")
+    check(zip_button.mapToScene(QPointF(0, zip_button.height())).y() <= harness.height() + 0.5,
+          "A short desktop widget keeps its local actions inside the frame")
+
+
+def test_picker_unavailable(pkg_dir, i18n):
+    with tempfile.TemporaryDirectory(prefix="pf-dragshelf-unavailable-") as home_dir:
+        harness_path, stubs_dir = _build_main_harness(pkg_dir, home_dir)
+        # A platform backend may refuse to show a dialog without emitting rejected().
+        (harness_path.parent / "ShelfPicker.qml").write_text(
+            "import QtQuick\nItem { signal finished(var urls); function open(folder: bool): bool { return false; } }",
+            encoding="utf-8",
+        )
+        engine = QQmlApplicationEngine()
+        engine.addImportPath(str(stubs_dir))
+        engine.rootContext().setContextObject(i18n)
+        engine.load(QUrl.fromLocalFile(str(harness_path)))
+        harness = engine.rootObjects()[0]
+        root = harness.property("applet")
+        pocket = harness.property("pocketObj")
+        pocket.open(True)
+        wait_for(lambda: pocket.property("focusWanted"), "Fallback test pocket accepts focus")
+        content = harness.property("contentObj")
+        button = content.findChild(QQuickItem, "addFilesButton")
+        button.forceActiveFocus(Qt.TabFocusReason)
+        QTest.keyClick(pocket, Qt.Key_Return)
+        QTest.qWait(120)
+        check(button.isEnabled() and root.property("statusError") and "Drag" in root.property("statusMessage"),
+              "A chooser that cannot open releases its button and offers the drag fallback")
+        check(pocket.handleDragEnter(True), "Local drag entry still works after the chooser fails")
+        pocket.handleDragLeave()
+        pocket.requestClose()
+        harness.deleteLater()
+        QCoreApplication.sendPostedEvents(harness, QEvent.DeferredDelete)
 
 
 def test_end_to_end(pkg_dir, i18n):
@@ -1323,6 +1442,7 @@ def test_end_to_end(pkg_dir, i18n):
                 f"over-limit drop reports shelf limit status ({root.property('statusMessage')!r})",
             )
 
+            test_desktop_picker(harness, root, pocket, invocations, home_dir)
             harness.deleteLater()
             QCoreApplication.sendPostedEvents(harness, QEvent.DeferredDelete)
             del eng
@@ -1587,6 +1707,18 @@ def test_real_helper_integration(pkg_dir, helper_path, i18n):
                 check([i["path"] for i in items] == [str(mixed_file), str(photo), str(other)]
                       and items[-1]["isDir"], "Real picker selections preserve escaping, order and a single folder entry")
 
+                add.forceActiveFocus(Qt.TabFocusReason)
+                QTest.keyClick(pocket, Qt.Key_Return)
+                QTest.qWait(120)
+                check(content.property("picking") and not pocket.handleDragEnter(True)
+                      and not root.handleChipDragEnter(True), "An open picker rejects new drags on both surfaces")
+                pocket.requestClose()
+                QTest.qWait(450)
+                check(not pocket.isVisible() and not content.property("picking")
+                      and not content.findChild(QObject, "shelfFilesDialog")
+                      and js_val(root, "stagedItems") == items,
+                      "Closing the shelf discards the chooser without reopening or changing the batch")
+
             harness.deleteLater()
             QCoreApplication.sendPostedEvents(harness, QEvent.DeferredDelete)
             del eng
@@ -1606,6 +1738,7 @@ def main():
     ui_dir = pkg_dir / "contents/ui"
     try:
         app = QGuiApplication(sys.argv[:1])
+        QAccessible.setActive(True)
         QIcon.setThemeSearchPaths(["/usr/share/icons"])
         QIcon.setThemeName("breeze")
         i18n = I18n()
@@ -1616,6 +1749,7 @@ def main():
         test_config(pkg_dir, i18n)
         test_end_to_end(pkg_dir, i18n)
         test_real_helper_integration(pkg_dir, helper_path, i18n)
+        test_picker_unavailable(pkg_dir, i18n)
         del app
     finally:
         if tmp_stage is not None:

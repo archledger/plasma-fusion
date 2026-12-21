@@ -147,6 +147,12 @@ FocusScope {
 
     Keys.onEscapePressed: content.closeRequested()
 
+    function focusPicker(): void {
+        if (canPick) {
+            addFiles.forceActiveFocus(Qt.ShortcutFocusReason);
+        }
+    }
+
     function finishPicking(urls: var): void {
         const button = pickerButton;
         if (!button) {
@@ -168,11 +174,23 @@ FocusScope {
         id: pickerLoader
         active: content.picking
         source: "ShelfPicker.qml"
-        onLoaded: item.open(content.pickerButton === addFolder)
+        function failed(): void {
+            // A synchronous load can fail while the picking binding is still evaluating.
+            Qt.callLater(() => {
+                if (content.picking) {
+                    content.pickerFailed();
+                    content.finishPicking([]);
+                }
+            });
+        }
+        onLoaded: {
+            if (!item.open(content.pickerButton === addFolder)) {
+                failed();
+            }
+        }
         onStatusChanged: {
             if (status === Loader.Error) {
-                content.pickerFailed();
-                content.finishPicking([]);
+                failed();
             }
         }
     }
@@ -378,6 +396,7 @@ FocusScope {
     ColumnLayout {
         id: mainColumn
         width: content.width
+        height: content.height
         spacing: content.metrics.px(10)
 
         // Exact height of non-scrolling siblings + ColumnLayout gaps when items are staged.
@@ -479,7 +498,7 @@ FocusScope {
                 Layout.minimumHeight: 44
                 iconName: "folder-open-symbolic"
                 label: i18nc("@action:button", "Add folder…")
-                accessibleName: i18nc("@action:button", "Add a folder to Drag Shelf")
+                accessibleName: i18nc("@action:button", "Add folder to Drag Shelf")
                 buttonEnabled: content.canPick
                 onClicked: if (content.canPick) content.pickerButton = addFolder
             }
@@ -524,6 +543,7 @@ FocusScope {
             visible: !content.hasItems
             implicitHeight: Math.max(content.metrics.px(116), emptyCol.implicitHeight + content.metrics.px(24))
             Layout.fillWidth: true
+            Layout.fillHeight: true
             Layout.preferredHeight: implicitHeight
             radius: 12
             color: content.dragHovering ? accent.soft(0.18) : content.rowFill
@@ -649,6 +669,7 @@ FocusScope {
             id: bodyScroller
             visible: content.hasItems
             Layout.fillWidth: true
+            Layout.fillHeight: true
             Layout.preferredHeight: Math.min(
                 bodyCol.implicitHeight,
                 Math.max(0, content.maxHeight - mainColumn.fixedSectionsHeight)

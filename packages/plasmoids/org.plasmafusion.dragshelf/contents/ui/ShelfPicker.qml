@@ -9,9 +9,10 @@ Item {
     id: picker
     signal finished(var urls)
 
-    function open(folder: bool): void {
+    function open(folder: bool): bool {
         const dialog = folder ? folders : files;
         dialog.open();
+        return dialog.visible;
     }
 
     function uri(url: url): string {
