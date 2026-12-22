@@ -35,7 +35,10 @@ from render import I18n
 _scenario_config_dir = None
 _scenario_runtime_dir = None
 if len(sys.argv) == 3 and sys.argv[2] in ("desktop-layout-workspace-dwindle", "desktop-layout-regressions",
-                                          "workspace-set-ack"):
+                                          "workspace-set-ack", "workspace-set-review",
+                                          "workspace-set-review-transient", "workspace-set-review-full",
+                                          "workspace-set-retry", "workspace-set-retry-transient",
+                                          "workspace-set-retry-full"):
     _scenario_config_dir = TemporaryDirectory(prefix="fusion-workspace-dwindle-")
     os.environ["XDG_CONFIG_HOME"] = _scenario_config_dir.name
     _scenario_runtime_dir = TemporaryDirectory(prefix="fusion-workspace-runtime-")
@@ -403,6 +406,750 @@ if len(sys.argv) == 3 and sys.argv[2] == "workspace-set-ack":
     if failures:
         sys.exit("\n".join("FAIL: " + f for f in failures))
     print("workspace-set-ack: ok")
+    sys.exit(0)
+
+REVIEW_LANES = {"workspace-set-review": "stock", "workspace-set-review-transient": "transient",
+                "workspace-set-review-full": "full"}
+if len(sys.argv) == 3 and sys.argv[2] in REVIEW_LANES:
+    # Reviews end to end on a stock KWin, on one with the transient tiling facade alone and on a
+    # simulated Full one: the real helper asks and reads, the real script answers, and no
+    # window, desktop, tiling state, pending Open or file may change on the way.
+    scenario = sys.argv[2]
+    lane = REVIEW_LANES[scenario]
+    before = len(messages)
+    loader = importlib.machinery.SourceFileLoader(
+        "plasma_fusion_workspace_set", os.path.join(repo, "packages", "workspacesets", "plasma-fusion-workspace-set"))
+    helper = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+    sys.modules[loader.name] = helper
+    loader.exec_module(helper)
+    config_home = Path(os.environ["XDG_CONFIG_HOME"])
+    runtime = Path(os.environ["XDG_RUNTIME_DIR"])
+    env = {"HOME": str(config_home), "XDG_CONFIG_HOME": str(config_home), "XDG_DATA_HOME": str(config_home),
+           "XDG_DATA_DIRS": str(config_home), "XDG_RUNTIME_DIR": str(runtime)}
+    # Saved layouts tile only where this KWin can tile them: Dwindle with the width control,
+    # Columns with per-workspace layouts as well.
+    (config_home / "plasmafusion-layouts.ini").write_text("[DesktopLayouts]\ndesk-2=dwindle\ndesk-3=columns\n",
+                                                          encoding="utf-8")
+    review_component = QQmlComponent(engine, QUrl.fromLocalFile(os.path.join(here, "workspace-sets-review-harness.qml")))
+    harness = review_component.createWithInitialProperties({"lane": lane})
+    if harness is None or harness.property("problem") or harness.property("script") is None:
+        sys.exit(f"FAIL {scenario}: " + (harness.property("problem") if harness is not None
+                                         else "; ".join(e.toString() for e in review_component.errors())))
+    script = harness.property("script")
+    check(bool(script.property("nativeWriter")) == (lane != "stock"),
+          f"{scenario}: the script runs {'without' if lane == 'stock' else 'with'} the native facade")
+
+    def settle(ms):
+        QTimer.singleShot(ms, app.quit)
+        app.exec()
+
+    def tiler_state():
+        QMetaObject.invokeMethod(harness, "takeTiler")
+        return json.loads(harness.property("lastTiler") or "{}")
+
+    caps = tiler_state()
+    check([caps.get("canResizeWidth"), caps.get("canPlaceWorkspaceLayouts")]
+          == {"stock": [False, False], "transient": [True, False], "full": [True, True]}[lane]
+          and caps.get("layouts") == ["floating", "dwindle", "columns"],
+          f"{scenario}: the tiler's engines and saved layouts, got {caps}")
+
+    invoked = []
+    # How the stand-in kglobalaccel runs the review action: at all, how often, after how long.
+    kwin = {"answering": True, "times": 1, "delay": 0.0}
+    raw_replies = []
+
+    def kwin_shortcut(name, _env):
+        # The actions run at once rather than through kglobalaccel; with answering off the
+        # script is one from before reviews, which has no such action to run.
+        invoked.append(name)
+        if name == helper.SHORTCUT_REVIEW and kwin["answering"]:
+            time.sleep(kwin["delay"])
+            for _ in range(kwin["times"]):
+                QMetaObject.invokeMethod(harness, "review")
+                ipc = runtime / helper.REVIEW_FILE
+                raw_replies.append(ipc.read_bytes() if ipc.exists() else b"")
+        elif name == helper.SHORTCUT_APPLY:
+            QMetaObject.invokeMethod(harness, "apply")
+        return True
+
+    helper.invoke_kwin_shortcut = kwin_shortcut
+
+    class NoLaunch:
+        def __getattr__(self, name):
+            raise AssertionError(f"a review reached subprocess.{name}")
+
+    def files_of(root):
+        return {p.relative_to(root).as_posix(): p.read_bytes() for p in sorted(root.rglob("*"))
+                if p.is_file() and p.name != helper.REVIEW_LOCK}
+
+    def snapshot():
+        QMetaObject.invokeMethod(harness, "takeSnapshot")
+        return json.loads(harness.property("lastSnapshot")), files_of(config_home), files_of(runtime)
+
+    specs = ("org.kde.kate.desktop@left:1:DP-1", "org.kde.kate.desktop@right:1:DP-1",
+             "org.kde.kate.desktop@left:1:eDP-1", "org.kde.kate.desktop@right:2:HDMI-9",
+             "org.kde.kate.desktop@left:4:DP-1", "org.kde.kate.desktop@right:2:DP-1",
+             "org.kde.kate.desktop@left:3:DP-1")
+    ws = helper.validate_workspace_set({"name": "Desk", "id": "desk", "apps": [helper.parse_app_spec(s) for s in specs]})
+    # The same slot twice, once on any display and once on DP-1.
+    any_ws = helper.validate_workspace_set({"name": "Any", "id": "any", "apps": [
+        helper.parse_app_spec("org.kde.kate.desktop@left:1"), helper.parse_app_spec("org.kde.kate.desktop@left:1:DP-1")]})
+
+    def review(label, which=ws):
+        state, config_files, runtime_files = snapshot()
+        raw_replies.clear()
+        real_subprocess, helper.subprocess = helper.subprocess, NoLaunch()
+        try:
+            result, reason = helper.review_in_kwin(which, env)
+        finally:
+            helper.subprocess = real_subprocess
+        state_after, config_after, runtime_after = snapshot()
+        changed = sorted(k for k in state if state[k] != state_after[k])
+        check(not changed, f"{scenario} {label}: the review changed {changed}: {state} -> {state_after}")
+        check(config_after == config_files, f"{scenario} {label}: the review changed no config file")
+        check(runtime_after == runtime_files, f"{scenario} {label}: the review left nothing in the runtime directory")
+        lock = runtime / helper.REVIEW_LOCK
+        check(not lock.exists() or lock.stat().st_size == 0, f"{scenario} {label}: the lock file stays empty")
+        text = json.dumps(result).encode() + b"".join(raw_replies)
+        check(b"secret-notes" not in text and b"0b9d8c1e" not in text,
+              f"{scenario} {label}: no window title or id leaves KWin")
+        return result, reason
+
+    def kept_reviews():
+        QMetaObject.invokeMethod(harness, "takeReviews")
+        return json.loads(harness.property("lastReviews") or "[]")
+
+    def latest_review():
+        kept = kept_reviews()
+        return kept[-1] if kept else {}
+
+    def where(slot):
+        return [[c["display"], c["desktop"], c["x"], c["y"], c["width"], c["height"], c["state"]]
+                for c in slot["candidates"]]
+
+    def window_id(n):
+        return "{0b9d8c1e-5a2f-4c3b-9e7d-00000000000%d}" % n
+
+    def tiling(slots, indices):
+        return [slots[i]["target"]["tiling"] for i in indices] if len(slots) > max(indices) else None
+
+    settle(1300)
+    result, reason = review("distinct")
+    check(result is not None, f"{scenario}: the review is answered, got {reason}")
+    slots = result["slots"] if result else []
+    check([s["status"] for s in slots]
+          == ["elsewhere", "elsewhere", "placed", "unavailable", "unavailable", "elsewhere", "elsewhere"],
+          f"{scenario}: slot statuses, got {[s['status'] for s in slots]}")
+    if len(slots) == 7:
+        others = [["DP-1", 2, 0, 0, 100, 100, "fullscreen"], ["DP-1", None, 50, 50, 50, 50, "multi-desktop"],
+                  ["DP-1", 2, 0, 50, 50, 50, "held"]]
+        expected = [["eDP-1", 1, 50, 0, 50, 100, "movable"], *others, ["DP-1", 1, 0, 0, 25, 100, "tiled"],
+                    ["DP-1", 1, 25, 0, 25, 50, "keep-above"]]
+        for index in (0, 1, 3, 4, 5, 6):
+            check(where(slots[index]) == expected, f"{scenario}: slot {index} offers {where(slots[index])}")
+        handles = [c["handle"] for c in slots[0]["candidates"]]
+        check(all(handles[i] for i in (0, 4)) and not any(handles[i] for i in (1, 2, 3, 5)),
+              f"{scenario}: only the movable and the tiled window get handles, got {handles}")
+        for index in (1, 5, 6):
+            check([c["handle"] for c in slots[index]["candidates"]] == handles,
+                  f"{scenario}: a window keeps its handle across slots")
+        for index in (3, 4):
+            check(not any(c["handle"] for c in slots[index]["candidates"]),
+                  f"{scenario}: an unavailable slot hands out nothing")
+        check([[s["target"]["displayAvailable"], s["target"]["desktopAvailable"]] for s in slots[2:5]]
+              == [[True, True], [False, True], [True, False]], f"{scenario}: missing display and desktop are told apart")
+        # Desktop 2 saves Dwindle and desktop 3 Columns; desktop 1 floats.
+        check(tiling(slots, (0, 1, 2, 5, 6))
+              == {"stock": [False] * 5, "transient": [False, False, False, True, False],
+                  "full": [False, False, False, True, True]}[lane],
+              f"{scenario}: saved layouts tile only where this KWin can, got {tiling(slots, (0, 1, 2, 5, 6))}")
+        check(slots[2]["candidates"] == [], f"{scenario}: the placed slot, on the 1.5 scale display, offers nothing")
+        latest = latest_review()
+        check(latest.get("token") == result["token"] and latest.get("setId") == "desk",
+              f"{scenario}: KWin keeps the review it answered")
+        check(latest.get("handles") == {handles[0]: window_id(2), handles[4]: window_id(7)},
+              f"{scenario}: the handles name the movable and the tiled window in KWin only, got {latest.get('handles')}")
+
+    harness.setProperty("arrangement", "identical")
+    settle(300)
+    result, reason = review("identical")
+    slots = result["slots"] if result else []
+    check(len(slots) == 7 and [c["state"] for c in slots[0]["candidates"]]
+          == ["indistinguishable", "fullscreen", "multi-desktop", "held", "indistinguishable", "keep-above"]
+          and not any(c["handle"] for s in slots for c in s["candidates"]),
+          f"{scenario}: two editors at one place are offered without handles, got {slots[:1]}")
+    check(latest_review().get("handles") == {}, f"{scenario}: KWin keeps no handle for them")
+
+    # The editor on DP-1 comes first in stacking order: the slot on any display takes the other.
+    harness.setProperty("arrangement", "displays")
+    settle(300)
+    result, reason = review("displays", any_ws)
+    slots = result["slots"] if result else []
+    check([s["status"] for s in slots] == ["placed", "placed"],
+          f"{scenario}: a slot naming DP-1 keeps the window on DP-1, got {[s['status'] for s in slots]}")
+
+    # An Open of the same set, still waiting for its launches: its slots are Waiting.
+    harness.setProperty("arrangement", "distinct")
+    settle(300)
+    _matched, acked, _missing = helper.apply_plan_in_kwin(ws, False, env)
+    check(acked, f"{scenario}: the Open was acknowledged")
+    result, reason = review("waiting")
+    slots = result["slots"] if result else []
+    check([s["status"] for s in slots]
+          == ["waiting", "waiting", "placed", "unavailable", "unavailable", "waiting", "waiting"],
+          f"{scenario}: slots of a pending Open wait, got {[s['status'] for s in slots]}")
+    check(not any(c["handle"] for s in slots for c in s["candidates"]), f"{scenario}: nothing to choose while waiting")
+
+    for _ in range(3):
+        last, _reason = review("repeat")
+    kept = kept_reviews()
+    check(0 < len(kept) <= 4 and last is not None and kept[-1]["token"] == last["token"],
+          f"{scenario}: KWin keeps the newest few reviews, got {len(kept)}")
+
+    if lane != "stock":
+        # Tile Workspace on DP-1, desktop 1, activity act-1.
+        harness.setProperty("arrangement", "session")
+        settle(300)
+        QMetaObject.invokeMethod(harness, "tileWorkspace")
+        settle(400)
+        state = tiler_state()
+        if lane == "transient":
+            # A session for that view alone: it tiles there, not on eDP-1 or in another
+            # activity; a slot on any display sees it.
+            check(state.get("active") and [state.get("output"), state.get("desktop"), state.get("activity")]
+                  == ["DP-1", "desk-1", "act-1"] and state.get("layouts") == ["floating", "dwindle", "columns"],
+                  f"{scenario}: the session runs on DP-1, desk-1, act-1, got {state}")
+            here, away = [True, True, False], [False, False, False]
+        else:
+            # Full saves the layout for the whole desktop: every display and activity tiles it.
+            check(not state.get("active") and state.get("layouts") == ["master-stack", "dwindle", "columns"],
+                  f"{scenario}: Tile Workspace saves desktop 1's layout, got {state}")
+            here, away = [True, True, True], [True, True, True]
+        result, reason = review("tiled")
+        slots = result["slots"] if result else []
+        check(tiling(slots, (0, 1, 2)) == here, f"{scenario}: tiling after Tile Workspace, got {tiling(slots, (0, 1, 2))}")
+        result, reason = review("tiled, any display", any_ws)
+        slots = result["slots"] if result else []
+        check(tiling(slots, (0, 1)) == [True, True], f"{scenario}: a slot on any display sees it")
+        harness.setProperty("activity", "act-2")
+        settle(300)
+        result, reason = review("another activity")
+        slots = result["slots"] if result else []
+        check(tiling(slots, (0, 1, 2)) == away, f"{scenario}: tiling in act-2, got {tiling(slots, (0, 1, 2))}")
+        print(f"{scenario}: the tiler in act-2: {tiler_state()}")
+        harness.setProperty("activity", "act-1")
+        settle(300)
+
+    if lane == "stock":
+        ipc = runtime / helper.REVIEW_FILE
+
+        def request(nonce, ttl_ms):
+            expires = int(time.time() * 1000) + ttl_ms
+            payload = helper.review_payload(ws, helper.review_apps(ws, env), nonce, expires)
+            helper.write_ipc_section(ipc, "Review", {"Nonce": nonce, "Payload": payload})
+            return expires
+
+        def section():
+            return helper.read_ipc_sections(ipc).get("Review", {}) if ipc.exists() else None
+
+        # The action runs three times for one request: one review, one answer.
+        kept_before = [r["token"] for r in kept_reviews()]
+        kwin["times"] = 3
+        result, reason = review("invoked three times")
+        kwin["times"] = 1
+        kept = kept_reviews()
+        check(result is not None and [r["token"] for r in kept] == (kept_before + [result["token"]])[-4:],
+              f"{scenario}: a repeated invocation adds one review and evicts no other, got {len(kept)} after "
+              f"{len(kept_before)}")
+        check(len(raw_replies) == 3 and raw_replies[0] != b"" and raw_replies.count(raw_replies[0]) == 3,
+              f"{scenario}: the repeated invocations leave the first answer as it was")
+
+        # KWin runs the action only after the request expired: no answer, no review, a timeout.
+        kept_before = [r["token"] for r in kept_reviews()]
+        kwin["delay"] = 1.1
+        result, reason = review("invoked late")
+        kwin["delay"] = 0.0
+        check(result is None and reason == "timeout", f"{scenario}: an expired request is not answered, got {reason}")
+        check([r["token"] for r in kept_reviews()] == kept_before, f"{scenario}: an expired request adds no review")
+        # It runs once more after the helper removed the request: nothing comes back.
+        QMetaObject.invokeMethod(harness, "review")
+        check(not ipc.exists() and [r["token"] for r in kept_reviews()] == kept_before,
+              f"{scenario}: an invocation after the helper gave up writes nothing")
+        # Asked again, the review is answered once.
+        result, reason = review("retried")
+        check(result is not None and [r["token"] for r in kept_reviews()] == (kept_before + [result["token"]])[-4:],
+              f"{scenario}: the retried review adds one review, got {reason}")
+
+        # The request expires while KWin reads the windows: it is not answered.
+        kept_before = [r["token"] for r in kept_reviews()]
+        request("1" * 24, 600)
+        harness.setProperty("stallMs", 900)
+        started = time.monotonic()
+        QMetaObject.invokeMethod(harness, "review")
+        stalled = time.monotonic() - started
+        check(stalled >= 0.85, f"{scenario}: the work area read stalled the review, took {stalled:.2f}s")
+        check("Reply" not in (section() or {}) and [r["token"] for r in kept_reviews()] == kept_before,
+              f"{scenario}: a request that expired during the review gets no answer and no review")
+        ipc.unlink()
+
+        # Whether KWin's settings reread a request file of the size and modification time of the
+        # file it last wrote. Either way it may answer only the request the file holds.
+        expires = request("2" * 24, 800)
+        QMetaObject.invokeMethod(harness, "review")
+        check((section() or {}).get("ReplyNonce") == "2" * 24, f"{scenario}: a fresh request is answered")
+        reply_stat = ipc.stat()
+        reply_bytes = ipc.read_bytes()
+
+        def forge(nonce, mtime_ns):
+            lines = []
+            for line in reply_bytes.split(b"\n"):
+                if line.startswith(b"Nonce=") or line.startswith(b"Payload="):
+                    line = line.replace(b"2" * 24, nonce.encode())
+                if line.startswith(b"Payload="):
+                    line = line.replace(str(expires).encode(), str(int(time.time() * 1000) + 800).encode())
+                lines.append(line)
+            data = b"\n".join(lines)
+            check(len(data) == len(reply_bytes), f"{scenario}: the forged request has the size of the answer")
+            ipc.write_bytes(data)
+            os.utime(ipc, ns=(reply_stat.st_atime_ns, mtime_ns))
+            return data
+
+        outcomes = {}
+        for label, nonce, mtime_ns in (("same size and time", "3" * 24, reply_stat.st_mtime_ns),
+                                       ("same size, a second later", "4" * 24, reply_stat.st_mtime_ns + 1_000_000_000)):
+            kept_before = [r["token"] for r in kept_reviews()]
+            written = forge(nonce, mtime_ns)
+            QMetaObject.invokeMethod(harness, "review")
+            after = section() or {}
+            kept = kept_reviews()
+            if after.get("ReplyNonce") == nonce:
+                outcomes[label] = "reread and answered"
+                check(len(kept) > 0 and kept[-1].get("nonce") == nonce and kept[-1]["token"] not in kept_before,
+                      f"{scenario} {label}: the answer is the file's own request's")
+            elif ipc.read_bytes() == written and [r["token"] for r in kept] == kept_before:
+                outcomes[label] = "kept its old reading and wrote nothing"
+            else:
+                outcomes[label] = "wrote something else"
+                check(False, f"{scenario} {label}: KWin answered another request: {after}")
+        check(outcomes.get("same size, a second later") == "reread and answered",
+              f"{scenario}: a newer request file is read, got {outcomes}")
+        print(f"{scenario}: settings cache experiment: {outcomes}")
+
+        # Answered, then removed by the helper, then invoked again while still fresh.
+        kept_before = [r["token"] for r in kept_reviews()]
+        ipc.unlink()
+        QMetaObject.invokeMethod(harness, "review")
+        check(not ipc.exists() and [r["token"] for r in kept_reviews()] == kept_before,
+              f"{scenario}: an invocation after the request was removed writes nothing")
+
+    # A script from before reviews never answers, and nothing moves.
+    kwin["answering"] = False
+    result, reason = review("no answer")
+    check(result is None and reason == "timeout", f"{scenario}: an older script means unavailable, got {reason}")
+    check(invoked.count(helper.SHORTCUT_APPLY) == 1 and helper.SHORTCUT_CAPTURE not in invoked
+          and set(invoked) <= {helper.SHORTCUT_REVIEW, helper.SHORTCUT_APPLY},
+          f"{scenario}: a review invokes the review action alone, got {invoked}")
+    check(not harness.property("problem"), f"{scenario}: {harness.property('problem')}")
+
+    harness.deleteLater()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    app.processEvents()
+    thrown = [m for m in messages[before:] if "TypeError" in m or "ReferenceError" in m]
+    check(not thrown, f"{scenario}: the script went without a throw, got {thrown}")
+    if failures:
+        sys.exit("\n".join("FAIL: " + f for f in failures))
+    print(f"{scenario}: ok")
+    sys.exit(0)
+
+RETRY_LANES = {"workspace-set-retry": "stock", "workspace-set-retry-transient": "transient",
+               "workspace-set-retry-full": "full"}
+if len(sys.argv) == 3 and sys.argv[2] in RETRY_LANES:
+    # Retries end to end: the real helper sends the moves and launches chosen from a review,
+    # the real script checks each against the live state and carries out only those that still
+    # hold. A declined choice, a timeout or an older script changes nothing; a move changes the
+    # chosen window alone; a launch is approved for the helper to start and held, and nothing
+    # is armed to move the window that later arrives.
+    scenario = sys.argv[2]
+    lane = RETRY_LANES[scenario]
+    before = len(messages)
+    loader = importlib.machinery.SourceFileLoader(
+        "plasma_fusion_workspace_set", os.path.join(repo, "packages", "workspacesets", "plasma-fusion-workspace-set"))
+    helper = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+    sys.modules[loader.name] = helper
+    loader.exec_module(helper)
+    config_home = Path(os.environ["XDG_CONFIG_HOME"])
+    runtime = Path(os.environ["XDG_RUNTIME_DIR"])
+    env = {"HOME": str(config_home), "XDG_CONFIG_HOME": str(config_home), "XDG_DATA_HOME": str(config_home),
+           "XDG_DATA_DIRS": str(config_home), "XDG_RUNTIME_DIR": str(runtime)}
+    (config_home / "plasmafusion-layouts.ini").write_text("[DesktopLayouts]\ndesk-2=dwindle\ndesk-3=columns\n",
+                                                          encoding="utf-8")
+    retry_component = QQmlComponent(engine, QUrl.fromLocalFile(os.path.join(here, "workspace-sets-review-harness.qml")))
+    harness = retry_component.createWithInitialProperties({"lane": lane})
+    if harness is None or harness.property("problem") or harness.property("script") is None:
+        sys.exit(f"FAIL {scenario}: " + (harness.property("problem") if harness is not None
+                                         else "; ".join(e.toString() for e in retry_component.errors())))
+
+    def settle(ms):
+        QTimer.singleShot(ms, app.quit)
+        app.exec()
+
+    def call(name):
+        QMetaObject.invokeMethod(harness, name)
+
+    edits = [0]
+
+    def edit(**change):
+        edits[0] += 1
+        harness.setProperty("edit", json.dumps(dict(change, seq=edits[0])))
+        settle(300)
+
+    def restore():
+        call("arrange")
+        settle(300)
+
+    invoked = []
+    kwin = {"answering": True, "delay": 0.0}
+    raw_replies = []
+
+    def kwin_shortcut(name, _env):
+        invoked.append(name)
+        if name in (helper.SHORTCUT_REVIEW, helper.SHORTCUT_RETRY) and kwin["answering"]:
+            time.sleep(kwin["delay"])
+            review_action = name == helper.SHORTCUT_REVIEW
+            call("review" if review_action else "retry")
+            ipc = runtime / (helper.REVIEW_FILE if review_action else helper.RETRY_FILE)
+            raw_replies.append(ipc.read_bytes() if ipc.exists() else b"")
+        elif name == helper.SHORTCUT_APPLY:
+            call("apply")
+        return True
+
+    helper.invoke_kwin_shortcut = kwin_shortcut
+
+    class NoLaunch:
+        def __getattr__(self, name):
+            raise AssertionError(f"a retry exchange reached subprocess.{name}")
+
+    def files_of(root):
+        return {p.relative_to(root).as_posix(): p.read_bytes() for p in sorted(root.rglob("*"))
+                if p.is_file() and p.name not in (helper.REVIEW_LOCK, helper.RETRY_LOCK)}
+
+    def snapshot():
+        call("takeSnapshot")
+        return json.loads(harness.property("lastSnapshot")), files_of(config_home), files_of(runtime)
+
+    def tiler_state():
+        call("takeTiler")
+        return json.loads(harness.property("lastTiler") or "{}")
+
+    def window_id(n):
+        return "{0b9d8c1e-5a2f-4c3b-9e7d-00000000000%d}" % n
+
+    def frame_of(n):
+        state, _config, _runtime = snapshot()
+        found = [w for w in state["windows"] if w["id"] == window_id(n)]
+        return [found[0]["frame"], found[0]["output"], found[0]["desktops"]] if found else None
+
+    specs = ("org.kde.kate.desktop@left:1:DP-1", "org.kde.kate.desktop@right:1:DP-1",
+             "org.kde.dolphin.desktop@left:1:eDP-1", "org.kde.kate.desktop@left:2:DP-1")
+    rws = helper.validate_workspace_set({"name": "Desk", "id": "desk", "apps": [helper.parse_app_spec(s) for s in specs]})
+
+    def review(which=rws):
+        result, reason = helper.review_in_kwin(which, env)
+        check(result is not None, f"{scenario}: the review is answered, got {reason}")
+        check("act-1" not in json.dumps(result) and "act-2" not in json.dumps(result),
+              f"{scenario}: no activity leaves KWin")
+        return result or {"token": "", "slots": []}
+
+    def switch_activity(name):
+        harness.setProperty("activity", name)
+        settle(200)
+
+    def handles():
+        call("takeReviews")
+        kept = json.loads(harness.property("lastReviews") or "[]")
+        latest = kept[-1]["handles"] if kept else {}
+        return {int(window[len(window_id(0)) - 2:-1]): handle for handle, window in latest.items()}
+
+    def outcome(index, action, result, reason=None):
+        return {"index": index, "action": action, "outcome": result, "reason": reason}
+
+    def retry(label, token, moves=(), launches=(), which=rws, changes=()):
+        """One retry through the helper. Only the windows numbered in `changes` may change, and
+        only where they are; nothing else may, and nothing is left in the runtime directory."""
+        state, config_files, runtime_files = snapshot()
+        raw_replies.clear()
+        real_subprocess, helper.subprocess = helper.subprocess, NoLaunch()
+        try:
+            results, reason = helper.retry_in_kwin(which, token, list(moves), list(launches), env)
+        finally:
+            helper.subprocess = real_subprocess
+        state_after, config_after, runtime_after = snapshot()
+        rest = {k: v for k, v in state.items() if k not in ("windows", "sentTo")}
+        rest_after = {k: v for k, v in state_after.items() if k not in ("windows", "sentTo")}
+        changed = sorted(k for k in rest if rest[k] != rest_after.get(k))
+        check(not changed, f"{scenario} {label}: the retry changed {changed}: {rest} -> {rest_after}")
+        check(changes or state["sentTo"] == state_after["sentTo"], f"{scenario} {label}: no window went to another display")
+        moved = {window_id(n) for n in changes}
+        where = ("frame", "requested", "output", "desktops")
+        check(len(state["windows"]) == len(state_after["windows"]), f"{scenario} {label}: the same windows")
+        for w0, w1 in zip(state["windows"], state_after["windows"]):
+            keep = [k for k in w0 if w0["id"] not in moved or k not in where]
+            check({k: w0[k] for k in keep} == {k: w1[k] for k in keep},
+                  f"{scenario} {label}: window {w0['id'][-3:]} changed: {w0} -> {w1}")
+        check(config_after == config_files, f"{scenario} {label}: the retry changed no config file")
+        check(runtime_after == runtime_files, f"{scenario} {label}: the retry left nothing in the runtime directory")
+        text = json.dumps(results).encode() + b"".join(raw_replies)
+        check(b"secret-notes" not in text and b"0b9d8c1e" not in text and b"act-1" not in text and b"act-2" not in text,
+              f"{scenario} {label}: no window title, window id or activity leaves KWin")
+        return results, reason
+
+    settle(1300)
+    first = review()
+    token = first["token"]
+    check([s["status"] for s in first["slots"]] == ["elsewhere", "elsewhere", "missing", "elsewhere"],
+          f"{scenario}: slot statuses, got {[s['status'] for s in first['slots']]}")
+    check([s["target"]["tiling"] for s in first["slots"]]
+          == {"stock": [False] * 4, "transient": [False, False, False, True], "full": [False, False, False, True]}[lane],
+          f"{scenario}: only desktop 2's saved Dwindle tiles, where this KWin can")
+    h = handles()
+    check(set(h) == {1, 2, 7}, f"{scenario}: the two plain editors and the tiled one have handles, got {sorted(h)}")
+    first_move = (0, h.get(1, ""))
+
+    # Each change between the review and the retry declines the move and changes nothing.
+    for label, change, reason in (
+        ("moved by hand", {"frame": [1950, 10, 600, 700]}, "window-changed"),
+        ("full screen", {"fullScreen": True}, "fullscreen"),
+        ("minimized", {"minimized": True}, "minimized"),
+        ("kept above", {"keepAbove": True}, "keep-above"),
+        ("held by a rule", {"moveable": False}, "held"),
+        ("on every desktop", {"onAllDesktops": True}, "window-changed"),
+        ("taken by tiling", {"tile": {"transient": True}}, "tiling"),
+        # It is on eDP-1 and its slot on DP-1: KWin must say it may leave its display.
+        ("cannot leave its display", {"moveableAcrossScreens": False}, "held"),
+        ("may or may not leave its display", {"moveableAcrossScreens": None}, "held"),
+        ("maximized, cannot leave its display", {"maximizeMode": 3, "moveableAcrossScreens": False}, "held"),
+        ("joined another activity", {"activities": ["act-1", "act-2"]}, "window-changed"),
+    ):
+        edit(window=0, set=change)
+        results, why = retry(label, token, [first_move])
+        check(results == [outcome(0, "move", "declined", reason)], f"{scenario} {label}: got {results or why}")
+        restore()
+
+    # In another activity the choices made in this one apply to nothing: windows on every
+    # activity stay, and the missing app does not start.
+    switch_activity("act-2")
+    results, why = retry("another activity", token, [first_move], [2])
+    check(results == [outcome(0, "move", "declined", "activity-changed"), outcome(2, "launch", "declined", "activity-changed")],
+          f"{scenario}: a review from another activity, got {results or why}")
+    switch_activity("act-1")
+
+    results, why = retry("a tiled window", token, [(0, h.get(7, ""))])
+    check(results == [outcome(0, "move", "declined", "tiling")], f"{scenario}: a tiled window stays, got {results or why}")
+    results, why = retry("a handle for another slot", token, [(2, h.get(1, ""))])
+    check(results == [outcome(2, "move", "declined", "not-offered")], f"{scenario}: got {results or why}")
+
+    # The saved display is gone: no other display stands in for it.
+    edit(screens=["eDP-1"])
+    results, why = retry("display gone", token, [(1, h.get(2, ""))])
+    check(results == [outcome(1, "move", "declined", "unavailable")], f"{scenario}: display gone, got {results or why}")
+    edit(screens=["DP-1", "eDP-1"])
+
+    if lane != "stock":
+        results, why = retry("a slot that tiles", token, [(3, h.get(1, ""))])
+        check(results == [outcome(3, "move", "declined", "tiling")], f"{scenario}: no move into tiling, got {results or why}")
+        check(tiler_state().get("layouts") == ["floating", "dwindle", "columns"], f"{scenario}: no layout changed")
+
+    resaved = helper.validate_workspace_set({"name": "Desk", "id": "desk", "apps": [
+        helper.parse_app_spec(s) for s in (*specs[:3], "org.kde.kate.desktop@right:2:DP-1")]})
+    results, why = retry("set saved again", token, [first_move], [2], which=resaved)
+    check(results == [outcome(0, "move", "declined", "set-changed"), outcome(2, "launch", "declined", "set-changed")],
+          f"{scenario}: a set saved again since the review, got {results or why}")
+    results, why = retry("unknown review", "f" * 24, [first_move], [2])
+    check(results == [outcome(0, "move", "declined", "expired"), outcome(2, "launch", "declined", "expired")],
+          f"{scenario}: an unknown review, got {results or why}")
+
+    # An Open of the set waits for its apps: neither a move nor a launch for its slots.
+    _matched, acked, _missing = helper.apply_plan_in_kwin(rws, False, env)
+    check(acked, f"{scenario}: the Open was acknowledged")
+    results, why = retry("pending open", token, [first_move], [2])
+    check(results == [outcome(0, "move", "declined", "waiting"), outcome(2, "launch", "declined", "waiting")],
+          f"{scenario}: a pending Open, got {results or why}")
+    call("clearPending")
+
+    # KWin runs the action only after the request expired: no answer, no change, no hold.
+    kwin["delay"] = 1.1
+    results, why = retry("too late", token, [first_move], [2])
+    kwin["delay"] = 0.0
+    check(results is None and why == "timeout", f"{scenario}: an expired request is not carried out, got {results or why}")
+
+    # A slow read during an active retry must leave no reply or phantom hold.
+    harness.setProperty("retryStallMs", 1100)
+    results, why = retry("expiry during launch assessment", token, [], [2])
+    harness.setProperty("retryStallMs", 0)
+    call("takeRetries")
+    check(results is None and why == "timeout" and not json.loads(harness.property("lastRetries"))["launches"],
+          f"{scenario}: no late approval or hold after a slow window read")
+    # Both decisions need a fresh view. Approval must not read it again after the expiry check.
+    results, why = retry("single view", token, [], [0])
+    one_view = harness.property("retryAreaReads")
+    check(results == [outcome(0, "launch", "declined", "not-offered")] and one_view > 0,
+          f"{scenario}: measured the live window read for a launch, got {results or why}, {one_view} area reads")
+
+    # A launch is approved once and then held; nothing waits to move the app's window.
+    results, why = retry("launch", token, [], [2])
+    check(results == [outcome(2, "launch", "approved")], f"{scenario}: the missing app may start, got {results or why}")
+    check(harness.property("retryAreaReads") == one_view,
+          f"{scenario}: approval reused the checked view ({one_view} reads, got {harness.property('retryAreaReads')})")
+    approved = [results]
+    results, why = retry("launch again", token, [], [2])
+    check(results == [outcome(2, "launch", "declined", "waiting")], f"{scenario}: no second launch, got {results or why}")
+    approved.append(results)
+    launch_count_for_pending = sum(r == [outcome(2, "launch", "approved")] for r in approved[1:])
+    check(launch_count_for_pending == 0, f"{scenario}: launch_count_for_pending == 0")
+    check([s["status"] for s in review()["slots"]][2] == "waiting", f"{scenario}: the slot waits for its app")
+    switch_activity("act-2")
+    check([s["status"] for s in review()["slots"]][2] == "missing", f"{scenario}: the launch is held in its own activity only")
+    switch_activity("act-1")
+    edit(add=["org.kde.dolphin", 9, "eDP-1", 1, 2000, 100, 500, 400])
+    settle(300)
+    check(frame_of(9) == [[2000, 100, 500, 400], "eDP-1", ["desk-1"]], f"{scenario}: the app's window stays where it opened")
+    results, why = retry("the app arrived", token, [], [2])
+    check(results == [outcome(2, "launch", "declined", "not-missing")], f"{scenario}: got {results or why}")
+    arrived = review()["slots"]
+    check(arrived[2]["status"] == "elsewhere" and arrived[2]["candidates"][0]["handle"],
+          f"{scenario}: the arrived window is offered for a move, not moved, got {arrived[2]}")
+
+    # Two editors, one slot each: those two windows move, nothing else.
+    results, why = retry("two editors", token, [(0, h.get(1, "")), (1, h.get(2, ""))], changes=(1, 2))
+    check(results == [outcome(0, "move", "moved"), outcome(1, "move", "moved")], f"{scenario}: got {results or why}")
+    check([frame_of(1), frame_of(2)] == [[[0, 0, 960, 1044], "DP-1", ["desk-1"]], [[960, 0, 960, 1044], "DP-1", ["desk-1"]]],
+          f"{scenario}: each editor in its slot, got {[frame_of(1), frame_of(2)]}")
+    results, why = retry("the same again", token, [(0, h.get(1, "")), (1, h.get(2, ""))])
+    check(results == [outcome(0, "move", "declined", "placed"), outcome(1, "move", "declined", "placed")],
+          f"{scenario}: a repeated request moves nothing more, got {results or why}")
+    check([s["status"] for s in review()["slots"]][:2] == ["placed", "placed"], f"{scenario}: both slots placed")
+
+    # Minimized in its slot, a window neither places it nor can be chosen.
+    edit(window=0, set={"minimized": True})
+    hidden = review()["slots"][0]
+    check(hidden["status"] == "elsewhere" and 1 not in handles()
+          and any(c["state"] == "minimized" and c["handle"] is None for c in hidden["candidates"]),
+          f"{scenario}: a minimized window is listed without a handle, got {hidden}")
+    edit(window=0, set={"minimized": False})
+    check([s["status"] for s in review()["slots"]][:2] == ["placed", "placed"], f"{scenario}: placed again once restored")
+
+    # A closed window's handle passes to no other window, not even one in the same place.
+    edit(add=["org.kde.kate", 11, "DP-1", 1, 100, 100, 500, 500])
+    fresh = review()
+    late = handles().get(11, "")
+    check(late != "", f"{scenario}: the new editor is offered for desktop 2's slot")
+    if lane == "stock":
+        # A window that may not leave its display still moves on it, here to desktop 2.
+        edit(window=9, set={"moveableAcrossScreens": False})
+        fresh = review()
+        late = handles().get(11, "")
+        results, why = retry("stays on its display", fresh["token"], [(3, late)], changes=(11,))
+        check(results == [outcome(3, "move", "moved")], f"{scenario}: a move on the window's own display, got {results or why}")
+        check(frame_of(11) == [[0, 0, 960, 1044], "DP-1", ["desk-2"]], f"{scenario}: in its slot, got {frame_of(11)}")
+    # The harness's ninth and tenth windows are the dolphin and this editor.
+    edit(close=9)
+    edit(add=["org.kde.kate", 12, "DP-1", 1, 100, 100, 500, 500])
+    results, why = retry("closed window", fresh["token"], [(3, late)])
+    check(results == [outcome(3, "move", "declined", "window-gone")], f"{scenario}: got {results or why}")
+
+    if lane == "transient":
+        # A tiling session on DP-1, desktop 1: its slots tile, so nothing moves into them.
+        harness.setProperty("arrangement", "session")
+        settle(300)
+        call("tileWorkspace")
+        settle(400)
+        session_review = review()
+        check([s["target"]["tiling"] for s in session_review["slots"]][:2] == [True, True],
+              f"{scenario}: the session's view tiles")
+        # The session's master fills the left slot; the plain editor is offered for the right one.
+        check([s["status"] for s in session_review["slots"]][:2] == ["placed", "elsewhere"],
+              f"{scenario}: the session's slots, got {[s['status'] for s in session_review['slots']]}")
+        results, why = retry("tiling session", session_review["token"], [(1, handles().get(1, ""))])
+        check(results == [outcome(1, "move", "declined", "tiling")], f"{scenario}: got {results or why}")
+
+    call("takeRetries")
+    kept = json.loads(harness.property("lastRetries") or "{}")
+    check(0 < len(kept.get("answered", [])) <= 4 and len(kept.get("launches", [])) == 1,
+          f"{scenario}: KWin keeps a few answered requests and the one launch it held, got {kept}")
+
+    # Two slots of one app, both launched: the first window to arrive ends one wait, and once
+    # it is moved into the left slot the right one still waits, so no third launch is approved.
+    edit(close=8)  # the dolphin that arrived earlier
+    pair = helper.validate_workspace_set({"name": "Pair", "id": "pair", "apps": [helper.parse_app_spec(s) for s in (
+        "org.kde.dolphin.desktop@left:1:eDP-1", "org.kde.dolphin.desktop@right:1:eDP-1")]})
+
+    def pair_statuses():
+        return [s["status"] for s in review(pair)["slots"]]
+
+    # KWin keeps the newest 4 reviews: this one stays among them until the third launch.
+    first_pair = review(pair)
+    pair_token = first_pair["token"]
+    check([s["status"] for s in first_pair["slots"]] == ["missing", "missing"], f"{scenario}: both of the pair's slots are missing")
+    results, why = retry("the pair launched", pair_token, [], [0, 1], which=pair)
+    check(results == [outcome(0, "launch", "approved"), outcome(1, "launch", "approved")], f"{scenario}: got {results or why}")
+    now_pair = pair_statuses()
+    check(now_pair == ["waiting", "waiting"], f"{scenario}: both wait, got {now_pair}")
+    edit(add=["org.kde.dolphin", 13, "eDP-1", 1, 2600, 100, 400, 300])
+    arrived = review(pair)
+    check([s["status"] for s in arrived["slots"]] == ["elsewhere", "waiting"],
+          f"{scenario}: one arrival ends one wait, got {[s['status'] for s in arrived['slots']]}")
+    results, why = retry("the arrival moved", arrived["token"], [(0, handles().get(13, ""))], which=pair, changes=(13,))
+    check(results == [outcome(0, "move", "moved")], f"{scenario}: got {results or why}")
+    now_pair = pair_statuses()
+    check(now_pair == ["placed", "waiting"], f"{scenario}: placed on the left, the right still waits, got {now_pair}")
+    results, why = retry("a third launch", pair_token, [], [0, 1], which=pair)
+    check(results == [outcome(0, "launch", "declined", "placed"), outcome(1, "launch", "declined", "waiting")],
+          f"{scenario}: no third launch, got {results or why}")
+    edit(add=["org.kde.dolphin", 14, "eDP-1", 1, 2600, 100, 400, 300])
+    now_pair = pair_statuses()
+    check(now_pair == ["placed", "elsewhere"], f"{scenario}: the second arrival ends the other wait, got {now_pair}")
+    edit(close=12)  # the second arrival (window 14)
+    now_pair = pair_statuses()
+    check(now_pair == ["placed", "missing"], f"{scenario}: closing an arrival cannot revive its wait, got {now_pair}")
+    call("takeRetries")
+    check(len(json.loads(harness.property("lastRetries") or "{}").get("launches", [])) == 3,
+          f"{scenario}: three launches held in all")
+
+    # Three earlier approvals still count. The second batch has room for nine of ten apps.
+    # Reaching the limit must not remove a hold from a different set.
+    earlier = json.loads(harness.property("lastRetries"))["launches"]
+    for size, available in ((12, 12), (10, 9)):
+        batch = helper.validate_workspace_set({
+            "name": f"Batch {size}", "id": f"batch-{size}",
+            "apps": [helper.parse_app_spec(f"batch-{size}-{i}.desktop@left:1:eDP-1") for i in range(size)],
+        })
+        batch_token = review(batch)["token"]
+        results, why = retry("fill launch holds", batch_token, [], range(size), which=batch)
+        expected = [outcome(i, "launch", "approved") for i in range(available)]
+        if size > available:
+            expected.append(outcome(available, "launch", "declined", "launch-limit"))
+        check(results == expected, f"{scenario}: launch capacity, got {results or why}")
+    call("takeRetries")
+    holds = json.loads(harness.property("lastRetries"))["launches"]
+    check(len(holds) == 24 and holds[:len(earlier)] == earlier, f"{scenario}: earlier holds survive a full batch")
+
+    # A script from before retries never answers, and nothing changes.
+    kwin["answering"] = False
+    results, why = retry("no answer", token, [first_move], [2])
+    check(results is None and why == "timeout", f"{scenario}: an older script means unavailable, got {why}")
+    check(helper.SHORTCUT_CAPTURE not in invoked
+          and set(invoked) <= {helper.SHORTCUT_REVIEW, helper.SHORTCUT_RETRY, helper.SHORTCUT_APPLY},
+          f"{scenario}: only the review, retry and one Open action, got {sorted(set(invoked))}")
+    check(not harness.property("problem"), f"{scenario}: {harness.property('problem')}")
+
+    harness.deleteLater()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    app.processEvents()
+    thrown = [m for m in messages[before:] if "TypeError" in m or "ReferenceError" in m]
+    check(not thrown, f"{scenario}: the script went without a throw, got {thrown}")
+    if failures:
+        sys.exit("\n".join("FAIL: " + f for f in failures))
+    print(f"{scenario}: ok")
     sys.exit(0)
 
 if len(sys.argv) == 3 and sys.argv[2].startswith("desktop-layout-"):
@@ -948,4 +1695,10 @@ if failures:
     sys.exit(1)
 subprocess.run([sys.executable, __file__, packages_kwin, "desktop-layout"], timeout=130, check=True)
 subprocess.run([sys.executable, __file__, packages_kwin, "workspace-set-ack"], timeout=60, check=True)
+subprocess.run([sys.executable, __file__, packages_kwin, "workspace-set-review"], timeout=60, check=True)
+subprocess.run([sys.executable, __file__, packages_kwin, "workspace-set-review-transient"], timeout=60, check=True)
+subprocess.run([sys.executable, __file__, packages_kwin, "workspace-set-review-full"], timeout=60, check=True)
+subprocess.run([sys.executable, __file__, packages_kwin, "workspace-set-retry"], timeout=90, check=True)
+subprocess.run([sys.executable, __file__, packages_kwin, "workspace-set-retry-transient"], timeout=90, check=True)
+subprocess.run([sys.executable, __file__, packages_kwin, "workspace-set-retry-full"], timeout=90, check=True)
 print("tiling_lifecycle_test.py: ok")

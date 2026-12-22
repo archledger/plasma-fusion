@@ -13,8 +13,9 @@ import "../code/launcher.js" as Launcher
 import "../code/commands.js" as Commands
 
 // KRunner results (merged RunnerModel) as 48 px rows grouped by category, preceded by matched
-// Fusion Quick Actions / Quick Keys when present. Row and header heights, text and the paddings
-// next to it follow the user's text size; icons keep their size.
+// Fusion Quick Actions / Quick Keys when present, with a Review and Retry row after each that
+// opens a saved workspace set. Row and header heights, text and the paddings next to it follow
+// the user's text size; icons keep their size.
 // The last row hands the query to the full KRunner (all its plugins, web shortcuts too), as
 // Kickoff does when its own results end: Down past the last result, then Enter, or a click.
 ListView {
@@ -24,7 +25,13 @@ ListView {
     property FusionMetrics metrics
     property var launcher
     property var commandMatches: []
-    readonly property var normalizedCommands: Commands.toSequence(commandMatches, Commands.MAX_COMMAND_RESULTS) || []
+    // BuiltinActionText's map, for the Review and Retry rows' text.
+    property var localizedActions: ({})
+    // The primary rows (at most MAX_COMMAND_RESULTS, as matchCommands ranks them), then, after
+    // that cap, each saved set's own Review and Retry row directly after its row.
+    readonly property var normalizedCommands: Commands.withWorkspaceReviews(
+        Commands.toSequence(commandMatches, Commands.MAX_COMMAND_RESULTS) || [],
+        launcher ? launcher.workspaceSets : [], localizedActions)
     readonly property int commandCount: normalizedCommands.length
     readonly property int totalCount: commandCount + count
     property int commandIndex: -1
@@ -118,13 +125,32 @@ ListView {
             handoffCurrent = true;
             keyboardNavigation = true;
             pointerActive = false;
+            showEnd();
+        }
+    }
+
+    // The top of the list, the command rows' header included, and its end, the hand-off row.
+    // ListView's positionViewAt*() do nothing while there are no KRunner rows (no model), and
+    // the command rows alone can be taller than the list.
+    function showTop(): void {
+        if (count > 0) {
+            positionViewAtBeginning();
+        } else {
+            contentY = originY;
+        }
+    }
+
+    function showEnd(): void {
+        if (count > 0) {
             positionViewAtEnd();
+        } else {
+            contentY = originY + Math.max(0, contentHeight - height);
         }
     }
 
     function ensureCommandVisible(idx: int): void {
         if (idx <= 0 || commandCount === 0) {
-            positionViewAtBeginning();
+            showTop();
             return;
         }
         const rowPitch = metrics.px(48) + metrics.px(2);

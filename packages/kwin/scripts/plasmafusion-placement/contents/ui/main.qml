@@ -158,8 +158,36 @@ Item {
         category: "Capture"
     }
 
+    // A review asks and is answered in the private runtime directory, never in the config files.
+    Settings {
+        id: wsReviewSettings
+
+        location: {
+            const dir = String(StandardPaths.writableLocation(StandardPaths.RuntimeLocation) || "");
+            return dir !== "" ? dir + "/plasmafusion-workspacesets-review.ini" : "";
+        }
+        category: "Review"
+    }
+
+    // A retry likewise, in a file of its own: a script with reviews alone never sees one.
+    Settings {
+        id: wsRetrySettings
+
+        location: {
+            const dir = String(StandardPaths.writableLocation(StandardPaths.RuntimeLocation) || "");
+            return dir !== "" ? dir + "/plasmafusion-workspacesets-retry.ini" : "";
+        }
+        category: "Retry"
+    }
+
     // Armed Named Workspace Set placement plans awaiting newly opened windows.
     property var pendingWorkspaceSets: []
+    // Recent reviews (WorkspaceSets.reviewSet sessions): their handles name windows only here.
+    property var workspaceSetReviews: []
+    // Retry requests already answered ({nonce, expiresAtMs}), and the launches retries approved
+    // (WorkspaceSets.holdLaunch): a held slot waits for its app and gets no second launch.
+    property var workspaceSetRetries: []
+    property var workspaceSetLaunches: []
 
     function wsEnsureDesktop(oneBasedIndex, plan) {
         if (going) {
@@ -395,6 +423,257 @@ Item {
         }
         wsApplySettings.setValue("AckNonce", plan.nonce);
         wsApplySettings.sync();
+    }
+
+    // What a review reads (WorkspaceSets.reviewSet): the windows Open with reuse would consider,
+    // the displays, desktops and their tiling, the pending Opens and the launches retries hold.
+    // Reads only.
+    function wsReviewView() {
+        const screens = Workspace.screens || [];
+        const desktops = Workspace.desktops || [];
+        const curActivity = String(Workspace.currentActivity || "");
+        const desktopIndex = d => desktops.findIndex(live => Tiling.desktopMatches(live, d)) + 1;
+        const windows = [];
+        const stack = Workspace.stackingOrder || [];
+        for (let i = 0; i < stack.length; ++i) {
+            const w = stack[i];
+            if (!Tiling.alive(w) || !w.normalWindow || w.transient || w.modal
+                    || w.specialWindow || w.skipTaskbar || w.skipSwitcher
+                    || !WorkspaceSets.isOnActivity(w.activities, curActivity)) {
+                continue;
+            }
+            windows.push({
+                key: String(w.internalId),
+                identities: WorkspaceSets.windowIdentities(
+                    String(w.resourceClass || ""),
+                    String(w.desktopFileName || ""),
+                    String(w.resourceName || "")
+                ),
+                display: w.output ? String(w.output.name || "") : "",
+                desktops: (w.desktops || []).map(desktopIndex).filter(n => n > 0),
+                allDesktops: !!w.onAllDesktops,
+                // Compared by a retry only; never part of a reply.
+                activities: Array.from(w.activities || [], a => String(a)),
+                fullScreen: !!w.fullScreen,
+                keepAbove: !!w.keepAbove,
+                held: !w.moveable || !w.resizeable,
+                // Whether KWin lets it go to another display; unknown counts as no.
+                acrossScreens: w.moveableAcrossScreens === true,
+                tiled: !!w.tile || tiler.manages(w) || tiler.workspaceDwindleOwns(w),
+                minimized: !!w.minimized,
+                frame: frameRect(w),
+                area: Workspace.clientArea(Workspace.MaximizeArea, w),
+            });
+        }
+        return {
+            activity: curActivity,
+            displays: screens.map(s => String(s.name)),
+            desktopCount: desktops.length,
+            // Whether windows placed there now would be tiled: the desktop's saved layout, when
+            // this KWin can tile it, or a session or layout live on that display in this
+            // activity. A slot without a display asks about every display.
+            tilingFor: (display, oneBased) => {
+                const desktop = desktops[oneBased - 1];
+                if (!desktop) {
+                    return false;
+                }
+                if (WorkspaceSets.layoutTiles(desktopLayout(String(desktop.id)), tiler.canResizeWidth,
+                                              tiler.canPlaceWorkspaceDwindle)) {
+                    return true;
+                }
+                const outputs = display === "" ? screens : [WorkspaceSets.namedScreen(screens, display)];
+                return outputs.some(output => {
+                    if (!output) {
+                        return false;
+                    }
+                    return (tiler.session.active && Tiling.sameView(tiler.session, desktop, curActivity, output))
+                        || tiler.isWorkspaceViewTiled(String(desktop.id), curActivity, String(output.name));
+                });
+            },
+            pending: pendingWorkspaceSets,
+            launches: workspaceSetLaunches,
+            areaFor: (display, oneBased) => {
+                const output = WorkspaceSets.namedScreen(screens, display);
+                const desktop = desktops[oneBased - 1];
+                return output && desktop ? Workspace.clientArea(Workspace.MaximizeArea, output, desktop) : null;
+            },
+            windows: windows,
+        };
+    }
+
+    // A separate action from Apply: a script from before reviews would place every window a
+    // review names. Answers a fresh request whose nonce its payload repeats, once: invoking the
+    // action again for the same request adds no review.
+    function reviewWorkspaceSetFromIpc() {
+        if (going || String(wsReviewSettings.location || "") === "") {
+            return;
+        }
+        const now = Date.now();
+        wsReviewSettings.sync();
+        const nonce = String(wsReviewSettings.value("Nonce", "") || "").trim();
+        const rawPayload = wsReviewSettings.value("Payload", "");
+        const plan = WorkspaceSets.parsePlan(typeof rawPayload === "string" ? rawPayload : "");
+        if (!plan || nonce === "" || plan.nonce !== nonce || WorkspaceSets.isExpired(plan, now)
+                || WorkspaceSets.reviewAnswered(workspaceSetReviews, nonce)) {
+            return;
+        }
+        const review = WorkspaceSets.reviewSet(plan, wsReviewView(), now, WorkspaceSets.randomHex);
+        // The helper stops waiting when the request expires and then removes it; an answer
+        // written later would leave the request behind.
+        if (!review || WorkspaceSets.isExpired(plan, Date.now())) {
+            return;
+        }
+        workspaceSetLaunches = review.launches;
+        workspaceSetReviews = WorkspaceSets.keepReview(workspaceSetReviews, review.session, now);
+        wsReviewSettings.setValue("Reply", JSON.stringify(review.reply));
+        wsReviewSettings.setValue("ReplyNonce", nonce);
+        wsReviewSettings.sync();
+    }
+
+    // A retry can be the first observation of a launch too. Assess each fresh view once.
+    function wsRetryView(plan) {
+        const view = wsReviewView();
+        view.assessment = WorkspaceSets.assessSet(plan, view, Date.now());
+        workspaceSetLaunches = view.assessment.launches;
+        return view;
+    }
+
+    function wsWindowByKey(key) {
+        const stack = Workspace.stackingOrder || [];
+        for (let i = 0; i < stack.length; ++i) {
+            if (Tiling.alive(stack[i]) && String(stack[i].internalId) === key) {
+                return stack[i];
+            }
+        }
+        return null;
+    }
+
+    // Moves the one window a retry chose (WorkspaceSets.checkMove) into its slot, on the saved
+    // display and desktop as they are: never another display or a new desktop, and no change to
+    // tiling or to any other window. Returns {outcome, reason}: "moved" once the window is seen
+    // in the slot, "requested" while its client has yet to follow, or "declined" with the reason,
+    // before anything changes, when the display or desktop is gone or KWin does not say the
+    // window may leave its display for the slot's.
+    function wsRetryMove(w, rule, check) {
+        const output = WorkspaceSets.namedScreen(Workspace.screens || [], check.display);
+        const desktop = (Workspace.desktops || [])[check.desktop - 1];
+        if (!output || !desktop) {
+            return { outcome: "declined", reason: "unavailable" };
+        }
+        // Read live, as checkMove's view did: a window KWin does not say may leave its display
+        // (or on no known display) goes to no other one, and nothing about it changes.
+        const crossing = !w.output || String(w.output.name || "") !== check.display;
+        if (crossing && w.moveableAcrossScreens !== true) {
+            return { outcome: "declined", reason: "held" };
+        }
+        // As Open places a window: memory and automatic tiling leave the new geometry alone
+        // while it settles, and one late resize by the client is put back.
+        const key = String(w.internalId);
+        const watch = watched[key];
+        const now = Date.now();
+        if (watch) {
+            watch.settleSkip = true;
+            watch.wsPlaced = true;
+            watch.autotileOnSettle = false;
+            watch.quietUntil = now + quietMillis;
+            watch.wsGuardRect = check.rect;
+            watch.wsGuardUntil = now + quietMillis;
+            watch.wsGuardReapplied = false;
+        }
+        w.desktops = [desktop];
+        if (w.output !== output && typeof Workspace.sendClientToScreen === "function") {
+            Workspace.sendClientToScreen(w, output);
+        }
+        if (w.maximizeMode !== 0 && typeof w.setMaximize === "function") {
+            w.setMaximize(false, false);
+        }
+        w.frameGeometry = Qt.rect(check.rect.x, check.rect.y, check.rect.width, check.rect.height);
+        const view = wsReviewView();
+        const seen = view.windows.find(v => v.key === key);
+        const placed = seen && WorkspaceSets.isPlacedAt(seen, rule, check.display, view);
+        return { outcome: placed ? "moved" : "requested", reason: "" };
+    }
+
+    // A fourth action: a script with reviews alone ignores a retry. Carries out only the moves
+    // and launches chosen from a live review of the same set, each checked against the windows
+    // as they are just before it, and answers each request once and only while it is unexpired,
+    // so the helper launches only what an answer it read in time approves.
+    function retryWorkspaceSetFromIpc() {
+        if (going || String(wsRetrySettings.location || "") === "") {
+            return;
+        }
+        const now = Date.now();
+        wsRetrySettings.sync();
+        const nonce = String(wsRetrySettings.value("Nonce", "") || "").trim();
+        const rawPayload = wsRetrySettings.value("Payload", "");
+        const request = WorkspaceSets.parseRetry(typeof rawPayload === "string" ? rawPayload : "");
+        if (!request || nonce === "" || request.plan.nonce !== nonce || WorkspaceSets.isExpired(request.plan, now)
+                || WorkspaceSets.reviewAnswered(workspaceSetRetries, nonce)) {
+            return;
+        }
+        // Remembered before anything happens, as reviews are: invoking the action again for
+        // this request changes nothing more.
+        workspaceSetRetries = WorkspaceSets.keepReview(workspaceSetRetries,
+                                                       { nonce: nonce, expiresAtMs: request.plan.expiresAtMs }, now);
+        workspaceSetLaunches = WorkspaceSets.keepLaunches(workspaceSetLaunches, now);
+        const plan = request.plan;
+        const found = WorkspaceSets.retrySession(workspaceSetReviews, request, now);
+        // A choice made after the helper stopped waiting would be one it never hears of, and one
+        // made after the review expired one it no longer stands for.
+        const refusal = () => {
+            const at = Date.now();
+            return found.reason
+                || (WorkspaceSets.isExpired(plan, at) || !(found.session.expiresAtMs > at) ? "expired" : "");
+        };
+        const results = [];
+        for (const move of request.moves) {
+            let reason = refusal();
+            let outcome = "declined";
+            if (reason === "") {
+                const check = WorkspaceSets.checkMove(found.session, plan, wsRetryView(plan), move, Date.now());
+                // Reading the windows can take a while: the request must still be current after.
+                reason = check.reason || refusal();
+                const w = reason === "" ? wsWindowByKey(check.key) : null;
+                if (w) {
+                    const done = wsRetryMove(w, plan.rules[move.index], check);
+                    outcome = done.outcome;
+                    reason = done.reason;
+                } else if (reason === "") {
+                    reason = "window-gone";
+                }
+            }
+            results.push({ index: move.index, action: "move", outcome: reason === "" ? outcome : "declined",
+                           reason: reason === "" ? null : reason });
+        }
+        const approved = [];
+        for (const index of request.launches) {
+            let reason = refusal();
+            if (reason === "") {
+                const view = wsRetryView(plan);
+                reason = WorkspaceSets.checkLaunch(found.session, plan, view, index,
+                                                   Date.now(), approved.length).reason || refusal();
+                if (reason === "") {
+                    approved.push({ index: index, view: view });
+                }
+            }
+            results.push({ index: index, action: "launch", outcome: reason === "" ? "approved" : "declined",
+                           reason: reason === "" ? null : reason });
+        }
+        // Use the checked snapshots. Reading every window again could outlast the
+        // request or treat a new arrival as a window known before the approval.
+        let launches = workspaceSetLaunches;
+        for (const approval of approved) {
+            launches = WorkspaceSets.holdLaunch(launches, plan, approval.index, approval.view, Date.now());
+        }
+        const reply = JSON.stringify({ results: results });
+        // Publish neither the reply nor the new holds after the request expires.
+        if (WorkspaceSets.isExpired(plan, Date.now())) {
+            return;
+        }
+        workspaceSetLaunches = launches;
+        wsRetrySettings.setValue("Reply", reply);
+        wsRetrySettings.setValue("ReplyNonce", nonce);
+        wsRetrySettings.sync();
     }
 
     function captureWorkspaceSetToIpc() {
@@ -7071,6 +7350,18 @@ Item {
         sequence: ""
         onActivated: root.captureWorkspaceSetToIpc()
     }
+    ShortcutHandler {
+        name: "Plasma Fusion: Review Workspace Set"
+        text: i18nd("plasmafusion", "Review a Plasma Fusion workspace set without changing any window")
+        sequence: ""
+        onActivated: root.reviewWorkspaceSetFromIpc()
+    }
+    ShortcutHandler {
+        name: "Plasma Fusion: Retry Workspace Set"
+        text: i18nd("plasmafusion", "Move or start only the windows chosen in a Plasma Fusion workspace set review")
+        sequence: ""
+        onActivated: root.retryWorkspaceSetFromIpc()
+    }
 
     // What the bars' layout controls are told about tiling (LayoutProvider.qml). Capable on the
     // native verdict alone: the writer accepted the registration (nativeWriter stays true only
@@ -7150,6 +7441,9 @@ Item {
         optionsConnections.target = null;
         pruneLayoutsTimer.stop();
         pendingWorkspaceSets = [];
+        workspaceSetReviews = [];
+        workspaceSetRetries = [];
+        workspaceSetLaunches = [];
         layoutProvider.retire();
         for (const key in watched) {
             disconnectHandlers(watched[key]);

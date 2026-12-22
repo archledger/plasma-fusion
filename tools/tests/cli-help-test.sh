@@ -264,7 +264,7 @@ check "workspace-sets --bogus writes error to stderr" test -s "$STDERR"
 run_cli workspace-sets --help --bogus
 check "workspace-sets --help --bogus exits 2 outside session" test "$RC" = 2
 check "workspace-sets --help --bogus writes error to stderr" test -s "$STDERR"
-for act in list show save open remove; do
+for act in list show save open review retry remove; do
   run_cli workspace-sets "$act" --help
   check "workspace-sets $act --help exits 0 outside session" test "$RC" = 0
   check "workspace-sets $act --help has empty stderr" test ! -s "$STDERR"

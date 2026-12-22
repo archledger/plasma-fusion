@@ -531,6 +531,7 @@ FocusScope {
             metrics: sheet.metrics
             launcher: sheet.launcher
             commandMatches: sheet.commandMatches
+            localizedActions: actionText.localizedMap
             model: sheet.launcher && sheet.searching && sheet.launcher.runnerModel.count > 0 ? sheet.launcher.runnerModel.modelForRow(0) : null
             onExitTop: search.forceActiveFocus()
             onTyped: text => {

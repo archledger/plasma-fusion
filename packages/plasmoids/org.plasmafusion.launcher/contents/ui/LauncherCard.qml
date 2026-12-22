@@ -1035,6 +1035,7 @@ FocusScope {
             metrics: card.metrics
             launcher: card.launcher
             commandMatches: card.commandMatches
+            localizedActions: actionText.localizedMap
             model: card.launcher && card.launcher.runnerModel.count > 0 ? card.launcher.runnerModel.modelForRow(0) : null
             onCountChanged: {
                 if (card.launcher && typeof card.launcher["noteResults"] === "function") {

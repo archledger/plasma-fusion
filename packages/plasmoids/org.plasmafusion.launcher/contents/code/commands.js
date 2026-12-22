@@ -181,6 +181,36 @@ var WORKSPACE_SET_HELPER = "plasma-fusion-workspace-set";
 var HELPER_DIRS_SH = "\"$HOME/.local/libexec/plasma-fusion\" /usr/local/libexec/plasma-fusion "
     + "/usr/libexec/plasma-fusion /usr/lib/plasma-fusion /run/current-system/sw/libexec/plasma-fusion";
 
+// Review and Retry (docs/parts/shell-launcher.md): the helper's `review --json` and
+// `retry --json` formats (docs/parts/apppairs.md). Handles and tokens stay in this window's
+// memory and in the helper's arguments; nothing here logs them.
+var WORKSPACE_REVIEW_TOKEN_RE = /^[0-9a-f]{24}$/;
+var WORKSPACE_REVIEW_HANDLE_RE = /^[0-9a-f]{16}$/;
+// KWin's reply is at most 64 KiB; the helper adds the saved desktop IDs.
+var MAX_WORKSPACE_REVIEW_RESULT = 256 * 1024;
+var MAX_WORKSPACE_SLOTS = 12;
+var MAX_WORKSPACE_REVIEW_CANDIDATES = 8;
+var MAX_WORKSPACE_DESKTOP = 25;
+// KWin checks the review's 2 minutes at each choice; a retry sent this close to the end would
+// race it, so the window treats the review as expired this much earlier.
+var WORKSPACE_REVIEW_MARGIN_MS = 3000;
+var WORKSPACE_REVIEW_STATUSES = ["placed", "elsewhere", "waiting", "missing", "unavailable"];
+var WORKSPACE_REVIEW_STATES = ["movable", "tiled", "fullscreen", "multi-desktop", "keep-above", "held", "minimized",
+    "indistinguishable", "ambiguous"];
+var WORKSPACE_REVIEW_UNAVAILABLE = ["transport", "kwin", "timeout", "reply"];
+var WORKSPACE_RETRY_COMMON_REASONS = ["expired", "set-changed", "activity-changed", "not-offered", "placed", "waiting",
+    "unavailable"];
+var WORKSPACE_RETRY_REASONS = {
+    move: WORKSPACE_RETRY_COMMON_REASONS.concat(["window-gone", "window-changed", "tiling", "minimized", "fullscreen",
+        "multi-desktop", "keep-above", "held", "indistinguishable", "ambiguous"]),
+    launch: WORKSPACE_RETRY_COMMON_REASONS.concat(["not-missing", "launch-limit"]),
+};
+// The outcomes the helper reports: it turns KWin's launch approval into requested or failed.
+var WORKSPACE_RETRY_OUTCOMES = {
+    move: ["moved", "requested", "declined"],
+    launch: ["requested", "declined", "failed"],
+};
+
 // Lower case without accents so diacritic queries still match built-in actions.
 function fold(text) {
     var s = String(text === undefined || text === null ? "" : text).toLowerCase();
@@ -734,6 +764,377 @@ function parseWorkspaceSetResult(code, raw) {
     return result;
 }
 
+// `plasma-fusion-workspace-set review <id> --json`: read-only, launches and moves nothing.
+function workspaceReviewCommand(rawId) {
+    if (typeof rawId !== "string" || !WORKSPACE_SET_ID_RE.test(rawId)) {
+        return "";
+    }
+    return workspaceHelperCommand("review", [rawId, "--json"]);
+}
+
+// The helper found in HELPER_DIRS, run with `subcommand` and `args` as positional arguments.
+// Every argument is validated by the caller to [A-Za-z0-9._=-] and goes in single quotes.
+function workspaceHelperCommand(subcommand, args) {
+    var quoted = [];
+    for (var i = 0; i < args.length; ++i) {
+        if (!/^[A-Za-z0-9._=-]+$/.test(args[i])) {
+            return "";
+        }
+        quoted.push("'" + args[i] + "'");
+    }
+    return "sh -c 'for d in " + HELPER_DIRS_SH + "; do "
+        + "h=\"$d/" + WORKSPACE_SET_HELPER + "\"; [ -x \"$h\" ] || continue; "
+        + "exec \"$h\" " + subcommand + " \"$@\"; done; exit 127' "
+        + WORKSPACE_SET_HELPER + " " + quoted.join(" ");
+}
+
+function isPlainObject(value) {
+    return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function hasExactKeys(value, keys) {
+    if (!isPlainObject(value)) {
+        return false;
+    }
+    var own = Object.keys(value);
+    if (own.length !== keys.length) {
+        return false;
+    }
+    for (var i = 0; i < keys.length; ++i) {
+        if (!Object.prototype.hasOwnProperty.call(value, keys[i])) {
+            return false;
+        }
+    }
+    return true;
+}
+
+function isIntBetween(value, lo, hi) {
+    return typeof value === "number" && Number.isInteger(value) && value >= lo && value <= hi;
+}
+
+function isDisplayName(value) {
+    // A fresh RegExp: the shared one is global, and test() would keep its lastIndex.
+    return typeof value === "string" && value.length <= 64
+        && !/[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/.test(value);
+}
+
+function cleanReviewCandidate(raw, status, seen) {
+    if (!hasExactKeys(raw, ["handle", "display", "desktop", "x", "y", "width", "height", "state"])
+            || WORKSPACE_REVIEW_STATES.indexOf(raw.state) < 0 || !isDisplayName(raw.display)
+            || (raw.desktop !== null && !isIntBetween(raw.desktop, 1, MAX_WORKSPACE_DESKTOP))
+            || !isIntBetween(raw.x, 0, 100) || !isIntBetween(raw.y, 0, 100)
+            || !isIntBetween(raw.width, 0, 100) || !isIntBetween(raw.height, 0, 100)) {
+        return null;
+    }
+    if (raw.handle !== null) {
+        // KWin gives handles only to movable or tiled windows of a slot shown elsewhere.
+        if (typeof raw.handle !== "string" || !WORKSPACE_REVIEW_HANDLE_RE.test(raw.handle) || seen[raw.handle]
+                || status !== "elsewhere" || (raw.state !== "movable" && raw.state !== "tiled")) {
+            return null;
+        }
+        seen[raw.handle] = true;
+    }
+    return {
+        handle: raw.handle, display: raw.display, desktop: raw.desktop,
+        x: raw.x, y: raw.y, width: raw.width, height: raw.height, state: raw.state,
+    };
+}
+
+function cleanReviewSlot(raw, index) {
+    if (!hasExactKeys(raw, ["index", "app", "status", "target", "candidates", "omitted"]) || raw.index !== index
+            || typeof raw.app !== "string" || !DESKTOP_ID_RE.test(raw.app) || raw.app.charAt(0) === "."
+            || raw.app.indexOf("..") >= 0 || WORKSPACE_REVIEW_STATUSES.indexOf(raw.status) < 0
+            || !isIntBetween(raw.omitted, 0, 10000)) {
+        return null;
+    }
+    var t = raw.target;
+    if (!hasExactKeys(t, ["display", "desktop", "displayAvailable", "desktopAvailable", "tiling"])
+            || !isDisplayName(t.display) || !isIntBetween(t.desktop, 1, MAX_WORKSPACE_DESKTOP)
+            || typeof t.displayAvailable !== "boolean" || typeof t.desktopAvailable !== "boolean"
+            || typeof t.tiling !== "boolean"
+            || (raw.status === "unavailable") === (t.displayAvailable && t.desktopAvailable)) {
+        return null;
+    }
+    if (!Array.isArray(raw.candidates) || raw.candidates.length > MAX_WORKSPACE_REVIEW_CANDIDATES
+            || (raw.status === "placed" && raw.candidates.length > 0)) {
+        return null;
+    }
+    var seen = Object.create(null);
+    var candidates = [];
+    for (var i = 0; i < raw.candidates.length; ++i) {
+        var c = cleanReviewCandidate(raw.candidates[i], raw.status, seen);
+        if (!c) {
+            return null;
+        }
+        candidates.push(c);
+    }
+    return {
+        index: index, app: raw.app, status: raw.status,
+        target: {
+            display: t.display, desktop: t.desktop, displayAvailable: t.displayAvailable,
+            desktopAvailable: t.desktopAvailable, tiling: t.tiling,
+        },
+        candidates: candidates, omitted: raw.omitted,
+    };
+}
+
+// The helper's review, field by field, or null for anything else: no title, window or activity ID
+// can pass. `{ available: false, reason }` when KWin could not answer (exit 1 with the helper's
+// reason), or with no output: no-helper (127, none in HELPER_DIRS), no-set (1, the set was not
+// found or could not be read) or refused (2, a request the installed helper does not take).
+function parseWorkspaceReview(code, raw) {
+    if (typeof raw !== "string" || raw.length > MAX_WORKSPACE_REVIEW_RESULT) {
+        return null;
+    }
+    if (raw.trim() === "") {
+        return code === 127 ? { available: false, reason: "no-helper" }
+            : code === 1 ? { available: false, reason: "no-set" }
+            : code === 2 ? { available: false, reason: "refused" } : null;
+    }
+    var r;
+    try {
+        r = JSON.parse(raw);
+    } catch (e) {
+        return null;
+    }
+    if (isPlainObject(r) && r.available === false) {
+        return code === 1 && hasExactKeys(r, ["available", "reason"]) && WORKSPACE_REVIEW_UNAVAILABLE.indexOf(r.reason) >= 0
+            ? { available: false, reason: r.reason } : null;
+    }
+    if (code !== 0 || !hasExactKeys(r, ["available", "set", "token", "expiresAtMs", "slots"]) || r.available !== true
+            || typeof r.set !== "string" || !WORKSPACE_SET_ID_RE.test(r.set)
+            || typeof r.token !== "string" || !WORKSPACE_REVIEW_TOKEN_RE.test(r.token)
+            || !isIntBetween(r.expiresAtMs, 1, Number.MAX_SAFE_INTEGER)
+            || !Array.isArray(r.slots) || r.slots.length < 1 || r.slots.length > MAX_WORKSPACE_SLOTS) {
+        return null;
+    }
+    var slots = [];
+    for (var i = 0; i < r.slots.length; ++i) {
+        var slot = cleanReviewSlot(r.slots[i], i);
+        if (!slot) {
+            return null;
+        }
+        slots.push(slot);
+    }
+    return { available: true, set: r.set, token: r.token, expiresAtMs: r.expiresAtMs, slots: slots };
+}
+
+function workspaceReviewExpired(review, nowMs) {
+    return !review || !review.available || nowMs >= review.expiresAtMs - WORKSPACE_REVIEW_MARGIN_MS;
+}
+
+function chosenFor(selection, slotIndex) {
+    var list = toSequence(selection, MAX_WORKSPACE_SLOTS * 2) || [];
+    for (var i = 0; i < list.length; ++i) {
+        if (list[i] && list[i].index === slotIndex) {
+            return list[i];
+        }
+    }
+    return null;
+}
+
+function reviewSlot(review, slotIndex) {
+    return review && review.available && Number.isInteger(slotIndex) && slotIndex >= 0 && slotIndex < review.slots.length
+        ? review.slots[slotIndex] : null;
+}
+
+// Why a slot as a whole takes no choice, or "".
+function slotRefusal(slot) {
+    if (slot.status === "unavailable") {
+        return slot.target.displayAvailable ? "desktop-missing" : "display-missing";
+    }
+    return slot.status === "placed" || slot.status === "waiting" ? slot.status : "";
+}
+
+// Starting the saved app of a slot: only one the review shows missing.
+function workspaceLaunchChoice(review, selection, slotIndex) {
+    var slot = reviewSlot(review, slotIndex);
+    if (!slot) {
+        return { available: false, reason: "unknown", chosen: false };
+    }
+    var refusal = slotRefusal(slot) || (slot.status === "missing" ? "" : "not-missing");
+    var mine = chosenFor(selection, slotIndex);
+    return { available: refusal === "", reason: refusal, chosen: refusal === "" && mine !== null && mine.handle === "" };
+}
+
+// Moving a listed window into its slot. Every refusal KWin would give is shown before the
+// choice, and tiling never yields: no tiled window, and nothing into a slot that tiles.
+function workspaceMoveChoice(review, selection, slotIndex, candidateIndex) {
+    var slot = reviewSlot(review, slotIndex);
+    var cand = slot && Number.isInteger(candidateIndex) && candidateIndex >= 0 && candidateIndex < slot.candidates.length
+        ? slot.candidates[candidateIndex] : null;
+    if (!cand) {
+        return { available: false, reason: "unknown", chosen: false };
+    }
+    var refusal = slotRefusal(slot);
+    if (!refusal && slot.target.tiling) {
+        refusal = "target-tiled";
+    } else if (!refusal && cand.state !== "movable") {
+        refusal = cand.state;
+    } else if (!refusal && (slot.status !== "elsewhere" || cand.handle === null)) {
+        refusal = "not-offered";
+    }
+    var mine = chosenFor(selection, slotIndex);
+    if (!refusal) {
+        var list = toSequence(selection, MAX_WORKSPACE_SLOTS * 2) || [];
+        for (var i = 0; i < list.length; ++i) {
+            if (list[i] && list[i].index !== slotIndex && list[i].handle === cand.handle) {
+                refusal = "chosen-elsewhere";
+            }
+        }
+    }
+    return { available: refusal === "", reason: refusal, chosen: refusal === "" && mine !== null && mine.handle === cand.handle };
+}
+
+// The selection after choosing (or unchoosing) one item: candidateIndex -1 is the slot's launch.
+// One choice per slot; a choice that is not available leaves the selection as it was.
+function toggleWorkspaceChoice(review, selection, slotIndex, candidateIndex) {
+    var list = (toSequence(selection, MAX_WORKSPACE_SLOTS * 2) || []).slice();
+    var choice = candidateIndex === -1 ? workspaceLaunchChoice(review, list, slotIndex)
+        : workspaceMoveChoice(review, list, slotIndex, candidateIndex);
+    if (!choice.available) {
+        return list;
+    }
+    var others = list.filter(function (c) { return c && c.index !== slotIndex; });
+    if (!choice.chosen) {
+        var handle = candidateIndex === -1 ? "" : review.slots[slotIndex].candidates[candidateIndex].handle;
+        others.push({ index: slotIndex, handle: handle });
+    }
+    others.sort(function (a, b) { return a.index - b.index; });
+    return others;
+}
+
+// The choices in the helper's order (moves, then launches, each by slot), or null when one of
+// them is no longer a valid choice of this review.
+function checkedWorkspaceChoices(review, selection) {
+    var list = toSequence(selection, MAX_WORKSPACE_SLOTS * 2);
+    if (!review || !review.available || !list || list.length === 0) {
+        return null;
+    }
+    var moves = [];
+    var launches = [];
+    var slots = Object.create(null);
+    var handles = Object.create(null);
+    for (var i = 0; i < list.length; ++i) {
+        var c = list[i];
+        var slot = c ? reviewSlot(review, c.index) : null;
+        if (!slot || slots[c.index] || typeof c.handle !== "string") {
+            return null;
+        }
+        slots[c.index] = true;
+        if (c.handle === "") {
+            if (!workspaceLaunchChoice(review, [], c.index).available) {
+                return null;
+            }
+            launches.push(c.index);
+            continue;
+        }
+        var at = -1;
+        for (var k = 0; k < slot.candidates.length; ++k) {
+            if (slot.candidates[k].handle === c.handle) {
+                at = k;
+            }
+        }
+        if (at < 0 || handles[c.handle] || !workspaceMoveChoice(review, [], c.index, at).available) {
+            return null;
+        }
+        handles[c.handle] = true;
+        moves.push({ index: c.index, handle: c.handle });
+    }
+    moves.sort(function (a, b) { return a.index - b.index; });
+    launches.sort(function (a, b) { return a - b; });
+    return { moves: moves, launches: launches };
+}
+
+// What a confirmation was given for: this review and everything chosen in it. Any other selection
+// or review has another key, so the confirmation no longer counts. "" when no move is chosen.
+function workspaceConsentKey(review, selection) {
+    var checked = checkedWorkspaceChoices(review, selection);
+    if (!checked || checked.moves.length === 0) {
+        return "";
+    }
+    return review.token + ":" + checked.moves.map(function (m) { return m.index + "=" + m.handle; }).join(",")
+        + ":" + checked.launches.join(",");
+}
+
+// `retry <id> --token T [--move N=H ...] [--confirm-moves] [--launch N ...] --json`, with N the
+// slot counted from 1 as the CLI counts it (the JSON counts from 0). "" unless every choice is
+// still valid in an unexpired review and moves are confirmed.
+function workspaceRetryCommand(review, selection, confirmed, nowMs) {
+    var checked = checkedWorkspaceChoices(review, selection);
+    if (!checked || workspaceReviewExpired(review, nowMs) || (checked.moves.length > 0 && confirmed !== true)) {
+        return "";
+    }
+    var args = [review.set, "--token", review.token];
+    for (var i = 0; i < checked.moves.length; ++i) {
+        args.push("--move", (checked.moves[i].index + 1) + "=" + checked.moves[i].handle);
+    }
+    if (checked.moves.length > 0) {
+        args.push("--confirm-moves");
+    }
+    for (var j = 0; j < checked.launches.length; ++j) {
+        args.push("--launch", String(checked.launches[j] + 1));
+    }
+    args.push("--json");
+    return workspaceHelperCommand("retry", args);
+}
+
+// The helper's answer to a retry of `selection` from `review`, checked against what was asked:
+// { available: true, complete, results } on exit 0 (all moved or requested) or 1 (some not);
+// { available: false, reason: "lost" } when KWin did not answer, so moves may stand;
+// { available: false, reason: "not-sent" } when the helper refused before asking KWin (exit 2)
+// or was not found (127); { available: false, reason: "mismatch" } for a well-formed answer
+// that names other apps than were chosen, so what was done is not confirmed; null for anything
+// unreadable, which the caller treats as lost.
+function parseWorkspaceRetry(code, raw, review, selection) {
+    var checked = checkedWorkspaceChoices(review, selection);
+    if (!checked || typeof raw !== "string" || raw.length > MAX_WORKSPACE_REVIEW_RESULT) {
+        return null;
+    }
+    if ((code === 2 || code === 127) && raw.trim().length === 0) {
+        return { available: false, reason: "not-sent" };
+    }
+    var r;
+    try {
+        r = JSON.parse(raw);
+    } catch (e) {
+        return null;
+    }
+    if (isPlainObject(r) && r.available === false) {
+        return code === 1 && hasExactKeys(r, ["available", "reason"]) && WORKSPACE_REVIEW_UNAVAILABLE.indexOf(r.reason) >= 0
+            ? { available: false, reason: "lost" } : null;
+    }
+    var asked = checked.moves.map(function (m) { return { index: m.index, action: "move" }; })
+        .concat(checked.launches.map(function (index) { return { index: index, action: "launch" }; }));
+    if (!hasExactKeys(r, ["available", "set", "results"]) || r.available !== true || r.set !== review.set
+            || !Array.isArray(r.results) || r.results.length !== asked.length) {
+        return null;
+    }
+    var results = [];
+    var complete = true;
+    var sameApps = true;
+    for (var i = 0; i < asked.length; ++i) {
+        var x = r.results[i];
+        if (!hasExactKeys(x, ["index", "app", "action", "outcome", "reason"]) || x.index !== asked[i].index
+                || x.action !== asked[i].action || typeof x.app !== "string"
+                || WORKSPACE_RETRY_OUTCOMES[x.action].indexOf(x.outcome) < 0) {
+            return null;
+        }
+        if (x.outcome === "declined" ? WORKSPACE_RETRY_REASONS[x.action].indexOf(x.reason) < 0 : x.reason !== null) {
+            return null;
+        }
+        sameApps = sameApps && x.app === review.slots[x.index].app;
+        complete = complete && (x.outcome === "moved" || x.outcome === "requested");
+        results.push({ index: x.index, app: x.app, action: x.action, outcome: x.outcome, reason: x.reason });
+    }
+    if (code !== (complete ? 0 : 1)) {
+        return null;
+    }
+    // An answer about other apps (the set was saved again before the retry) is not taken for the
+    // chosen ones, but it is an answer: what was done is not confirmed.
+    return sameApps ? { available: true, complete: complete, results: results } : { available: false, reason: "mismatch" };
+}
+
 function cleanWorkspaceSetsSequence(seq) {
     if (!seq) {
         return [];
@@ -792,6 +1193,27 @@ function parseWorkspaceSets(raw) {
     }
     var seq = toSequence(raw, MAX_WORKSPACE_SETS * 4);
     return cleanWorkspaceSetsSequence(seq);
+}
+
+// The Review and Retry row of a saved set. `localizedActions["workspace-review"]` holds the
+// translated title, with %1 for the set's name, and description (BuiltinActionText.qml).
+function workspaceReviewItem(ws, localizedActions) {
+    var loc = localizedActions && typeof localizedActions === "object" ? localizedActions["workspace-review"] : null;
+    var title = loc && typeof loc.title === "string" && loc.title.indexOf("%1") >= 0 ? loc.title : "Review and Retry: %1";
+    var description = loc && typeof loc.description === "string" && loc.description.length > 0 ? loc.description
+        : "See where each app is first; nothing changes until you choose";
+    return {
+        id: "ws-review:" + ws.id,
+        quickKey: "",
+        // A function, so that "$&" in a name stays literal.
+        title: title.replace("%1", function () { return ws.name; }),
+        description: description,
+        icon: "view-preview",
+        target: "workspace-review:" + ws.id,
+        dispatch: { kind: "workspace-review", value: ws.id },
+        isQuickKey: false,
+        pinnedTop: false,
+    };
 }
 
 function scoreWorkspaceSet(ws, qFold, words) {
@@ -949,4 +1371,34 @@ function matchCommands(query, scope, quickKeys, localizedActions, workspaceSets)
         results.push(scored[s].item);
     }
     return results;
+}
+
+// The command rows the results view shows: `rows` (matchCommands' primary rows, already capped,
+// kept as they are and in order), each row that opens a saved set (an Open row or a Quick Key)
+// followed by that set's own Review and Retry row. They come after the cap, so a review row
+// never takes a primary row's place. One per set; none for a set that is not saved.
+function withWorkspaceReviews(rows, workspaceSets, localizedActions) {
+    var list = toSequence(rows) || [];
+    var sets = workspaceSets !== undefined && workspaceSets !== null ? parseWorkspaceSets(workspaceSets) : [];
+    var byId = Object.create(null);
+    for (var i = 0; i < sets.length; ++i) {
+        byId[sets[i].id] = sets[i];
+    }
+    var reviewed = Object.create(null);
+    for (var r = 0; r < list.length; ++r) {
+        var shown = list[r] && list[r].dispatch;
+        if (shown && shown.kind === "workspace-review" && typeof shown.value === "string") {
+            reviewed[shown.value] = true;
+        }
+    }
+    var out = [];
+    for (var j = 0; j < list.length; ++j) {
+        out.push(list[j]);
+        var d = list[j] && list[j].dispatch;
+        if (d && d.kind === "workspace-set" && typeof d.value === "string" && byId[d.value] && !reviewed[d.value]) {
+            reviewed[d.value] = true;
+            out.push(workspaceReviewItem(byId[d.value], localizedActions));
+        }
+    }
+    return out;
 }
