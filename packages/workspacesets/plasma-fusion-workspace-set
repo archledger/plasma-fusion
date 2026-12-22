@@ -580,7 +580,8 @@ def write_ipc_section(path: Path, section_name: str, values: dict[str, str]) -> 
 
 
 @contextmanager
-def _ipc_lock(lock_path: Path) -> Iterator[None]:
+def _ipc_lock(lock_path: Path, *, blocking: bool = True) -> Iterator[bool]:
+    """Yield False only when a nonblocking request meets an existing lock."""
     lock_path.parent.mkdir(parents=True, exist_ok=True)
     check_target_not_symlink_or_special(lock_path)
     flags = os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_CLOEXEC
@@ -594,9 +595,15 @@ def _ipc_lock(lock_path: Path) -> Iterator[None]:
         st = os.fstat(fd)
         if not stat.S_ISREG(st.st_mode):
             raise ValueError(f"refusing non-regular IPC lock: {lock_path}")
-        fcntl.flock(fd, fcntl.LOCK_EX)
         try:
-            yield
+            fcntl.flock(fd, fcntl.LOCK_EX if blocking else fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            if blocking:
+                raise
+            yield False
+            return
+        try:
+            yield True
         finally:
             fcntl.flock(fd, fcntl.LOCK_UN)
     finally:
@@ -1775,10 +1782,43 @@ RETRY_TEXT = {"moved": "moved", "requested": "{action} requested", "declined": "
 def _start_approved(app: str, result: dict[str, object], expires_at: float) -> dict[str, object]:
     if time.time() >= expires_at:
         return dict(result, outcome="declined", reason="expired")
-    ok, err = launch_desktop_app(app, expires_at=expires_at)
+    try:
+        ok, err = launch_desktop_app(app, expires_at=expires_at)
+    except (OSError, ValueError) as exc:
+        # Earlier moves have already been confirmed, even if lookup failed here.
+        ok, err = False, str(exc)
     if not ok:
         sys.stderr.write(f"plasma-fusion-workspace-set: failed to launch {app}: {err}\n")
     return dict(result, outcome="requested" if ok else "failed")
+
+
+def _retry_turn(ws: dict[str, object], token: str, moves: list[tuple[int, str]],
+                start: list[int]) -> tuple[list[dict[str, object]] | None, str]:
+    """Send moves and at most one start. Keep that slot reserved until dispatch returns."""
+    if not start:
+        return retry_in_kwin(ws, token, moves, [])
+    runtime = private_runtime_dir(dict(os.environ))
+    if runtime is None:
+        return None, "transport"
+    index, = start
+    # A separate window can appear and close while an approved helper is paused.
+    # KWin ends its wait on arrival, but the first helper can still use its approval.
+    # Do not queue another attempt or hold up a different slot behind kstart.
+    lock = runtime / f"plasmafusion-workspacesets-start-{ws['id']}-{index}.lock"
+    with _ipc_lock(lock, blocking=False) as acquired:
+        if not acquired:
+            results, reason = retry_in_kwin(ws, token, moves, []) if moves else ([], "")
+            if results is not None:
+                results.append({"index": index, "action": "launch", "outcome": "declined", "reason": "waiting"})
+            return results, reason
+
+        # Bound the approval from before the request, using KWin's millisecond clock.
+        expires_at = int(time.time() * 1000) / 1000 + RETRY_LAUNCH_HOLD_S
+        results, reason = retry_in_kwin(ws, token, moves, start)
+        if results and results[-1]["outcome"] == "approved":
+            app = str(ws["apps"][index]["desktopId"])
+            results[-1] = _start_approved(app, results[-1], expires_at)
+        return results, reason
 
 
 def cmd_retry(args: argparse.Namespace) -> int:
@@ -1817,9 +1857,6 @@ def cmd_retry(args: argparse.Namespace) -> int:
     reported: list[dict[str, object]] = []
     for turn in range(max(1, len(launches))):
         start = launches[turn:turn + 1]
-        # Bound the approval from before the request, including time lost to suspend
-        # or a slow lookup. Round down to the millisecond used by KWin.
-        expires_at = int(time.time() * 1000) / 1000 + RETRY_LAUNCH_HOLD_S
         try:
             if turn > 0:
                 # An earlier start can take seconds. KWin can compare only the plan
@@ -1829,7 +1866,7 @@ def cmd_retry(args: argparse.Namespace) -> int:
                     reported.extend({"index": i, "app": apps[i]["desktopId"], "action": "launch",
                                      "outcome": "declined", "reason": "set-changed"} for i in launches[turn:])
                     break
-            results, reason = retry_in_kwin(found, args.token, moves if turn == 0 else [], start)
+            results, reason = _retry_turn(found, args.token, moves if turn == 0 else [], start)
         except (OSError, ValueError) as exc:
             sys.stderr.write(f"plasma-fusion-workspace-set: {exc}\n")
             if turn == 0:
@@ -1846,8 +1883,6 @@ def cmd_retry(args: argparse.Namespace) -> int:
             results = [{"index": start[0], "action": "launch", "outcome": "failed", "reason": None}]
         for result in results:
             app = str(apps[result["index"]]["desktopId"])
-            if result["outcome"] == "approved":
-                result = _start_approved(app, result, expires_at)
             reported.append(dict(result, app=app))
     if args.json:
         print(json.dumps({"available": True, "set": found["id"], "results": reported}))

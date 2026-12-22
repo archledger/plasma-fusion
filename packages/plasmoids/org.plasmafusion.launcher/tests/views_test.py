@@ -685,6 +685,17 @@ Item {
         tablet: host.tablet
         area: host.area
     }
+    function footerGutter() {
+        const retry = find(review.contentItem, "reviewRetry");
+        const again = find(review.contentItem, "reviewAgain");
+        let outer = retry.parent;
+        while (outer && outer.contentY === undefined) outer = outer.parent;
+        if (!outer) return -1;
+        const bar = outer.children.find(item => item.orientation !== undefined && item.size !== undefined);
+        if (!bar || !bar.visible || bar.size >= 1) return -1;
+        const right = item => item.mapToItem(outer, item.width, 0).x;
+        return bar.x - Math.max(right(retry), right(again));
+    }
     function focusInside() {
         const item = review.activeFocusItem;
         if (!item) return false;
@@ -1902,6 +1913,8 @@ def run_review_checks(launcher_window):
     seen = tab_until(short_host, short_review, "reviewAgain")
     check(seen[-1] == "reviewAgain" and call(short_host, "focusInside"),
           "review: Tab scrolls the footer into a very short area")
+    gap = call(short_host, "footerGutter")
+    check(gap >= 4, f"review: the outer scrollbar clears the footer and its focus ring ({gap} px)")
     short_review.hide()
 
     other_host, other_review = make(area=(900, 10, 800, 700))

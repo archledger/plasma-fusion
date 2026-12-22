@@ -1369,6 +1369,46 @@ else:
         self.assertEqual(reason, "reply")
         self.assertIn("moves may have been made", helper.RETRY_UNAVAILABLE[reason])
 
+    def test_retry_excludes_a_competing_start_until_the_attempt_returns(self) -> None:
+        self.save_retry_set()
+        self.install_logging_kstart()
+        helper = load_helper()
+        args = ["retry", "desk", "--token", self.TOKEN, "--launch", "3", "--json"]
+        # Model a new review after another window arrived and closed. KWin would
+        # approve the same slot again even though the first helper has not run it.
+        approved = self.retry_result(2, "launch", "approved")
+        calls = self.fake_retry_kwin({"results": [approved]})
+        dispatch = helper._start_approved
+
+        def paused(*params):
+            other = self.run_cli(*args)
+            self.assertEqual(other.returncode, 1, other.stdout + other.stderr)
+            self.assertEqual(json.loads(other.stdout)["results"][0]["reason"], "waiting")
+            return dispatch(*params)
+
+        with (mock.patch.dict(os.environ, self.env, clear=True),
+              mock.patch.object(helper, "_start_approved", side_effect=paused),
+              mock.patch("sys.stdout", new_callable=io.StringIO)):
+            self.assertEqual(helper.main(args), 0)
+        self.assertEqual(self.retry_side_effects(calls)[2], ["--application org.kde.konsole"])
+        # Once the first attempt returns, KWin decides whether another start is appropriate.
+        self.assertEqual(self.run_cli(*args).returncode, 0)
+
+    def test_busy_start_does_not_block_moves_or_a_different_slot(self) -> None:
+        self.save_retry_set()
+        self.install_logging_kstart()
+        helper = load_helper()
+        moves = [self.retry_result(0, "move", "moved")]
+        self.fake_retry_kwin({"results": moves})
+        with helper._ipc_lock(self.runtime_dir / "plasmafusion-workspacesets-start-desk-2.lock"):
+            other = self.run_cli("retry", "desk", "--token", self.TOKEN, "--confirm-moves", "--move", f"1={self.H1}",
+                                 "--launch", "3", "--json")
+            self.assertEqual(other.returncode, 1)
+            self.assertEqual([r["outcome"] for r in json.loads(other.stdout)["results"]], ["moved", "declined"])
+            self.fake_retry_kwin({"results": [self.retry_result(1, "launch", "approved")]})
+            free = self.run_cli("retry", "desk", "--token", self.TOKEN, "--launch", "2", "--json")
+            self.assertEqual(free.returncode, 0, free.stdout + free.stderr)
+
     def test_retry_checks_each_start_after_the_previous_attempt(self) -> None:
         helper = load_helper()
         apps = [{"desktopId": f"app{i}.desktop"} for i in range(6)]
@@ -1390,7 +1430,8 @@ else:
             now += 15
             return True, ""
 
-        with (mock.patch.object(helper, "load_store", return_value=store),
+        with (mock.patch.dict(os.environ, self.env, clear=True),
+              mock.patch.object(helper, "load_store", return_value=store),
               mock.patch.object(helper, "retry_in_kwin", side_effect=approve),
               mock.patch.object(helper.time, "time", side_effect=lambda: now),
               mock.patch.object(helper, "launch_desktop_app", side_effect=start),
@@ -1419,7 +1460,8 @@ else:
             now += 15
             return False, "timed out"
 
-        with (mock.patch.object(helper, "load_store", return_value=store),
+        with (mock.patch.dict(os.environ, self.env, clear=True),
+              mock.patch.object(helper, "load_store", return_value=store),
               mock.patch.object(helper, "retry_in_kwin", side_effect=delayed_reply),
               mock.patch.object(helper.time, "time", side_effect=lambda: now),
               mock.patch.object(helper, "launch_desktop_app", side_effect=slow_start) as start,
@@ -1444,7 +1486,8 @@ else:
             def approve(ws, token, moves, launches):
                 return [self.retry_result(i, "launch", "approved") for i in launches], ""
 
-            with (self.subTest(sets=current), mock.patch.object(helper, "load_store", return_value=store),
+            with (self.subTest(sets=current), mock.patch.dict(os.environ, self.env, clear=True),
+                  mock.patch.object(helper, "load_store", return_value=store),
                   mock.patch.object(helper, "retry_in_kwin", side_effect=approve) as ask,
                   mock.patch.object(helper, "launch_desktop_app", side_effect=replace_set) as start,
                   mock.patch("sys.stdout", new_callable=io.StringIO) as output):
@@ -1461,7 +1504,8 @@ else:
         apps = [{"desktopId": f"app{i}.desktop"} for i in range(3)]
         store = {"sets": [{"id": "desk", "apps": apps}]}
         first = [self.retry_result(0, "move", "moved"), self.retry_result(1, "launch", "approved")]
-        with (mock.patch.object(helper, "load_store", return_value=store),
+        with (mock.patch.dict(os.environ, self.env, clear=True),
+              mock.patch.object(helper, "load_store", return_value=store),
               mock.patch.object(helper, "retry_in_kwin", side_effect=[(first, ""), (None, "timeout")]) as ask,
               mock.patch.object(helper, "launch_desktop_app", return_value=(True, "")) as start,
               mock.patch("sys.stdout", new_callable=io.StringIO) as output, mock.patch("sys.stderr")):

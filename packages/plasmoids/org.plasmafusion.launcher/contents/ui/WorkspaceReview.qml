@@ -724,7 +724,7 @@ PlasmaCore.Dialog {
             contentHeight: layout.height
             interactive: wholePage
             boundsBehavior: Flickable.StopAtBounds
-            clip: true
+            clip: wholePage
 
             function revealFocus(): void {
                 const item = window.activeFocusItem;
@@ -741,6 +741,7 @@ PlasmaCore.Dialog {
             onHeightChanged: Qt.callLater(revealFocus)
             onContentHeightChanged: Qt.callLater(revealFocus)
             T.ScrollBar.vertical: ThinScrollBar {
+                id: pageBar
                 pal: colors
                 visible: viewport.wholePage && size < 1.0
             }
@@ -749,7 +750,8 @@ PlasmaCore.Dialog {
         ColumnLayout {
             id: layout
             parent: viewport.contentItem
-            width: viewport.width
+            // Leave the overlay scrollbar clear of buttons and keyboard focus rings.
+            width: viewport.width - (pageBar.visible ? pageBar.width + 4 : 0)
             height: viewport.wholePage ? implicitHeight : viewport.height
             spacing: fusionMetrics.px(12)
 
