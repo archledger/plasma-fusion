@@ -1259,6 +1259,26 @@ KCM.SimpleKCM {
                     ActionRow {
                         Layout.fillWidth: true
                         pal: fusionPalette
+                        text: i18nc("@label", "Export for sharing")
+                        description: !kcm.shellRunning ? i18nc("@info", "The Plasma desktop is not running.")
+                            : !kcm.settingsFileAvailable ? i18nc("@info", "The Plasma Fusion Global Theme is not installed.")
+                            : kcm.needsSave ? i18nc("@info", "Changes not applied yet are not saved in the file.")
+                            : i18nc("@info", "A copy to give to someone else, without your clipboard snippets and Workspace Sets unless you add them. See what goes in before you save it.")
+                        buttonText: i18nc("@action:button", "Preview…")
+                        buttonIcon: "document-share"
+                        enabled: kcm.shellRunning && kcm.settingsFileAvailable && !kcm.busy
+                        onTriggered: {
+                            // A new preview is not choosing a file, even when the last one's Save
+                            // Copy… was cut short before that preview had closed.
+                            sharingDialog.choosingFile = false;
+                            if (kcm.previewSharingExport()) {
+                                sharingDialog.open();
+                            }
+                        }
+                    }
+                    ActionRow {
+                        Layout.fillWidth: true
+                        pal: fusionPalette
                         text: i18nc("@label", "Import settings")
                         description: !kcm.shellRunning ? i18nc("@info", "The Plasma desktop is not running.")
                             : !kcm.settingsFileAvailable ? i18nc("@info", "The Plasma Fusion Global Theme is not installed.")
@@ -1330,6 +1350,153 @@ KCM.SimpleKCM {
         currentFolder: StandardPaths.writableLocation(StandardPaths.DocumentsLocation)
         selectedFile: currentFolder + "/plasma-fusion-settings.json"
         onAccepted: kcm.exportSettings(selectedFile.toString())
+    }
+
+    // Export for sharing (kcm.h): what the module read once, as counts, and the two choices. The
+    // copy is saved only through the file picker; closing the preview any other way, or cancelling
+    // the picker, drops what was read.
+    Kirigami.Dialog {
+        id: sharingDialog
+        objectName: "sharingDialog"
+        property bool choosingFile: false
+        readonly property var setsRow: kcm.sharingSections.find(row => row.section === "workspace-sets") ?? null
+        readonly property var snippetsRow: kcm.sharingSections.find(row => row.section === "snippets") ?? null
+        title: i18nc("@title:window", "Export for Sharing")
+        // Wide enough for the counts, narrow enough that the notes wrap into short lines.
+        preferredWidth: Kirigami.Units.gridUnit * 26
+        maximumWidth: Kirigami.Units.gridUnit * 30
+        padding: Kirigami.Units.largeSpacing
+        standardButtons: Kirigami.Dialog.Cancel
+        customFooterActions: [
+            Kirigami.Action {
+                text: i18nc("@action:button", "Save Copy…")
+                icon.name: "document-save"
+                enabled: kcm.sharingSections.length > 0 && kcm.sharingProblem === ""
+                onTriggered: {
+                    sharingDialog.choosingFile = true;
+                    sharingDialog.close();
+                    sharingFileDialog.open();
+                }
+            }
+        ]
+        // The keyboard starts at the first choice; Tab then reaches Save Copy… and Cancel.
+        onOpened: {
+            const first = [includeSnippetsBox, includeSetsBox].find(box => box.visible && box.enabled);
+            if (first) {
+                first.forceActiveFocus(Qt.TabFocusReason);
+            }
+        }
+        onClosed: {
+            if (!choosingFile) {
+                kcm.cancelSharingExport();
+            }
+            choosingFile = false;
+        }
+
+        ColumnLayout {
+            spacing: Kirigami.Units.largeSpacing
+
+            QQC2.Label {
+                objectName: "sharingIntro"
+                Layout.fillWidth: true
+                wrapMode: Text.WordWrap
+                // The module sends nothing itself, but a folder that syncs or is on the network can.
+                text: i18nc("@info", "The copy holds these settings, read just now. Save Copy… writes it to a local file, which a synced or network folder can share.")
+            }
+            // Two columns of labels, so that the counts line up. A screen reader walks the items in
+            // the order they were made, every section name and then every count, so each row is
+            // read once through its section's label and the count's label is left out.
+            GridLayout {
+                Layout.fillWidth: true
+                columns: 2
+                columnSpacing: Kirigami.Units.largeSpacing * 2
+                rowSpacing: Kirigami.Units.smallSpacing
+
+                Repeater {
+                    model: kcm.sharingSections
+                    QQC2.Label {
+                        required property var modelData
+                        required property int index
+                        objectName: "sharingSectionLabel"
+                        Layout.row: index
+                        Layout.column: 0
+                        Layout.alignment: Qt.AlignTop
+                        text: modelData.label
+                        Accessible.name: i18nc("@info:accessible %1 section of the settings file, %2 what the copy holds of it", "%1: %2",
+                                               modelData.label, modelData.summary)
+                    }
+                }
+                Repeater {
+                    model: kcm.sharingSections
+                    QQC2.Label {
+                        required property var modelData
+                        required property int index
+                        objectName: "sharingSectionSummary"
+                        Layout.row: index
+                        Layout.column: 1
+                        Layout.fillWidth: true
+                        wrapMode: Text.WordWrap
+                        text: modelData.summary
+                        Accessible.ignored: true
+                    }
+                }
+            }
+            ColumnLayout {
+                Layout.fillWidth: true
+                spacing: 0
+
+                QQC2.CheckBox {
+                    id: includeSnippetsBox
+                    objectName: "sharingIncludeSnippets"
+                    Layout.fillWidth: true
+                    visible: sharingDialog.snippetsRow !== null
+                    text: i18nc("@option:check", "Include my clipboard snippets")
+                    checked: kcm.sharingIncludeSnippets
+                    onToggled: kcm.sharingIncludeSnippets = checked
+                }
+                QQC2.CheckBox {
+                    id: includeSetsBox
+                    objectName: "sharingIncludeWorkspaceSets"
+                    Layout.fillWidth: true
+                    enabled: sharingDialog.setsRow !== null && sharingDialog.setsRow.readable
+                    text: i18nc("@option:check", "Include my Workspace Sets")
+                    checked: kcm.sharingIncludeWorkspaceSets
+                    onToggled: kcm.sharingIncludeWorkspaceSets = checked
+                }
+                QQC2.Label {
+                    Layout.fillWidth: true
+                    Layout.leftMargin: Kirigami.Units.gridUnit + Kirigami.Units.smallSpacing
+                    wrapMode: Text.WordWrap
+                    text: i18nc("@info", "Without them, the pins, Quick Keys and fallbacks that open a set are left out too.")
+                }
+            }
+            Kirigami.InlineMessage {
+                objectName: "sharingProblem"
+                Layout.fillWidth: true
+                type: Kirigami.MessageType.Error
+                visible: kcm.sharingProblem !== ""
+                text: kcm.sharingProblem
+            }
+            QQC2.Label {
+                objectName: "sharingWarning"
+                Layout.fillWidth: true
+                wrapMode: Text.WordWrap
+                text: i18nc("@info", "Other widget settings go in as they are and can hold personal details, such as pinned files and folders or Quick Key labels. Read the file before you share it.")
+            }
+        }
+    }
+
+    QtDialogs.FileDialog {
+        id: sharingFileDialog
+        objectName: "sharingFileDialog"
+        title: i18nc("@title:window", "Save the Copy for Sharing")
+        fileMode: QtDialogs.FileDialog.SaveFile
+        defaultSuffix: "json"
+        nameFilters: [i18nc("@item:inlistbox file type", "Plasma Fusion settings (*.json)")]
+        currentFolder: StandardPaths.writableLocation(StandardPaths.DocumentsLocation)
+        selectedFile: currentFolder + "/plasma-fusion-settings-for-sharing.json"
+        onAccepted: kcm.exportForSharing(selectedFile.toString())
+        onRejected: kcm.cancelSharingExport()
     }
 
     QtDialogs.FileDialog {

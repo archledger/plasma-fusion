@@ -12,7 +12,8 @@
 #   - writes a settings file for "Import settings…" with valid, odd and wrongly typed values (or
 #     one cut short, or none);
 #   - runs kcmctl with random commands: set (valid and invalid values), get, dump, load, save,
-#     defaults, the module's actions (importing that file and exporting included);
+#     defaults, the module's actions (importing that file, exporting, and previewing, saving and
+#     cancelling a copy for sharing included);
 #   - checks that kcmctl exits normally and that every integer property it reports is in range.
 # The programs the module starts (plasma-apply-lookandfeel, plasma-apply-colorscheme, systemctl)
 # are stand-ins that exit with a random status: kcmctl runs with PATH holding only them. As in
@@ -251,12 +252,14 @@ ints=(style buttonStyle snapTrigger tilingGap tilingMasterFraction tilingShortcu
   quickSettingsWidth gestureSwipeUp gestureSwipeDown gestureSwipeLeft gestureSwipeRight gesturePinchIn gesturePinchOut)
 bools=(magnify globalMenu hotCorner keepAboveBorder shadowCsd activeWindowBorder tilingSmartGaps tilingLayoutOsd highContrast reduceMotion solidTopBar everyScreen everyDock desktopIcons lighterOnCritical
   fileContentIndexing edgeLeft edgeRight homeIndicator systemMeters launcherRecentFiles launcherRecentApps launcherPlaces desktopsInOneRow groupWindows
-  topBarAutoHide alwaysShowIsland)
+  topBarAutoHide alwaysShowIsland sharingIncludeSnippets sharingIncludeWorkspaceSets)
 texts=(tilingDefaultLayout tilingAutoFloatApps)
 reads=(accentMode accentColor wallpaperColor shellRunning dockAvailable launcherAvailable liveChipsAvailable metersAvailable fusionDecoration errorText infoText
-  highContrastAvailable previousDesktopAvailable powerCritical fusionLookAndFeel busy dynamicTilingAvailable shadowCsdAvailable tilingShortcutNote noSuchProperty)
+  highContrastAvailable previousDesktopAvailable powerCritical fusionLookAndFeel busy dynamicTilingAvailable shadowCsdAvailable tilingShortcutNote
+  sharingSections sharingProblem noSuchProperty)
 methods=(setSchemeAccent setWallpaperAccent useFusionDecoration restorePreviousDesktop resetLayout noSuchMethod
-  "importSettings $work/settings.json" "importSettings $work/settings.json" "exportSettings $work/export.json")
+  "importSettings $work/settings.json" "importSettings $work/settings.json" "exportSettings $work/export.json"
+  previewSharingExport "exportForSharing $work/share.json" cancelSharingExport)
 
 write_commands() {
   local n i

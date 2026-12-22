@@ -15,10 +15,11 @@
 #                                    inspect the login check (status) or preview what the next
 #                                    login would do (check; changes nothing)
 #   plasma-fusion restore [OPTIONS]  undo setup from a backup (--list shows them; see --help)
-#   plasma-fusion export [FILE] [--section S ...] [--no-layout]
+#   plasma-fusion export [FILE] [--section S ...] [--no-layout] [--for-sharing] [--dry-run]
 #                                    export a v2 JSON profile (settings, layout, shortcuts, App
 #                                    Pairs, Workspace Sets, Quick Settings, snippets); writes to
-#                                    stdout if omitted
+#                                    stdout if omitted; --for-sharing leaves snippets and
+#                                    Workspace Sets out, --dry-run only lists the sections
 #   plasma-fusion import FILE [--dry-run] [--section S ...]
 #                                    validate and import a v1 or v2 JSON profile
 #   plasma-fusion tiling-shortcuts [status|check <vim|arrows>|apply <vim|arrows>|clear]

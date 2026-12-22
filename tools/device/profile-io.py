@@ -2130,7 +2130,11 @@ def _sanitize_ws_text(raw, max_len, field_label, allow_empty=False):
 def _validate_ws_fraction(val, label, lo, hi, inclusive_hi=True):
     if isinstance(val, bool) or not isinstance(val, (int, float)):
         raise ValueError(f"{label} must be a finite number")
-    num = float(val)
+    try:
+        num = float(val)
+    except OverflowError as exc:
+        # A JSON integer too large for a double is out of range, as a number beyond the limit is.
+        raise ValueError(f"{label} is out of range") from exc
     if not math.isfinite(num) or num < lo or (num > hi if inclusive_hi else num >= hi):
         raise ValueError(f"{label} is out of range")
     return num
@@ -2726,7 +2730,11 @@ def import_quick_settings_and_snippets(qs_data=None, snippets_data=None, dry_run
 MAX_SHORTCUT_BINDINGS = 32
 
 
-def export_shortcuts(online=None, warnings=None):
+def export_shortcuts(online=None, warnings=None, private=False):
+    """The managed shortcuts; `warnings` collects what was left out.
+
+    With `private` (a copy to share, a preview) a warning repeats no stored text.
+    """
     if online is None:
         online = kga_available()
     out = []
@@ -2778,7 +2786,9 @@ def export_shortcuts(online=None, warnings=None):
         unparsed = entry[5]
         if unparsed:
             if warnings is not None:
-                warnings.append(f"omitted {comp} / {action}: unsupported key sequence ({', '.join(unparsed)})")
+                # The stored text can be anything, a path too.
+                detail = "" if private else f" ({', '.join(unparsed)})"
+                warnings.append(f"omitted {comp} / {action}: unsupported key sequence{detail}")
             continue
         if len(codes) > MAX_SHORTCUT_BINDINGS:
             if warnings is not None:
@@ -3248,6 +3258,187 @@ def strip_non_portable_qs_from_layout(layout):
                     new_cfg.append(grp)
             widget["config"] = new_cfg
     return cloned
+
+
+# A sharing export leaves the Workspace Sets out, and with them every panel setting that names
+# one: a set's ID is a slug of its name by default, so a pin or Quick Key left behind would still
+# show the name. These widget keys hold KConfig lists of launcher URLs or desktop IDs; an entry
+# that names a set is dropped and the other entries are kept as they are.
+WORKSPACE_SET_LIST_KEYS = {
+    "org.plasmafusion.dock": frozenset({"launchers", "launcherFallbacks"}),
+    "org.plasmafusion.launcher": frozenset({"favorites", "hiddenApplications"}),
+}
+# These hold a JSON array: the launcher's Quick Keys, {key, target, label} each.
+WORKSPACE_SET_JSON_KEYS = {
+    "org.plasmafusion.launcher": frozenset({"quickKeys"}),
+}
+# How a setting names a set: its desktop entry (org.plasmafusion.workspaceset-ID.desktop) or a
+# Quick Key target (workspace-set:ID).
+WORKSPACE_SET_MARKERS = ("org.plasmafusion.workspaceset-", "workspace-set:")
+# A refusal names a widget type and setting only when these rules know them: the ones above, and
+# the stock Icon widget's link, the usual way to put a set's desktop entry on a panel. Any other
+# name is text from the panels, which can hold personal details or a set's name: a widget of
+# another type is pointed at by its place instead (_widget_place).
+WORKSPACE_SET_NAMED_KEYS = {
+    "org.kde.plasma.icon": frozenset({"url"}),
+}
+_LONE_SURROGATE = re.compile("[\ud800-\udfff]")
+
+
+def _names_workspace_set(text):
+    # Also without backslashes, so a KConfig escape cannot hide a reference.
+    folded = text.casefold()
+    unescaped = folded.replace("\\", "")
+    return any(marker in folded or marker in unescaped for marker in WORKSPACE_SET_MARKERS)
+
+
+def _split_kconfig_list(raw):
+    """Split KConfig list text at the commas no backslash escapes, keeping the escapes.
+
+    Follows KConfigGroupPrivate::deserializeList (KF 6.33), so joining kept items with commas
+    gives back their original text.
+    """
+    items = []
+    current = []
+    escaped = False
+    for ch in raw:
+        if escaped:
+            escaped = False
+        elif ch == "\\":
+            escaped = True
+        elif ch == ",":
+            items.append("".join(current))
+            current = []
+            continue
+        current.append(ch)
+    items.append("".join(current))
+    return items
+
+
+def _drop_set_list_entries(raw):
+    items = _split_kconfig_list(raw)
+    kept = [item for item in items if not _names_workspace_set(item)]
+    if len(kept) == len(items):
+        return raw, 0
+    return ",".join(kept), len(items) - len(kept)
+
+
+def _widget_place(panel, index):
+    """Where a widget is, said without its type: its place on its panel (export-layout.js lists a
+    panel's widgets in their order on it), the panel's edge and its screen, both counted from 1.
+    None for an edge or screen export-layout.js never gives, which is text from the panels too."""
+    screen, location = panel.get("screen"), panel.get("location")
+    if location not in LAYOUT_LOCATIONS or not _is_whole_int(screen) or screen < 0:
+        return None
+    return f"widget {index + 1} on the {location} panel of screen {screen + 1}"
+
+
+def _sharing_setting_name(wtype, key, place=None):
+    tables = (WORKSPACE_SET_LIST_KEYS, WORKSPACE_SET_JSON_KEYS, WORKSPACE_SET_NAMED_KEYS)
+    if not any(wtype in table for table in tables):
+        return f"a setting of {place}" if place else "a widget's setting"
+    if any(key in table.get(wtype, ()) for table in tables):
+        return f"the {wtype} widget's {key} setting"
+    return f"a setting of the {wtype} widget"
+
+
+# Python's json takes what Qt's JSON parser (the settings module's copy for sharing) refuses: NaN
+# and Infinity, numbers beyond a double's range, too large or a non-zero one that rounds to 0, and
+# nesting deeper than QT_JSON_NESTING_LIMIT. CPython 3.12 and later read up to that limit, counting
+# the parser's nesting against a limit of its own, far above it. An earlier interpreter counts the
+# nesting against sys.getrecursionlimit() (1000), raises RecursionError near Qt's limit and so
+# fails closed: the copy is refused, never shared with a Workspace Set's reference kept.
+def _refuse_json_constant(name):
+    raise ValueError(f"{name} is not a JSON number")
+
+
+def _json_float_in_range(text):
+    value = float(text)
+    mantissa = re.split("[eE]", text)[0]
+    if not math.isfinite(value) or (value == 0 and any(digit in mantissa for digit in "123456789")):
+        raise ValueError("number out of range")
+    return value
+
+
+def _json_int_in_range(text):
+    value = int(text)
+    try:
+        float(value)
+    except OverflowError:
+        raise ValueError("number out of range") from None
+    return value
+
+
+# Qt's JSON parser reads at most this many arrays and objects inside one another.
+QT_JSON_NESTING_LIMIT = 1024
+
+
+def _json_nesting(value):
+    deepest, stack = 0, [(value, 1)]
+    while stack:
+        item, depth = stack.pop()
+        if isinstance(item, (list, dict)):
+            deepest = max(deepest, depth)
+            stack.extend((child, depth + 1) for child in (item.values() if isinstance(item, dict) else item))
+    return deepest
+
+
+def _drop_set_quick_keys(raw, where):
+    # Blank as Qt's trimmed() sees it: Python's strip() also takes U+001C to U+001F.
+    if not raw.strip() and not any("\x1c" <= ch <= "\x1f" for ch in raw):
+        return raw, 0
+    try:
+        entries = json.loads(raw, parse_constant=_refuse_json_constant, parse_float=_json_float_in_range,
+                             parse_int=_json_int_in_range)
+    except (ValueError, RecursionError):
+        entries = None
+    if not isinstance(entries, list) or _json_nesting(entries) > QT_JSON_NESTING_LIMIT:
+        raise ValueError(f"{where} cannot be read, so the Workspace Sets it opens cannot be removed")
+    kept = [entry for entry in entries if not _names_workspace_set(json.dumps(entry, ensure_ascii=False))]
+    if len(kept) == len(entries):
+        return raw, 0
+    # As the launcher writes them (JSON.stringify), a lone surrogate as its escape.
+    text = json.dumps(kept, ensure_ascii=False, separators=(",", ":"))
+    return _LONE_SURROGATE.sub(lambda m: f"\\u{ord(m.group()):04x}", text), len(entries) - len(kept)
+
+
+def filter_workspace_set_references(layout):
+    """Return (a copy of layout without its Workspace Set references, how many were removed).
+
+    Raises ValueError when a setting names a set in a form that cannot be removed safely: another
+    key, or Quick Keys the settings module cannot read either. The message names the widget type
+    and key only when these rules know them, another widget by its place (_sharing_setting_name),
+    and never the value.
+    """
+    cloned = json.loads(json.dumps(layout))
+    removed = 0
+    for panel in cloned.get("panels") or []:
+        for grp in panel.get("config") or []:
+            for value in (grp.get("keys") or {}).values():
+                if _names_workspace_set(value):
+                    raise ValueError("a panel setting names a Workspace Set")
+        for index, widget in enumerate(panel.get("widgets") or []):
+            wtype = widget.get("type") if isinstance(widget.get("type"), str) else ""
+            list_keys = WORKSPACE_SET_LIST_KEYS.get(wtype, frozenset())
+            json_keys = WORKSPACE_SET_JSON_KEYS.get(wtype, frozenset())
+            for grp in widget.get("config") or []:
+                keys = grp.get("keys") or {}
+                for key, value in keys.items():
+                    where = _sharing_setting_name(wtype, key, _widget_place(panel, index))
+                    if key in json_keys:
+                        kept, dropped = _drop_set_quick_keys(value, where)
+                    elif key in list_keys:
+                        kept, dropped = _drop_set_list_entries(value)
+                    elif _names_workspace_set(value):
+                        raise ValueError(f"{where} names a Workspace Set in a form that cannot be removed safely")
+                    else:
+                        continue
+                    keys[key] = kept
+                    removed += dropped
+    # Anything else that still names a set, such as a widget's shortcut text.
+    if _names_workspace_set(json.dumps(cloned, ensure_ascii=False)):
+        raise ValueError("the panel layout names a Workspace Set outside the widget settings")
+    return cloned, removed
 
 
 def validate_layout(layout):
@@ -5959,7 +6150,8 @@ def parse_sections_arg(raw_list):
 
 def export_usage():
     return (
-        "  plasma-fusion export [FILE] [--section S ...] [--no-layout]\n"
+        "  plasma-fusion export [FILE] [--section S ...] [--no-layout] [--for-sharing\n"
+        "                       [--include-snippets] [--include-workspace-sets]] [--dry-run]\n"
         "\n"
         "  Export a Plasma Fusion v2 JSON profile (settings, panel layout, allowlisted\n"
         "  shortcuts, App Pairs, Workspace Sets, per-workspace Desktop Layouts, Quick Settings\n"
@@ -5972,8 +6164,75 @@ def export_usage():
         "                  shortcuts, app-pairs, workspace-sets, desktop-layouts,\n"
         "                  quick-settings, snippets)\n"
         "    --no-layout   omit the panel layout (works offline without plasmashell)\n"
+        "    --for-sharing leave out clipboard snippets and Workspace Sets, with the\n"
+        "                  Quick Keys, pins and fallbacks that open a set; other widget\n"
+        "                  settings stay in the panel layout and can contain personal\n"
+        "                  details\n"
+        "    --include-snippets\n"
+        "                  with --for-sharing, keep the clipboard snippets; with\n"
+        "                  --section, name snippets too\n"
+        "    --include-workspace-sets\n"
+        "                  with --for-sharing, keep the Workspace Sets and what opens\n"
+        "                  them; with --section, name workspace-sets too\n"
+        "    --dry-run     list each section and how much it holds, and write nothing\n"
         "    -h, --help    show this help and exit\n"
+        "\n"
+        "  The list and the messages of --dry-run and --for-sharing show no snippet text,\n"
+        "  set names or file paths.\n"
     )
+
+
+# What --for-sharing leaves out, and the option that keeps each.
+SHARING_INCLUDE_OPTIONS = {"snippets": "--include-snippets", "workspaceSets": "--include-workspace-sets"}
+# The --section spelling the help documents, for the messages and the preview of export.
+SECTION_CLI_NAMES = {
+    "settings": "settings", "layout": "layout", "shortcuts": "shortcuts", "appPairs": "app-pairs",
+    "workspaceSets": "workspace-sets", "desktopLayouts": "desktop-layouts",
+    "quickSettings": "quick-settings", "snippets": "snippets",
+}
+# export_layout's reasons that hold no path or plasmashell output, for a private failure message.
+EXPORT_LAYOUT_PLAIN_REASONS = ("Plasma desktop is not running", "Global Theme export-layout.js is not installed")
+
+
+def _section_entries(section, count):
+    unit = {
+        "settings": "value", "shortcuts": "shortcut", "appPairs": "pair", "workspaceSets": "set",
+        "desktopLayouts": "desktop", "snippets": "snippet",
+    }[section]
+    return f"{count} {unit}(s)"
+
+
+def _export_section_size(section, value):
+    if section == "layout":
+        panels = value.get("panels") or []
+        widgets = sum(len(panel.get("widgets") or []) for panel in panels)
+        return f"{len(panels)} panel(s), {widgets} widget(s)"
+    if section == "quickSettings":
+        # An empty tileOrder is the release's default order of every tile (the widget's tiles.js),
+        # not a widget without tiles.
+        tiles = len(value.get("tileOrder") or [])
+        return f"custom order of {tiles} tile(s)" if tiles else "default tile order"
+    return _section_entries(section, len(value))
+
+
+def _print_export_preview(doc, left_out, references_removed):
+    """The --dry-run summary: counts only, never the text, names or paths a section holds.
+
+    left_out maps a section --for-sharing left out to how many entries it had, or None when
+    they could not be read.
+    """
+    for section in ALL_SECTIONS:
+        name = SECTION_CLI_NAMES[section]
+        if section in left_out:
+            count = left_out[section]
+            entries = "" if count is None else _section_entries(section, count) + " "
+            print(f"[dry-run] {name}: {entries}left out for sharing (add with {SHARING_INCLUDE_OPTIONS[section]})")
+        elif section in doc:
+            line = f"[dry-run] {name}: {_export_section_size(section, doc[section])} would export"
+            if section == "layout" and references_removed:
+                line += f" ({references_removed} Workspace Set reference(s) removed)"
+            print(line)
+    print("[dry-run] nothing was written")
 
 
 def import_usage():
@@ -6015,6 +6274,9 @@ def cmd_export(argv):
     raw_sections = []
     no_layout = False
     want_help = False
+    dry_run = False
+    for_sharing = False
+    included = set()
     i = 0
     while i < len(argv):
         arg = argv[i]
@@ -6022,6 +6284,14 @@ def cmd_export(argv):
             want_help = True
         elif arg == "--no-layout":
             no_layout = True
+        elif arg == "--dry-run":
+            dry_run = True
+        elif arg == "--for-sharing":
+            for_sharing = True
+        elif arg == "--include-snippets":
+            included.add("snippets")
+        elif arg == "--include-workspace-sets":
+            included.add("workspaceSets")
         elif arg == "--section":
             if i + 1 >= len(argv):
                 print("plasma-fusion export: --section needs a value", file=sys.stderr)
@@ -6051,6 +6321,43 @@ def cmd_export(argv):
     if sections is not None and no_layout and "layout" in sections:
         print("plasma-fusion export: --section layout cannot be combined with --no-layout", file=sys.stderr)
         return 2
+    if not for_sharing:
+        for section in sorted(included):
+            print(f"plasma-fusion export: {SHARING_INCLUDE_OPTIONS[section]} only applies with --for-sharing "
+                  "(a full export already includes it)", file=sys.stderr)
+            return 2
+    withheld = {"snippets", "workspaceSets"} - included if for_sharing else set()
+    for section in sorted(withheld & set(sections or [])):
+        print(f"plasma-fusion export: --for-sharing leaves {SECTION_CLI_NAMES[section]} out; "
+              f"add {SHARING_INCLUDE_OPTIONS[section]} to export it", file=sys.stderr)
+        return 2
+    if sections is not None:
+        for section in sorted(included - set(sections)):
+            print(f"plasma-fusion export: {SHARING_INCLUDE_OPTIONS[section]} needs --section "
+                  f"{SECTION_CLI_NAMES[section]} when --section chooses what to export", file=sys.stderr)
+            return 2
+    # A preview or a copy to share may be shown to others: its messages leave out the details a
+    # failure can carry (file paths, set IDs and names, plasmashell output).
+    private = for_sharing or dry_run
+
+    def fail(detail, private_text):
+        print(f"plasma-fusion export: {private_text if private else detail}", file=sys.stderr)
+        return 1
+
+    def layout_reason(reason):
+        return reason if not private or reason in EXPORT_LAYOUT_PLAIN_REASONS else "the panels could not be read"
+
+    # Besides an invalid file, a section's reader can fail with an OSError (a directory it may not
+    # search) or a RecursionError (JSON nested past what Python reads through). Each ends the way
+    # an invalid file does: a copy that leaves the section out goes on without it, any other export
+    # names the section.
+    read_failed = (ValueError, OSError, RecursionError)
+
+    def read_detail(exc, name):
+        # A reader's ValueError or RuntimeError names the file and the problem. Anything else does
+        # not, and a RecursionError is a RuntimeError too.
+        plain = isinstance(exc, ValueError) or (isinstance(exc, RuntimeError) and not isinstance(exc, RecursionError))
+        return str(exc) if plain else f"cannot read the {name} section: {exc}"
 
     explicit_sections = sections is not None
     selected = list(sections) if explicit_sections else list(ALL_SECTIONS)
@@ -6068,41 +6375,43 @@ def cmd_export(argv):
         try:
             layout, reason = export_layout(online=shell_up)
         except ValueError as exc:
-            print(f"plasma-fusion export: {exc}", file=sys.stderr)
-            return 1
+            return fail(str(exc), "cannot export layout: the panels could not be read")
         if layout is not None:
             doc["layout"] = layout
         elif shell_up or explicit_sections:
-            print(f"plasma-fusion export: cannot export layout: {reason}", file=sys.stderr)
-            return 1
+            return fail(f"cannot export layout: {reason}", f"cannot export layout: {layout_reason(reason)}")
         else:
-            export_warnings.append(f"panel layout omitted: {reason}")
+            export_warnings.append(f"panel layout omitted: {layout_reason(reason)}")
     if "shortcuts" in selected:
-        doc["shortcuts"] = export_shortcuts(online=kga_up, warnings=export_warnings)
+        doc["shortcuts"] = export_shortcuts(online=kga_up, warnings=export_warnings, private=private)
     if "appPairs" in selected:
         try:
             doc["appPairs"] = export_app_pairs()
-        except ValueError as exc:
-            print(f"plasma-fusion export: {exc}", file=sys.stderr)
-            return 1
+        except read_failed as exc:
+            return fail(read_detail(exc, "app-pairs"), "cannot export app-pairs: the saved App Pairs could not be read")
+    unreadable = set()
     if "workspaceSets" in selected:
         try:
             doc["workspaceSets"] = export_workspace_sets()
-        except ValueError as exc:
-            print(f"plasma-fusion export: {exc}", file=sys.stderr)
-            return 1
+        except read_failed as exc:
+            if "workspaceSets" not in withheld:
+                return fail(read_detail(exc, "workspace-sets"),
+                            "cannot export workspace-sets: the saved Workspace Sets could not be read")
+            # Left out of this copy anyway, so what is written does not depend on them.
+            unreadable.add("workspaceSets")
+            export_warnings.append("the saved Workspace Sets could not be read, so they are not counted")
     if "desktopLayouts" in selected:
         try:
             doc["desktopLayouts"] = export_desktop_layouts()
-        except ValueError as exc:
-            print(f"plasma-fusion export: {exc}", file=sys.stderr)
-            return 1
+        except read_failed as exc:
+            return fail(read_detail(exc, "desktop-layouts"),
+                        "cannot export desktop-layouts: the saved desktop layouts could not be read")
     if "quickSettings" in selected or "snippets" in selected:
         try:
             qs, snippets = export_quick_settings_and_snippets(online=shell_up)
-        except RuntimeError as exc:
-            print(f"plasma-fusion export: {exc}", file=sys.stderr)
-            return 1
+        except (RuntimeError, OSError) as exc:
+            name = SECTION_CLI_NAMES["quickSettings" if "quickSettings" in selected else "snippets"]
+            return fail(read_detail(exc, name), f"cannot export {name}: Quick Settings could not be read")
         if "quickSettings" in selected:
             if qs is not None:
                 doc["quickSettings"] = qs
@@ -6118,6 +6427,30 @@ def cmd_export(argv):
             else:
                 export_warnings.append("no Quick Settings widget found; quickSettings and snippets were omitted")
 
+    # Sharing filters the export built above, so the counts and the size check below describe
+    # exactly what is written.
+    left_out = {section: len(doc.pop(section)) for section in withheld if section in doc}
+    left_out.update({section: None for section in unreadable})
+    references_removed = 0
+    if "workspaceSets" in withheld and "layout" in doc:
+        try:
+            doc["layout"], references_removed = filter_workspace_set_references(doc["layout"])
+        except ValueError as exc:
+            print(f"plasma-fusion export: cannot export for sharing: {exc}; remove it from the panel "
+                  "or add --include-workspace-sets", file=sys.stderr)
+            return 1
+    if "workspaceSets" in withheld:
+        # A set named elsewhere, such as an App Pair opening one, has no safe entry to drop.
+        for section in ALL_SECTIONS:
+            if section in doc and _names_workspace_set(json.dumps(doc[section], ensure_ascii=False)):
+                print(f"plasma-fusion export: cannot export for sharing: the {SECTION_CLI_NAMES[section]} section "
+                      "names a Workspace Set; remove that reference or add --include-workspace-sets", file=sys.stderr)
+                return 1
+    if for_sharing and "layout" in doc:
+        export_warnings.append("widget settings in the panel layout are copied as they are and can contain "
+                               "personal details, such as pinned files, folders or Quick Key labels; "
+                               "read the file before sharing it")
+
     for warn in export_warnings:
         print(f"plasma-fusion export: warning: {warn}", file=sys.stderr)
 
@@ -6127,6 +6460,9 @@ def cmd_export(argv):
         print(f"plasma-fusion export: profile would be {mib:.1f} MiB, exceeding 8 MiB limit", file=sys.stderr)
         return 1
 
+    if dry_run:
+        _print_export_preview(doc, left_out, references_removed)
+        return 0
     if dest is None or dest == "-":
         sys.stdout.buffer.write(payload)
         sys.stdout.buffer.flush()
@@ -6134,9 +6470,12 @@ def cmd_export(argv):
         try:
             atomic_write_bytes(dest, payload, mode=0o600)
         except (ValueError, OSError) as exc:
-            print(f"plasma-fusion export: cannot write '{dest}': {exc}", file=sys.stderr)
-            return 1
-        print(f"Exported Plasma Fusion profile (v{PROFILE_VERSION}) to {dest}")
+            reason = f": {exc.strerror}" if isinstance(exc, OSError) and exc.strerror else ""
+            return fail(f"cannot write '{dest}': {exc}", f"cannot write the file{reason}")
+        if for_sharing:
+            print(f"Exported Plasma Fusion profile (v{PROFILE_VERSION}) for sharing")
+        else:
+            print(f"Exported Plasma Fusion profile (v{PROFILE_VERSION}) to {dest}")
     return 0
 
 
