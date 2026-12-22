@@ -745,20 +745,34 @@ function matchOneToOne(edges, columns) {
     return { rowOf: rowOf, columnOf: columnOf };
 }
 
-// The slots that still wait for a launch a retry approved in this activity (holdLaunch). A
-// window of the slot that was not open at the approval and fills no slot ends one wait only,
-// so one arrival cannot clear two slots of the same app.
+// One new window ends one wait, and a placed window can only end its own slot's wait.
+// Keep completed approvals in the minute's budget. Mark arrivals as known to the other
+// pending slots too, so moving a window or expiring its first hold cannot count it twice.
 function heldSlots(plan, view, windows, fits, placed, available, nowMs) {
     const activity = String(view.activity || "");
     const rules = plan.rules;
-    const holds = rules.map((rule, index) => (view.launches || []).filter(h => h && h.id === plan.id
-        && h.count === rules.length && h.index === index && h.desktopId === rule.desktopId
-        && h.activity === activity && h.expiresAtMs > nowMs));
-    const edges = holds.map((held, index) => windows.map((win, j) => held.length > 0 && available[index]
-        && placed.windowOf[index] < 0 && placed.slotOf[j] < 0 && fits[j].fits[index]
-        && held.every(h => !h.known[win.key])));
+    const launches = keepLaunches(view.launches, nowMs);
+    const pending = launches.filter(h => !h.completed && h.id === plan.id && h.activity === activity
+        && h.count === rules.length && h.desktopId === rules[h.index].desktopId);
+    const holds = rules.map((rule, index) => pending.find(h => h.index === index));
+    const edges = holds.map((hold, index) => windows.map((win, j) => !!hold && available[index]
+        && (placed.windowOf[index] === j || (placed.windowOf[index] < 0 && placed.slotOf[j] < 0))
+        && fits[j].fits[index] && !hold.known[win.key]));
     const ended = matchOneToOne(edges, windows.length);
-    return holds.map((held, index) => held.length > 0 && ended.columnOf[index] < 0);
+    const arrivals = windows.filter((win, j) => ended.rowOf[j] >= 0);
+    const waiting = holds.map((hold, index) => !!hold && ended.columnOf[index] < 0);
+    if (arrivals.length === 0) {
+        return { waiting: waiting, launches: launches };
+    }
+    const updated = launches.map(h => {
+        if (!pending.includes(h)) {
+            return h;
+        }
+        const known = Object.assign(Object.create(null), h.known);
+        arrivals.forEach(win => { known[win.key] = true; });
+        return Object.assign({}, h, { known: known, completed: !waiting[h.index] });
+    });
+    return { waiting: waiting, launches: updated };
 }
 
 // The activities a window is on, to compare: never part of a reply.
@@ -804,7 +818,8 @@ function offerOf(entry) {
     return JSON.stringify([describe(entry.candidate), entry.membership]);
 }
 
-// How each slot of `plan` stands in `view`: {status, target, entries}, the entries being the
+// Updated launch records and how each slot stands in the current view. Each slot has
+// {status, target, entries}, the entries being the
 // slot's windows that no slot holds, {key, membership, candidate} in stacking order. Reads only.
 function assessSet(plan, view, nowMs) {
     const windows = view.windows || [];
@@ -820,7 +835,7 @@ function assessSet(plan, view, nowMs) {
     const fits = windows.map(win => windowFit(rules, win.identities));
     const placed = assignPlaced(rules, windows, fits, available, view);
     const held = heldSlots(plan, view, windows, fits, placed, available, nowMs);
-    return rules.map((rule, index) => {
+    const slots = rules.map((rule, index) => {
         const target = targets[index];
         if (placed.windowOf[index] >= 0) {
             return { status: "placed", target: target, entries: [] };
@@ -853,13 +868,14 @@ function assessSet(plan, view, nowMs) {
         let status = "missing";
         if (!available[index]) {
             status = "unavailable";
-        } else if (waitsForLaunch(view.pending, plan, index, nowMs) || held[index]) {
+        } else if (waitsForLaunch(view.pending, plan, index, nowMs) || held.waiting[index]) {
             status = "waiting";
         } else if (entries.length > 0) {
             status = "elsewhere";
         }
         return { status: status, target: target, entries: entries };
     });
+    return { slots: slots, launches: held.launches };
 }
 
 // A read-only look at `plan` (parsePlan) against `view`, the live state main.qml reads:
@@ -878,7 +894,8 @@ function reviewSet(plan, view, nowMs, makeHex) {
     const handles = Object.create(null);
     // Per slot, each offered handle and the window as the review described it.
     const offers = plan.rules.map(() => Object.create(null));
-    const slots = assessSet(plan, view, nowMs).map((slot, index) => {
+    const assessment = assessSet(plan, view, nowMs);
+    const slots = assessment.slots.map((slot, index) => {
         const listed = slot.entries.slice(0, MAX_REVIEW_CANDIDATES);
         if (slot.status === "elsewhere") {
             listed.forEach(entry => {
@@ -905,6 +922,7 @@ function reviewSet(plan, view, nowMs, makeHex) {
     });
     const expiresAtMs = nowMs + REVIEW_TTL_MS;
     return {
+        launches: assessment.launches,
         reply: { token: token, expiresAtMs: expiresAtMs, slots: slots },
         session: {
             token: token, nonce: plan.nonce, setId: plan.id, signature: planSignature(plan),
@@ -1021,7 +1039,7 @@ function checkMove(session, plan, view, move, nowMs) {
     if (!win) {
         return { reason: "window-gone" };
     }
-    const slot = assessSet(plan, view, nowMs)[move.index];
+    const slot = (view.assessment || assessSet(plan, view, nowMs)).slots[move.index];
     if (slot.status === "placed" || slot.status === "waiting" || slot.status === "unavailable") {
         return { reason: slot.status };
     }
@@ -1057,7 +1075,7 @@ function checkLaunch(session, plan, view, index, nowMs, reserved = 0) {
     if (session.statuses[index] !== "missing") {
         return { reason: "not-offered" };
     }
-    const status = assessSet(plan, view, nowMs)[index].status;
+    const status = (view.assessment || assessSet(plan, view, nowMs)).slots[index].status;
     if (status !== "missing") {
         return { reason: status === "elsewhere" ? "not-missing" : status };
     }

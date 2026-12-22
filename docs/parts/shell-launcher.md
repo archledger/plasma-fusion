@@ -618,7 +618,9 @@ packages or background daemons:
   and values, so no title, window ID or activity ID can be shown. Each slot shows its app (name
   and icon from Kicker's all-apps model), its saved display and desktop, and its status in words
   (in its saved place, open elsewhere, starting, not open, saved display or desktop missing),
-  never by colour alone. Nothing is chosen at first. Each slot's heading is a stop for Tab
+  never by colour alone. Each window's visible and accessible descriptions include its
+  position from the left and top and its size as percentages of the work area.
+  Nothing is chosen at first. Each slot's heading is a stop for Tab
   before its choices, also when nothing can be chosen or the review has expired; it is read as
   the app, its saved place, its status and the last retry's answer, and the list scrolls it into
   view. A click does not focus it. A review that cannot be made says why and what to do, and
@@ -675,8 +677,10 @@ packages or background daemons:
   (`SolidBackground`): the standard one is 85 % opaque, and a white desktop behind a dark style
   took the muted text to 4.21:1 (Breeze Dark over white, measured in a guest).
 - **Size:** the window is as tall as its content asks (at most the free area's height less 32 px;
-  beyond that the list scrolls and the footer stays). The free area (`main.qml`
-  `workspaceReviewArea()`) is the part of the screen that panels leave free: the applet's
+  beyond that the list scrolls and the footer stays). When the header, list and actions cannot
+  fit together, the whole page scrolls to keep the focused control visible. The free area
+  (`main.qml`, `workspaceReviewArea()`) follows the live position and size of the selected
+  output. It uses the part of the screen that panels leave free: the applet's
   `availableScreenRect` on its own screen. Plasma gives an applet only its own screen's panels, so
   another screen the card opened on is taken to keep the same edges free; if that screen is gone,
   the applet's own screen is used. Screen and panel changes move a shown review back into it. This

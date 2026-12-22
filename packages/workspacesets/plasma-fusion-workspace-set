@@ -124,6 +124,8 @@ REVIEW_UNAVAILABLE = {
 SHORTCUT_RETRY = "Plasma Fusion: Retry Workspace Set"
 RETRY_FILE = "plasmafusion-workspacesets-retry.ini"
 RETRY_LOCK = "plasmafusion-workspacesets-retry.lock"
+# Matches LAUNCH_HOLD_MS in WorkspaceSets.js. KWin compares against Date.now().
+RETRY_LAUNCH_HOLD_S = 60
 # KWin's reply: one short result per chosen move or launch, at most 12.
 RETRY_REPLY_RESERVE = 8 * 1024
 SLOT_NUMBER_RE = re.compile(r"[1-9][0-9]?", re.ASCII)
@@ -988,7 +990,8 @@ def _may_have_service_name(desktop_id: str, env: dict[str, str]) -> bool:
     return False
 
 
-def launch_desktop_app(desktop_id: str, env: dict[str, str] | None = None) -> tuple[bool, str]:
+def launch_desktop_app(desktop_id: str, env: dict[str, str] | None = None, *,
+                       expires_at: float | None = None) -> tuple[bool, str]:
     if not is_safe_desktop_id(desktop_id):
         return False, f"invalid desktopId: {desktop_id!r}"
     env_map = dict(os.environ) if env is None else dict(env)
@@ -998,6 +1001,8 @@ def launch_desktop_app(desktop_id: str, env: dict[str, str] | None = None) -> tu
     if kstart_bin and (find_desktop_file(desktop_id, env_map) is not None
                        or _may_have_service_name(desktop_id, env_map)):
         service = desktop_id[: -len(".desktop")]
+        if expires_at is not None and time.time() >= expires_at:
+            return False, "launch approval expired"
         try:
             res = subprocess.run(
                 [kstart_bin, "--application", service],
@@ -1026,6 +1031,9 @@ def launch_desktop_app(desktop_id: str, env: dict[str, str] | None = None) -> tu
     if entry.terminal:
         argv = _wrap_terminal(argv, env_map)
     working_dir = entry.working_dir if entry.working_dir and os.path.isdir(entry.working_dir) else None
+    # Entry lookup and kstart may both have taken time since the first check.
+    if expires_at is not None and time.time() >= expires_at:
+        return False, "launch approval expired"
     try:
         subprocess.Popen(
             argv,
@@ -1436,7 +1444,8 @@ def _runtime_exchange(ipc: Path, section_name: str, action: str, payload_for, va
                 if section.get("ReplyNonce", "").strip() == nonce and "Reply" in section:
                     reply = json.loads(decode_qsettings_value(section["Reply"]))
                     return validate(reply), ""
-            except (ValueError, RecursionError):
+            except (OSError, ValueError, RecursionError):
+                # The action was dispatched. Even an unreadable reply may follow a move.
                 return None, "reply"
             if time.monotonic() >= deadline:
                 return None, "timeout"
@@ -1670,7 +1679,7 @@ def cmd_open(args: argparse.Namespace) -> int:
 
 def _review_text(set_id: str, review: dict[str, object]) -> str:
     seconds = max(0, (int(review["expiresAtMs"]) - int(time.time() * 1000)) // 1000)
-    lines = [f"Workspace set '{set_id}', review valid for {seconds} s:"]
+    lines = [f"Workspace set '{set_id}', review valid for {seconds} s (--token {review['token']}):"]
     for slot in review["slots"]:  # type: ignore[union-attr]
         target = slot["target"]
         status = slot["status"]
@@ -1763,6 +1772,15 @@ RETRY_TEXT = {"moved": "moved", "requested": "{action} requested", "declined": "
               "failed": "{action} failed"}
 
 
+def _start_approved(app: str, result: dict[str, object], expires_at: float) -> dict[str, object]:
+    if time.time() >= expires_at:
+        return dict(result, outcome="declined", reason="expired")
+    ok, err = launch_desktop_app(app, expires_at=expires_at)
+    if not ok:
+        sys.stderr.write(f"plasma-fusion-workspace-set: failed to launch {app}: {err}\n")
+    return dict(result, outcome="requested" if ok else "failed")
+
+
 def cmd_retry(args: argparse.Namespace) -> int:
     if not is_valid_set_id(args.id):
         sys.stderr.write(f"plasma-fusion-workspace-set: invalid workspace set id: {args.id!r}\n")
@@ -1793,29 +1811,36 @@ def cmd_retry(args: argparse.Namespace) -> int:
     except ValueError as exc:
         sys.stderr.write(f"plasma-fusion-workspace-set: {exc}\n")
         return 2
-    try:
-        results, reason = retry_in_kwin(found, args.token, moves, launches)
-    except ValueError as exc:
-        sys.stderr.write(f"plasma-fusion-workspace-set: {exc}\n")
-        return 1
-    if results is None:
-        if args.json:
-            print(json.dumps({"available": False, "reason": reason}))
-        sys.stderr.write(f"plasma-fusion-workspace-set: retry unavailable: {RETRY_UNAVAILABLE[reason]}\n")
-        return 1
+    # Ask for the moves once and for each start only when ready to attempt it. A slow
+    # app must not leave approvals queued while other reviews observe arrivals or closes.
     apps = found["apps"]
     reported: list[dict[str, object]] = []
-    for result in results:
-        app = str(apps[result["index"]]["desktopId"])
-        if result["outcome"] == "approved":
-            # Only now, and only the saved app of a slot KWin found still missing and has marked
-            # as waiting, so a repeated or delayed request cannot start it twice.
-            ok, err = launch_desktop_app(app)
-            result = dict(result, outcome="requested" if ok else "failed")
-            if not ok:
-                sys.stderr.write(f"plasma-fusion-workspace-set: failed to launch {app}: {err}\n")
-        reported.append({"index": result["index"], "app": app, "action": result["action"],
-                         "outcome": result["outcome"], "reason": result["reason"]})
+    for turn in range(max(1, len(launches))):
+        start = launches[turn:turn + 1]
+        # Bound the approval from before the request, including time lost to suspend
+        # or a slow lookup. Round down to the millisecond used by KWin.
+        expires_at = int(time.time() * 1000) / 1000 + RETRY_LAUNCH_HOLD_S
+        try:
+            results, reason = retry_in_kwin(found, args.token, moves if turn == 0 else [], start)
+        except ValueError as exc:
+            sys.stderr.write(f"plasma-fusion-workspace-set: {exc}\n")
+            if turn == 0:
+                return 1
+            results, reason = None, "transport"
+        if results is None:
+            if turn == 0:
+                if args.json:
+                    print(json.dumps({"available": False, "reason": reason}))
+                sys.stderr.write(f"plasma-fusion-workspace-set: retry unavailable: {RETRY_UNAVAILABLE[reason]}\n")
+                return 1
+            # This request contained only a start. Keep earlier results, including moves.
+            sys.stderr.write(f"plasma-fusion-workspace-set: no approval for slot {start[0] + 1}: {reason}\n")
+            results = [{"index": start[0], "action": "launch", "outcome": "failed", "reason": None}]
+        for result in results:
+            app = str(apps[result["index"]]["desktopId"])
+            if result["outcome"] == "approved":
+                result = _start_approved(app, result, expires_at)
+            reported.append(dict(result, app=app))
     if args.json:
         print(json.dumps({"available": True, "set": found["id"], "results": reported}))
     else:

@@ -270,7 +270,8 @@ dock-pinned pairs stay completely untouched and continue to run through `plasma-
     `ambiguous` (it matches another app's slots as closely). No title, window ID or activity
     leaves KWin, and a slot lists at most 8 windows with a count of the rest.
     Movable and tiled windows in an `elsewhere` slot get an opaque 16-hex-digit handle, one per
-    window per review, that KWin resolves for 2 minutes. `--json` prints `available: true`
+    window per review, that KWin resolves for 2 minutes. The text review prints the matching
+    `--token` beside the expiry. Keep it and the handles private. `--json` prints `available: true`
     with `set`, `token`, `expiresAtMs` and `slots`, and returns 0. When KWin cannot answer, it
     prints `available: false` with a `reason` (`timeout`, `kwin`, `transport` or `reply`) and
     returns 1. A placement script from before reviews has no review action, so the request
@@ -304,14 +305,18 @@ dock-pinned pairs stay completely untouched and continue to run through `plasma-
     only, and a window already in another slot of the set ends none, so two slots of one app
     each wait for a window of their own. KWin records at most 24 approved starts per minute
     across all sets and activities. It declines excess starts with `launch-limit` to preserve
-    earlier records. Other choices in the same request keep their individual results.
+    earlier records. Closing an observed window does not restart its wait. The helper asks
+    for the moves and first start together, then asks for each further start when its turn
+    comes. It checks the approval deadline before starting each app and again before running
+    a desktop entry as a fallback. An expired approval cannot start an app.
     Nothing is armed to move that window when it arrives;
     review the set again and move it. The helper starts the saved desktop ID
     of an approved slot itself and never a command it is given. `--json` prints
     `available: true` with `set` and `results`, one `{index, app, action, outcome, reason}` per
     choice, moves first, where `outcome` is `moved`, `requested`, `declined` or `failed` (an
-    approved launch that did not start) and `reason` is set only for `declined`. It returns 0
-    only when every choice was moved or requested, else 1. When KWin cannot answer, it prints
+    app the helper could not start) and `reason` is set only for `declined`. If a later
+    start gets no answer, it is reported as `failed` and earlier results stand. It returns 0
+    only when every choice was moved or requested, else 1. If the first request fails, it prints
     `available: false` with a `reason` as `review` does and returns 1. For `timeout` and
     `reply` it asks to review the set again, since moves made before the request expired may
     stand; for `transport` and `kwin` it says, as `review` does, that there is no private runtime

@@ -49,6 +49,14 @@ Item {
     property rect screenGeometry: Qt.rect(0, 0, 1440, 900)
     property rect availableScreenRect: Qt.rect(0, 34, 1440, 866)
     property var screens: [{}]
+    QtObject {
+        id: otherScreen
+        property string name: "B"
+        property int virtualX: 1440
+        property int virtualY: 0
+        property int width: 1920
+        property int height: 1080
+    }
     property string searchText: ""
     property double lastClosed: 0
     property int framesDrawn: 0
@@ -100,6 +108,7 @@ Item {
         const rect = a => Qt.rect(a[0], a[1], a[2], a[3]);
         if (s.avail) availableScreenRect = rect(s.avail);
         if (s.screens) screens = s.screens;
+        if (s.after && s.after.resize) screens = [screens[0], otherScreen];
         tablet = !!s.tablet;
         readyCard();
         openOn("home", "", s.output || "");
@@ -110,6 +119,13 @@ Item {
         const first = area(workspaceReview.area);
         if (s.after && s.after.screens) screens = s.after.screens;
         if (s.after && s.after.avail) availableScreenRect = rect(s.after.avail);
+        if (s.after && s.after.resize) {
+            // Same two outputs, no screensChanged or applet geometry signal.
+            otherScreen.virtualX = -1280;
+            otherScreen.virtualY = 25;
+            otherScreen.width = 1280;
+            otherScreen.height = 720;
+        }
         return JSON.stringify({first: first, then: area(workspaceReview.area)});
     }
     function dismissLauncher(how: string): void {
@@ -370,6 +386,9 @@ Item {
          [0, 0, 1440, 854], None),
         ("that screen gone before the review", {"avail": bottom, "screens": [own, second], "output": "B",
                                                 "before": [own]}, [0, 0, 1440, 854], None),
+        ("other screen moved and resized in place", {"avail": bottom, "screens": [own, second], "output": "B",
+                                                      "after": {"resize": True}}, [1440, 0, 1920, 1034],
+         [-1280, 25, 1280, 674]),
         ("that screen gone while the review is open", {"avail": bottom, "screens": [own, second], "output": "B",
                                                        "after": {"screens": [own]}}, [1440, 0, 1920, 1034],
          [0, 0, 1440, 854]),

@@ -523,10 +523,19 @@ Item {
         if (!review || WorkspaceSets.isExpired(plan, Date.now())) {
             return;
         }
+        workspaceSetLaunches = review.launches;
         workspaceSetReviews = WorkspaceSets.keepReview(workspaceSetReviews, review.session, now);
         wsReviewSettings.setValue("Reply", JSON.stringify(review.reply));
         wsReviewSettings.setValue("ReplyNonce", nonce);
         wsReviewSettings.sync();
+    }
+
+    // A retry can be the first observation of a launch too. Assess each fresh view once.
+    function wsRetryView(plan) {
+        const view = wsReviewView();
+        view.assessment = WorkspaceSets.assessSet(plan, view, Date.now());
+        workspaceSetLaunches = view.assessment.launches;
+        return view;
     }
 
     function wsWindowByKey(key) {
@@ -621,7 +630,7 @@ Item {
             let reason = refusal();
             let outcome = "declined";
             if (reason === "") {
-                const check = WorkspaceSets.checkMove(found.session, plan, wsReviewView(), move, Date.now());
+                const check = WorkspaceSets.checkMove(found.session, plan, wsRetryView(plan), move, Date.now());
                 // Reading the windows can take a while: the request must still be current after.
                 reason = check.reason || refusal();
                 const w = reason === "" ? wsWindowByKey(check.key) : null;
@@ -640,7 +649,7 @@ Item {
         for (const index of request.launches) {
             let reason = refusal();
             if (reason === "") {
-                reason = WorkspaceSets.checkLaunch(found.session, plan, wsReviewView(), index,
+                reason = WorkspaceSets.checkLaunch(found.session, plan, wsRetryView(plan), index,
                                                   Date.now(), approved.length).reason;
             }
             if (reason === "") {

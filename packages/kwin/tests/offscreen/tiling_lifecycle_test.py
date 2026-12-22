@@ -1093,6 +1093,9 @@ if len(sys.argv) == 3 and sys.argv[2] in RETRY_LANES:
     edit(add=["org.kde.dolphin", 14, "eDP-1", 1, 2600, 100, 400, 300])
     now_pair = pair_statuses()
     check(now_pair == ["placed", "elsewhere"], f"{scenario}: the second arrival ends the other wait, got {now_pair}")
+    edit(close=12)  # the second arrival (window 14)
+    now_pair = pair_statuses()
+    check(now_pair == ["placed", "missing"], f"{scenario}: closing an arrival cannot revive its wait, got {now_pair}")
     call("takeRetries")
     check(len(json.loads(harness.property("lastRetries") or "{}").get("launches", [])) == 3,
           f"{scenario}: three launches held in all")

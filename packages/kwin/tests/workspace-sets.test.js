@@ -1182,6 +1182,16 @@ assert.deepStrictEqual(actFiltered.map((x) => x.desktopId), ["org.kde.konsole.de
         assert.deepStrictEqual([launch([k("{k1}", edpLeft)], 0), launch([k("{k1}", edpLeft)], 1)], ["placed", "waiting"]);
         assert.deepStrictEqual([launch([k("{k1}", aside)], 0), launch([k("{k1}", aside)], 1)], ["not-missing", "waiting"],
             "no third launch");
+        for (const frame of [aside, edpLeft]) {
+            const arrived = reviewSet(pair, view([k("{k1}", frame)], { launches: holds }), NOW, hex);
+            const next = windows => reviewSet(pair, view(windows, { launches: arrived.launches }), NOW + 1, hex)
+                .reply.slots.map(s => s.status);
+            assert.deepStrictEqual(next([]), ["missing", "waiting"], "closing the arrival cannot revive its wait");
+            assert.deepStrictEqual(next([k("{k1}", aside)]), ["elsewhere", "waiting"], "one window cannot end both waits");
+            assert.deepStrictEqual(next([k("{k2}", aside)]), ["elsewhere", "elsewhere"], "a second arrival ends the remaining wait");
+            assert.strictEqual(arrived.launches.length, 2, "both approvals still count towards the limit");
+            assert.deepStrictEqual(statuses([]), ["waiting", "waiting"], "the input holds are unchanged");
+        }
         // A window open before both launches were approved ends neither.
         const old = k("{old}", { ...aside, y: 300 });
         const oldHolds = holdLaunch(holdLaunch([], pair, 0, view([old]), NOW), pair, 1, view([old]), NOW);

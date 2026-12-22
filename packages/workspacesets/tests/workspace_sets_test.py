@@ -12,6 +12,7 @@ from __future__ import annotations
 import fcntl
 import importlib.machinery
 import importlib.util
+import io
 import json
 import os
 from pathlib import Path
@@ -1018,6 +1019,7 @@ else:
 
         plain = self.run_cli("review", "dock")
         self.assertEqual(plain.returncode, 0, plain.stderr)
+        self.assertIn("--token " + out["token"], plain.stdout)
         self.assertIn("1. org.kde.kate.desktop on DP-1, desktop 1: elsewhere", plain.stdout)
         self.assertIn("eDP-1, desktop 1, at 0,0 50x100%: movable [0123456789abcdef]", plain.stdout)
         self.assertIn("eDP-1, several desktops, at 50,0 50x100%: multi-desktop", plain.stdout)
@@ -1354,6 +1356,116 @@ else:
         plain = self.run_cli("retry", "desk", "--token", self.TOKEN, "--launch", "3")
         self.assertEqual(plain.returncode, 1)
         self.assertEqual(plain.stdout, "Workspace set 'desk':\n  3. org.kde.konsole.desktop: launch declined (waiting)\n")
+
+    def test_retry_read_error_after_dispatch_warns_about_moves(self) -> None:
+        helper = load_helper()
+        desk = {"id": "desk", "apps": [helper.parse_app_spec("editor.desktop@left"),
+                                        helper.parse_app_spec("editor.desktop@right")]}
+        with (mock.patch.object(helper, "invoke_kwin_shortcut", return_value=True) as invoke,
+              mock.patch.object(helper, "read_ipc_sections", side_effect=OSError("read failed"))):
+            result, reason = helper.retry_in_kwin(desk, self.TOKEN, [(0, self.H1)], [], self.env)
+        invoke.assert_called_once()
+        self.assertIsNone(result)
+        self.assertEqual(reason, "reply")
+        self.assertIn("moves may have been made", helper.RETRY_UNAVAILABLE[reason])
+
+    def test_retry_checks_each_start_after_the_previous_attempt(self) -> None:
+        helper = load_helper()
+        apps = [{"desktopId": f"app{i}.desktop"} for i in range(6)]
+        store = {"sets": [{"id": "desk", "apps": apps}]}
+        now = 1000.0
+        started = []
+        requests = []
+
+        def approve(ws, token, moves, launches):
+            requests.append((moves, launches, now))
+            # While app0 starts, a window for app1 opens and closes, then another
+            # retry starts app1. Its new hold is visible only to a fresh request.
+            return [self.retry_result(i, "launch", "declined", "waiting") if i == 1 and started
+                    else self.retry_result(i, "launch", "approved") for i in launches], ""
+
+        def start(app, **kwargs):
+            nonlocal now
+            started.append(app)
+            now += 15
+            return True, ""
+
+        with (mock.patch.object(helper, "load_store", return_value=store),
+              mock.patch.object(helper, "retry_in_kwin", side_effect=approve),
+              mock.patch.object(helper.time, "time", side_effect=lambda: now),
+              mock.patch.object(helper, "launch_desktop_app", side_effect=start),
+              mock.patch("sys.stdout", new_callable=io.StringIO) as output):
+            status = helper.main(["retry", "desk", "--token", self.TOKEN, "--json",
+                                  *(arg for i in range(6) for arg in ("--launch", str(i + 1)))])
+        self.assertEqual(started, [a["desktopId"] for i, a in enumerate(apps) if i != 1])
+        self.assertEqual(status, 1)
+        self.assertEqual(requests, [([], [i], at) for i, at in enumerate((1000, 1015, 1015, 1030, 1045, 1060))])
+        self.assertEqual(json.loads(output.getvalue())["results"][1]["reason"], "waiting")
+
+    def test_retry_cannot_use_stale_approvals_after_slow_starts(self) -> None:
+        helper = load_helper()
+        apps = [{"desktopId": f"app{i}.desktop"} for i in range(6)]
+        store = {"sets": [{"id": "desk", "apps": apps}]}
+        now = 1000.0
+
+        def delayed_reply(ws, token, moves, launches):
+            nonlocal now
+            if launches[0] >= 4:
+                now += 60  # Suspended between receiving approval and attempting the start.
+            return [self.retry_result(i, "launch", "approved") for i in launches], ""
+
+        def slow_start(*args, **kwargs):
+            nonlocal now
+            now += 15
+            return False, "timed out"
+
+        with (mock.patch.object(helper, "load_store", return_value=store),
+              mock.patch.object(helper, "retry_in_kwin", side_effect=delayed_reply),
+              mock.patch.object(helper.time, "time", side_effect=lambda: now),
+              mock.patch.object(helper, "launch_desktop_app", side_effect=slow_start) as start,
+              mock.patch("sys.stdout", new_callable=io.StringIO) as output,
+              mock.patch("sys.stderr")):
+            self.assertEqual(helper.main(["retry", "desk", "--token", self.TOKEN, "--json",
+                                          *(arg for i in range(6) for arg in ("--launch", str(i + 1)))]), 1)
+        self.assertEqual([c.args[0] for c in start.call_args_list], [a["desktopId"] for a in apps[:4]])
+        self.assertEqual([r["reason"] for r in json.loads(output.getvalue())["results"][4:]], ["expired", "expired"])
+
+    def test_retry_preserves_moves_when_a_later_launch_gets_no_answer(self) -> None:
+        helper = load_helper()
+        apps = [{"desktopId": f"app{i}.desktop"} for i in range(3)]
+        store = {"sets": [{"id": "desk", "apps": apps}]}
+        first = [self.retry_result(0, "move", "moved"), self.retry_result(1, "launch", "approved")]
+        with (mock.patch.object(helper, "load_store", return_value=store),
+              mock.patch.object(helper, "retry_in_kwin", side_effect=[(first, ""), (None, "timeout")]) as ask,
+              mock.patch.object(helper, "launch_desktop_app", return_value=(True, "")) as start,
+              mock.patch("sys.stdout", new_callable=io.StringIO) as output, mock.patch("sys.stderr")):
+            status = helper.main(["retry", "desk", "--token", self.TOKEN, "--confirm-moves",
+                                  "--move", f"1={self.H1}", "--launch", "2", "--launch", "3", "--json"])
+        self.assertEqual(status, 1)
+        self.assertEqual([c.args[2:] for c in ask.call_args_list], [([(0, self.H1)], [1]), ([], [2])])
+        start.assert_called_once()
+        self.assertEqual([r["outcome"] for r in json.loads(output.getvalue())["results"]],
+                         ["moved", "requested", "failed"])
+
+    def test_retry_expiry_also_guards_exec_fallback(self) -> None:
+        helper = load_helper()
+        self.install_entry("editor.desktop")
+        make_executable(self.bin_dir / "kstart", "#!/bin/sh\nexit 1\n")
+        now = 1000.0
+
+        def slow_failure(*args, **kwargs):
+            nonlocal now
+            now += 15
+            return subprocess.CompletedProcess(args, 1)
+
+        with (mock.patch.object(helper.time, "time", side_effect=lambda: now),
+              mock.patch.object(helper.subprocess, "run", side_effect=slow_failure) as start,
+              mock.patch.object(helper.subprocess, "Popen") as fallback):
+            ok, error = helper.launch_desktop_app("editor.desktop", self.env, expires_at=1010.0)
+        self.assertFalse(ok)
+        self.assertIn("expired", error)
+        start.assert_called_once()
+        fallback.assert_not_called()
 
     def test_retry_reports_an_approved_launch_that_fails(self) -> None:
         self.install_entry("org.kde.kate.desktop")

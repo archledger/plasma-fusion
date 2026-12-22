@@ -1145,7 +1145,9 @@ PlasmoidItem {
         if (!review) {
             return;
         }
-        review.area = workspaceReviewArea();
+        // Track panel changes and the selected output's live geometry, even when
+        // no screen is added or removed and the applet is on a different screen.
+        review.area = Qt.binding(() => root.workspaceReviewArea());
         review.start(id, name);
     }
 
@@ -1164,9 +1166,9 @@ PlasmoidItem {
         if (on) {
             // qmllint disable missing-property
             for (const screen of Qt.application.screens) {
-                if (screen.name === on.output && screen.virtualX === on.x && screen.virtualY === on.y
-                        && screen.width === on.width && screen.height === on.height) {
-                    s = Qt.rect(on.x, on.y, on.width, on.height);
+                if (screen.name === on.output) {
+                    s = Qt.rect(screen.virtualX, screen.virtualY, screen.width, screen.height);
+                    break;
                 }
             }
             // qmllint enable missing-property
@@ -1179,22 +1181,6 @@ PlasmoidItem {
         const right = Math.max(0, own.width - avail.x - avail.width);
         const bottom = Math.max(0, own.height - avail.y - avail.height);
         return Qt.rect(s.x + left, s.y + top, Math.max(0, s.width - left - right), Math.max(0, s.height - top - bottom));
-    }
-
-    // Screens or panels changed while a review is shown: keep it inside the free area.
-    function placeWorkspaceReview(): void {
-        const review = workspaceReviewLoader.item;
-        if (review && review.visible) {
-            review.area = workspaceReviewArea();
-        }
-    }
-    onAvailableScreenRectChanged: placeWorkspaceReview()
-    onScreenGeometryChanged: placeWorkspaceReview()
-    Connections {
-        target: Qt.application
-        function onScreensChanged() {
-            root.placeWorkspaceReview();
-        }
     }
 
     function showWorkspaceSetResult(code: int, out: string): void {

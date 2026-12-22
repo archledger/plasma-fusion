@@ -383,6 +383,8 @@ PlasmaCore.Dialog {
         return /^0{8}-0{4}-0{4}-0{4}-0{12}$/.test(id) ? "" : id;
     }
 
+    onActiveFocusItemChanged: Qt.callLater(viewport.revealFocus)
+
     function focusFirstChoice(): void {
         if (phase !== "ready") {
             return;
@@ -531,15 +533,12 @@ PlasmaCore.Dialog {
                                      : i18nc("@info %1 a desktop number", "Saved place: desktop %1", target.desktop);
     }
 
-    // Where a listed window is now, in words: never its title.
+    // Use the same position and size KWin compares, never a title or a window ID.
     function windowPlace(c: var): string {
-        const middle = c.x + c.width / 2;
-        const side = c.width >= 90 ? i18nc("@info window position", "fills the display")
-                   : middle < 40 ? i18nc("@info window position", "left side")
-                   : middle > 60 ? i18nc("@info window position", "right side")
-                   : i18nc("@info window position", "middle");
-        return c.desktop === null ? i18nc("@info %1 a window position", "All desktops, %1", side)
-                                  : i18nc("@info %1 a desktop number, %2 a window position", "Desktop %1, %2", c.desktop, side);
+        const geometry = i18nc("@info window position and size as percentages of the work area, %1 x, %2 y, %3 width, %4 height",
+                               "%1% from left, %2% from top, %3% × %4%", c.x, c.y, c.width, c.height);
+        return c.desktop === null ? i18nc("@info %1 a window position", "All desktops, %1", geometry)
+                                  : i18nc("@info %1 a desktop number, %2 a window position", "Desktop %1, %2", c.desktop, geometry);
     }
 
     // Why a choice cannot be made, and how to get it back.
@@ -648,7 +647,7 @@ PlasmaCore.Dialog {
     mainItem: FocusScope {
         id: holder
 
-        readonly property real maxHeight: Math.max(fusionMetrics.px(240), window.area.height - fusionMetrics.px(32))
+        readonly property real maxHeight: Math.max(1, window.area.height - 32)
         readonly property color themeBackground: Kirigami.Theme.backgroundColor
         // The size the content asks for, never read back from the size the Dialog gives this item.
         // libplasma's Dialog writes that size itself (QQuickItem::setSize() in resizeEvent() and
@@ -656,7 +655,8 @@ PlasmaCore.Dialog {
         // still has its previous size; limits bound to it kept that stale height.
         readonly property real wantedWidth: fusionMetrics.windowSize(Math.min(fusionMetrics.px(520), window.area.width - 32))
                                             - window.margins.left - window.margins.right
-        readonly property real wantedHeight: Math.min(layout.implicitHeight, maxHeight - window.margins.top - window.margins.bottom)
+        readonly property real wantedHeight: Math.max(1, Math.min(layout.implicitHeight,
+                                                                maxHeight - window.margins.top - window.margins.bottom))
         width: wantedWidth
         height: wantedHeight
         Layout.minimumWidth: wantedWidth
@@ -710,9 +710,44 @@ PlasmaCore.Dialog {
             accent: Kirigami.Theme.highlightColor
         }
 
+        // Keep the header and actions fixed while the list fits between them. On
+        // very short screens scroll one continuous page, including the actions.
+        Flickable {
+            id: viewport
+            anchors.fill: parent
+            readonly property bool wholePage: height < layout.implicitHeight
+                - (flick.visible ? Math.max(0, slotColumn.implicitHeight - fusionMetrics.px(120)) : 0)
+            contentWidth: width
+            contentHeight: layout.height
+            interactive: wholePage
+            boundsBehavior: Flickable.StopAtBounds
+            clip: true
+
+            function revealFocus(): void {
+                const item = window.activeFocusItem;
+                if (!wholePage || !item || !window.visible) {
+                    contentY = 0;
+                    return;
+                }
+                const top = item.mapToItem(layout, 0, 0).y;
+                if (top < contentY || top + item.height > contentY + height) {
+                    contentY = Math.max(0, Math.min(top, contentHeight - height));
+                }
+            }
+
+            onHeightChanged: Qt.callLater(revealFocus)
+            onContentHeightChanged: Qt.callLater(revealFocus)
+            T.ScrollBar.vertical: ThinScrollBar {
+                pal: colors
+                visible: viewport.wholePage && size < 1.0
+            }
+        }
+
         ColumnLayout {
             id: layout
-            anchors.fill: parent
+            parent: viewport.contentItem
+            width: viewport.width
+            height: viewport.wholePage ? implicitHeight : viewport.height
             spacing: fusionMetrics.px(12)
 
             RowLayout {
@@ -786,6 +821,7 @@ PlasmaCore.Dialog {
 
             Flickable {
                 id: flick
+                interactive: !viewport.wholePage
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 Layout.preferredHeight: slotColumn.implicitHeight

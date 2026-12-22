@@ -685,6 +685,12 @@ Item {
         tablet: host.tablet
         area: host.area
     }
+    function focusInside() {
+        const item = review.activeFocusItem;
+        if (!item) return false;
+        const y = item.mapToItem(review.mainItem, 0, 0).y;
+        return y >= -0.5 && y + item.height <= review.mainItem.height + 0.5;
+    }
     function start(id, name) { review.start(id, name); }
     function finish(i, code, out) { handlers[i](code, out); }
     function toggle(slot, candidate) { review.toggle(slot, candidate); }
@@ -1343,6 +1349,23 @@ def run_review_checks(launcher_window):
     check(st(m_host)["phase"] == "ready", "review: and that review is shown")
     m_review.hide()
 
+    # Windows on one side of a desktop can differ only in vertical position or size.
+    geom_host, geom_review = make()
+    call(geom_host, "start", "coding", "Coding Studio")
+    geometry = json.loads(review_reply(now_ms() + 120000, keep=[1]))
+    upper, lower = geometry["slots"][0]["candidates"]
+    upper.update(width=30, height=30)
+    lower.update(x=0, y=50, width=30, height=30)
+    finish(geom_host, 0, 0, json.dumps(geometry))
+    state = st(geom_host)
+    for index, top in enumerate((0, 50)):
+        row = state["controls"][f"reviewChoice-0-{index}"]
+        detail = row["accDescription"]
+        check(f"0% from left, {top}% from top, 30% × 30%" in detail
+              and detail in state["texts"] and detail in row["accName"],
+              f"review: visible and spoken window geometry distinguishes choice {index} ({detail!r})")
+    geom_review.hide()
+
     # I3: "held" is KWin keeping the window in place (it will not move or resize it, or let it
     # leave its display), not a window that is busy.
     k_host, k_review = make()
@@ -1855,6 +1878,28 @@ def run_review_checks(launcher_window):
     clear_of_bar(n_host, "a narrow screen")
     shot(n_review, "review-narrow-light.png")
     n_review.hide()
+
+    short_host, short_review = make(area=(0, 46, 640, 200))
+    call(short_host, "start", "coding", "Coding Studio")
+    finish(short_host, 0, 0, review_reply(now_ms() + 120000))
+    short = st(short_host)
+    check(0 < short["height"] <= 168 and short["y"] >= 46 and short["y"] + short["height"] <= 246,
+          f"review: even a short free area caps the whole window ({short['height']} px)")
+    check(call(short_host, "focusInside"), "review: first choice visible in a very short area")
+    seen = tab_until(short_host, short_review, "reviewAgain")
+    check(seen[-1] == "reviewAgain" and call(short_host, "focusInside"),
+          "review: Tab scrolls the footer into a very short area")
+    short_review.hide()
+
+    other_host, other_review = make(area=(900, 10, 800, 700))
+    call(other_host, "start", "coding", "Coding Studio")
+    finish(other_host, 0, 0, review_reply(now_ms() + 120000))
+    before_resize = other_review.height()
+    other_host.setProperty("area", QRectF(980, 40, 640, 480))
+    QTest.qWait(100)
+    check(other_review.height() <= 448 < before_resize and other_review.x() >= 980 and other_review.y() >= 40,
+          "review: follows the display when its free area moves and shrinks")
+    other_review.hide()
 
     # Panels: main.qml passes the part of the screen they leave free as `area`; the window, its
     # title and its footer stay inside it.

@@ -611,10 +611,11 @@ that one window on the saved display and desktop as they are, with Open's placem
 none of its tiling changes, and is declined before anything changes when the window must leave
 its display and its `moveableAcrossScreens` is not true. A launch is only approved, for the
 helper to start, and held in the current activity (`WorkspaceSets.holdLaunch`) so the slot shows
-`waiting` there and gets no second launch. One new window ends one wait. KWin retains up to
-24 launch records for 60 seconds each across all sets and activities. It counts approvals in the
-current request against that limit before sending the reply. It answers each request once and
-only while it is unexpired
+`waiting` there and gets no second launch. Once a review or retry sees a new window, that
+wait stays over even if the window closes or leaves the activity. The same arrival cannot end
+another slot's wait. KWin retains up to 24 launch records for 60 seconds each across all sets
+and activities. It counts approvals in the current request against that limit before sending
+the reply. It answers each request once and only while it is unexpired
 ([`apppairs.md`](apppairs.md#kwin-coordination-and-non-qt-wayland-app-behavior)).
 
 For XWayland Chromium-family PWAs
