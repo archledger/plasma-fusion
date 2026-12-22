@@ -1528,6 +1528,54 @@ def run_review_checks(launcher_window):
           "review: chosen again while moves are sent, their confirmation stays ticked")
     c_review.hide()
 
+    # A read can overtake a move after closing the window. Even a second retry's
+    # answer cannot account for that move. Exercise both callback orders.
+    moved = json.dumps({"available": True, "set": "coding", "results": [
+        {"index": 0, "app": "org.kde.kate.desktop", "action": "move", "outcome": "moved", "reason": None}]})
+    for move_first in (True, False):
+        late_host, late_review = make()
+        call(late_host, "start", "coding", "Coding Studio")
+        finish(late_host, 0, 0, review_reply(now_ms() + 120000))
+        click(late_host, late_review, "reviewChoice-0-0")
+        click(late_host, late_review, "reviewConsent")
+        click(late_host, late_review, "reviewRetry")
+        click(late_host, late_review, "reviewClose")
+        call(late_host, "start", "coding", "Coding Studio")
+        finish(late_host, 2, 0, review_reply(now_ms() + 120000))
+        click(late_host, late_review, "reviewAgain")
+        check("may have been made" in answers(late_host)[2],
+              "review: a review before the move finishes cannot retire its warning")
+        finish(late_host, 3, 0, review_reply(now_ms() + 120000))
+        click(late_host, late_review, "reviewLaunch-2")
+        click(late_host, late_review, "reviewRetry")
+        if move_first:
+            finish(late_host, 1, 0, moved)
+            finish(late_host, 4, 2, "")
+            finish(late_host, 5, 1, json.dumps({"available": False, "reason": "kwin"}))
+            s, shown, notice = answers(late_host)
+            check(s["phase"] == "error" and not shown and "may have been made" in notice and "nothing changed" not in notice,
+                  "review: a refused second retry and failed recheck keep the first warning (%r)" % notice)
+        else:
+            finish(late_host, 4, 0, json.dumps({"available": True, "set": "coding", "results": [
+                {"index": 2, "app": "org.kde.dolphin.desktop", "action": "launch", "outcome": "requested", "reason": None}]}))
+            finish(late_host, 5, 0, review_reply(now_ms() + 120000, {2: "waiting"}))
+            s, shown, notice = answers(late_host)
+            check(s["phase"] == "ready" and shown == {2: "Last retry: start requested"} and "may have been made" in notice
+                  and "where things are now" not in notice and "Nothing changes" not in s["controls"]["reviewStatus"]["text"],
+                  "review: the second answer and recheck still warn about the first move (%r, %r)" % (shown, notice))
+            finish(late_host, 1, 0, moved)
+            s, after, warning = answers(late_host)
+            check(s["phase"] == "ready" and s["calls"] == 6 and after == shown and warning == notice,
+                  "review: the old reply changes no answers and sends no command")
+        click(late_host, late_review, "reviewAgain")
+        check("may have been made" in answers(late_host)[2], "review: the warning stays until a fresh review succeeds")
+        finish(late_host, 6, 0, review_reply(now_ms() + 120000))
+        check(answers(late_host)[2] == "", "review: a review after both answers retires the warning immediately")
+        click(late_host, late_review, "reviewClose")
+        call(late_host, "start", "coding", "Coding Studio")
+        check(answers(late_host)[2] == "", "review: the settled warning does not return on reopening")
+        late_review.hide()
+
     # Review Again pressed from the keyboard keeps its focus ring once the review is back, failed
     # or not (the button is disabled while it runs).
     k_host, k_review = make()

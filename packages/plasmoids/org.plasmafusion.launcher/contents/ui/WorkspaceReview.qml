@@ -41,15 +41,14 @@ PlasmaCore.Dialog {
     // The selection the user confirmed the moves for (Commands.workspaceConsentKey).
     property string consentKey: ""
     // The last retry's answers by slot index, each with the saved place it was asked for, and how
-    // it ended: complete, partial, lost, lost-other (another set's retry), not-sent, mismatch (an
-    // answer about other apps) or changed (answers dropped because the set changed since).
+    // it ended: complete, partial, unconfirmed, lost, lost-other (another set's retry), not-sent,
+    // mismatch (an answer about other apps) or changed (the set changed since).
     property var results: ({})
     property string notice: ""
-    // Retries whose effect is not known, by set ID: { how, name, seen }. how is sent (no answer
-    // read yet: it still runs, or the window was closed or the activity changed during it), lost
-    // (no answer, or an unreadable one) or mismatch (an answer about other apps). Kept while the
-    // window is hidden. Only a review of that set that arrives settles one: it shows where things
-    // are now. A review that fails, or none, says nothing about what changed (pendingNotice()).
+    // Retries by set ID. pending holds each unanswered request's serial, even after closing.
+    // how records a warning still needing a review: unconfirmed for an older window's
+    // answer, lost for no usable answer or mismatch for an answer about other apps.
+    // A new retry cannot clear it. Only a review begun after all replies can do that.
     // seen lists the other sets whose own review arrived since: their lists are current, and KWin
     // checks again at Retry, so they no longer warn about it.
     // Set IDs such as "constructor" must never match inherited properties.
@@ -58,7 +57,7 @@ PlasmaCore.Dialog {
     // no-helper, refused (Commands.parseWorkspaceReview()) or unreadable.
     property string failure: ""
     property var apps: ({})
-    // Every review and retry has its own number; an answer for an older one is dropped.
+    // Only the latest request can change the displayed answers.
     property int serial: 0
     // The activity the shown review belongs to.
     property string reviewActivity: ""
@@ -156,7 +155,7 @@ PlasmaCore.Dialog {
     }
 
     // Review Again: a new review without the last retry's answers. That moves may have been made
-    // is still said until a review arrives.
+    // is still said until a review made after the retry arrives.
     function reviewAgain(): void {
         results = ({});
         notice = pendingNotice(setId);
@@ -167,7 +166,7 @@ PlasmaCore.Dialog {
     function pendingNotice(id: string): string {
         const own = unsettled[id];
         if (own !== undefined) {
-            return own.how === "mismatch" ? "mismatch" : "lost";
+            return own.pending.length > 0 ? "unconfirmed" : own.how;
         }
         return otherSets(id).length > 0 ? "lost-other" : "";
     }
@@ -183,24 +182,44 @@ PlasmaCore.Dialog {
         return names;
     }
 
-    // Marks how a retry of the shown set `id` stands ("" settles it).
-    function settle(id: string, how: string): void {
+    function markSent(s: int): void {
         const next = Object.assign(Object.create(null), unsettled);
-        if (how === "") {
+        const x = next[setId] || { how: "", pending: [] };
+        next[setId] = { how: x.how, name: setName, seen: [], pending: x.pending.concat([s]) };
+        unsettled = next;
+    }
+
+    // The window can close and reopen on the same set before a retry finishes. An old
+    // callback accounts only for its own request, never for a newer retry or another set.
+    function finishRetry(id: string, s: int, how: string): void {
+        const x = unsettled[id];
+        if (!x || x.pending.indexOf(s) < 0) {
+            return;
+        }
+        const next = Object.assign(Object.create(null), unsettled);
+        const pending = x.pending.filter(n => n !== s);
+        const warning = x.how || how;
+        if (pending.length === 0 && warning === "") {
             delete next[id];
         } else {
-            const was = next[id];
-            next[id] = { how: how, name: setName, seen: was && was.how === how ? was.seen : [] };
+            next[id] = Object.assign({}, x, { pending: pending, how: warning });
         }
         unsettled = next;
     }
 
-    // The review of set `id` arrived: other sets' retries no longer warn there.
-    function reviewedSince(id: string): void {
+    // Other sets' retries no longer warn here. A review that raced this set's own retry
+    // may have read the old positions, even if the retry's answer came back first.
+    function reviewedSince(id: string, racedRetry: bool): void {
         const next = Object.create(null);
         for (const key of Object.keys(unsettled)) {
             const x = unsettled[key];
-            next[key] = key === id || x.seen.indexOf(id) >= 0 ? x : { how: x.how, name: x.name, seen: x.seen.concat([id]) };
+            if (key === id) {
+                if (racedRetry) {
+                    next[key] = x;
+                }
+            } else {
+                next[key] = x.seen.indexOf(id) >= 0 ? x : Object.assign({}, x, { seen: x.seen.concat([id]) });
+            }
         }
         unsettled = next;
     }
@@ -219,15 +238,16 @@ PlasmaCore.Dialog {
             phase = "error";
             return;
         }
+        const racedRetry = unsettled[setId] !== undefined && unsettled[setId].pending.length > 0;
         phase = "loading";
         launcher.runExec(command, (code, out) => {
             if (s === window.serial) {
-                window.reviewArrived(code, out);
+                window.reviewArrived(code, out, racedRetry);
             }
         });
     }
 
-    function reviewArrived(code: int, out: string): void {
+    function reviewArrived(code: int, out: string, racedRetry: bool): void {
         if (reviewActivity === "") {
             // The activity service had not answered when the review started (KWin's retry still
             // refuses a review from another activity: activity-changed).
@@ -247,13 +267,8 @@ PlasmaCore.Dialog {
             phase = "error";
             return;
         }
-        // Where things are now: a retry of this set whose effect was not known is settled. Its
-        // warning stays beside this review; another set's goes.
-        if (unsettled[setId] !== undefined) {
-            settle(setId, "");
-        }
-        reviewedSince(setId);
-        if (notice === "lost-other") {
+        reviewedSince(setId, racedRetry);
+        if (notice === "lost-other" || (notice === "unconfirmed" && !racedRetry)) {
             notice = "";
         }
         const ids = [];
@@ -274,7 +289,7 @@ PlasmaCore.Dialog {
             }
         }
         results = kept;
-        if (dropped) {
+        if (dropped && notice !== "unconfirmed") {
             notice = "changed";
         }
         apps = launcher.appInfos(ids) || ({});
@@ -325,18 +340,20 @@ PlasmaCore.Dialog {
         const asked = { "review": review, "selection": selection };
         const s = ++serial;
         expiry.stop();
-        settle(setId, "sent");
+        markSent(s);
         phase = "retrying";
         focusOnReady = true;
         launcher.runExec(command, (code, out) => {
             if (s === window.serial) {
-                window.retryArrived(code, out, asked);
+                window.retryArrived(code, out, asked, s);
+            } else {
+                window.finishRetry(asked.review.set, s, "unconfirmed");
             }
         });
     }
 
     // An answer is never taken for placement: a fresh review shows where things are now.
-    function retryArrived(code: int, out: string, asked: var): void {
+    function retryArrived(code: int, out: string, asked: var, s: int): void {
         const r = Commands.parseWorkspaceRetry(code, out, asked.review, asked.selection);
         const byIndex = {};
         if (r && r.available) {
@@ -349,7 +366,10 @@ PlasmaCore.Dialog {
             notice = r ? r.reason : "lost";
         }
         // Known when answered, or when nothing was sent.
-        settle(setId, notice === "lost" || notice === "mismatch" ? notice : "");
+        finishRetry(setId, s, notice === "lost" || notice === "mismatch" ? notice : "");
+        if (unsettled[setId]) {
+            notice = pendingNotice(setId);
+        }
         results = byIndex;
         runReview();
     }
@@ -363,9 +383,6 @@ PlasmaCore.Dialog {
 
     // Another activity's windows are not shown, and an answer for the old one is dropped.
     function leaveActivity(): void {
-        if (phase === "retrying") {
-            settle(setId, "lost");
-        }
         ++serial;
         expiry.stop();
         review = null;
@@ -437,7 +454,9 @@ PlasmaCore.Dialog {
             return notice !== "" ? i18nc("@info review status", "Checking again to show where things are now.")
                                  : i18nc("@info review status", "Checking where each app is. Nothing changes until you choose.");
         case "ready":
-            return i18nc("@info review status", "Choose what to retry. Nothing changes until you press Retry.");
+            return notice === "unconfirmed"
+                ? i18nc("@info review status", "Choose what to retry.")
+                : i18nc("@info review status", "Choose what to retry. Nothing changes until you press Retry.");
         case "retrying":
             return i18nc("@info review status", "Sending your choices.");
         case "expired":
@@ -483,6 +502,8 @@ PlasmaCore.Dialog {
                 : i18nc("@info after a retry", "Your choices were sent. Each app shows the answer.");
         case "partial":
             return i18nc("@info after a retry", "Some choices were not done. Each app shows what happened.");
+        case "unconfirmed":
+            return i18nc("@info after a retry", "Some moves may have been made. Review again after the retry finishes to check where the apps are.");
         case "lost":
             return current
                 ? i18nc("@info after a retry", "No answer came back, so some moves may have been made. The list shows where things are now.")

@@ -655,8 +655,10 @@ packages or background daemons:
   chosen (the helper's *set-changed* after the set was saved again), which is not shown and
   leaves what was done unconfirmed. Exit 2 or a missing helper says that nothing was sent.
   The warning that moves may have been made stays through *Review Again*, reviews that fail, an
-  activity switch and closing and opening the window, until a review of that set arrives; it
-  then stands beside where things are now. If the review that follows a retry fails, the
+  activity switch and closing and opening the window. A review can retire it only if that
+  review began after all retries of the set finished. Replies for a closed or superseded
+  window retire only their own request. They never replace the answers in a newer review
+  or send another command. If the review that follows a retry fails, the
   reviewed apps stay with the retry's answers, each *Not checked* and without choices, and the
   window says why it could not check where the apps are now (see *Review*): neither that
   nothing changed nor that the list is
@@ -718,7 +720,8 @@ packages or background daemons:
   review could not be made (each reason, never that nothing changed), a held window's reason
   and answer, each app's heading in the Tab order with its accessible name and scrolled into
   view (also with nothing to choose and after expiry), Escape or Close during a retry and opening
-  again (another set, the late answer), the same set chosen again while its window is open
+  again (another set, a review overtaking a move, two replies arriving in reverse order),
+  the same set chosen again while its window is open
   (loading, retrying, ready: to the front, nothing asked again, only a ready review's
   confirmation taken back; after a failed review or an activity change: reviewed again), the
   warning about another set's retry (named, gone once this set's own review arrived), Review
