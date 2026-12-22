@@ -7,7 +7,7 @@ do when one of them speaks up. Set up 2026-10-01 (CI) and 2026-10-02 (automation
 
 | Workflow | When | What |
 |---|---|---|
-| `commits` | every push to `main`, every pull request | Each commit has exactly one `Signed-off-by` (DCO), no other trailer, and no message that names an AI product or agent |
+| `commits` | every push to `main`, every pull request | One `Signed-off-by` (DCO) per non-merge commit and no AI attribution. Only a verified Dependabot squash can also carry the co-author lines described below. |
 | `reuse` | push, pull request | REUSE 3.3 compliance (`reuse lint`) |
 | `build` | push, pull request | fedora:44: lint self-tests (including the documentation guard self-tests), the documentation drift/link/packaging-label/leak guard (`tools/checks/docs-lint.py`), and the settings writer's signal against `kwriteconfig6 --notify`'s with Fedora's busctl (systemd 259, which `POSIXLY_CORRECT` affects), and in archlinux:base with the newest Qt the QML compile check (`tools/checks/qml-compile.sh`) and the lint self-tests with it, and with the newest KConfig the settings writer's signal against `kwriteconfig6 --notify`'s and its callers' helper lookups (`packages/config-write/tests/notify_identity_test.py`, `lookup-unit.sh`; [`config-write.md`](config-write.md)), plus the captive-portal resolver suite (`packages/portal-login/tests/portal_login_test.py`, [`portal-login.md`](portal-login.md)) and live Wayland plain-clipboard reader suite (`packages/clipboard-plain/tests/clipboard_plain_test.py`); offline performance timing-oracle and window-log tests, the Quick Settings captive-portal status and launch suites (`portal_status_test.py`, `portal_login_qml_test.py`), the login-check unit tests, one version everywhere (`packaging/check-version.sh`), the full-profile spec branch (`packaging/check-full-profile.sh`) and Nix full-profile record (`packaging/nix/test_full_profile.py`), every Plasma Fusion directory the packages create owned by one of them, so that none is left after removal (`packaging/check-owned-dirs.py`), the patch lanes' source fetch (`packaging/patches/test_fetch_source.py`), the shared part's RPM (`packaging/build-rpm.sh`, `%check`, rpmlint), the RPMs as an artifact; a second job runs the SDDM login screen's apply and restore as root in fedora:44 with its sddm package (`tools/system/tests/greeter-sddm-root.sh`) |
 | `packages` | changes to `packaging/`, the installer, the command, the login check (`tools/device/gate/`, whose package list the full profile's Arch metapackage is stamped from), `VERSION`, `docs/RELEASING.md` or either signing key in `.github/`; weekly (Tuesdays 06:10 UTC) | every channel from a source tarball of the commit, each in a container of its system: the Fedora RPMs (`%check`, rpmlint), the Arch PKGBUILD (namcap), the Debian packages for Debian testing, Ubuntu 26.10 and KDE neon (lintian); each installed and checked (`tools/tests/packages/`: among others, every compiled part's built-against record and `plasma-fusion status` naming each part, `parts.sh`); and the installer: ShellCheck, `dash -n`, `busybox sh -n`, `tools/tests/installer/run.sh`; the Arch package's pacman hook (`tools/tests/packages/arch-hook-unit.sh`, a fake pacman under sh, dash and busybox sh; `arch.sh` runs the installed hook against the system's database); `arch-full` in archlinux:base checks `.github/arch-repo-signing-key.asc` against `docs/RELEASING.md` and the installer's copy (`arch-repo-key.sh`), the full profile's recipe pins and stamps (`arch-full-stamp.sh`), then pacman's behaviour with them (`arch-full-pins.sh --stubs`) on a stub set, metadata-only packages of the stamped recipes, in a temporary root where every dependency has a metadata-only stand-in and nothing runs with `-dd`: one `pacman -Syu` replaces stock `kwin` and the stock packages with the set, and pacman refuses a Qt move, a Plasma package of the next series (its pre-releases from X.Y.80 included), a soname move and a set newer than the user's Qt, while a held member is kept by the metapackage's conflict without the metapackage being removed (given a built set's packages and its `set.json` instead of `--stubs`, the script checks that set, skipping, as its output says, a conflict case the set has no member for); and `install.sh --full` on Arch with the real pacman, pacman-key, vercmp and sudo against fixture repositories under dash and sh (`arch-full-install.sh`) |
@@ -540,9 +540,17 @@ Checked on 2026-10-02 in Fedora 44 containers.
 
 ## When something speaks up
 
-- **A Dependabot pull request** fails `commits` until its commit carries the maintainer's
-  `Signed-off-by`: reword the commit (a plain message saying what moved and why, one trailer),
-  force-push the pull request branch, merge when green.
+- **A Dependabot pull request** follows the usual checks. Keep the bot's single sign-off.
+  Review the update and the squash message before merging. GitHub can append a co-author line
+  for Dependabot, the maintainer or both when it squashes the PR. Leave those lines at the end
+  after the sign-off. Do not add them to the proposed commits.
+
+  On a push to `main`, `tools/checks/commits.sh` accepts each of those two exact lines once
+  if GitHub confirms the commit is the merge result of a Dependabot PR into `main`. The
+  workflow gives the checker read access to pull requests. If the lookup fails, verify the
+  merged PR and rerun the check once GitHub can return the record. Other trailers, attribution
+  in the message and missing or duplicate sign-offs still fail. The workflow runs
+  `bash tools/checks/tests/commits-test.sh` against temporary Git history before the check.
 - **A `plasma-update` issue**: Fedora 44 has a newer Plasma or Qt than Plasma Fusion is tested on.
   Build the compiled parts against the new version (one still in updates-testing: the build image
   with `--build-arg UPDATES_TESTING=1`, and `--build-arg QT=<its version>` as well for a Qt

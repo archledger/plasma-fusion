@@ -28,18 +28,20 @@ every colour, size and drawing.
 Some of these are checks (a red check blocks a merge); the rest are project policy even where no
 checker sees them.
 
-- **One trailer per commit: the DCO, in the author's own name.** Every commit carries exactly one
+- **One sign-off per commit in the author's own name.** Every commit carries exactly one
   `Signed-off-by` trailer — the *author's* name and email, which `git commit -s` fills in from the
   git configuration (for example `Signed-off-by: Jane Doe <jane@example.com>`). Commit under your
-  own identity and never sign off as anyone else. No other trailer. The `commits` workflow counts
+  own identity and never sign off as anyone else. Add no other trailer. Only on a verified
+  Dependabot squash into `main` may GitHub append the bot and maintainer co-author lines
+  ([`docs/parts/ci.md`](docs/parts/ci.md)). The `commits` workflow counts
   the trailers of every non-merge commit proposed (a squash merge counts as the one commit it
   makes), so an unsigned commit fails before a merge; a merge commit made while merging the base
   branch in is skipped by that check, but the rule still applies to it.
 - **No AI attribution, anywhere in git or on GitHub.** Commit messages, branch and tag names,
   pull request and issue titles and bodies, review comments and release notes must not name or
   credit an AI agent, model or harness, must not link to AI products or sessions, and must not
-  carry `Co-Authored-By`, `Generated-by`, `Claude-Session` or similar lines. This is a project
-  rule checked by the `commits` workflow: the Signed-off-by trailer is the only one allowed.
+  carry `Co-Authored-By`, `Generated-by`, `Claude-Session` or similar lines crediting such tools.
+  The Dependabot exception above never permits AI attribution.
 - **Sign your commits** (project policy; no workflow checks signatures). The repository's history
   is signed; keep it that way when you work in this repository's checkouts.
 - **Stay REUSE-compliant**: every new file gets an SPDX header or a `REUSE.toml` entry;
