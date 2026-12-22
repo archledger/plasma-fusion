@@ -4,10 +4,10 @@
     SPDX-License-Identifier: GPL-2.0-or-later
 
     The clipboard sheet's text logic (quick settings, ClipboardPage.qml): search, the one-line
-    previews of the entries and the keyboard steps through the list, and what a request for the
-    sheet does while the clipboard service loads. The entries themselves come
-    from Plasma's own clipboard model (services/Clipboard.qml). Tests: tests/clipboard.test.js
-    (not installed).
+    previews of the entries and the keyboard steps through the list, what a request for the
+    sheet does while the clipboard service loads, and the stored opt-out of the sheet's protection
+    during Presentation. The entries themselves come from Plasma's own clipboard model
+    (services/Clipboard.qml). Tests: tests/clipboard.test.js (not installed).
 */
 
 // Klipper's entry types (HistoryItemType in klipper/historyitem.h, the model's "type" role).
@@ -150,6 +150,14 @@ function plainClipboardCommand() {
         + "if [ -x \"$d/" + PLAIN_HELPER + "\" ]; then exec \"$d/" + PLAIN_HELPER + "\" read; fi; done; "
         + "printf \"%s\\n\" \"{\\\"status\\\":\\\"error\\\",\\\"code\\\":\\\"missing_helper\\\"}\"' "
         + PLAIN_HELPER;
+}
+
+// Whether the stored opt-out of the clipboard protection (Instances.hideClipboardPreviews) is on.
+// QtCore Settings returns the boolean in the process that wrote it and the text "false" in one that
+// loads the file; only those two opt out. A value that is missing, unknown or malformed keeps the
+// protection on.
+function hidePreviewsFromSetting(stored) {
+    return !(stored === false || stored === "false");
 }
 
 // Parses JSON from plasma-fusion-clipboard-plain read into { action, code, text }.

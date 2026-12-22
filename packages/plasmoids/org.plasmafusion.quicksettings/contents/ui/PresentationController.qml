@@ -3,8 +3,10 @@
 
 import QtQuick
 import "../code/presentation.js" as Presentation
+import "global"
 
-// The tile and shortcut outlive the page, including while a restore is in flight.
+// The tile and shortcut outlive the page, including while a restore is in flight. Every request
+// and answer also feeds the clipboard protection that all the bars share (global/Instances.qml).
 QtObject {
     id: controller
 
@@ -18,8 +20,8 @@ QtObject {
     property bool busy: false
     property bool refreshing: false
     property var pendingToggles: []
-    property int generation: 0
-    readonly property var life: QtObject { property bool alive: true }
+    // The request on its way, by its number in the shared protection; 0 when none is.
+    property int outstanding: 0
     readonly property string kind: Presentation.statusKind(result)
     readonly property bool available: !!execService && (!result || !result.missingHelper)
     readonly property bool needsAttention: kind === "partial" || kind === "restore" || kind === "unverified"
@@ -41,7 +43,7 @@ QtObject {
         }
     }
 
-    Component.onDestruction: life.alive = false
+    Component.onDestruction: forget()
     onExecServiceChanged: Qt.callLater(drain)
     onLoadingChanged: Qt.callLater(drain)
 
@@ -51,7 +53,17 @@ QtObject {
         }
     }
 
+    // The shared runner may finish after this widget goes away or replaces its request.
+    function forget(): void {
+        if (outstanding) {
+            Instances.presentationAbandoned(outstanding);
+            outstanding = 0;
+        }
+    }
+
     function finish(code: int, stdout: string, shortcut: bool): void {
+        const order = outstanding;
+        outstanding = 0;
         busy = false;
         refreshing = false;
         const parsed = Presentation.parseHelperResult(code, stdout);
@@ -62,6 +74,11 @@ QtObject {
             parsed.state = result.state;
         }
         result = parsed;
+        // A session whose restoring failed part-way is not known to be off, as the page reads it
+        // (Presentation.statusKind): the clipboard stays covered until a reply says Off.
+        Instances.presentationAnswered(order, parsed.ok || parsed.error === "restore_failed",
+                                       parsed.state.active || parsed.error === "restore_failed"
+                                       || parsed.state.failedSteps.length > 0, parsed.state.session);
         // Screen shares can include the OSD. Never pass through helper diagnostics.
         if (needsAttention && !popupOpen && (shortcut || (!parsed.ok && pendingToggles.includes(true)))) {
             attentionRequested(i18nc("@info:osd", "Check Presentation settings"));
@@ -73,25 +90,22 @@ QtObject {
         }
     }
 
-    function run(command: string, status: bool, shortcut: bool): void {
-        const token = life;
-        const current = ++generation;
+    // `activating`: the request may start Presentation, so the clipboard views cover before it.
+    function run(command: string, status: bool, shortcut: bool, activating: bool): void {
+        forget();
+        outstanding = Instances.presentationRequested(activating, controller);
         refreshing = status;
         busy = !status;
         if (!execService || !command) {
             finish(1, "", shortcut);
             return;
         }
-        execService.run(command, (code, output) => {
-            if (token && token.alive && current === controller.generation) {
-                controller.finish(code, output, shortcut);
-            }
-        });
+        Instances.dispatchPresentation(outstanding, execService, command, shortcut);
     }
 
     function refresh(): void {
         if (!busy && !refreshing && (execService || !loading)) {
-            run(Presentation.statusCommand(), true, false);
+            run(Presentation.statusCommand(), true, false, false);
         }
     }
 
@@ -100,7 +114,7 @@ QtObject {
             pendingToggles.push(shortcut);
             return true;
         }
-        run(Presentation.toggleCommand(), false, shortcut);
+        run(Presentation.toggleCommand(), false, shortcut, true);
         return !!execService;
     }
 }

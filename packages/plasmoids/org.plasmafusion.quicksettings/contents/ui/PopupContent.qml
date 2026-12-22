@@ -53,6 +53,11 @@ Item {
     // view (review 4253488189).
     function syncPage(): void {
         const name = content.backend.page;
+        // Leaving the clipboard sheet ends its reveal now, before the page fades out: nothing of
+        // what it showed is drawn, named or reachable on the way out (ClipboardPage.qml).
+        if (name !== "clipboard" && clipboardPage.item) {
+            clipboardPage.item.conceal();
+        }
         if (name === "quiet-session" && name !== _shownPage) {
             scroller.contentY = 0;
         }
@@ -89,6 +94,15 @@ Item {
         }
         const prev = _shownPage;
         _shownPage = name;
+        if (prev === "clipboard" && name !== "clipboard") {
+            // A focus still in the leaving sheet, or fallen back to its loader, goes to the page
+            // that follows it, unless the sheet's own back or opener gives it first (closePage).
+            Qt.callLater(() => {
+                if (content.focusInside(clipboardPage)) {
+                    content.focusFirst();
+                }
+            });
+        }
         const dir = (name === "main" && prev !== "main") ? -1 : 1;
         const shift = content.metrics.px(14);
         const slot = targetName => targetName === "main" ? 0 : (targetName === "clipboard" ? 1 : 2);
@@ -158,12 +172,37 @@ Item {
     function closePage(fromKeyboard: bool) {
         const pageItem = content.pageItem;
         const keyboard = fromKeyboard || !!(pageItem && pageItem.firstFocusItem && pageItem.firstFocusItem.visualFocus);
+        // A page opened on its own has no opener: the focus goes to the top of quick settings,
+        // read when this runs, with the page changed. Queued before the page changes, so that it
+        // comes before the change's own focus pass (syncPage), which would reach the same item
+        // first and leave it without the keyboard's ring.
+        const openedFrom = pageOpener;
+        Qt.callLater(() => {
+            const opener = openedFrom || mainPage.firstFocusItem;
+            opener.forceActiveFocus(keyboard ? Qt.TabFocusReason : Qt.OtherFocusReason);
+        });
         backend.page = "main";
         backend.pageDirect = false;
-        // A page opened on its own has no opener: the focus goes to the top of quick settings.
-        const opener = pageOpener || mainPage.firstFocusItem;
-        Qt.callLater(() => opener.forceActiveFocus(keyboard ? Qt.TabFocusReason : Qt.OtherFocusReason));
         pageOpener = null;
+    }
+    // The owner is opening the pop-up on the page backend.page names (main.qml, setPopupOpen).
+    // The kept clipboard sheet starts every opening reset: a page that did not change since the
+    // pop-up closed ran no syncPage, and the reset has to come before the focus that the pop-up's
+    // visibility gives, which follows popupOpen after this. For a page that just changed, syncPage
+    // reset it already, and a second reset changes nothing more.
+    function opening(): void {
+        if (content.backend.page === "clipboard" && clipboardPage.item) {
+            clipboardPage.item.reset();
+        }
+    }
+    // Whether the keyboard focus is in `item` or below it.
+    function focusInside(item: Item): bool {
+        for (let at = content.Window.activeFocusItem; at; at = at.parent) {
+            if (at === item) {
+                return true;
+            }
+        }
+        return false;
     }
     function focusFirst() {
         const pageItem = content.pageItem;
@@ -228,6 +267,9 @@ Item {
     onOpenChanged: {
         if (open) {
             scroller.contentY = 0;
+        } else if (clipboardPage.item) {
+            // The clipboard sheet's reveal is for one opening (ClipboardPage.qml).
+            clipboardPage.item.conceal();
         }
     }
 

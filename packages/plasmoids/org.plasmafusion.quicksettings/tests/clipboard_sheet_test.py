@@ -8,8 +8,9 @@ QT_QPA_PLATFORM=offscreen dbus-run-session -- python3 clipboard_sheet_test.py ST
 The staged quick settings (tools/build.sh quicksettings) with Plasma's clipboard QML module
 (plasma-workspace): the service (services/Clipboard.qml) on Klipper's HistoryModel, newest first,
 search, stars shared with every other view of the history and kept in Klipper's own storage, choose,
-edit, remove, clear; then the page (ClipboardPage.qml) by keyboard. The history comes from this
-process's clipboard, as Klipper takes it from the session's.
+edit, remove, clear; then the page (ClipboardPage.qml) by keyboard, and last its cover while
+Presentation may be on (what Backend.qml's clipboardProtected and clipboardProtection make of it).
+The history comes from this process's clipboard, as Klipper takes it from the session's.
 """
 
 import json
@@ -39,7 +40,7 @@ Path(HOME, ".config", APP + "rc").write_text(
 Path(HOME, ".config", "klipperrc").write_text("[General]\nIgnoreImages=false\n")
 
 from PySide6.QtCore import QMetaObject, QMimeData, QObject, QPointF, QSortFilterProxyModel, Q_ARG, Q_RETURN_ARG, Qt, QUrl, Slot  # noqa: E402
-from PySide6.QtGui import QColor, QCursor, QIcon, QImage  # noqa: E402
+from PySide6.QtGui import QAccessible, QColor, QCursor, QIcon, QImage  # noqa: E402
 from PySide6.QtQml import QQmlComponent  # noqa: E402
 from PySide6.QtQuick import QQuickItem, QQuickView  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
@@ -138,17 +139,26 @@ Item {{
     property string plainCopied: ""
     property string snippetCopied: ""
     property string snippetsJson: ""
+    // What Backend.qml gives the page for the clipboard's protection during Presentation
+    // (global/Instances.qml): covered, and the protection period a reveal belongs to.
+    property bool sheetProtected: false
+    property int protection: 1
+    // The card's colour in both palettes, for the frames the protection checks read.
+    property bool dark: true
     Services.Exec {{ id: execRunner; objectName: "clipboardExec" }}
     Services.Clipboard {{ id: history; objectName: "clipboardService"; execService: execRunner }}
     FusionMetrics {{ id: fusionMetrics }}
     property bool touch: false
-    property FusionPalette pal: FusionPalette {{ touch: root.touch }}
+    property FusionPalette pal: FusionPalette {{ dark: root.dark; touch: root.touch }}
+    Rectangle {{ anchors.fill: parent; color: root.dark ? "#192030" : "#f4f6fc" }}
     // What Backend.qml gives the page: the service, choose (on the clipboard, then the sheet
     // closes), plain-text and snippet copy, snippets persistence, the emoji selector and copy text
-    // from the screen (the sheet closes first).
+    // from the screen (the sheet closes first), and the clipboard's protection.
     QtObject {{
         id: stubBackend
         property string clipboardSnippets: root.snippetsJson
+        property bool clipboardProtected: root.sheetProtected
+        property int clipboardProtection: root.protection
         signal clipboardSnippetsRequested(string json)
         onClipboardSnippetsRequested: json => {{ root.snippetsJson = json; }}
         signal closeRequested()
@@ -188,8 +198,10 @@ if view.status() == QQuickView.Error:
 root = view.rootObject()
 view.resize(400, 700)
 # The pointer away from the sheet: a tooltip under it would open a window of its own, which the
-# offscreen platform makes the focus window (Wayland gives a tooltip no focus).
-QCursor.setPos(5000, 5000)
+# offscreen platform makes the focus window (Wayland gives a tooltip no focus). Only there: the
+# offscreen platform has no pointer, and a real one is never moved.
+if app.platformName() == "offscreen":
+    QCursor.setPos(5000, 5000)
 view.show()
 QTest.qWaitForWindowExposed(view)
 service = root.findChild(QObject, "clipboardService")
@@ -1024,5 +1036,529 @@ QTest.qWait(150)
 check(app.clipboard().text() == first_text and root.property("closes") == closes_before + 1
       and search.property("text") == "",
       "Alt+1 quick-picks first history entry while focus is in search field")
+
+# ---- Covered while Presentation may be on (docs/parts/shell-quicksettings.md, "Presentation
+# Privacy Curtain"). What Backend.qml gives the page is clipboardProtected (the sheet is covered)
+# and clipboardProtection (the protection period a reveal belongs to). While covered, an
+# explanation and Reveal once stand in for everything the sheet holds: nothing of it is drawn,
+# named for assistive technology or reached by keys. The content is this process's clipboard.
+MARK = "SYNTHETIC marker 6f1c0d of a covered sheet"
+SNIPPET_MARK = "synthetic snippet body 9d2e7a"
+DRAFT = " typed, unsaved"
+QAccessible.setActive(True)  # the tree Qt builds for screen readers is read below
+
+
+def same_item(a, b):
+    return a is not None and b is not None and shiboken6.getCppPointer(a)[0] == shiboken6.getCppPointer(b)[0]
+
+
+def focus_in(item):
+    """Whether the keyboard focus is on `item` or below it."""
+    at = view.activeFocusItem()
+    while at is not None and not same_item(at, item):
+        at = at.parentItem()
+    return at is not None
+
+
+def sheet_text():
+    """All the text the sheet shows or names for assistive technology: the accessible tree Qt
+    builds for the window (names, descriptions, values and text), and the text and tooltips of its
+    items."""
+    out = []
+
+    def read(interface):
+        if interface is None:
+            return
+        for kind in (QAccessible.Text.Name, QAccessible.Text.Description, QAccessible.Text.Value):
+            if interface.text(kind):
+                out.append(interface.text(kind))
+        texts = interface.textInterface()
+        if texts is not None and texts.characterCount() > 0:
+            out.append(texts.text(0, texts.characterCount()))
+        value = interface.valueInterface()
+        if value is not None and value.currentValue() not in (None, ""):
+            out.append(str(value.currentValue()))
+        for i in range(interface.childCount()):
+            read(interface.child(i))
+
+    read(QAccessible.queryAccessibleInterface(view))
+    for item in items(root):
+        for name in ("text", "toolTip", "placeholderText", "displayText"):
+            value = item.property(name)
+            if isinstance(value, str) and value:
+                out.append(value)
+    return "\n".join(out)
+
+
+def frame():
+    return view.grabWindow().convertToFormat(QImage.Format_RGB32)
+
+
+def pixels(img, x0, y0, x1, y1, accept):
+    """Pixels of the frame inside the rectangle (in scene coordinates) whose colour `accept` takes."""
+    # The offscreen grab can report a pixel ratio of 1 even at 200%. Use its actual
+    # dimensions, keeping every device pixel for the marker and background checks.
+    sx, sy = img.width() / view.width(), img.height() / view.height()
+    x0, y0 = max(0, round(x0 * sx)), max(0, round(y0 * sy))
+    x1, y1 = min(img.width(), round(x1 * sx)), min(img.height(), round(y1 * sy))
+    data = img.constBits().tobytes()
+    stride = img.bytesPerLine()
+    return sum(1 for y in range(y0, y1) for x in range(x0, x1)
+               if accept(data[y * stride + 4 * x + 2], data[y * stride + 4 * x + 1], data[y * stride + 4 * x]))
+
+
+def magenta(img):
+    """Pixels of the marker picture's colour."""
+    return pixels(img, 0, 0, view.width(), view.height(), lambda r, g, b: r > 200 and b > 200 and g < 90)
+
+
+def off_card(img, top):
+    """Pixels below `top` that differ from the card's colour. `top` is the end of an item, and the
+    focus ring of a control at its end reaches 4 px beyond it (FocusRing.qml)."""
+    r, g, b = (25, 32, 48) if root.property("dark") else (244, 246, 252)
+    return pixels(img, 0, top + 5, view.width(), view.height(),
+                  lambda pr, pg, pb: abs(pr - r) + abs(pg - g) + abs(pb - b) > 12)
+
+
+def drawn(img, item):
+    """Pixels inside the item that differ from the card's colour."""
+    r, g, b = (25, 32, 48) if root.property("dark") else (244, 246, 252)
+    origin = item.mapToScene(QPointF(0, 0))
+    return pixels(img, origin.x(), origin.y(), origin.x() + item.width(), origin.y() + item.height(),
+                  lambda pr, pg, pb: abs(pr - r) + abs(pg - g) + abs(pb - b) > 60)
+
+
+def type_text(text):
+    """Typing as a keyboard does it (key clicks, which the fields report as edits); the offscreen
+    platform gives lower case only."""
+    for ch in text:
+        QTest.keyClick(view, {" ": Qt.Key_Space, ",": Qt.Key_Comma, "-": Qt.Key_Minus}.get(ch) or getattr(Qt, "Key_" + ch.upper()))
+
+
+def visible_buttons():
+    return [i for i in items(page) if i.isVisible() and "QQuickAbstractButton" in classes(i)]
+
+
+def back_button(reveal):
+    return next(i for i in visible_buttons() if not same_item(i, reveal))
+
+
+def shown_named(name):
+    item = root.findChild(QQuickItem, name)
+    return item is not None and item.isVisible()
+
+
+def row_at(row):
+    """The history list's delegate at `row`, or None: the rows are not object children of the sheet."""
+    return QMetaObject.invokeMethod(lst, "itemAtIndex", Q_RETURN_ARG(QQuickItem), Q_ARG(int, row))
+
+
+def cover_is_complete(what, first):
+    """The first frame after the change is the cover as it settles: the explanation and the button
+    are drawn, nothing else below, and nothing of the content is named."""
+    QTest.qWait(200)
+    accessible = sheet_text()
+    assert MARK not in accessible, what + ": the marker is in the text assistive technology reads"
+    assert SNIPPET_MARK not in accessible, what + ": the unsaved snippet is in the text assistive technology reads"
+    assert DRAFT not in accessible, what + ": the unsaved edit is in the text assistive technology reads"
+    check(True, what + ": the marker, the unsaved edit and the unsaved snippet are in none of the text "
+                       "assistive technology reads")
+    check(first == frame() and magenta(first) == 0 and off_card(first, cover.mapToScene(QPointF(0, cover.height())).y()) == 0
+          and drawn(first, title) > 20 and drawn(first, note) > 20 and drawn(first, reveal) > 100,
+          what + ": the first frame is the cover (explanation and button drawn, nothing below them, "
+                 "no later frame brings anything back)")
+
+
+# Shown first: the history holds a marker picture and a marker text.
+picture = QImage(40, 30, QImage.Format_RGB32)
+picture.fill(QColor("#ff00ff"))
+app.clipboard().setImage(picture)
+wait_for(lambda: filtered.rowCount() > 0 and filtered.data(filtered.index(0, 0), 259) == 4, "the marker picture did not reach the history")
+copy(MARK)
+wait_for(lambda: rows()[0] == MARK, "the marker text did not reach the history")
+call(page, "reset")
+QMetaObject.invokeMethod(lst, "forceActiveFocus")
+wait_for(lambda: magenta(frame()) > 200, "the marker picture's thumbnail did not draw")
+QTest.qWait(60)
+check(MARK in sheet_text() and magenta(frame()) > 200, "shown: the sheet draws and names the marker text and its picture")
+shown = frame()
+history_shown = rows()
+closes_shown = root.property("closes")
+
+# An open sheet covers at once when the protection comes. The state is read in the same turn,
+# before another frame or an input event: a view without the cover still exposes the fixture.
+root.setProperty("sheetProtected", True)
+first = frame()
+exposed = MARK in sheet_text() or magenta(first) > 0
+check(not exposed and first != shown,
+      "the frame and the accessible text right after the change hold none of the fixture (exposed: %r, marker pixels: %d)"
+      % (exposed, magenta(first)))
+check(page.property("covered") is True, "an open sheet is covered at once when the protection comes (covered=%r)"
+      % page.property("covered"))
+cover = root.findChild(QQuickItem, "clipboardCover")
+reveal = root.findChild(QQuickItem, "clipboardReveal")
+title = root.findChild(QQuickItem, "clipboardCoverTitle")
+note = root.findChild(QQuickItem, "clipboardCoverNote")
+check(cover.isVisible() and reveal.isVisible() and reveal.property("text") == "Reveal once"
+      and "Presentation" in title.property("text") and "Reveal once" in note.property("text"),
+      "covered: the sheet explains the cover and offers Reveal once")
+check(drawn(first, title) > 20 and drawn(first, note) > 20 and drawn(first, reveal) > 200,
+      "covered: the explanation and the button are drawn in the first frame")
+check(off_card(first, cover.mapToScene(QPointF(0, cover.height())).y()) == 0,
+      "covered: nothing else is drawn below the cover (no search, tabs, rows or footer)")
+cover_is_complete("covered", first)
+check(not lst.isVisible() and lst.property("count") == 0 and row_at(0) is None
+      and not any(shown_named(name) for name in ("clipboardSearch", "clipboardTabs", "snippetsList", "clipboardClear",
+                                                 "clipboardCopyText", "clipboardEmoji", "snippetNew")),
+      "covered: no row is made, and the list, the search field, the tabs and the header's and footer's buttons are gone")
+# The header's and footer's buttons are disabled as well as gone: none can be focused while covered.
+# (On the button itself: a disabled parent does not keep an item from taking the focus.)
+aux = [next(i for i in items(page) if i.property("text") == "Clipboard settings")]
+aux += [root.findChild(QQuickItem, name) for name in ("clipboardCopyText", "clipboardEmoji", "snippetNew", "clipboardClear")]
+check(all(i.property("enabled") is False for i in aux), "covered: the header's four buttons and the footer's button are disabled")
+for i in aux:
+    QMetaObject.invokeMethod(i, "forceActiveFocus")
+check(not any(i.property("activeFocus") for i in aux), "covered: none of them takes the focus")
+reveal.forceActiveFocus(Qt.TabFocusReason)
+check(root.findChild(QQuickItem, "clipboardTab-starred") is None, "covered: nothing says that entries are starred")
+buttons = visible_buttons()
+check(len(buttons) == 2 and any(same_item(i, reveal) for i in buttons) and page.property("mode") == "list",
+      "covered: Back and Reveal once are the sheet's only controls (%d)" % len(buttons))
+check(same_item(page.property("firstFocusItem"), reveal) and reveal.property("activeFocus") is True
+      and bool(reveal.property("visualFocus")), "covered: Reveal once has the focus, with its ring")
+interface = QAccessible.queryAccessibleInterface(reveal)
+check(interface is not None and interface.role().name == "Button" and interface.text(QAccessible.Text.Name) == "Reveal once"
+      and interface.state().focused and interface.state().focusable and not interface.state().invisible,
+      "covered: assistive technology finds Reveal once as a focused button")
+interface = QAccessible.queryAccessibleInterface(title)
+check(interface is not None and interface.text(QAccessible.Text.Name) == title.property("text")
+      and not interface.state().invisible, "covered: assistive technology reads the explanation")
+
+# Keys reach nothing of the content. The hidden list is out of the tab chain, and it takes no
+# focus at all, so no key can come to it.
+QMetaObject.invokeMethod(lst, "forceActiveFocus")
+check(lst.property("activeFocus") is False, "covered: the hidden list takes no focus")
+for key, modifiers in ((Qt.Key_Up, Qt.NoModifier), (Qt.Key_Down, Qt.NoModifier), (Qt.Key_Home, Qt.NoModifier),
+                       (Qt.Key_End, Qt.NoModifier), (Qt.Key_Delete, Qt.NoModifier), (Qt.Key_Right, Qt.NoModifier),
+                       (Qt.Key_Left, Qt.NoModifier), (Qt.Key_Menu, Qt.NoModifier), (Qt.Key_F, Qt.ControlModifier),
+                       (Qt.Key_Backspace, Qt.NoModifier), (Qt.Key_Escape, Qt.NoModifier),
+                       (Qt.Key_1, Qt.AltModifier), (Qt.Key_2, Qt.AltModifier)):
+    QTest.keyClick(view, key, modifiers)
+type_text("secret")
+QTest.qWait(50)
+check(root.property("closes") == closes_shown and rows() == history_shown and app.clipboard().text() == MARK
+      and page.property("mode") == "list" and search.property("text") == "" and page.property("covered") is True,
+      "covered: arrows, Delete, Menu, Ctrl+F, Backspace, typing, Alt+1 and Alt+2 and Escape do nothing "
+      "(closes %r, rows %s, clipboard %r, mode %r, search %r, covered %r)"
+      % (root.property("closes") - closes_shown, "same" if rows() == history_shown else "changed",
+         app.clipboard().text()[:40], page.property("mode"), search.property("text"), page.property("covered")))
+
+# Tab between Back and Reveal once: from Back, from Reveal once, and from nowhere in the sheet.
+back = back_button(reveal)
+back.forceActiveFocus(Qt.TabFocusReason)
+QTest.keyClick(view, Qt.Key_Tab)
+check(same_item(view.activeFocusItem(), reveal) and bool(reveal.property("visualFocus")),
+      "covered: Tab from Back reaches Reveal once, with its ring")
+QTest.keyClick(view, Qt.Key_Tab, Qt.ShiftModifier)
+check(same_item(view.activeFocusItem(), back), "covered: Shift+Tab from Reveal once goes back to Back")
+QMetaObject.invokeMethod(lst, "forceActiveFocus")
+QTest.keyClick(view, Qt.Key_Tab)
+check(same_item(view.activeFocusItem(), back), "covered: Tab from outside the controls reaches Back, and no covered control")
+QTest.keyClick(view, Qt.Key_Tab)
+check(same_item(view.activeFocusItem(), reveal), "covered: ... then Reveal once")
+
+
+def check_back_on_uncover(mode):
+    """Ending Presentation restores the view without taking focus from Back."""
+    back.forceActiveFocus(Qt.TabFocusReason)
+    root.setProperty("sheetProtected", False)
+    QTest.qWait(100)
+    check(not page.property("covered") and page.property("mode") == mode and back.property("activeFocus"),
+          f"ending Presentation with {mode} open keeps the focus on Back")
+    root.setProperty("sheetProtected", True)
+    QTest.qWait(80)
+
+
+def reveal_now():
+    """Return on Reveal once, which has the focus, as a keyboard user reveals the sheet."""
+    assert reveal.property("activeFocus") is True, "Reveal once has the focus"
+    QTest.keyClick(view, Qt.Key_Return)
+    QTest.qWait(80)
+
+
+reveal_now()
+check(page.property("covered") is False and page.property("revealPeriod") == root.property("protection") and lst.isVisible(),
+      "Return on Reveal once shows the content for this protection period")
+check(MARK in sheet_text() and magenta(frame()) > 200 and lst.property("activeFocus") is True,
+      "revealed: the content is back, drawn and named, and the list has the focus")
+
+# A new protection period covers the revealed sheet again; only a reply that Presentation is off
+# shows the content without a reveal.
+root.setProperty("protection", 2)
+first = frame()
+check(page.property("covered") is True and reveal.property("activeFocus") is True,
+      "a new protection period covers the revealed sheet again at once, the focus on Reveal once")
+cover_is_complete("re-covered", first)
+root.setProperty("sheetProtected", False)
+check(page.property("covered") is False and lst.isVisible(), "Presentation off shows the content without a reveal")
+# The focus was on the cover's button, which went with the cover: it is in the history now, and
+# Enter chooses from it, as it must on the first Meta+V once a session has ended. (The page gives
+# the focus in the turn after the change: what it gives it to is enabled by then only.)
+QTest.qWait(20)
+closes_before = root.property("closes")
+check(not reveal.property("activeFocus") and focus_in(lst),
+      "Presentation ending under a covered sheet moves the focus from Reveal once to the history")
+QTest.keyClick(view, Qt.Key_Return)
+QTest.qWait(80)
+check(root.property("closes") == closes_before + 1 and root.property("chosenUuid") == uuid(0),
+      "... and Enter chooses the first entry")
+QMetaObject.invokeMethod(search, "forceActiveFocus")
+type_text("6f1c0d")
+check(rows() == [MARK] and search.property("text") == "6f1c0d" and MARK in sheet_text(),
+      "shown: a search for part of the marker narrows the list to it")
+root.setProperty("protection", 3)
+root.setProperty("sheetProtected", True)
+check(page.property("covered") is True and not lst.isVisible() and search.property("text") == "" and MARK not in sheet_text(),
+      "the next protection covers the sheet again, and the search text goes with the cover")
+# A Back button that has the focus when the session ends keeps it: it was reached on purpose.
+back.forceActiveFocus(Qt.TabFocusReason)
+root.setProperty("sheetProtected", False)
+QTest.qWait(20)
+check(page.property("covered") is False and back.property("activeFocus") and not reveal.property("activeFocus"),
+      "Presentation ending while Back has the focus leaves it there")
+root.setProperty("sheetProtected", True)
+check(page.property("covered") is True and reveal.property("activeFocus"), "... and the next cover puts the focus on Reveal once again")
+
+# An unsaved edit in the editor: the cover takes the editor away and keeps the edit.
+reveal_now()
+call(page, "openMode", "edit", 0)
+QTest.qWait(100)
+editor = root.findChild(QQuickItem, "clipboardEditor")
+QMetaObject.invokeMethod(editor, "forceActiveFocus")
+QTest.keyClick(view, Qt.Key_End)
+type_text(DRAFT)
+check(editor.property("text") == MARK + DRAFT, "the editor holds an unsaved edit")
+root.setProperty("protection", 4)
+first = frame()
+check(page.property("covered") is True and not editor.isVisible(), "a new protection period covers the editor at once")
+cover_is_complete("covered editor", first)
+check(root.findChild(QQuickItem, "clipboardEditor") is None and page.property("mode") == "edit"
+      and page.property("modeDraft") == MARK + DRAFT and "unsaved" not in sheet_text(),
+      "covered: the editor is gone with its text, and the sheet keeps the unsaved edit to itself")
+QTest.keyClick(view, Qt.Key_Escape)
+check(page.property("mode") == "edit" and page.property("modeDraft") == MARK + DRAFT and rows()[0] == MARK,
+      "covered: Escape neither discards the unsaved edit nor saves it")
+QMetaObject.invokeMethod(back_button(reveal), "clicked")
+QTest.qWait(50)
+check(page.property("mode") == "edit" and page.property("modeDraft") == MARK + DRAFT and rows()[0] == MARK,
+      "covered: Back does not close the covered editor or change the entry")
+check_back_on_uncover("edit")
+reveal_now()
+editor = root.findChild(QQuickItem, "clipboardEditor")
+check(page.property("covered") is False and editor is not None and editor.property("text") == MARK + DRAFT
+      and editor.property("activeFocus") is True, "revealed: the editor is back with the unsaved edit and the focus")
+QMetaObject.invokeMethod(root.findChild(QQuickItem, "clipboardSave"), "clicked")
+QTest.qWait(200)
+check(rows()[0] == MARK + DRAFT and app.clipboard().text() == MARK + DRAFT and page.property("mode") == "list",
+      "Save after the reveal keeps the edit, as it does without a cover")
+
+# An unsaved snippet in the snippet editor.
+snippets_json = root.property("snippetsJson")
+call(page, "openSnippetEditor", "", "", "", "")
+QTest.qWait(100)
+for name, value in (("snippetTitle", "synthetic draft title 5a"), ("snippetTags", "drafttag"), ("snippetBody", SNIPPET_MARK)):
+    QMetaObject.invokeMethod(root.findChild(QQuickItem, name), "forceActiveFocus")
+    type_text(value)
+check(root.findChild(QQuickItem, "snippetBody").property("text") == SNIPPET_MARK, "the snippet editor holds an unsaved snippet")
+root.setProperty("protection", 5)
+first = frame()
+cover_is_complete("covered snippet editor", first)
+check(root.findChild(QQuickItem, "snippetBody") is None and page.property("mode") == "snippetEdit"
+      and page.property("snippetEditTitle") == "synthetic draft title 5a" and page.property("snippetEditTags") == "drafttag"
+      and page.property("snippetEditBody") == SNIPPET_MARK and "drafttag" not in sheet_text() and "draft title" not in sheet_text(),
+      "covered: the snippet editor is gone with its text, and the sheet keeps the unsaved snippet to itself")
+QTest.keyClick(view, Qt.Key_Escape)
+check(page.property("mode") == "snippetEdit" and page.property("snippetEditBody") == SNIPPET_MARK,
+      "covered: Escape keeps the unsaved snippet")
+check_back_on_uncover("snippetEdit")
+reveal_now()
+check(page.property("covered") is False and root.findChild(QQuickItem, "snippetBody").property("text") == SNIPPET_MARK
+      and root.findChild(QQuickItem, "snippetTitle").property("text") == "synthetic draft title 5a"
+      and root.findChild(QQuickItem, "snippetTitle").property("activeFocus") is True,
+      "revealed: the snippet editor is back with the unsaved snippet and the focus")
+QTest.keyClick(view, Qt.Key_Escape)
+QTest.qWait(100)
+check(page.property("mode") == "list" and root.property("snippetsJson") == snippets_json,
+      "Escape then leaves the snippet editor without saving")
+
+# The QR code view of an entry and of a snippet.
+call(page, "openMode", "qr", 0)
+QTest.qWait(150)
+qr = page.property("modeFocus")
+check(qr is not None and qr.property("text") == rows()[0], "the QR code view is open on the entry")
+root.setProperty("protection", 6)
+first = frame()
+cover_is_complete("covered QR code", first)
+check(page.property("modeFocus") is None and page.property("mode") == "qr" and reveal.property("activeFocus") is True,
+      "covered: the QR code view is gone, its text with it")
+check_back_on_uncover("qr")
+reveal_now()
+qr = page.property("modeFocus")
+check(page.property("covered") is False and qr is not None and qr.property("text") == rows()[0]
+      and qr.property("activeFocus") is True, "revealed: the QR code view is back with the focus")
+QTest.keyClick(view, Qt.Key_Escape)
+QTest.qWait(80)
+call(page, "openSnippetQr", SNIPPET_MARK + " as a snippet")
+QTest.qWait(150)
+check(page.property("mode") == "qr" and page.property("modeText").startswith(SNIPPET_MARK), "the QR code view of a snippet is open")
+root.setProperty("protection", 7)
+first = frame()
+cover_is_complete("covered snippet QR code", first)
+check(page.property("mode") == "qr" and page.property("modeFocus") is None and page.property("modeText").startswith(SNIPPET_MARK),
+      "covered: the snippet's QR code view is gone; the sheet keeps the text for the reveal")
+
+# The entry's open actions, with Klipper's own actions menu among them.
+reveal_now()
+QTest.keyClick(view, Qt.Key_Escape)
+QTest.qWait(80)
+check(page.property("mode") == "list" and lst.isVisible(), "revealed: Escape leaves the QR code view for the list")
+wait_for(lambda: row_at(0) is not None, "the rows did not come back")
+QMetaObject.invokeMethod(lst, "forceActiveFocus")
+lst.setProperty("currentIndex", 0)
+QTest.keyClick(view, Qt.Key_Right)
+QTest.qWait(80)
+check(page.property("expandedUuid") == uuid(0) and row_at(0).findChild(QQuickItem, "clipboardPlainText") is not None,
+      "the entry's actions are open")
+closes_before = root.property("closes")
+root.setProperty("protection", 8)
+first = frame()
+cover_is_complete("covered actions", first)
+check(row_at(0) is None and "Klipper's actions" not in sheet_text() and root.property("closes") == closes_before,
+      "covered: the row with its open actions is not made, and so is the way to Klipper's actions menu")
+
+# The QR page where the QR view cannot load (Prison's module missing): there is no view to
+# focus, so the page's back button has the focus, also after a cover; Escape returns to the list.
+reveal_now()
+QTest.keyClick(view, Qt.Key_Escape)
+QTest.qWait(80)
+qr_loader = root.findChild(QQuickItem, "clipboardQrLoader")
+qr_loader.setProperty("source", "NoQrViewHere.qml")
+call(page, "openMode", "qr", 0)
+QTest.qWait(150)
+back = visible_buttons()[0]
+# (The loader's status enum does not reach Python; an unloaded view has no item.)
+check(qr_loader.property("item") is None and page.property("mode") == "qr" and back.isVisible()
+      and same_item(page.property("modeFocus"), back) and back.property("activeFocus"),
+      "the QR page without its view gives the focus to the back button")
+root.setProperty("protection", 9)
+reveal_now()
+back = visible_buttons()[0]
+check(same_item(page.property("modeFocus"), back) and back.property("activeFocus") and back.isVisible(),
+      "... also when the QR page comes back from a cover")
+QTest.keyClick(view, Qt.Key_Escape)
+QTest.qWait(80)
+check(page.property("mode") == "list" and lst.property("activeFocus"), "... and Escape returns to the list with the focus")
+
+# A cold open while covered: the first frame is the cover. The page is new, as at the sheet's
+# first opening, so the items are looked up again.
+root.setProperty("pageShown", False)
+QTest.qWait(60)
+root.setProperty("protection", 10)
+root.setProperty("pageShown", True)
+page = root.findChild(QQuickItem, "clipboardPage")
+lst = root.findChild(QQuickItem, "clipboardList")
+search = root.findChild(QQuickItem, "clipboardSearch")
+reveal, cover = root.findChild(QQuickItem, "clipboardReveal"), root.findChild(QQuickItem, "clipboardCover")
+title, note = root.findChild(QQuickItem, "clipboardCoverTitle"), root.findChild(QQuickItem, "clipboardCoverNote")
+first = frame()
+cover_is_complete("cold open", first)
+check(page.property("covered") is True and same_item(page.property("firstFocusItem"), reveal),
+      "cold open while covered: the sheet is covered and Reveal once is its first focus item")
+reveal.forceActiveFocus(Qt.OtherFocusReason)
+check(reveal.property("activeFocus") is True, "cold open: the sheet's first focus pass lands on Reveal once")
+# The opening check answers Off while Reveal once has the focus, as it does after the shell's
+# start: the cover goes and takes its button with it, the focus goes to the history, and Enter
+# chooses from it.
+root.setProperty("sheetProtected", False)
+QTest.qWait(20)
+check(page.property("covered") is False and lst.isVisible() and not reveal.property("activeFocus") and focus_in(lst),
+      "cold open, Off from the opening check: the focus leaves Reveal once for the history")
+closes_before = root.property("closes")
+QTest.keyClick(view, Qt.Key_Return)
+QTest.qWait(80)
+check(root.property("closes") == closes_before + 1 and root.property("chosenUuid") == uuid(0),
+      "cold open, Off from the opening check: Enter chooses the first entry")
+root.setProperty("sheetProtected", True)
+check(page.property("covered") is True and reveal.property("activeFocus"), "cold open: covered again, the focus on Reveal once")
+
+# Re-entry: every opening starts covered; the sheet ending this opening ends a reveal.
+reveal_now()
+check(page.property("covered") is False and lst.isVisible() and lst.property("activeFocus") is True,
+      "revealed: a new opening's content is shown with the list focused")
+call(page, "reset")
+check(page.property("covered") is True and page.property("revealPeriod") == -1,
+      "re-entry: the sheet's reset for a new opening starts covered")
+call(page, "revealOnce")
+QTest.qWait(60)
+check(page.property("covered") is False and lst.isVisible(), "Reveal once shows the content of a new opening")
+call(page, "conceal")
+check(page.property("covered") is True and page.property("revealPeriod") == -1 and not reveal.property("activeFocus"),
+      "the sheet leaving this opening covers it again, without moving the focus")
+# Leaving while one of the header's buttons has the focus: the cover that comes with leaving
+# disables the button in that turn, so no invisible button keeps the focus.
+call(page, "reset")
+call(page, "revealOnce")
+QTest.qWait(60)
+clear = root.findChild(QQuickItem, "clipboardClear")
+assert clear.isVisible() and page.property("covered") is False, "Clear all must be shown for this check"
+clear.forceActiveFocus()
+assert clear.property("activeFocus") is True, "Clear all must have the focus before leaving"
+call(page, "conceal")
+check(page.property("covered") is True and not clear.property("activeFocus") and clear.property("enabled") is False,
+      "leaving the sheet while a header button has the focus takes it from that button in the same turn")
+
+# Nothing of this touched the history or the clipboard: pasting still gets what was saved, and a
+# pick after a reveal copies and closes as before.
+history_after = rows()
+check(history_after[1:] == history_shown[1:] and history_after[0] == MARK + DRAFT,
+      "nothing but the one Save after a reveal changed the history")
+check(app.clipboard().text() == MARK + DRAFT and app.clipboard().mimeData().hasText(),
+      "covered: a paste still gets what was saved before")
+# A new opening after the sheet left: reset, then the sheet's first focus pass.
+call(page, "reset")
+reveal.forceActiveFocus(Qt.OtherFocusReason)
+reveal_now()
+third = rows()[2]
+lst.setProperty("currentIndex", 2)
+closes_before = root.property("closes")
+QTest.keyClick(view, Qt.Key_Return)
+QTest.qWait(150)
+check(app.clipboard().text() == third and root.property("closes") == closes_before + 1,
+      "after a reveal, Enter picks an entry, copies it and closes the sheet as before")
+
+# Both palettes and the sheet's narrow width: a cold open's first frame is the cover, the
+# explanation wraps inside the sheet and the button stays inside it.
+for dark, width in ((False, 400), (True, 240), (False, 240)):
+    what = "%s palette, %d px wide" % ("dark" if dark else "light", width)
+    root.setProperty("pageShown", False)
+    root.setProperty("dark", dark)
+    root.setProperty("width", width)
+    view.resize(width, 700)
+    QTest.qWait(60)
+    root.setProperty("protection", root.property("protection") + 1)
+    root.setProperty("pageShown", True)
+    page = root.findChild(QQuickItem, "clipboardPage")
+    reveal, cover = root.findChild(QQuickItem, "clipboardReveal"), root.findChild(QQuickItem, "clipboardCover")
+    title, note = root.findChild(QQuickItem, "clipboardCoverTitle"), root.findChild(QQuickItem, "clipboardCoverNote")
+    first = frame()
+    cover_is_complete(what, first)
+    check(title.property("truncated") is False and note.property("truncated") is False
+          and title.property("paintedWidth") <= title.width() + 1 and note.property("paintedWidth") <= note.width() + 1
+          and cover.width() <= page.width() + 0.5 and page.width() <= width + 0.5,
+          what + ": the explanation wraps inside the sheet")
+    end = reveal.mapToItem(page, QPointF(reveal.width(), reveal.height()))
+    check(reveal.mapToItem(page, QPointF(0, 0)).x() >= 0 and end.x() <= page.width() + 0.5
+          and end.y() <= page.height() + 0.5 and reveal.height() >= 26 and reveal.isVisible(),
+          what + ": Reveal once stays inside the sheet")
 
 print(f"Clipboard sheet: {checks} checks, 0 failures")

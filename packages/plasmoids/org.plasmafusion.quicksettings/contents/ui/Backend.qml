@@ -466,12 +466,7 @@ Item {
 
     readonly property var sessionService: sessionLoader.item
     readonly property var execService: execLoader.item
-    onExecServiceChanged: {
-        _drainPendingKillSwitch();
-        if (execService && popupOpen) {
-            presentation.refresh();
-        }
-    }
+    onExecServiceChanged: _drainPendingKillSwitch()
 
     Binding {
         target: netLoader.item
@@ -1923,9 +1918,15 @@ Item {
 
     // ------------------------------------------------------------------ presentation privacy curtain
     readonly property PresentationController presentation: PresentationController {
-        execService: backend.execService
-        loading: execLoader.active && execLoader.status !== Loader.Error
+        execService: Instances.presentationExec.item
+        loading: Instances.presentationExec.status !== Loader.Error
         popupOpen: backend.popupOpen
+        Component.onCompleted: Instances.presentationExec.active = true
+        onExecServiceChanged: {
+            if (execService && popupOpen) {
+                refresh();
+            }
+        }
         onAttentionRequested: text => {
             DBus.SessionBus.asyncCall({
                 "service": "org.kde.plasmashell",
@@ -1940,6 +1941,10 @@ Item {
     function togglePresentation(): bool {
         return presentation.toggle(true);
     }
+    // What this bar's clipboard view shows while Presentation is on: the protection every bar
+    // shares and the period it belongs to (global/Instances.qml).
+    readonly property bool clipboardProtected: Instances.clipboardProtected
+    readonly property int clipboardProtection: Instances.clipboardProtection
 
     // ------------------------------------------------------------------ session / header buttons
     // Copy text from the screen: the helper from the places the setup looks in, in its order

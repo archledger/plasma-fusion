@@ -433,6 +433,13 @@ PlasmoidItem {
                          : ["main", "wifi", "bluetooth", "audio", "power", "vpn", "accessibility", "presentation", "precall"].indexOf(start) !== -1 ? start : "main";
             backend.pageDirect = requestedPage !== "";
             requestedPage = "";
+            // Opened again on the page that is still there (the clipboard sheet, before resetPage
+            // put the page back): the page did not change, so nothing of the content's reset it.
+            // The sheet starts every opening reset, before the focus that the pop-up's visibility
+            // gives, which follows popupOpen (PopupContent.opening()).
+            if (!popupOpen && root.popupContent) {
+                root.popupContent.opening();
+            }
             // The settings are read again after the sheet's first frame (policyRefresh).
             policyRefresh.restart();
         }
