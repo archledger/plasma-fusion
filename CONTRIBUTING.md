@@ -93,9 +93,10 @@ they are touched without unrelated mass reformatting.
 
 Every commit is signed off under the
 [Developer Certificate of Origin](https://developercertificate.org/): `git commit -s` adds the line
-`Signed-off-by: Your Name <you@example.org>`. That line is the only trailer a commit message
-carries; the commit check rejects other trailers (such as co-author lines) and messages that name AI
-tools. Write what changed and why, in plain sentences.
+`Signed-off-by: Your Name <you@example.org>`. Keep this as the only trailer in each proposed
+commit. The check also rejects messages that name AI tools. Write what changed and why, in
+plain sentences. GitHub may append co-author lines for the bot and maintainer when merging a
+[Dependabot pull request](docs/parts/ci.md#when-something-speaks-up) into `main`.
 
 Contributions are licensed like the files they change (see [`COPYING`](COPYING), `REUSE.toml`, and
 [`docs/PACKAGING.md`](docs/PACKAGING.md)).
