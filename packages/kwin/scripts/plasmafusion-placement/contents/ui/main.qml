@@ -649,23 +649,29 @@ Item {
         for (const index of request.launches) {
             let reason = refusal();
             if (reason === "") {
-                reason = WorkspaceSets.checkLaunch(found.session, plan, wsRetryView(plan), index,
-                                                  Date.now(), approved.length).reason;
-            }
-            if (reason === "") {
-                approved.push(index);
+                const view = wsRetryView(plan);
+                reason = WorkspaceSets.checkLaunch(found.session, plan, view, index,
+                                                   Date.now(), approved.length).reason || refusal();
+                if (reason === "") {
+                    approved.push({ index: index, view: view });
+                }
             }
             results.push({ index: index, action: "launch", outcome: reason === "" ? "approved" : "declined",
                            reason: reason === "" ? null : reason });
         }
-        // The helper has stopped waiting: no answer, and no launch held for one nobody makes.
+        // Use the checked snapshots. Reading every window again could outlast the
+        // request or treat a new arrival as a window known before the approval.
+        let launches = workspaceSetLaunches;
+        for (const approval of approved) {
+            launches = WorkspaceSets.holdLaunch(launches, plan, approval.index, approval.view, Date.now());
+        }
+        const reply = JSON.stringify({ results: results });
+        // Publish neither the reply nor the new holds after the request expires.
         if (WorkspaceSets.isExpired(plan, Date.now())) {
             return;
         }
-        for (const index of approved) {
-            workspaceSetLaunches = WorkspaceSets.holdLaunch(workspaceSetLaunches, plan, index, wsReviewView(), Date.now());
-        }
-        wsRetrySettings.setValue("Reply", JSON.stringify({ results: results }));
+        workspaceSetLaunches = launches;
+        wsRetrySettings.setValue("Reply", reply);
         wsRetrySettings.setValue("ReplyNonce", nonce);
         wsRetrySettings.sync();
     }

@@ -32,6 +32,9 @@ Item {
     property var facadeCalls: []
     // When set, the next read of a display's work area takes this long, as a busy KWin would.
     property int stallMs: 0
+    property int retryStallMs: 0
+    property int retryAreaReads: 0
+    property bool readingRetry: false
     property var areaRects: ({})
     property var outputs: ({})
     property var desks: []
@@ -348,6 +351,9 @@ Item {
     }
 
     function areaOf(name) {
+        if (readingRetry) {
+            ++retryAreaReads;
+        }
         if (stallMs > 0) {
             const until = Date.now() + stallMs;
             stallMs = 0;
@@ -457,7 +463,12 @@ Item {
         if (action.sequence !== "") {
             problem = "the retry action has a default key: " + action.sequence;
         }
+        retryAreaReads = 0;
+        readingRetry = true;
+        stallMs = retryStallMs;
         action.activated();
+        readingRetry = false;
+        stallMs = 0;
     }
 
     // The retries the script answered and the launches it holds, which stay in KWin.

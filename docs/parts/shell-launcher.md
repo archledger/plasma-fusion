@@ -619,7 +619,8 @@ packages or background daemons:
   and icon from Kicker's all-apps model), its saved display and desktop, and its status in words
   (in its saved place, open elsewhere, starting, not open, saved display or desktop missing),
   never by colour alone. Each window's visible and accessible descriptions include its
-  position from the left and top and its size as percentages of the work area.
+  position from the left and top and its size as percentages of the work area. Slot numbers
+  match the command line and distinguish repeated destinations on the same desktop.
   Nothing is chosen at first. Each slot's heading is a stop for Tab
   before its choices, also when nothing can be chosen or the review has expired; it is read as
   the app, its saved place, its status and the last retry's answer, and the list scrolls it into

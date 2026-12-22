@@ -982,9 +982,24 @@ if len(sys.argv) == 3 and sys.argv[2] in RETRY_LANES:
     kwin["delay"] = 0.0
     check(results is None and why == "timeout", f"{scenario}: an expired request is not carried out, got {results or why}")
 
+    # A slow read during an active retry must leave no reply or phantom hold.
+    harness.setProperty("retryStallMs", 1100)
+    results, why = retry("expiry during launch assessment", token, [], [2])
+    harness.setProperty("retryStallMs", 0)
+    call("takeRetries")
+    check(results is None and why == "timeout" and not json.loads(harness.property("lastRetries"))["launches"],
+          f"{scenario}: no late approval or hold after a slow window read")
+    # Both decisions need a fresh view. Approval must not read it again after the expiry check.
+    results, why = retry("single view", token, [], [0])
+    one_view = harness.property("retryAreaReads")
+    check(results == [outcome(0, "launch", "declined", "not-offered")] and one_view > 0,
+          f"{scenario}: measured the live window read for a launch, got {results or why}, {one_view} area reads")
+
     # A launch is approved once and then held; nothing waits to move the app's window.
     results, why = retry("launch", token, [], [2])
     check(results == [outcome(2, "launch", "approved")], f"{scenario}: the missing app may start, got {results or why}")
+    check(harness.property("retryAreaReads") == one_view,
+          f"{scenario}: approval reused the checked view ({one_view} reads, got {harness.property('retryAreaReads')})")
     approved = [results]
     results, why = retry("launch again", token, [], [2])
     check(results == [outcome(2, "launch", "declined", "waiting")], f"{scenario}: no second launch, got {results or why}")

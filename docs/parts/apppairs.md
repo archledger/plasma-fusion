@@ -307,8 +307,9 @@ dock-pinned pairs stay completely untouched and continue to run through `plasma-
     across all sets and activities. It declines excess starts with `launch-limit` to preserve
     earlier records. Closing an observed window does not restart its wait. The helper asks
     for the moves and first start together, then asks for each further start when its turn
-    comes. It checks the approval deadline before starting each app and again before running
-    a desktop entry as a fallback. An expired approval cannot start an app.
+    comes. If the saved slots change or the set is removed between starts, it declines the
+    remaining starts with `set-changed`. It checks the approval deadline before starting each
+    app and again before running a desktop entry as a fallback.
     Nothing is armed to move that window when it arrives;
     review the set again and move it. The helper starts the saved desktop ID
     of an approved slot itself and never a command it is given. `--json` prints

@@ -528,9 +528,12 @@ PlasmaCore.Dialog {
                                             : i18nc("@info a saved app's status", "Saved display not connected");
     }
 
-    function targetText(target: var): string {
-        return target.display !== "" ? i18nc("@info %1 a display, %2 a desktop number", "Saved place: %1, desktop %2", target.display, target.desktop)
-                                     : i18nc("@info %1 a desktop number", "Saved place: desktop %1", target.desktop);
+    function targetText(slot: var): string {
+        const target = slot.target;
+        const place = target.display !== ""
+            ? i18nc("@info %1 a display, %2 a desktop number", "Saved place: %1, desktop %2", target.display, target.desktop)
+            : i18nc("@info %1 a desktop number", "Saved place: desktop %1", target.desktop);
+        return i18nc("@info %1 slot number in the saved set, %2 its destination", "Slot %1. %2", slot.index + 1, place);
     }
 
     // Use the same position and size KWin compares, never a title or a window ID.
@@ -898,10 +901,10 @@ PlasmaCore.Dialog {
                                 Accessible.role: Accessible.Heading
                                 Accessible.name: block.result !== null
                                     ? i18nc("@info:accessible %1 an app, %2 its saved place, %3 its status, %4 the last retry's answer",
-                                            "%1. %2. %3. %4", window.appName(block.slot), window.targetText(block.slot.target),
+                                            "%1. %2. %3. %4", window.appName(block.slot), window.targetText(block.slot),
                                             window.statusText(block.slot), window.resultText(block.result))
                                     : i18nc("@info:accessible %1 an app, %2 its saved place, %3 its status", "%1. %2. %3",
-                                            window.appName(block.slot), window.targetText(block.slot.target),
+                                            window.appName(block.slot), window.targetText(block.slot),
                                             window.statusText(block.slot))
 
                                 onActiveFocusChanged: if (activeFocus) window.reveal(heading)
@@ -956,7 +959,7 @@ PlasmaCore.Dialog {
                                             }
                                             FusionText {
                                                 Layout.fillWidth: true
-                                                text: window.targetText(block.slot.target)
+                                                text: window.targetText(block.slot)
                                                 color: colors.muted
                                                 metrics: fusionMetrics
                                                 px: 12

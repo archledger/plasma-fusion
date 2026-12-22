@@ -1430,6 +1430,32 @@ else:
         self.assertEqual([c.args[0] for c in start.call_args_list], [a["desktopId"] for a in apps[:4]])
         self.assertEqual([r["reason"] for r in json.loads(output.getvalue())["results"][4:]], ["expired", "expired"])
 
+    def test_retry_rechecks_the_saved_set_before_later_starts(self) -> None:
+        helper = load_helper()
+        apps = [{"desktopId": f"app{i}.desktop"} for i in range(2)]
+        original = {"id": "desk", "apps": apps}
+        for current in ([], [dict(original, apps=list(reversed(apps)))]):
+            store = {"sets": [original]}
+
+            def replace_set(*args, **kwargs):
+                store["sets"] = current
+                return True, ""
+
+            def approve(ws, token, moves, launches):
+                return [self.retry_result(i, "launch", "approved") for i in launches], ""
+
+            with (self.subTest(sets=current), mock.patch.object(helper, "load_store", return_value=store),
+                  mock.patch.object(helper, "retry_in_kwin", side_effect=approve) as ask,
+                  mock.patch.object(helper, "launch_desktop_app", side_effect=replace_set) as start,
+                  mock.patch("sys.stdout", new_callable=io.StringIO) as output):
+                status = helper.main(["retry", "desk", "--token", self.TOKEN, "--launch", "1", "--launch", "2", "--json"])
+                self.assertEqual(status, 1)
+                ask.assert_called_once()
+                start.assert_called_once()
+                self.assertEqual(json.loads(output.getvalue())["results"], [
+                    dict(self.retry_result(0, "launch", "requested"), app="app0.desktop"),
+                    dict(self.retry_result(1, "launch", "declined", "set-changed"), app="app1.desktop")])
+
     def test_retry_preserves_moves_when_a_later_launch_gets_no_answer(self) -> None:
         helper = load_helper()
         apps = [{"desktopId": f"app{i}.desktop"} for i in range(3)]

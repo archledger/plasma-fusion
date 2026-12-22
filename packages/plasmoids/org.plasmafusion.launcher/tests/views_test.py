@@ -979,13 +979,14 @@ def run_review_checks(launcher_window):
 
     def make(tablet=False, area=(0, 0, 1440, 900)):
         # PySide has no converter for the QML window types: the new top-level window is the review.
-        before = set(id(w) for w in QGuiApplication.topLevelWindows())
+        # Retain the PySide wrappers. Python can reuse a released wrapper's id for the new window.
+        before = QGuiApplication.topLevelWindows()
         host = component.create()
         if host is None:
             raise AssertionError("review harness did not load: " + "; ".join(e.toString() for e in component.errors()))
         host.setProperty("tablet", tablet)
         host.setProperty("area", QRectF(*area))
-        new = [w for w in QGuiApplication.topLevelWindows() if id(w) not in before and w.title() == "Review and Retry"]
+        new = [w for w in QGuiApplication.topLevelWindows() if w not in before and w.title() == "Review and Retry"]
         assert len(new) == 1, f"one review window per harness ({len(new)})"
         hosts.append((host, new[0]))
         return host, new[0]
@@ -1365,6 +1366,18 @@ def run_review_checks(launcher_window):
               and detail in state["texts"] and detail in row["accName"],
               f"review: visible and spoken window geometry distinguishes choice {index} ({detail!r})")
     geom_review.hide()
+
+    pair_host, pair_review = make()
+    call(pair_host, "start", "coding", "Coding Studio")
+    pair = json.loads(review_reply(now_ms() + 120000, keep=[0, 1]))
+    pair["slots"][1]["target"] = pair["slots"][0]["target"]
+    finish(pair_host, 0, 0, json.dumps(pair))
+    state = st(pair_host)
+    for index in range(2):
+        label = f"Slot {index + 1}. Saved place: DP-1, desktop 1"
+        check(label in state["texts"] and label in state["controls"][f"reviewSlotHeading-{index}"]["accName"],
+              f"review: repeated app destinations have visible and accessible slot numbers ({label})")
+    pair_review.hide()
 
     # I3: "held" is KWin keeping the window in place (it will not move or resize it, or let it
     # leave its display), not a window that is busy.
@@ -2014,12 +2027,13 @@ def run_review_visual(variant, stage_dir, shots):
     component.setData(REVIEW_HARNESS, QUrl.fromLocalFile(str(Path(stage_dir) / "contents/ui/ReviewHarness.qml")))
     ok = True
     for tablet in ((False, True) if variant == "dark" else (False,)):
-        before = set(id(w) for w in app.topLevelWindows())
+        # Retain the PySide wrappers. Python can reuse a released wrapper's id for the new window.
+        before = app.topLevelWindows()
         host = component.create()
         if host is None:
             raise AssertionError("review harness did not load: " + "; ".join(e.toString() for e in component.errors()))
         host.setProperty("tablet", tablet)
-        window = next(w for w in app.topLevelWindows() if id(w) not in before and w.title() == "Review and Retry")
+        window = next(w for w in app.topLevelWindows() if w not in before and w.title() == "Review and Retry")
 
         def jcall(name, *args):
             return QMetaObject.invokeMethod(host, name, Q_RETURN_ARG("QVariant"), *[Q_ARG("QVariant", a) for a in args])

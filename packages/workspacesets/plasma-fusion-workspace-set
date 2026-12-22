@@ -1821,8 +1821,16 @@ def cmd_retry(args: argparse.Namespace) -> int:
         # or a slow lookup. Round down to the millisecond used by KWin.
         expires_at = int(time.time() * 1000) / 1000 + RETRY_LAUNCH_HOLD_S
         try:
+            if turn > 0:
+                # An earlier start can take seconds. KWin can compare only the plan
+                # we send, so check that the saved slots still match that plan.
+                current = load_store()["sets"]
+                if not any(s["id"] == found["id"] and s["apps"] == apps for s in current):
+                    reported.extend({"index": i, "app": apps[i]["desktopId"], "action": "launch",
+                                     "outcome": "declined", "reason": "set-changed"} for i in launches[turn:])
+                    break
             results, reason = retry_in_kwin(found, args.token, moves if turn == 0 else [], start)
-        except ValueError as exc:
+        except (OSError, ValueError) as exc:
             sys.stderr.write(f"plasma-fusion-workspace-set: {exc}\n")
             if turn == 0:
                 return 1
