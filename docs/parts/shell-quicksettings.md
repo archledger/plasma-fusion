@@ -1828,8 +1828,9 @@ Show notifications off, the bell's empty list, the clipboard page).
     and nothing reveals a view by itself: a reply that Presentation is off shows the content
     because nothing is protected then. Uncovered by such a reply, the cover's button goes
     with the cover, and a focus still on it follows to what the sheet shows a turn later, when
-    that is enabled again (`ClipboardPage.onCoveredChanged` queues `refocus()`): the history, the
-    search field, or the view that was open. A Back button that has the focus keeps it.
+    that is enabled again. The history, search field or previously open view takes focus.
+    Both the cover and the loaders use `refocusAfterLoad()` so a focused Back button keeps
+    focus even when an editor or QR code loads again.
   - An unsaved edit or snippet stays with the page while it is covered, not drawn and not in the
     accessible tree, and comes back with its editor at the next reveal of the same opening.
     Escape and Back then leave the sheet without saving or discarding it. Closing the sheet or
@@ -1852,7 +1853,7 @@ Show notifications off, the bell's empty list, the clipboard page).
   expansion), `packages/clipboard-plain/tests/clipboard_plain_test.py` (synthetic Wayland
   `ext_data_control_manager_v1` / `zwlr_data_control_manager_v1` protocol suite covering rich text,
   images, file lists, primary selection isolation, password-manager secrets, size caps, and
-  timeouts) and `tests/clipboard_sheet_test.py` (202 checks, plus 2 when Klipper prompts: the
+  timeouts) and `tests/clipboard_sheet_test.py` (205 checks, plus 2 when Klipper prompts: the
   service on Klipper's model, newest first, search, image entries with their pictures, stars shared
   with a second view and kept in Klipper's storage across processes, choose, the on-screen hint,
   Klipper D-Bus `copyText` and live Wayland `stripFormatting` across both `services/Clipboard.qml`

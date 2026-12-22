@@ -1265,6 +1265,17 @@ QTest.keyClick(view, Qt.Key_Tab)
 check(same_item(view.activeFocusItem(), reveal), "covered: ... then Reveal once")
 
 
+def check_back_on_uncover(mode):
+    """Ending Presentation restores the view without taking focus from Back."""
+    back.forceActiveFocus(Qt.TabFocusReason)
+    root.setProperty("sheetProtected", False)
+    QTest.qWait(100)
+    check(not page.property("covered") and page.property("mode") == mode and back.property("activeFocus"),
+          f"ending Presentation with {mode} open keeps the focus on Back")
+    root.setProperty("sheetProtected", True)
+    QTest.qWait(80)
+
+
 def reveal_now():
     """Return on Reveal once, which has the focus, as a keyboard user reveals the sheet."""
     assert reveal.property("activeFocus") is True, "Reveal once has the focus"
@@ -1338,6 +1349,7 @@ QMetaObject.invokeMethod(back_button(reveal), "clicked")
 QTest.qWait(50)
 check(page.property("mode") == "edit" and page.property("modeDraft") == MARK + DRAFT and rows()[0] == MARK,
       "covered: Back does not close the covered editor or change the entry")
+check_back_on_uncover("edit")
 reveal_now()
 editor = root.findChild(QQuickItem, "clipboardEditor")
 check(page.property("covered") is False and editor is not None and editor.property("text") == MARK + DRAFT
@@ -1365,6 +1377,7 @@ check(root.findChild(QQuickItem, "snippetBody") is None and page.property("mode"
 QTest.keyClick(view, Qt.Key_Escape)
 check(page.property("mode") == "snippetEdit" and page.property("snippetEditBody") == SNIPPET_MARK,
       "covered: Escape keeps the unsaved snippet")
+check_back_on_uncover("snippetEdit")
 reveal_now()
 check(page.property("covered") is False and root.findChild(QQuickItem, "snippetBody").property("text") == SNIPPET_MARK
       and root.findChild(QQuickItem, "snippetTitle").property("text") == "synthetic draft title 5a"
@@ -1385,6 +1398,7 @@ first = frame()
 cover_is_complete("covered QR code", first)
 check(page.property("modeFocus") is None and page.property("mode") == "qr" and reveal.property("activeFocus") is True,
       "covered: the QR code view is gone, its text with it")
+check_back_on_uncover("qr")
 reveal_now()
 qr = page.property("modeFocus")
 check(page.property("covered") is False and qr is not None and qr.property("text") == rows()[0]

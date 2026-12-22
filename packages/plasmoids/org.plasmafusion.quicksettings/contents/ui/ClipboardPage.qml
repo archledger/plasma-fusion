@@ -125,8 +125,8 @@ ColumnLayout {
             // sheet shows: after the opening check says Off or a session ends (Reveal once asks
             // for the same focus itself). A Back button that has the focus was reached on purpose:
             // it keeps it. A turn later, when what the sheet shows is enabled again.
-            if (shown && !header.backButton.activeFocus) {
-                Qt.callLater(() => refocus());
+            if (shown) {
+                Qt.callLater(refocusAfterLoad);
             }
             return;
         }
@@ -465,6 +465,13 @@ ColumnLayout {
     function refocus(): void {
         if (shown && page.firstFocusItem) {
             page.firstFocusItem.forceActiveFocus(Qt.TabFocusReason);
+        }
+    }
+    // Ending Presentation can also reload an editor or QR code. Check at delivery time so a
+    // queued loader callback cannot take the keyboard away from Back.
+    function refocusAfterLoad(): void {
+        if (!header.backButton.activeFocus) {
+            refocus();
         }
     }
     // Ends the reveal: the sheet is closing or leaving this page (PopupContent.qml).
@@ -1331,7 +1338,7 @@ ColumnLayout {
         visible: active
         onLoaded: {
             page.modeFocus = item.textArea;
-            Qt.callLater(() => page.refocus());
+            Qt.callLater(page.refocusAfterLoad);
         }
         sourceComponent: ColumnLayout {
             id: editView
@@ -1405,7 +1412,7 @@ ColumnLayout {
         visible: active
         onLoaded: {
             page.modeFocus = item.titleField;
-            Qt.callLater(() => page.refocus());
+            Qt.callLater(page.refocusAfterLoad);
         }
         sourceComponent: ColumnLayout {
             id: snippetForm
@@ -1553,7 +1560,7 @@ ColumnLayout {
         onStatusChanged: {
             if (status === Loader.Error) {
                 page.modeFocus = header.backButton;
-                Qt.callLater(() => page.refocus());
+                Qt.callLater(page.refocusAfterLoad);
             }
         }
         onLoaded: {
@@ -1561,7 +1568,7 @@ ColumnLayout {
             item.metrics = Qt.binding(() => page.metrics);
             item.text = Qt.binding(() => page.modeText);
             page.modeFocus = item;
-            Qt.callLater(() => page.refocus());
+            Qt.callLater(page.refocusAfterLoad);
         }
         FText {
             anchors.fill: parent
