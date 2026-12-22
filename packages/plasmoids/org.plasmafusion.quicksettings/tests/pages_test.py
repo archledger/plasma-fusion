@@ -496,8 +496,6 @@ app = QGuiApplication(sys.argv[:1])
 # button, whose tooltip opens a window of its own a moment later. The offscreen platform gives
 # that window the focus, and keys meant for the page are lost (the clipboard sheet's suite does
 # the same). Only there: the offscreen platform has no pointer, and a real one is never moved.
-from PySide6.QtGui import QCursor  # noqa: E402
-
 if QGuiApplication.platformName() == "offscreen":
     QCursor.setPos(5000, 5000)
 # Pin the text scale to its minimum (FusionMetrics.ts clamps to 0.85): the touch floors are raw
