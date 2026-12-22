@@ -640,7 +640,8 @@ Item {
         for (const index of request.launches) {
             let reason = refusal();
             if (reason === "") {
-                reason = WorkspaceSets.checkLaunch(found.session, plan, wsReviewView(), index, Date.now()).reason;
+                reason = WorkspaceSets.checkLaunch(found.session, plan, wsReviewView(), index,
+                                                  Date.now(), approved.length).reason;
             }
             if (reason === "") {
                 approved.push(index);

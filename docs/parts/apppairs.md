@@ -302,7 +302,10 @@ dock-pinned pairs stay completely untouched and continue to run through `plasma-
     KWin then keeps the slot `waiting` in that activity for 60 s or until a new window of the
     app appears, so a repeated retry does not start it twice. One new window ends one such wait
     only, and a window already in another slot of the set ends none, so two slots of one app
-    each wait for a window of their own. Nothing is armed to move that window when it arrives;
+    each wait for a window of their own. KWin records at most 24 approved starts per minute
+    across all sets and activities. It declines excess starts with `launch-limit` to preserve
+    earlier records. Other choices in the same request keep their individual results.
+    Nothing is armed to move that window when it arrives;
     review the set again and move it. The helper starts the saved desktop ID
     of an approved slot itself and never a command it is given. `--json` prints
     `available: true` with `set` and `results`, one `{index, app, action, outcome, reason}` per

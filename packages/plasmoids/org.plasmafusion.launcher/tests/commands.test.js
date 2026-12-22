@@ -1059,6 +1059,9 @@ exit 1
         { available: true, complete: false, results: partial }, "a partial result on exit 1 is read");
     assert.strictEqual(parseWorkspaceRetry(0, reply(partial), review, selection), null);
     assert.strictEqual(parseWorkspaceRetry(1, reply(done), review, selection), null);
+    const limited = [done[0], done[1], result(2, "launch", "declined", "launch-limit")];
+    assert.deepStrictEqual(parseWorkspaceRetry(1, reply(limited), review, selection),
+        { available: true, complete: false, results: limited });
     // No answer from KWin: moves may stand. Refused before KWin, or no helper: nothing was sent.
     assert.deepStrictEqual(parseWorkspaceRetry(1, JSON.stringify({ available: false, reason: "timeout" }), review, selection),
         { available: false, reason: "lost" });

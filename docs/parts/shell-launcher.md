@@ -658,7 +658,8 @@ packages or background daemons:
   window says why it could not check where the apps are now (see *Review*): neither that
   nothing changed nor that the list is
   current.
-  Nothing is retried or sent without the user pressing *Retry*.
+  When KWin reaches its limit of 24 starts in a minute, each excess start gets a message
+  asking the user to try again in a minute. Nothing is retried without the user pressing *Retry*.
 - **Expiry and activity:** the review stops taking choices 3 s before KWin's 2 minutes end and
   offers *Review Again*. When the current activity changes, the shown review is dropped (its
   windows belong to the other activity) and an answer for it is ignored. The token and handles
@@ -703,7 +704,8 @@ packages or background daemons:
   open after the launcher closes, a posture change, `expanded` and the sheet; the free area with a
   bottom, top, left or right panel, none known yet, another screen, tablet, that screen gone
   before or while the review is shown, and a panel moved while it is shown);
-  `tests/views_test.py` (a stand-in `runExec`: read-only open, keyboard, explicit choices, the
+  `tests/views_test.py` (a stand-in `runExec`: read-only open, including a set whose ID is
+  `constructor` without a false retry warning, keyboard, explicit choices, the
   confirmation, retry argv, partial and lost answers, the recheck, answers after the set was
   saved again (before the recheck and before *Retry*), *Review Again*, the recheck failing after
   a retry (no answer, unreadable), the warning after no answer or an answer about other apps

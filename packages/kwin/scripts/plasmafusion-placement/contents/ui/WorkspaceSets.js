@@ -1048,8 +1048,8 @@ function checkMove(session, plan, view, move, nowMs) {
 
 // Whether the slot's app may start: the review is still current, it showed the slot missing and
 // it still is, with no Open or earlier retry in this activity waiting for it. Returns {reason},
-// "" when it may. Reads only.
-function checkLaunch(session, plan, view, index, nowMs) {
+// "" when it may. Earlier approvals in the same request also need a hold until the reply is sent.
+function checkLaunch(session, plan, view, index, nowMs, reserved = 0) {
     const refused = sessionRefusal(session, view, nowMs);
     if (refused !== "") {
         return { reason: refused };
@@ -1058,10 +1058,12 @@ function checkLaunch(session, plan, view, index, nowMs) {
         return { reason: "not-offered" };
     }
     const status = assessSet(plan, view, nowMs)[index].status;
-    if (status === "missing") {
-        return { reason: "" };
+    if (status !== "missing") {
+        return { reason: status === "elsewhere" ? "not-missing" : status };
     }
-    return { reason: status === "elsewhere" ? "not-missing" : status };
+    // Evicting an unexpired hold could let a second retry start the same app twice.
+    const full = keepLaunches(view.launches, nowMs).length + reserved >= MAX_LAUNCH_HOLDS;
+    return { reason: full ? "launch-limit" : "" };
 }
 
 // The launches still held: unexpired ones.

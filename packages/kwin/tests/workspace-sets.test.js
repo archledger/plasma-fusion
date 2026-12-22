@@ -1087,6 +1087,14 @@ assert.deepStrictEqual(actFiltered.map((x) => x.desktopId), ["org.kde.konsole.de
             many = holdLaunch(many, parsePlan({ nonce: `m${i}`, id: `set-${i}`, expiresAtMs: NOW + 1000, apps: apps }), 2, view([]), NOW);
         }
         assert.ok(many.length > 0 && many.length <= 24 && many[many.length - 1].id === "set-39", "holds are bounded");
+        assert.strictEqual(reason([a, b], 2, { launches: many }), "launch-limit",
+            "a new approval cannot evict an unexpired hold from another set");
+        const almostFull = view([a, b], { launches: many.slice(1) });
+        assert.strictEqual(checkLaunch(session, plan, almostFull, 2, NOW, 0).reason, "");
+        assert.strictEqual(checkLaunch(session, plan, almostFull, 2, NOW, 1).reason, "launch-limit",
+            "earlier approvals in this request also need space");
+        assert.strictEqual(checkLaunch(session, plan, view([a, b], { launches: many }), 2, NOW + 60000, 0).reason, "",
+            "expired holds leave room for another approval");
         const windowsBefore = clone([a, b]);
         reviewSet(plan, view([a, b], { launches: held }), NOW, hex);
         assert.deepStrictEqual(clone([a, b]), windowsBefore);

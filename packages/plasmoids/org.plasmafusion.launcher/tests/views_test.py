@@ -1150,6 +1150,20 @@ def run_review_checks(launcher_window):
         shown = {i: c[f"reviewSlotResult-{i}"]["text"] for i in range(8) if f"reviewSlotResult-{i}" in c}
         return s, shown, c["reviewNotice"]["text"] if "reviewNotice" in c else ""
 
+    # A valid set ID can also be the name of an inherited JavaScript property.
+    id_host, id_review = make()
+    call(id_host, "start", "constructor", "Constructor")
+    finish(id_host, 0, 0, review_reply(now_ms() + 120000, set_id="constructor"))
+    s, shown, notice = answers(id_host)
+    check(s["phase"] == "ready" and not shown and not notice,
+          "review: opening constructor without a retry shows no warning (%r)" % notice)
+    click(id_host, id_review, "reviewAgain")
+    finish(id_host, 1, 0, review_reply(now_ms() + 120000, set_id="constructor"))
+    s, shown, notice = answers(id_host)
+    check(s["phase"] == "ready" and not shown and not notice,
+          "review: rechecking constructor still shows no warning (%r)" % notice)
+    id_review.hide()
+
     r_host, r_review = make()
     call(r_host, "start", "coding", "Coding Studio")
     r_review.requestActivate()

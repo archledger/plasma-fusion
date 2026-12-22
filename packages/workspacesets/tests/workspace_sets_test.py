@@ -1333,8 +1333,8 @@ else:
     def test_retry_launches_nothing_kwin_declines(self) -> None:
         self.save_retry_set()
         self.install_logging_kstart()
-        for reason in ("waiting", "not-missing", "not-offered", "expired", "set-changed", "unavailable", "placed",
-                       "activity-changed"):
+        for reason in ("waiting", "not-missing", "launch-limit", "not-offered", "expired", "set-changed", "unavailable",
+                       "placed", "activity-changed"):
             with self.subTest(reason=reason):
                 # A review from another activity declines both kinds of choice alike.
                 move_reason = "activity-changed" if reason == "activity-changed" else "window-changed"

@@ -139,7 +139,7 @@ RETRY_REASONS = {
     "move": COMMON_RETRY_REASONS | frozenset({"window-gone", "window-changed", "tiling", "minimized", "fullscreen",
                                               "multi-desktop", "keep-above", "held", "indistinguishable",
                                               "ambiguous"}),
-    "launch": COMMON_RETRY_REASONS | frozenset({"not-missing"}),
+    "launch": COMMON_RETRY_REASONS | frozenset({"not-missing", "launch-limit"}),
 }
 RETRY_UNAVAILABLE = dict(
     REVIEW_UNAVAILABLE,

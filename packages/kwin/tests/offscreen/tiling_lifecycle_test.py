@@ -1097,6 +1097,24 @@ if len(sys.argv) == 3 and sys.argv[2] in RETRY_LANES:
     check(len(json.loads(harness.property("lastRetries") or "{}").get("launches", [])) == 3,
           f"{scenario}: three launches held in all")
 
+    # Three earlier approvals still count. The second batch has room for nine of ten apps.
+    # Reaching the limit must not remove a hold from a different set.
+    earlier = json.loads(harness.property("lastRetries"))["launches"]
+    for size, available in ((12, 12), (10, 9)):
+        batch = helper.validate_workspace_set({
+            "name": f"Batch {size}", "id": f"batch-{size}",
+            "apps": [helper.parse_app_spec(f"batch-{size}-{i}.desktop@left:1:eDP-1") for i in range(size)],
+        })
+        batch_token = review(batch)["token"]
+        results, why = retry("fill launch holds", batch_token, [], range(size), which=batch)
+        expected = [outcome(i, "launch", "approved") for i in range(available)]
+        if size > available:
+            expected.append(outcome(available, "launch", "declined", "launch-limit"))
+        check(results == expected, f"{scenario}: launch capacity, got {results or why}")
+    call("takeRetries")
+    holds = json.loads(harness.property("lastRetries"))["launches"]
+    check(len(holds) == 24 and holds[:len(earlier)] == earlier, f"{scenario}: earlier holds survive a full batch")
+
     # A script from before retries never answers, and nothing changes.
     kwin["answering"] = False
     results, why = retry("no answer", token, [first_move], [2])

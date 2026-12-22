@@ -203,7 +203,7 @@ var WORKSPACE_RETRY_COMMON_REASONS = ["expired", "set-changed", "activity-change
 var WORKSPACE_RETRY_REASONS = {
     move: WORKSPACE_RETRY_COMMON_REASONS.concat(["window-gone", "window-changed", "tiling", "minimized", "fullscreen",
         "multi-desktop", "keep-above", "held", "indistinguishable", "ambiguous"]),
-    launch: WORKSPACE_RETRY_COMMON_REASONS.concat(["not-missing"]),
+    launch: WORKSPACE_RETRY_COMMON_REASONS.concat(["not-missing", "launch-limit"]),
 };
 // The outcomes the helper reports: it turns KWin's launch approval into requested or failed.
 var WORKSPACE_RETRY_OUTCOMES = {

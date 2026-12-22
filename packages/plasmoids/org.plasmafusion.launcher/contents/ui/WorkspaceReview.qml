@@ -52,7 +52,8 @@ PlasmaCore.Dialog {
     // are now. A review that fails, or none, says nothing about what changed (pendingNotice()).
     // seen lists the other sets whose own review arrived since: their lists are current, and KWin
     // checks again at Retry, so they no longer warn about it.
-    property var unsettled: ({})
+    // Set IDs such as "constructor" must never match inherited properties.
+    property var unsettled: Object.create(null)
     // Why the last review could not be made (phase error): the helper's reason, no-set,
     // no-helper, refused (Commands.parseWorkspaceReview()) or unreadable.
     property string failure: ""
@@ -184,7 +185,7 @@ PlasmaCore.Dialog {
 
     // Marks how a retry of the shown set `id` stands ("" settles it).
     function settle(id: string, how: string): void {
-        const next = Object.assign({}, unsettled);
+        const next = Object.assign(Object.create(null), unsettled);
         if (how === "") {
             delete next[id];
         } else {
@@ -196,7 +197,7 @@ PlasmaCore.Dialog {
 
     // The review of set `id` arrived: other sets' retries no longer warn there.
     function reviewedSince(id: string): void {
-        const next = {};
+        const next = Object.create(null);
         for (const key of Object.keys(unsettled)) {
             const x = unsettled[key];
             next[key] = key === id || x.seen.indexOf(id) >= 0 ? x : { how: x.how, name: x.name, seen: x.seen.concat([id]) };
@@ -620,6 +621,8 @@ PlasmaCore.Dialog {
             return i18nc("@info why a retry was not done", "not clear which app it belongs to");
         case "not-missing":
             return i18nc("@info why a retry was not done", "already open");
+        case "launch-limit":
+            return i18nc("@info why a retry was not done", "too many recent starts, try again in a minute");
         }
         return "";
     }
