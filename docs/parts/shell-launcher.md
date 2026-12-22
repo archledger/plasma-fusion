@@ -24,7 +24,8 @@ file manager's places, the removable drives and the recent folders. Plasma 6 app
 | `.../contents/ui/FusionColors.qml` | dark and light tints of the boards |
 | `.../contents/ui/FusionText.qml` | text in CSS px and CSS weight (see "Manrope weights") |
 | `.../contents/ui/Glyph.qml`, `FusionLogo.qml`, `code/launcher.js` | the boards' stroke glyphs and logo, category/file-type/design-name tables, and local KRunner groups |
-| `.../contents/ui/BuiltinActionText.qml`, `code/commands.js`, `code/context-actions.js` | localized built-in Quick Action titles/descriptions (`i18nc`), search scopes (`All`, `Apps`, `Files`, `Actions`, `Windows`), 13 built-in offline OS Quick Actions, bounded Quick Keys (`quickKeys`), safe `file://` decoding, and multi-GPU action deduplication/launch lookup |
+| `.../contents/ui/BuiltinActionText.qml`, `code/commands.js`, `code/context-actions.js` | localized built-in Quick Action titles/descriptions (`i18nc`), search scopes (`All`, `Apps`, `Files`, `Actions`, `Windows`), 14 built-in offline OS Quick Actions, bounded Quick Keys (`quickKeys`), safe `file://` decoding, and multi-GPU action deduplication/launch lookup |
+| `.../contents/ui/WorkspaceReview.qml` | Review and Retry of a saved workspace set: its own window (see "Review and Retry" below); the review and retry rules are pure functions in `code/commands.js` |
 | `packages/gpu-launch/plasma-fusion-gpu-launch`, `tools/build.d/66-gpu-launch.sh` | resolves validated `.desktop` entries and launches `Exec=` directly under `switcherooctl launch` or NVIDIA/Mesa GPU offload vars via `kstart --` (preserving GPU selection for `DBusActivatable=true` apps) |
 | `.../contents/icons/fusion-logo.svg` | the three-circle logo (24 x 24), usable by other parts |
 | `tools/build.d/72-launcher.sh` | copies the package to `$STAGE/.local/share/plasma/plasmoids/org.plasmafusion.launcher` |
@@ -188,6 +189,8 @@ file manager's places, the removable drives and the recent folders. Plasma 6 app
   during deferred opening, both output-reply paths, posture changes, expanded-state cancellation,
   immediate readiness and retained prewarming. It also dispatches a Workspace Set and checks
   how the launcher combines launch failures and placement warnings using a controlled reply.
+  Presentation and Next Favorite Output must wait for the launcher to close and be sent once;
+  the test watches for 260 ms after the first request, so a later duplicate would not be seen.
   Rendering and real D-Bus transport require a session.
 - `tests/views_test.py` (CI step "Launcher views on Kicker's models"): Kicker's real models on a
   private bus with a throw-away HOME, three test apps (kbuildsycoca6) and kactivitymanagerd fed with
@@ -531,11 +534,11 @@ packages or background daemons:
   chords remain free) or click a chip to narrow `Kicker.RunnerModel.runners` via
   `Commands.runnersForScope()` and filter Fusion Quick Actions. Clearing search or closing resets
   the scope to `All`.
-- **13 deterministic offline OS Quick Actions:** matched case- and accent-insensitively across
+- **14 deterministic offline OS Quick Actions:** matched case- and accent-insensitively across
   `All` and `Actions` scopes (query length >= 2) and shown above KRunner results in
   `ResultsList.qml` so `Enter` executes row 0 immediately even before async KRunner plugins finish:
   *Toggle Night Light*, *Toggle Dark Mode*, *Toggle Do Not Disturb*, *Toggle Keep Awake*,
-  *Open Clipboard & Snippets*, *Copy as Plain Text*, *Copy Text from Screen*,
+  *Next Favorite Output*, *Open Clipboard & Snippets*, *Copy as Plain Text*, *Copy Text from Screen*,
   *Take Region Screenshot*, *Open Quick Settings*, *Open Presentation*, *Open Notifications*,
   *Plasma Fusion Settings*, and *Lock Screen*. OS toggles dispatch directly to Quick Settings
   `openRequest` (`toggle-nightlight`, `toggle-darkstyle`, `toggle-dnd`, `toggle-keepawake`)
@@ -543,6 +546,8 @@ packages or background daemons:
   launcher so focus and captures stay clean.
   *Open Presentation* sends `presentation` to open the page, even with its tile hidden.
   It leaves the privacy switches and screen sharing unchanged.
+  *Next Favorite Output* also waits before sending `next-favorite-output` so Sound can take
+  focus if Quick Settings cannot switch to a different favorite.
 - **Quick Keys (`quickKeys`) and Named Workspace Sets:** user-defined short aliases (up to 64
   entries, editable under Launcher Settings > **Quick keys**) mapping a key alias to `action:<id>`,
   `app:<desktop-id>`, `workspace-set:<slug>`, or `query:<text>`. Exact matches pin to row 0 of
@@ -579,3 +584,167 @@ packages or background daemons:
   typing, opt-in `browsertabs`, built-in Quick Actions + i18n, Quick Keys, unified keyboard
   navigation, and settings), `tests/opening_test.py`, and
   `quicksettings/tests/pages_test.py` (verifying direct OS toggle hooks while closed).
+
+## Review and Retry of a saved workspace set (2026-12-21)
+
+- **Entry:** `matchCommands()` ranks and caps the search's primary rows (at most six: Quick
+  Key first, then built-in actions and saved sets by score) exactly as before. After that cap,
+  the results list the card and the tablet sheet share (`ResultsList.qml`, `commands.js`
+  `withWorkspaceReviews()`) adds *Review and Retry: NAME* directly after each primary row that
+  opens a saved set (its *Open Workspace Set* row or a Quick Key), the sixth included; title
+  from `BuiltinActionText.qml`. Six matching sets thus show twelve rows, and the list scrolls:
+  the keyboard, the pointer, touch and each row's accessible press action reach every row, and
+  only activating a row runs it. Without KRunner rows the list has no model, so it scrolls
+  itself to the top (Up, Home) and to the hand-off row (Down past the last row, End), which
+  ListView's `positionViewAt*()` would not do. Choosing the review row closes the launcher
+  and, 120 ms later, opens `WorkspaceReview.qml` centred in the free part of the screen the
+  card was on (see *Size*). It is
+  its own window (a normal `PlasmaCore.Dialog` that does not hide on deactivation, built the
+  first time a review is asked for), so closing the card or the sheet, their deactivation and
+  a posture change leave it open. Choosing the row again while that set's window is open brings
+  the window to the front as it is: the review or retry in flight, the choices, the last answers
+  and the notice stay, nothing is asked again, and only a ready review's confirmation of moves is
+  taken back (a retry being sent keeps its ticked box). When that window shows no review (it
+  failed, or the activity changed), choosing the row reviews the set again. Choosing another
+  set's row starts that set's review in the same window. Escape, Close and minimizing close it
+  and drop everything shown. A retry whose answer was dropped (another set chosen, or the window
+  closed during it; nothing is sent again) is not confirmed: opening its set again says that
+  moves may have been made. Any other set's window names that set and says that some of its
+  moves may have been made, until that window's own review arrives: its list then shows where
+  its apps are, and KWin checks again at *Retry*.
+- **Review:** opening runs only `plasma-fusion-workspace-set review <id> --json` (the helper
+  found through `HELPER_DIRS`, the validated ID as a positional argument; formats in
+  [`apppairs.md`](apppairs.md)). `parseWorkspaceReview()` accepts exactly the helper's fields
+  and values, so no title, window ID or activity ID can be shown. Each slot shows its app (name
+  and icon from Kicker's all-apps model), its saved display and desktop, and its status in words
+  (in its saved place, open elsewhere, starting, not open, saved display or desktop missing),
+  never by colour alone. Each window's visible and accessible descriptions include its
+  position from the left and top and its size as percentages of the work area. Slot numbers
+  match the command line and distinguish repeated destinations on the same desktop.
+  Nothing is chosen at first. Each slot's heading is a stop for Tab
+  before its choices, also when nothing can be chosen or the review has expired; it is read as
+  the app, its saved place, its status and the last retry's answer, and the list scrolls it into
+  view. A click does not focus it. A review that cannot be made says why and what to do, and
+  never that nothing changed: KWin did not answer or answered outside the format (after an
+  update, log out and back in), KWin could not be reached, the session's private runtime
+  directory is missing or unusable (log out and back in), the set could not be read (exit 1
+  without output: it may have been removed), or the helper is missing (127; reinstall) or does
+  not take reviews (exit 2; update Plasma Fusion). A footer button pressed from the keyboard
+  keeps its focus ring once it works again.
+- **Choices:** a listed window can be moved into its slot, and an app the review shows missing
+  can be started. Each slot takes one choice and each window one slot. A choice KWin would
+  refuse is shown but cannot be made, with the reason and the way back beside it, also as its
+  accessible description: full screen, tiled (there is no way to untile from here), into a
+  desktop that tiles, on all desktops, kept above, kept in place by KWin (`held`: KWin will not
+  move or resize it, or not let it leave its display; the way back is to move it yourself or to
+  check its window rules), minimized, indistinguishable or ambiguous windows, a saved display or
+  desktop that is missing, an app already starting. Moves
+  also need *Move the chosen windows* ticked, which says that a moved window shows on its saved
+  display, also when that display is shared in a meeting or recorded. Any change of the selection
+  or a new review takes that confirmation back. Launches alone need none.
+- **Retry:** *Retry* sends `retry <id> --token T --move N=H ... --confirm-moves --launch N ...
+  --json`, slots counted from 1 as the CLI counts them (the JSON's `index` counts from 0). The
+  answer is read on exit 0 and on exit 1, checked against what was asked, and kept per slot
+  (*Last retry: moved, move requested, start requested, could not start* or *not done* with the
+  reason) next to the status a fresh review then shows: an answer is never taken for placement,
+  and a requested launch shows as starting until its window appears. The review that follows a
+  retry keeps an answer only beside the same app with the same saved display and desktop (the
+  set may have been saved again in between) and otherwise says that the set has changed since;
+  *Review Again* starts without the earlier answers. No answer from KWin, or an unreadable one,
+  says that some moves may have been made; so does an answer that names other apps than were
+  chosen (the helper's *set-changed* after the set was saved again), which is not shown and
+  leaves what was done unconfirmed. Exit 2 or a missing helper says that nothing was sent.
+  The warning that moves may have been made stays through *Review Again*, reviews that fail, an
+  activity switch and closing and opening the window. A review can retire it only if that
+  review began after all retries of the set finished. Replies for a closed or superseded
+  window retire only their own request. They never replace the answers in a newer review
+  or send another command. If the review that follows a retry fails, the
+  reviewed apps stay with the retry's answers, each *Not checked* and without choices, and the
+  window says why it could not check where the apps are now (see *Review*): neither that
+  nothing changed nor that the list is
+  current.
+  When KWin reaches its limit of 24 starts in a minute, each excess start gets a message
+  asking the user to try again in a minute. Nothing is retried without the user pressing *Retry*.
+- **Expiry and activity:** the review stops taking choices 3 s before KWin's 2 minutes end and
+  offers *Review Again*. When the current activity changes, the shown review is dropped (its
+  windows belong to the other activity) and an answer for it is ignored. The token and handles
+  stay in the window's memory and the helper's arguments; nothing is logged. Other local users
+  can read a process's arguments unless `/proc` is mounted with `hidepid`: the token and handles
+  are opaque, expire with the review, and are of no use without this user's runtime directory
+  and session bus, through which the helper reaches KWin.
+- **Look:** the launcher's palette, type, focus ring and pills; slots are separated by hairlines,
+  not cards. With touch input every target is at least 44 x 44 px; on a narrow screen the
+  status moves under the app. When the list scrolls, it leaves the scroll bar (an overlay, 9 px)
+  a gutter of its width plus 4 px, so no status, answer, choice or focus ring lies under it.
+  The window uses the Plasma style's solid dialog background
+  (`SolidBackground`): the standard one is 85 % opaque, and a white desktop behind a dark style
+  took the muted text to 4.21:1 (Breeze Dark over white, measured in a guest).
+- **Size:** the window is as tall as its content asks (at most the free area's height less 32 px;
+  beyond that the list scrolls and the footer stays). When the header, list and actions cannot
+  fit together, the whole page scrolls to keep the focused control visible. The free area
+  (`main.qml`, `workspaceReviewArea()`) follows the live position and size of the selected
+  output. It uses the part of the screen that panels leave free: the applet's
+  `availableScreenRect` on its own screen. Plasma gives an applet only its own screen's panels, so
+  another screen the card opened on is taken to keep the same edges free; if that screen is gone,
+  the applet's own screen is used. Screen and panel changes move a shown review back into it. This
+  places the review window only, never a set's apps. The main item's size and the limits the
+  Dialog reads (`Layout.minimum*`/`maximum*`) come from `wantedWidth`/`wantedHeight`, which are
+  computed from the content and never read back from the size the Dialog writes into the item
+  (`QQuickItem::setSize()`, which bypasses bindings). On Wayland, libplasma 6.8.4 writes the
+  window's previous size there while the content grows, and limits bound to the item's own height
+  kept the window at the loading height on the first open. The real window is also kept within
+  the limits the Dialog set from them (`keepWithinLimits()`, after each size or limit change,
+  except in full screen): Qt Wayland (6.11.3, 6.12.1) applies a configure's size even below the
+  window's minimum, and KWin's activation of a new window carries the size it was mapped with,
+  so when Qt applies it after the review arrived, the window went back to the loading height and
+  the Dialog, which resizes only when the content's size changes, left it there. KWin tiles and
+  maximizes only resizable windows, and this one's limits make it of fixed size.
+- **Verification:** `tests/commands.test.js` (crowded searches keep the primary rows and their
+  order as before, with built-ins and pinned set, action and unsaved-set Quick Keys; review
+  rows after the cap, one per saved set, the sixth included; the commands and their
+  argv through a stand-in helper, strict review and retry parsing (an answer about other apps
+  is a mismatch; a review without output by exit status), the helper's own lists of statuses,
+  window states, retry outcomes and reasons and why KWin could not answer, each read by the
+  parsers and each in words in `WorkspaceReview.qml`, the choice rules, the confirmation key);
+  `tests/opening_test.py` (the
+  deferred start, the window built on first use, no helper call by `main.qml`, the review left
+  open after the launcher closes, a posture change, `expanded` and the sheet; the free area with a
+  bottom, top, left or right panel, none known yet, another screen, tablet, that screen gone
+  before or while the review is shown, and a panel moved while it is shown);
+  `tests/views_test.py` (a stand-in `runExec`: read-only open, including a set whose ID is
+  `constructor` without a false retry warning, keyboard, explicit choices, the
+  confirmation, retry argv, partial and lost answers, the recheck, answers after the set was
+  saved again (before the recheck and before *Retry*), *Review Again*, the recheck failing after
+  a retry (no answer, unreadable), the warning after no answer or an answer about other apps
+  kept through failed reviews, *Review Again* and opening again until a review arrives, why a
+  review could not be made (each reason, never that nothing changed), a held window's reason
+  and answer, each app's heading in the Tab order with its accessible name and scrolled into
+  view (also with nothing to choose and after expiry), Escape or Close during a retry and opening
+  again (another set, a review overtaking a move, two replies arriving in reverse order),
+  the same set chosen again while its window is open
+  (loading, retrying, ready: to the front, nothing asked again, only a ready review's
+  confirmation taken back; after a failed review or an activity change: reviewed again), the
+  warning about another set's retry (named, gone once this set's own review arrived), Review
+  Again pressed from the keyboard keeping its focus ring, another set chosen during a retry,
+  each row below the one before and each heading
+  around its status and answer, the scroll bar clear of every row and heading (short and narrow
+  screens,
+  touch, large text), the window inside the free area with a bottom, top or left panel, a delayed
+  launch, expiry, Escape and late answers, an activity switch through the private activity
+  manager, 44 px touch targets, a narrow screen, large text and a dark colour scheme in their
+  own processes with WCAG AA text, also as drawn: the window rendered over a white and a black
+  desktop, text, text on a hovered row, boxes and the focus ring on its most common pixel; the
+  window's height from a fresh window's first open through loading, the review and
+  the confirmation row coming and going, on a short screen and in the cases above, each also after
+  the Dialog's write of the previous height, emulated with its own slots; the real window given
+  its loading height back after the review arrived (a small set, a list capped by a bottom panel,
+  another width too, tablet, large text): back to its size, with its footer and first choice in
+  it, in its place, no other command, the focus left on another window; full screen left alone;
+  no token or handle in any text, accessible name or log line; six matching sets in the card and
+  in a live tablet sheet: twelve rows, the keyboard to the last Open and review row and the
+  hand-off row, each scrolled into view, Home, End, a click or tap, each row's
+  accessible press action, nothing run by choosing a row). `PF_REVIEW_SHOTS=DIR`
+  saves screenshots. On a host whose menu file is only `plasma-applications.menu`, Kicker's
+  all-apps model in `views_test.py` needs `XDG_MENU_PREFIX=plasma-`, and a long
+  `XDG_RUNTIME_DIR` breaks KIO's worker sockets, which stops the run at a modal error.
+  The window's real KWin round trip is a VM scenario.

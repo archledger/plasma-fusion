@@ -15,7 +15,7 @@ import "../code/shelf.js" as Shelf
 // Plasma Fusion Drag Shelf (org.plasmafusion.dragshelf): compact 22 px top-bar DropArea chip
 // hosting the floating ShelfPocket dialog. Runs zero helper or network calls while empty and
 // closed; Dolphin service actions and KDE Connect / LocalSend targets are queried only when the
-// pocket is open with at least one staged item.
+// pocket or desktop shelf is open with at least one staged item.
 PlasmoidItem {
     id: root
 
@@ -56,7 +56,7 @@ PlasmoidItem {
             stagedItems = Shelf.trimItems(stagedItems, cfgMaxItems);
             if (stagedItems.length === 0) {
                 resetMeta();
-            } else if (pocket.actuallyOpen) {
+            } else if (shelfOpen) {
                 refreshPocketMeta();
             }
         }
@@ -73,6 +73,8 @@ PlasmoidItem {
     }
 
     // ---- Shelf state ----
+    readonly property bool desktopMode: Plasmoid.formFactor === PlasmaCore.Types.Planar
+    readonly property bool shelfOpen: desktopMode || pocket.actuallyOpen
     property var stagedItems: []
     property var serviceActions: []
     property bool actionsLoading: false
@@ -106,7 +108,7 @@ PlasmoidItem {
         interval: Math.max(10, root.hoverActivateDelayMs)
         repeat: false
         onTriggered: {
-            if (root.chipDragState.dragActive && !pocket.actuallyOpen) {
+            if (root.chipDragState.dragActive && !root.shelfOpen) {
                 console.debug(log, "dragshelf: opening pocket on top-bar drag hover");
                 pocket.open(false);
             }
@@ -114,12 +116,12 @@ PlasmoidItem {
     }
 
     function handleChipDragEnter(hasUrls: bool): bool {
-        if (pocket.draggingOut) {
+        if (pocket.draggingOut || pocket.content.picking) {
             return false;
         }
         const res = Shelf.onDragEnter(chipDragState, "chip", hasUrls);
         chipDragState = res.state;
-        if (res.accept && !pocket.actuallyOpen) {
+        if (res.accept && !shelfOpen) {
             hoverActivateTimer.restart();
         }
         return res.accept;
@@ -250,6 +252,10 @@ PlasmoidItem {
         }
     }
 
+    function pickerFailed(): void {
+        setStatus(i18nc("@info:status", "Could not open the chooser. Drag files or folders here instead."), true);
+    }
+
     function stageUris(uris: var, openAfter: bool): void {
         const allUris = Shelf.extractDropUris(uris);
         const clean = Shelf.filterFileUris(allUris);
@@ -302,9 +308,9 @@ PlasmoidItem {
                     false
                 );
             }
-            if (openAfter && !pocket.actuallyOpen && root.stagedItems.length > 0) {
+            if (openAfter && !root.shelfOpen && root.stagedItems.length > 0) {
                 pocket.open(false);
-            } else if (pocket.actuallyOpen && root.stagedItems.length > 0) {
+            } else if (root.shelfOpen && root.stagedItems.length > 0) {
                 root.refreshPocketMeta();
             }
         });
@@ -314,7 +320,7 @@ PlasmoidItem {
         stagedItems = Shelf.removeItem(stagedItems, itemPath);
         if (stagedItems.length === 0) {
             resetMeta();
-        } else if (pocket.actuallyOpen) {
+        } else if (shelfOpen) {
             refreshPocketMeta();
         }
     }
@@ -323,7 +329,7 @@ PlasmoidItem {
         stagedItems = Shelf.removeItems(stagedItems, paths);
         if (stagedItems.length === 0) {
             resetMeta();
-        } else if (pocket.actuallyOpen) {
+        } else if (shelfOpen) {
             refreshPocketMeta();
         }
     }
@@ -410,7 +416,7 @@ PlasmoidItem {
             const merged = Shelf.mergeItems(root.stagedItems, [archiveItem], maxItems);
             root.stagedItems = merged.items;
             root.setStatus(i18nc("@info:status %1 archive filename", "Created %1", parsed.archive.name), false);
-            if (pocket.actuallyOpen) {
+            if (root.shelfOpen) {
                 root.refreshPocketMeta();
             }
         }, 60000);
@@ -495,6 +501,7 @@ PlasmoidItem {
         dark: root.dark
         availableArea: root.availableArea
         pocketEdge: root.cfgPocketEdge
+        chipDragHover: root.chipDragHover
         items: root.stagedItems
         actions: root.serviceActions
         actionsLoading: root.actionsLoading
@@ -516,6 +523,8 @@ PlasmoidItem {
             }
         }
         onFilesDropped: uris => root.stageUris(uris, false)
+        onFilesChosen: urls => root.stageUris(urls, false)
+        onPickerFailed: root.pickerFailed()
         onClearAllRequested: root.clearAll()
         onRemoveItemRequested: itemPath => root.removeStagedPath(itemPath)
         onRemoveItemsRequested: paths => root.removeStagedPaths(paths)
@@ -530,15 +539,33 @@ PlasmoidItem {
     Plasmoid.backgroundHints: PlasmaCore.Types.NoBackground
     Plasmoid.status: pocket.actuallyOpen ? PlasmaCore.Types.RequiresAttentionStatus : PlasmaCore.Types.ActiveStatus
     Plasmoid.icon: "folder-drag-accept"
-    preferredRepresentation: compactRepresentation
+    preferredRepresentation: desktopMode ? fullRepresentation : compactRepresentation
     activationTogglesExpanded: false
     toolTipMainText: ""
     toolTipSubText: ""
 
     Connections {
         target: Plasmoid
+        enabled: !root.desktopMode
         function onActivated() {
             root.togglePocket(true);
+        }
+    }
+
+    component ShelfDropArea: DropArea {
+        anchors.fill: parent
+        keys: ["text/uri-list"]
+        onEntered: drag => {
+            drag.accepted = drag.hasUrls && Shelf.hasFileUrl(drag.urls) && root.handleChipDragEnter(true);
+        }
+        onExited: root.handleChipDragLeave()
+        onDropped: drop => {
+            const raw = drop.hasUrls ? Array.from(drop.urls, u => String(u)) : String(drop.text || "");
+            if (root.handleChipDrop(raw)) {
+                drop.accept(Qt.CopyAction);
+            } else {
+                drop.accepted = false;
+            }
         }
     }
 
@@ -647,42 +674,34 @@ PlasmoidItem {
                 onClicked: root.togglePocket(true)
             }
 
-            DropArea {
-                id: chipDrop
+            ShelfDropArea {
                 objectName: "chipDropArea"
-                anchors.fill: parent
-                keys: ["text/uri-list"]
-                onEntered: drag => {
-                    if (!drag.hasUrls || !Shelf.hasFileUrl(drag.urls)) {
-                        drag.accepted = false;
-                        return;
-                    }
-                    drag.accepted = root.handleChipDragEnter(true);
-                }
-                onExited: root.handleChipDragLeave()
-                onDropped: drop => {
-                    const raw = drop.hasUrls ? Array.from(drop.urls).map(u => String(u)) : String(drop.text || "");
-                    if (root.handleChipDrop(raw)) {
-                        drop.accept(Qt.CopyAction);
-                    } else {
-                        drop.accepted = false;
-                    }
-                }
             }
         }
     }
 
-    // Fallback representation when placed on a desktop containment instead of the top bar.
-    fullRepresentation: Item {
+    // Leave room for file rows when the initially empty desktop widget fills up.
+    fullRepresentation: Rectangle {
         id: fullRoot
+        // The desktop style and the application color scheme can be changed independently.
+        color: fullContent.surfaceColor
+        radius: 16
+        border.width: root.chipDragHover ? 1.5 : m.hairline
+        border.color: root.chipDragHover ? accent.accent : fullContent.subtleBorder
         implicitWidth: fullContent.preferredWidth + m.px(24)
-        implicitHeight: fullContent.implicitHeight + m.px(24)
+        implicitHeight: m.px(420)
+        Layout.minimumWidth: m.px(280)
+        Layout.minimumHeight: m.px(320)
         Layout.preferredWidth: implicitWidth
         Layout.preferredHeight: implicitHeight
 
         ShelfContent {
             id: fullContent
-            anchors.centerIn: parent
+            objectName: "desktopShelfContent"
+            anchors.fill: parent
+            anchors.margins: m.px(12)
+            maxHeight: height
+            dragHovering: root.chipDragHover
             metrics: m
             motion: motionTokens
             dark: root.dark
@@ -697,6 +716,8 @@ PlasmoidItem {
             autoClearOnDragOut: root.cfgAutoClearOnDragOut
             showCloseButton: false
 
+            onFilesChosen: urls => root.stageUris(urls, false)
+            onPickerFailed: root.pickerFailed()
             onClearAllRequested: root.clearAll()
             onRemoveItemRequested: itemPath => root.removeStagedPath(itemPath)
             onRemoveItemsRequested: paths => root.removeStagedPaths(paths)
@@ -706,6 +727,21 @@ PlasmoidItem {
             onServiceActionRequested: (menuFile, actionId, paths) => root.runServiceAction(menuFile, actionId, paths)
             onSendKdeConnectRequested: (deviceId, deviceName, paths) => root.sendKdeConnect(deviceId, deviceName, paths)
             onSendLocalSendRequested: paths => root.sendLocalSend(paths)
+        }
+
+        ShelfDropArea {
+            enabled: !fullContent.draggingOut && !fullContent.picking
+        }
+
+        Connections {
+            target: Plasmoid
+            enabled: root.desktopMode
+            function onActivated() {
+                if (root.stagedItems.length > 0) {
+                    root.refreshPocketMeta();
+                }
+                fullContent.focusPicker();
+            }
         }
     }
 }

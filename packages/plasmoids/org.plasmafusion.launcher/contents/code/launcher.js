@@ -10,6 +10,7 @@ const glyphs = {
     search: "M4 11a7 7 0 1 0 14 0a7 7 0 1 0-14 0M20 20l-4-4",
     meta: "M5 5h14v14H5zM9 9h6v6H9z",
     chevronRight: "M9 6l6 6-6 6",
+    check: "M5 12.5l4.5 4.5L19 7.5",
     chevronLeft: "M15 6l-6 6 6 6",
     clear: "M7 7l10 10M17 7L7 17",
     lock: "M7 11h10a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-6a2 2 0 0 1 2-2zM8 11V8a4 4 0 0 1 8 0v3",

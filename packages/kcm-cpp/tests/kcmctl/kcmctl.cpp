@@ -9,7 +9,7 @@
       call METHOD [TEXT]   an invokable without arguments (resetLayout, restorePreviousDesktop, ...),
                            or with one text argument, the rest of the line (importSettings PATH)
       waitidle [MS]        wait (max MS, default 90 s) until the module is no longer busy
-      get PROPERTY         prints PROPERTY=value
+      get PROPERTY         prints PROPERTY=value (a list or a map as one line of JSON)
       dump                 prints every property of the module, one per line
       sh COMMAND           runs COMMAND with bash -c and waits for it
       unload               deletes the module, as System Settings does when the page is left (the
@@ -41,6 +41,7 @@
 #include <QEventLoop>
 #include <QFile>
 #include <QGuiApplication>
+#include <QJsonDocument>
 #include <QMetaProperty>
 #include <QTextStream>
 #include <QThread>
@@ -82,6 +83,10 @@ QString valueText(const QVariant &value)
 {
     if (value.metaType().id() == QMetaType::QColor) {
         return value.value<QColor>().name(QColor::HexArgb);
+    }
+    // A list or a map (the rows of a preview) has no text of its own: one line of JSON.
+    if (value.metaType().id() == QMetaType::QVariantList || value.metaType().id() == QMetaType::QVariantMap) {
+        return QString::fromUtf8(QJsonDocument::fromVariant(value).toJson(QJsonDocument::Compact));
     }
     return value.toString();
 }

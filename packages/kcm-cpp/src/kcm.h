@@ -21,6 +21,9 @@
 #include <QString>
 #include <QTimer>
 #include <QUrl>
+#include <QVariantList>
+
+#include <optional>
 
 class QDBusPendingCallWatcher;
 class QDBusServiceWatcher;
@@ -226,6 +229,21 @@ class PlasmaFusionKcm : public KQuickManagedConfigModule
     Q_PROPERTY(bool fusionLookAndFeel READ fusionLookAndFeel NOTIFY styleChanged)
     // An action (restore, layout reset) is running.
     Q_PROPERTY(bool busy READ busy NOTIFY busyChanged)
+
+    // Export for sharing (settingsfile.cpp): the sections of the copy previewSharingExport read,
+    // in the order and with the names of plasma-fusion export --dry-run, one map each: section,
+    // label, summary (counts only), included, optional (the two choices below), readable, and the
+    // numbers ("count", or "panels", "widgets" and "referencesRemoved" for the layout; none for a
+    // section that could not be read). Empty while no preview is held.
+    Q_PROPERTY(QVariantList sharingSections READ sharingSections NOTIFY sharingChanged)
+    // Keep the clipboard snippets / the Workspace Sets and what opens them in the copy (both
+    // unchecked at each preview).
+    Q_PROPERTY(bool sharingIncludeSnippets READ sharingIncludeSnippets WRITE setSharingIncludeSnippets NOTIFY sharingChanged)
+    Q_PROPERTY(bool sharingIncludeWorkspaceSets READ sharingIncludeWorkspaceSets WRITE setSharingIncludeWorkspaceSets NOTIFY sharingChanged)
+    // Why the copy cannot be made with these choices ("" when it can): it names a section, a
+    // widget type and key these rules know, or another widget's place on the panels; never a
+    // value.
+    Q_PROPERTY(QString sharingProblem READ sharingProblem NOTIFY sharingChanged)
 
 public:
     // Values of the properties above (QML compares plain integers).
@@ -468,6 +486,24 @@ public:
     Q_INVOKABLE bool exportSettings(const QString &location);
     Q_INVOKABLE void importSettings(const QString &location);
 
+    // Export for sharing, in two steps. previewSharingExport reads what exportSettings reads, once,
+    // and holds it in memory (no file is written) until exportForSharing writes the copy the
+    // preview shows (sharingSections) or cancelSharingExport drops it; either way nothing is held
+    // afterwards. The copy leaves out the clipboard snippets and the Workspace Sets, with the
+    // Quick Keys, pins and fallbacks that open a set, unless chosen. Their messages hold no file
+    // path, snippet text, set name or shell output. False, with the error shown, when the preview
+    // could not be read or the copy not written.
+    Q_INVOKABLE bool previewSharingExport();
+    Q_INVOKABLE bool exportForSharing(const QString &location);
+    Q_INVOKABLE void cancelSharingExport();
+
+    QVariantList sharingSections() const;
+    bool sharingIncludeSnippets() const;
+    void setSharingIncludeSnippets(bool include);
+    bool sharingIncludeWorkspaceSets() const;
+    void setSharingIncludeWorkspaceSets(bool include);
+    QString sharingProblem() const;
+
 public Q_SLOTS:
     void load() override;
     void save() override;
@@ -489,6 +525,7 @@ Q_SIGNALS:
     void quickSettingsWidthChanged();
     void environmentChanged();
     void busyChanged();
+    void sharingChanged();
 
 private Q_SLOTS:
     // KWin's TabletModeManager signals (connected by name).
@@ -686,6 +723,39 @@ private:
     // Schema v2 portable sections (shortcuts, Quick Settings tile layout/width, clipboard snippets).
     bool readQuickSettingsAndSnippets(QJsonObject *quickSettings, QJsonArray *snippets, bool *found);
     void applyQuickSettingsAndSnippets(const QJsonObject *quickSettings, const QJsonArray *snippets, QStringList *notes);
+
+    // What an export holds: the settings file's sections as read, and what its message tells.
+    struct ExportRead {
+        QJsonObject document;
+        int panelsAway = 0;
+        bool quickSettingsFound = false;
+        bool shortcutsIncomplete = false;
+        // Only for sharing, which can leave them out: the Workspace Sets could not be read.
+        bool workspaceSetsUnreadable = false;
+    };
+    // Reads it; false with the error shown. FOR_SHARING keeps paths and shell output out of the
+    // errors and lets Workspace Sets that cannot be read through (not in the document).
+    bool readExport(ExportRead *read, bool forSharing);
+    // Writes BYTES to PATH atomically, owner-only, refusing links and other non-regular files;
+    // false with the error shown (without PATH when FOR_SHARING).
+    bool writeSettingsFile(const QString &path, const QByteArray &bytes, bool forSharing);
+    // The extra notes of a written export (left-out panels, no Quick Settings, shortcuts).
+    static QString exportNotes(const ExportRead &read);
+    // The held preview's copy for the current choices: sections, bytes or the problem.
+    void updateSharingCopy();
+    // Drops the held preview and unchecks both choices.
+    void discardSharingPreview();
+
+    // The held sharing preview (previewSharingExport), never written anywhere but the copy.
+    struct SharingPreview {
+        ExportRead read;
+        QVariantList sections;
+        QByteArray copy;
+        QString problem;
+    };
+    std::optional<SharingPreview> m_sharing;
+    bool m_sharingIncludeSnippets = false;
+    bool m_sharingIncludeWorkspaceSets = false;
 
     State m_current;
     State m_saved;

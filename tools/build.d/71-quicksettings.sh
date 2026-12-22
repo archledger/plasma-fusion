@@ -41,6 +41,7 @@ if command -v node >/dev/null 2>&1; then
   node "$SRC/tests/network.test.js" >/dev/null
   node "$SRC/tests/portal.test.js" >/dev/null
   node "$SRC/tests/bluetooth-audio.test.js" >/dev/null
+  node "$SRC/tests/audio-favorites.test.js" >/dev/null
   node "$SRC/tests/tailscale.test.js" >/dev/null
   node "$SRC/tests/accessibility.test.js" >/dev/null
   node "$SRC/tests/precall.test.js" >/dev/null

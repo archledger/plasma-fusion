@@ -37,6 +37,11 @@ ColumnLayout {
     readonly property alias wifiDetails: wifiTile.detailsButton
     readonly property alias bluetoothDetails: bluetoothTile.detailsButton
     readonly property alias audioDetails: audioChevron
+    readonly property Item quietReturnTarget: dndTile.visible ? dndTile.detailsButton : firstFocusItem
+    readonly property var quiet: backend.quietSession ?? null
+    readonly property bool hasQuietSession: !!quiet && (quiet.active || quiet.paused)
+    // A request kept from a failure stays reachable until it is returned.
+    readonly property bool quietKept: !!quiet && !hasQuietSession && !!quiet.kept
 
     readonly property bool tablet: pal.tablet
     // The header's buttons keep their 34 px in laptop posture also after a touch (Kirigami's
@@ -1562,6 +1567,25 @@ ColumnLayout {
                 }
             }
         }
+    }
+
+    ListRow {
+        id: quietEntry
+        objectName: "open-quiet-session"
+        Layout.fillWidth: true
+        Layout.minimumWidth: 0
+        visible: !page.editing && (page.hasQuietSession || page.quietKept || (page.dndChoicesOpen && page.backend.dnd.available))
+        pal: page.pal
+        metrics: page.metrics
+        iconPath: Icons.bellOff
+        trailingPath: Icons.chevronRight
+        text: page.hasQuietSession || page.quietKept ? i18nc("@action:button", "Quiet Session")
+                                                     : i18nc("@action:button", "Start Quiet Session…")
+        status: page.quietKept ? i18nc("@info:status quiet session", "Release needed")
+            : !page.hasQuietSession ? "" : page.quiet.paused ? i18nc("@info:status", "Paused")
+            : page.quiet.untimed ? i18nc("@info:status", "On")
+            : i18nc("@info:status", "%1 min left", Math.ceil(page.quiet.remainingMs / 60000))
+        onClicked: page.openPage("quiet-session", quietEntry)
     }
 
     // Charge limit choices.

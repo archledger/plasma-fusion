@@ -48,7 +48,7 @@ sources) plus `org.kde.plasma.core` (Dialog), Kirigami (theme colours, icons) an
 | `packages/kwin/scripts/plasmafusion-placement/metadata.json` | KPackage metadata (KWin/Script, declarativescript, config KCM) |
 | `.../contents/ui/main.qml` | the script: window watch, restore and record, the memory file through plasmashell or the fork's native writer facade |
 | `.../contents/ui/Placement.js` | the pure rules (identity, file format, on-screen and stack guard, record, the native-writer registration/binding/sequence/reconciliation rules); node-tested |
-| `.../contents/ui/WorkspaceSets.js` | Named Workspace Sets pure rules (pending plan parsing/expiry, multi-identity 1-to-1 matching, clamped slot rectangles, eligible window capture); node-tested by `packages/kwin/tests/workspace-sets.test.js` ([`apppairs.md`](apppairs.md#named-workspace-sets-3-apps)) |
+| `.../contents/ui/WorkspaceSets.js` | Named Workspace Sets pure rules (pending plan parsing/expiry, multi-identity 1-to-1 matching, clamped slot rectangles, eligible window capture, read-only reviews, checked retries and launch holds); node-tested by `packages/kwin/tests/workspace-sets.test.js` ([`apppairs.md`](apppairs.md#named-workspace-sets-3-apps)) |
 | `.../contents/config/main.xml`, `contents/ui/config.ui` | `RememberSize`, `IgnoreApps`, `MasterFraction`, `StackGap`, `SmartGaps`, `DefaultWorkspaceLayout`, `AutoFloatApps`, and `LayoutSwitchOsd` (System Settings > Window Management > KWin Scripts) |
 | `packages/kwin/scripts/plasmafusion-workspaces/metadata.json` | KPackage metadata (KWin/Script, declarativescript, config KCM, `EnabledByDefault: false`) |
 | `.../contents/ui/main.qml` | the script: reads the desktops and windows, carries out a pass, watches the windows' desktop moves |
@@ -171,7 +171,12 @@ Script settings (System Settings > KWin Scripts > configure, or kwinrc):
 | `[Script-plasmafusion-presentation] Active` | false | toggles app-class screencast exclusion on or off (managed by `plasma-fusion-presentation`) |
 | `[Script-plasmafusion-presentation] ExcludedApps` | `keepassxc,1password,bitwarden,thunderbird,signal,element,polychromatic,org.gnome.seahorse.Application` | comma-separated app IDs / window classes excluded from screen capture while Presentation Privacy Curtain is active |
 
-`plasmafusion-snap` also registers two unbound (`sequence: ""`) KWin global shortcuts—**`Plasma Fusion: Toggle Mic and Camera Kill Switch`** and **`Plasma Fusion: Toggle Presentation Mode`**—which dispatch Quick Settings `openRequest` `toggle-killswitch:<nonce>` and `toggle-presentation:<nonce>` over `org.kde.PlasmaShell.evaluateScript`, so users can bind either action in System Settings > Keyboard > Shortcuts and carry those bindings in v2 exported profiles.
+`plasmafusion-snap` also registers three unbound (`sequence: ""`) KWin global shortcuts:
+**Plasma Fusion: Toggle Mic and Camera Kill Switch**, **Plasma Fusion: Toggle Presentation Mode**
+and **Plasma Fusion: Next Favorite Output**. They dispatch `toggle-killswitch:<nonce>`,
+`toggle-presentation:<nonce>` and `next-favorite-output:<nonce>` respectively via Quick Settings'
+`openRequest` over `org.kde.PlasmaShell.evaluateScript`. Bind them in System Settings > Keyboard >
+Shortcuts. The bindings travel in v2 exported profiles; favorite audio devices stay local.
 
 ## Behaviour
 
@@ -586,6 +591,32 @@ older reply, which keeps its size. The flag checks exact output names when
 KWin accepts the plan, including for windows that have yet to open. Slots without a screen
 preference do not trigger it. The actual placement still resolves the output when each
 window arrives, so a later hotplug can change the result.
+
+A third sequence-less action, `Plasma Fusion: Review Workspace Set`, answers read-only reviews
+(`WorkspaceSets.reviewSet`) through `$XDG_RUNTIME_DIR/plasmafusion-workspacesets-review.ini`,
+never through the apply file. It reports each slot's status, whether windows placed there
+would be tiled with the engines this KWin offers, and the matching windows by display, desktop
+and position, and keeps the opaque handles it hands out, with the windows they stand for, in
+memory for 2 minutes. It answers each request once, and only while the request is unexpired
+when it starts and when it writes. It creates no desktop and moves, tiles or queues nothing
+([`apppairs.md`](apppairs.md#kwin-coordination-and-non-qt-wayland-app-behavior)).
+
+A fourth sequence-less action, `Plasma Fusion: Retry Workspace Set`, carries out the moves and
+launches chosen from such a review, through
+`$XDG_RUNTIME_DIR/plasmafusion-workspacesets-retry.ini`. `WorkspaceSets.checkMove` and
+`checkLaunch` check each choice against a fresh reading of the windows just before it: the
+review's token, expiry, activity and set, the slot the handle was offered for, the window as the
+review described it and its activities, and the slot's current status and tiling. A move puts
+that one window on the saved display and desktop as they are, with Open's placement guards and
+none of its tiling changes, and is declined before anything changes when the window must leave
+its display and its `moveableAcrossScreens` is not true. A launch is only approved, for the
+helper to start, and held in the current activity (`WorkspaceSets.holdLaunch`) so the slot shows
+`waiting` there and gets no second launch. Once a review or retry sees a new window, that
+wait stays over even if the window closes or leaves the activity. The same arrival cannot end
+another slot's wait. KWin retains up to 24 launch records for 60 seconds each across all sets
+and activities. It counts approvals in the current request against that limit before sending
+the reply. It answers each request once and only while it is unexpired
+([`apppairs.md`](apppairs.md#kwin-coordination-and-non-qt-wayland-app-behavior)).
 
 For XWayland Chromium-family PWAs
 (`resourceName = crx_<id>` with an empty or parent-browser `desktopFileName`), `WorkspaceSets.js`

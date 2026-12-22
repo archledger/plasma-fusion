@@ -1,8 +1,8 @@
 # Quick Look: `plasma-fusion-quicklook` (Space in Dolphin)
 
 Status: shipped since 0.6.0, extended in 0.11.0 with streaming archive listings, rendered Markdown,
-and CSV/TSV tables. Package `plasma-fusion-quicklook` (the fourth compiled part). Last edited
-2026-12-17.
+and CSV/TSV tables, and with embedded audio track selection in `MediaViewer.qml`. Package
+`plasma-fusion-quicklook` (the fourth compiled part). Last edited 2026-12-21.
 
 ## What it is
 
@@ -18,7 +18,7 @@ opening them.
 | `markdown` | `text/markdown`, `text/x-markdown`, or `.md`/`.markdown`/`.mkd` passing BOM-aware `!looksBinaryFile()` | `MarkdownViewer.qml`: GitHub-flavored Markdown rendered via `QTextDocument` (`MarkdownNoHTML`), first 256 KiB, palette-aware styling, all image formats replaced with plain `[alt]` placeholders, non-`http(s)://` links stripped, process-wide deny-all `OfflineNetworkAccessManager`, **Rendered / Source** toggle (`M` or click) with KSyntaxHighlighting in Source mode |
 | `csv` | `text/csv`, `text/tab-separated-values`, or `.csv`/`.tsv` passing BOM-aware `!looksBinaryFile()` | `CsvViewer.qml`: pure C++ RFC 4180 parser (multiline quoted fields, `""` escapes, CRLF/LF/CR, ragged rows, unclosed EOF quotes), fixed `\t` on TSV and quote-aware `,`/`;`/`\t`/`\|` auto-detection on CSV, BOM-aware UTF-8/UTF-16/UTF-32/Latin-1 decoding, bounded to 512 KiB / 2,000 rows / 100 columns / 4,096 chars per cell, frozen horizontally-synchronized header row + virtualized `ListView` |
 | `text` | inherits `text/plain` (or text extension with Unicode BOM) and passes BOM-aware `!looksBinaryFile()` | `TextViewer.qml`: fixed-width font, KSyntaxHighlighting colours for the file name's language (dark or light theme by the window's colours), the first 512 KiB (ending at a line break; one longer line ends before the character the limit cut) with a note when cut; BOM-aware UTF-8/UTF-16/UTF-32, else Latin-1 |
-| `audio`, `video` | `audio/*`, `video/*` | `MediaViewer.qml`: Qt Multimedia, plays at once; a song shows its cover (KIO's thumbnail) or icon; play/pause and the position |
+| `audio`, `video` | `audio/*`, `video/*` | `MediaViewer.qml`: Qt Multimedia, plays at once; a song shows its cover (KIO's thumbnail) or icon; play/pause, position, and a native **Audio track** selector shown only when several audio tracks are embedded (switching in place without losing position or play/pause state, resetting on file change, rendering sanitized one-based numbers and embedded labels as plain text, and directing to **Open with** when playback or track selection is unavailable) |
 | `folder` | a directory | `FolderViewer.qml`: icon and name; the details give the items in it and KIO's size of everything below |
 | `file` | anything else (including `.odt`/`.docx`/`.epub`/`.jar`/`.apk`) | `FileViewer.qml`: KIO's thumbnail (the thumbnailers Dolphin uses: documents, fonts, comics...) or the type's icon, the name and type; also in place of a viewer whose Qt module is missing (a PDF without Qt PDF), asking KIO for the thumbnail then |
 | `missing` | gone since it was selected | `FileViewer.qml`: "This file is no longer there" |
@@ -31,8 +31,17 @@ lines, the length of a song).
 
 Keys: Space or Esc closes, Left/Up and Right/Down go through the files (round), Enter opens the
 shown one, Ctrl+C copies the selected text or viewer listing/table, M toggles Rendered/Source in
-Markdown view. The keyboard stays with the window: viewers keep no keyboard focus of their own so
-Space, Esc, and arrow navigation always remain available.
+Markdown view. Most viewers keep no keyboard focus so Space, Esc, and arrow navigation remain with
+the window; in `MediaViewer.qml`, whenever a playback control holds active focus (whether reached
+by Tab or by pointer/touch click), `Main.qml` yields only the shortcuts that conflict with that
+control: Space stays with Play/Pause (toggling playback) or Audio track (opening or confirming its
+menu), Left/Right stay with the horizontal position slider (seeking), Up/Down stay with Audio
+track, and while the track menu is open (including a pointer-opened menu) Escape, Enter/Return,
+Space, and arrows operate the menu so Escape dismisses it before closing the preview and Enter
+selects the track without opening the file externally. Non-conflicting keys remain with the window
+(for example Escape and arrows on Play/Pause, Space/Escape/Enter/Up/Down on the horizontal slider,
+and Escape/Left/Right/Enter on the closed selector), and outside focused transport controls Space,
+Esc, Enter, and arrows keep their default window and Dolphin behavior.
 
 The thumbnails KIO made are requested with `KIO::PreviewJob::setDevicePixelRatio(dpr)` (resolved
 from the active window or `QGuiApplication::devicePixelRatio()`, clamped `>= 1.0`) so `2.0×`
@@ -46,9 +55,9 @@ macOS; another selection replaces it and the window comes to the front with the 
 activation token. Local files only (`X-KDE-Protocols=file`; remote ones are left out, as Dolphin's
 own maintainers want for now, see "Upstream").
 
-The window is a Qt Quick Controls window in the desktop style (`org.kde.desktop`) with Kirigami:
-it has the colours, fonts and window decoration every KDE application has under Plasma Fusion and
-draws nothing of its own (no board has a preview window; nothing beyond the system style is used).
+The window uses Qt Quick Controls in the desktop style (`org.kde.desktop`) with Kirigami.
+Every viewer uses Kirigami's window background so text stays readable even when the platform
+theme leaves the default background light in a dark colour scheme.
 
 ## Starting it
 
@@ -98,7 +107,47 @@ on 2026-10-15).
 | `data/plasma-fusion-quicklook.desktop` | the service menu |
 | `tests/quicklooktest.cpp` | `quicklook-model` (QTest) |
 | `tests/quicklookfuzztest.cpp` | `quicklook-fuzz` (seeded adversarial parser fuzz test honoring `PF_FUZZ_SEED` / `PF_FUZZ_COUNT`) |
-| `tests/run-viewers.sh` | `quicklook-viewers`: the program offscreen on sample files of every kind |
+| `tests/quicklookviewertest.cpp` | offscreen QTest run by `quicklook-viewers`: keyboard and shortcut ownership, track switching while playing and paused, track rejection, Unicode, accessibility, reflow, and touch |
+| `tests/run-viewers.sh` | `quicklook-viewers`: the program and `quicklookviewertest` offscreen on sample files of every kind |
+
+### Media track selection limits (Qt Multimedia)
+
+`MediaViewer.qml` uses Qt Multimedia's native `MediaPlayer.audioTracks` and `activeAudioTrack`
+properties without external probing tools or custom container parsers:
+
+- **Container metadata**: Qt 6.11 and 6.12's FFmpeg backend maps stream `title` and `description`
+  (Matroska `.mkv`/`.mka` recordings expose embedded track names directly), but does not map MP4
+  `handler_name`/`name` tags; MP4 streams fall back to one-based track numbers. A track without a
+  name shows only its number, also when it has a language: Qt Multimedia gives the language's name
+  in English only (`QLocale::languageToString()`), which would be untranslated text in the label.
+- **Backend signals and rejection**: Neither the FFmpeg nor the GStreamer Linux backend emits
+  `activeTracksChanged()` when `activeAudioTrack` changes, so `MediaViewer.qml` reads back
+  `player.activeAudioTrack` synchronously after switching and on `tracksChanged`/`mediaStatusChanged`
+  (without replacing the `ComboBox` model while the labels are unchanged). When FFmpeg fails codec
+  creation for an unsupported track (`FormatError`), it mutates `activeAudioTrack` before raising
+  the error; `MediaViewer.qml` re-checks failure state after assignment so no false track selection
+  remains, and the whole preview shows the error with **Open with** guidance. The player stays in
+  that error: moving to another file and back (or opening the preview again) reloads the file from
+  its first track. A backend could instead keep playing the previous track without reporting an
+  error; the selector then shows that track and an inline note offers **Open with**. No tested
+  Linux backend does this, so only review covers that path.
+- **Accessibility**: the selector's accessible name carries its label and the current track
+  ("Audio track: 2 · Microphone"). Qt Quick names a `ComboBox` after its current text unless a name
+  is set, and Qt 6.8 has no `Accessible.labelledBy` to link the visible label instead.
+- **Unavailable backend**: `QMediaPlayer::setSource()` clears the constructor's `ResourceError`
+  when no backend plugin is loaded (`QFallbackIntegration`). `MediaViewer.qml` checks availability
+  before assigning `source` so missing-backend previews fail immediately with **Open with** guidance
+  rather than stalling or reporting track `0`.
+- **GStreamer immediate seek and switch**: On Qt 6.11's GStreamer backend, `setActiveTrack()` calls
+  `seekToCurrentPosition()` using `gst_play_get_position()`. If a track switch happens on the same
+  turn as a slider seek before GstPlay processes that seek, GStreamer snaps back to the pre-seek
+  position. `MediaViewer.qml` routes slider seeks through `seekTo()` and re-applies only a
+  just-requested user seek within an observed 150 ms short-seek window (`Date.now()`, cleared on
+  playback state or item changes; a backward wall-clock step or longer gap falls back to normal
+  switching with no extra seek) after a successful track change, and again after a further switch
+  inside the window because the restored seek is still pending. Settled playing and paused
+  switches get no extra seek and no forced playback. A track change more than 150 ms after a seek
+  that is still pending does not go back to it.
 
 ## Build
 
@@ -138,15 +187,49 @@ wrapped with its QML modules). The main package recommends it (Arch: optdepends)
   500-round seeded run): exercises BOM decoding, archive path sanitization, adversarial bytes into
   `libarchive`, Markdown HTML security invariants (zero `<img>`, zero `<script>`, only `http(s)://`
   hrefs), and RFC 4180 CSV/TSV bounds with `PF_FUZZ_SEED` / `PF_FUZZ_COUNT`.
-- `quicklook-viewers` (`tests/run-viewers.sh`, ctest with dbus-run-session): the program offscreen
-  with `--test-report` shows thirteen samples in turn — adding `archive.zip` (`archiveViewer` with
-  entries and plain-text copy), `readme.md` (`markdownViewer` Rendered + Source toggle, remote image
-  stripped, plain-text copy), and `table.csv` (`csvViewer` semicolon UTF-8 headers/rows and CSV
-  copy) while keeping `letter.odt` in `fileViewer` with its KIO thumbnail, `--test-unavailable text`
-  fallback, 4/3 scaled picture checks, and zero `"Binding loop"` log assertions.
-- Both pass with `-Werror` and under AddressSanitizer and UndefinedBehaviorSanitizer with leak
-  detection (`tools/sanitizers/run.sh`); `packaging/build-rpm.sh --compiled` builds the package
-  with rpmlint at 0 errors (Fedora 44 container, 2026-10-15).
+- `quicklook-viewers` (`tests/run-viewers.sh`, ctest with a short private `XDG_RUNTIME_DIR`,
+  no-activation private D-Bus session config, isolated PipeWire/PulseAudio/ALSA environment, and
+  `LC_ALL=C.UTF-8` with any inherited `LANGUAGE` and `QT_QUICK_CONTROLS_STYLE` removed, as the
+  checks read English text and the desktop style's controls): the program offscreen with
+  `--test-report` shows sixteen samples in turn, adding synthetic pure-Python Matroska files
+  (`recording.mkv` with 3 PCM tracks including a silent unnamed track tagged German, which keeps
+  the plain "Track 3" label; `recording-edge.mka` verifying duplicate labels and plain-text
+  ANSI/BiDi/HTML sanitization; and `silent-video.mkv` verifying video-only hiding) alongside
+  `tone.wav` (single-track selector hidden), `archive.zip`
+  (`archiveViewer` with entries and plain-text copy), `readme.md` (`markdownViewer` Rendered +
+  Source toggle, remote image stripped, plain-text copy), `table.csv` (`csvViewer` semicolon UTF-8
+  headers/rows and CSV copy), `letter.odt` in `fileViewer` with its KIO thumbnail, a
+  no-multimedia-backend `qt.conf` fallback run with `QT_PLUGIN_PATH` unset (immediate error, no
+  false selection), `--test-unavailable text` fallback, 4/3 and 2x scaled picture checks,
+  single-instance D-Bus switching across media and document viewers, `quicklookviewertest` (real
+  Qt key, pointer and touch events verifying menu selection with Enter, menu dismissal with Escape
+  before closing, pointer focus on Play/Pause and pointer and touch focus on Audio track with
+  post-click Space and keyboard menu handling, switching files outside the selector, Dolphin's
+  Space and Enter actions, seeking with Left/Right and the 150 ms expiry of a pending seek).
+  On `recording.mkv` (video) and `recording-edge.mka` (audio only), the test seeks and
+  switches tracks in the same turn. It samples for 500 to 1200 ms, requiring at least 200 ms
+  of progress from the position measured just after seeking. No sample may fall more than
+  50 ms behind that position, and the last must be below 2900 ms. A separate test forces
+  a jump back to 300 ms to check that the switch restores a fresh seek, and again after a
+  second switch inside the 150 ms window. A paused switch to the silent track keeps the
+  exact position and state, an out-of-range index keeps the selection, and the next file
+  starts on its first track. Other checks cover real
+  `bad-track.mka` codec-rejection handling without false selection and its recovery after moving
+  away and back, open-menu model stability and in-place item reset, supplementary-Unicode title
+  truncation in `recording-unicode.mka`, the selector's accessible name and current track through
+  Qt's accessibility interface, the window's theme background behind the text view, Tab order,
+  narrow-width reflow and touch targets under `KDE_KIRIGAMI_TABLET_MODE=1`. Binding loops
+  and QML runtime errors in the logs fail the test.
+- Sanitizers, 2026-10-15: the two suites of that time, `quicklook-model` and the first
+  `quicklook-viewers`, passed with `-Werror` and under AddressSanitizer and
+  UndefinedBehaviorSanitizer with leak detection (`tools/sanitizers/run.sh`), and
+  `packaging/build-rpm.sh --compiled` built the package with rpmlint at 0 errors (Fedora 44
+  container). That result predates `quicklook-fuzz`, the later viewers and `quicklookviewertest`.
+- Sanitizers, 2026-12-21 (Arch Linux, Qt 6.12.1): the full local run stopped at the 4/3
+  fractional-scale picture test. LeakSanitizer reported 898 bytes in Qt Quick image loading
+  there and in the same test on `b6d35aa6`. The later desktop and tablet interaction tests
+  passed when run separately after the fixture took ownership of its simulated touchscreen.
+  CI's `sanitizers` workflow runs the suite on Fedora 44.
 - The setup's step: `tools/device/tests/quicklook-keys-unit.sh` (CI `build`, docs/parts/device.md).
 - `tests/vsession/scenario-quicklook.sh`: real Dolphin in a private session (KWin's emulated keys),
   Quick Look installed below `~/.local` (a service menu there needs the executable bit, as KIO asks

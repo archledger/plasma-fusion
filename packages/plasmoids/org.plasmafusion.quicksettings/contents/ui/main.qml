@@ -236,6 +236,7 @@ PlasmoidItem {
     // The end of a timed Keep awake (ms since the epoch), else 0: the live chips widget in the same
     // bar reads it from this item (its sources/KeepAwake.qml) for its time-left chip.
     readonly property double keepAwakeUntil: backend.keepAwake.timed ? backend.keepAwake.until : 0
+    readonly property var quietSession: backend.quietSession
     property real maxPopupHeight: 820
 
     // The Plasma style's frame padding of the sheet's window, which the content subtracts from the
@@ -432,6 +433,13 @@ PlasmoidItem {
                          : ["main", "wifi", "bluetooth", "audio", "power", "vpn", "accessibility", "presentation", "precall"].indexOf(start) !== -1 ? start : "main";
             backend.pageDirect = requestedPage !== "";
             requestedPage = "";
+            // Opened again on the page that is still there (the clipboard sheet, before resetPage
+            // put the page back): the page did not change, so nothing of the content's reset it.
+            // The sheet starts every opening reset, before the focus that the pop-up's visibility
+            // gives, which follows popupOpen (PopupContent.opening()).
+            if (!popupOpen && root.popupContent) {
+                root.popupContent.opening();
+            }
             // The settings are read again after the sheet's first frame (policyRefresh).
             policyRefresh.restart();
         }
@@ -490,14 +498,23 @@ PlasmoidItem {
     // output only the widget on KWin's active screen acts, and only the leader when that is not
     // known either (code/requests.js).
     Connections {
+        target: backend.favoriteOutputs
+        function onShowSound() {
+            backend.audioPage = "output";
+            root.requestedPage = "audio";
+            root.setPopupOpen(true);
+        }
+    }
+    Connections {
         target: Plasmoid.configuration
         function onOpenRequestChanged() {
-            const request = Requests.parse(Plasmoid.configuration.openRequest);
+            const payload = Plasmoid.configuration.openRequest;
+            const request = Requests.parse(payload);
             if (request.mode === "") {
                 return;
             }
             if (request.output !== "") {
-                root.runRequest(request.mode, request.output);
+                root.runRequest(request.mode, request.output, payload);
                 return;
             }
             DBus.SessionBus.asyncCall({
@@ -506,10 +523,11 @@ PlasmoidItem {
                 "iface": "org.kde.KWin",
                 "member": "activeOutputName",
                 "arguments": []
-            }, reply => root.runRequest(request.mode, String(reply.value || "")), () => root.runRequest(request.mode, ""));
+            }, reply => root.runRequest(request.mode, String(reply.value || ""), payload),
+               () => root.runRequest(request.mode, "", payload));
         }
     }
-    function runRequest(mode: string, output: string) {
+    function runRequest(mode: string, output: string, payload: string) {
         switch (Requests.decide(output, root.screenName, root.screenSettled, root.leader, false)) {
         case "wait": {
             // Kept until the bar's output is known (2 s at most, then the guess decides): queue
@@ -518,7 +536,7 @@ PlasmoidItem {
             if (next.length >= 16) {
                 next.shift();
             }
-            next.push({ "mode": mode, "output": output });
+            next.push({ "mode": mode, "output": output, "payload": payload });
             waitingRequests = next;
             requestWait.restart();
             return;
@@ -526,7 +544,7 @@ PlasmoidItem {
         case "skip":
             return;
         }
-        performRequest(mode, output);
+        performRequest(mode, output, payload);
     }
     property var waitingRequests: []
     function runWaitingRequest(final: bool): void {
@@ -539,7 +557,7 @@ PlasmoidItem {
         for (let i = 0; i < queue.length; ++i) {
             const request = queue[i];
             if (Requests.decide(request.output, screenName, screenSettled, leader, true) === "act") {
-                performRequest(request.mode, request.output);
+                performRequest(request.mode, request.output, request.payload);
             }
         }
     }
@@ -549,7 +567,7 @@ PlasmoidItem {
         interval: 2000
         onTriggered: root.runWaitingRequest(true)
     }
-    function performRequest(mode: string, output: string): void {
+    function performRequest(mode: string, output: string, payload: string): void {
         console.info("quicksettings: openRequest " + mode + (output !== "" ? " on " + output : ""));
         switch (mode) {
         case "sheet":
@@ -572,6 +590,10 @@ PlasmoidItem {
             break;
         case "plain":
             backend.clipboard.stripFormatting();
+            break;
+        case "quiet-session":
+            requestedPage = "quiet-session";
+            setPopupOpen(true);
             break;
         case "keepawake":
             // The Keep awake page (the tile's chevron), opened on its own.
@@ -611,6 +633,11 @@ PlasmoidItem {
             break;
         case "toggle-osk":
             backend.osk.toggle();
+            break;
+        case "next-favorite-output":
+            if (Instances.claimOutputRequest(payload)) {
+                backend.favoriteOutputs.cycle();
+            }
             break;
         case "toggle-presentation":
             backend.togglePresentation();

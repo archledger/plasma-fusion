@@ -30,6 +30,14 @@ import "../code/snippets.js" as Snippets
 // them, Enter presses one, Left on the first closes them), Alt+1..9 quick-picks, typing goes to
 // the search field (Down goes back to the list), Escape closes the editor, the snippet editor, the
 // QR code or the actions, then clears the search, then leaves the sheet.
+//
+// While Presentation may be on (Backend.clipboardProtected, docs/parts/shell-quicksettings.md,
+// "Presentation Privacy Curtain") an explanation and Reveal once stand in for all of it. None of
+// the content is made then, so nothing of it is drawn, named for assistive technology or reached
+// by keys; Reveal once has the focus, and the sheet's own Back and Escape still work. A reveal is
+// this page's alone and ends with the opening (PopupContent.qml: when the sheet closes or leaves,
+// before the page fades out) or the protection period (Backend.clipboardProtection). An unsaved
+// edit stays with the page, covered, for the next reveal.
 ColumnLayout {
     id: page
 
@@ -66,11 +74,14 @@ ColumnLayout {
     readonly property Item activeList: activeTab === "snippets" ? snippetsList : list
     readonly property alias list: list
     readonly property alias searchField: search
-    readonly property Item firstFocusItem: mode !== "list" ? modeFocus : (activeCount > 0 ? activeList : search)
+    readonly property Item firstFocusItem: page.covered ? revealButton
+        : (mode !== "list" ? modeFocus : (activeCount > 0 ? activeList : search))
     // "list", "edit" (history text editor), "snippetEdit" (snippet editor), or "qr" (QR code).
     property string mode: "list"
     property string modeUuid: ""
     property string modeText: ""
+    // What the editor shows, so an unsaved edit outlives the editor while the page is covered.
+    property string modeDraft: ""
     property Item modeFocus: null
     property string snippetEditId: ""
     property string snippetEditTitle: ""
@@ -86,6 +97,15 @@ ColumnLayout {
     property bool keyboardMode: false
     // True while Alt is held in list mode so 1..9 quick-pick badges show on rows 1..9.
     property bool altHeld: false
+    // The cover while Presentation may be on. Backend.clipboardProtected is one state for every
+    // bar. A reveal belongs to this page, to one opening (shown: PopupContent.qml calls reset()
+    // when the sheet opens and conceal() when it closes or leaves, before the page fades) and to
+    // one protection period (Backend.clipboardProtection).
+    property bool shown: true
+    // The protection period this page was revealed in; -1 while covered.
+    property int revealPeriod: -1
+    readonly property bool covered: !!page.backend.clipboardProtected
+        && page.revealPeriod !== page.backend.clipboardProtection
 
     spacing: metrics.px(10)
 
@@ -97,6 +117,24 @@ ColumnLayout {
     onModeChanged: {
         if (mode !== "list") {
             altHeld = false;
+        }
+    }
+    onCoveredChanged: {
+        if (!covered) {
+            // The cover's button went with the cover, so a focus still on it goes to what the
+            // sheet shows: after the opening check says Off or a session ends (Reveal once asks
+            // for the same focus itself). A Back button that has the focus was reached on purpose:
+            // it keeps it. A turn later, when what the sheet shows is enabled again.
+            if (shown) {
+                Qt.callLater(refocusAfterLoad);
+            }
+            return;
+        }
+        modeFocus = null;
+        search.text = "";
+        // A hidden list or field that kept the focus would still get keys: the cover's button has it.
+        if (shown) {
+            revealButton.forceActiveFocus(Qt.TabFocusReason);
         }
     }
     onTabModelChanged: Qt.callLater(syncTabBar)
@@ -225,6 +263,7 @@ ColumnLayout {
         }
         modeUuid = String(item.model.uuid);
         modeText = item.display;
+        modeDraft = item.display;
         expandedUuid = "";
         expandedSnippetId = "";
         altHeld = false;
@@ -331,6 +370,7 @@ ColumnLayout {
         mode = "list";
         modeUuid = "";
         modeText = "";
+        modeDraft = "";
         modeFocus = null;
         snippetEditId = "";
         snippetEditTitle = "";
@@ -339,7 +379,7 @@ ColumnLayout {
         snippetEditError = "";
         altHeld = false;
         // After the editor or the QR code is gone (it had the focus).
-        Qt.callLater(() => page.firstFocusItem.forceActiveFocus(Qt.TabFocusReason));
+        Qt.callLater(() => refocus());
     }
     function focusList(): void {
         if (activeTab === "snippets") {
@@ -361,7 +401,7 @@ ColumnLayout {
         list.forceActiveFocus(Qt.TabFocusReason);
     }
     function handleQuickPick(event): bool {
-        if (page.mode !== "list") {
+        if (page.mode !== "list" || page.covered) {
             return false;
         }
         const idx = Clip.quickPickIndex(event.key, event.modifiers, page.activeCount,
@@ -383,6 +423,7 @@ ColumnLayout {
         mode = "list";
         modeUuid = "";
         modeText = "";
+        modeDraft = "";
         modeFocus = null;
         snippetEditId = "";
         snippetEditTitle = "";
@@ -394,6 +435,9 @@ ColumnLayout {
         actionIndex = 0;
         keyboardMode = false;
         altHeld = false;
+        // Every opening starts covered.
+        shown = true;
+        revealPeriod = -1;
         selectTab("all");
         search.text = "";
         search.cursorPosition = 0;
@@ -406,6 +450,43 @@ ColumnLayout {
             snippetsList.positionViewAtBeginning();
         }
     }
+    // Reveal once: the content shows until this opening ends or another protection period begins.
+    // A sheet that is leaving takes none, also not from its fading view.
+    function revealOnce(): void {
+        if (!covered || !shown) {
+            return;
+        }
+        revealPeriod = page.backend.clipboardProtection;
+        // The list, or the editor or QR code that was open, takes the focus back once it is back.
+        Qt.callLater(() => refocus());
+    }
+    // Gives the focus to what the page shows first, once the items of this turn exist. A sheet
+    // that left in the meantime leaves the focus to the page that follows it.
+    function refocus(): void {
+        if (shown && page.firstFocusItem) {
+            page.firstFocusItem.forceActiveFocus(Qt.TabFocusReason);
+        }
+    }
+    // Ending Presentation can also reload an editor or QR code. Check at delivery time so a
+    // queued loader callback cannot take the keyboard away from Back.
+    function refocusAfterLoad(): void {
+        if (!header.backButton.activeFocus) {
+            refocus();
+        }
+    }
+    // Ends the reveal: the sheet is closing or leaving this page (PopupContent.qml).
+    function conceal(): void {
+        shown = false;
+        revealPeriod = -1;
+    }
+    // Covered content takes no keys, also from a hidden list or field that kept the focus.
+    function drops(event): bool {
+        if (!covered) {
+            return false;
+        }
+        event.accepted = false;
+        return true;
+    }
     // Typing on the list goes to the search field.
     function typeToSearch(text: string): void {
         search.text += text;
@@ -414,6 +495,9 @@ ColumnLayout {
     }
 
     Keys.onPressed: event => {
+        if (page.drops(event)) {
+            return;
+        }
         if (event.key === Qt.Key_Alt) {
             if (page.mode === "list") {
                 page.altHeld = true;
@@ -434,8 +518,12 @@ ColumnLayout {
         event.accepted = false;
     }
     // Escape: the editor, snippet editor or QR code back to the list, then an open action row,
-    // then the search; otherwise the sheet's own Escape (PopupContent: back or close).
+    // then the search; otherwise the sheet's own Escape (PopupContent: back or close). Covered,
+    // it is the sheet's own at once: the sheet leaves, and the unsaved edit stays as it is.
     Keys.onEscapePressed: event => {
+        if (page.drops(event)) {
+            return;
+        }
         if (mode !== "list") {
             closeMode();
         } else if (expandedUuid !== "" || expandedSnippetId !== "") {
@@ -683,15 +771,18 @@ ColumnLayout {
         Layout.fillWidth: true
         pal: page.pal
         metrics: page.metrics
-        title: page.mode === "edit" ? i18nc("@title", "Edit entry")
+        // Covered, the sheet is the sheet of the list, whatever it held before.
+        title: page.covered ? i18nc("@title", "Clipboard")
+             : page.mode === "edit" ? i18nc("@title", "Edit entry")
              : page.mode === "snippetEdit" ? (page.snippetEditId !== "" ? i18nc("@title", "Edit snippet") : i18nc("@title", "New snippet"))
              : page.mode === "qr" ? i18nc("@title", "QR code")
              : i18nc("@title", "Clipboard")
-        onBack: page.mode !== "list" ? page.closeMode() : page.back()
+        onBack: page.mode !== "list" && !page.covered ? page.closeMode() : page.back()
 
         IconButton {
             objectName: "clipboardCopyText"
-            visible: page.mode === "list"
+            visible: page.mode === "list" && !page.covered
+            enabled: !page.covered
             pal: page.pal
             size: 32
             iconSize: 16
@@ -702,7 +793,8 @@ ColumnLayout {
         }
         IconButton {
             objectName: "clipboardEmoji"
-            visible: page.mode === "list"
+            visible: page.mode === "list" && !page.covered
+            enabled: !page.covered
             pal: page.pal
             size: 32
             iconSize: 16
@@ -713,7 +805,8 @@ ColumnLayout {
         }
         TextButton {
             objectName: "snippetNew"
-            visible: page.mode === "list" && page.activeTab === "snippets"
+            visible: page.mode === "list" && !page.covered && page.activeTab === "snippets"
+            enabled: !page.covered
             pal: page.pal
             metrics: page.metrics
             radius: height / 2
@@ -728,8 +821,9 @@ ColumnLayout {
         }
         TextButton {
             objectName: "clipboardClear"
-            visible: page.mode === "list" && page.activeTab !== "snippets"
+            visible: page.mode === "list" && !page.covered && page.activeTab !== "snippets"
                 && page.service !== null && page.service.sourceCount > page.service.starredCount
+            enabled: !page.covered
             pal: page.pal
             metrics: page.metrics
             radius: height / 2
@@ -750,7 +844,8 @@ ColumnLayout {
         objectName: "clipboardSearch"
         Layout.fillWidth: true
         Layout.preferredHeight: page.pal.touch ? Math.max(44, implicitHeight) : implicitHeight
-        visible: page.mode === "list"
+        visible: page.mode === "list" && !page.covered
+        enabled: !page.covered
         placeholderText: page.activeTab === "snippets"
             ? i18nc("@info:placeholder", "Search snippets")
             : i18nc("@info:placeholder", "Search the clipboard")
@@ -758,6 +853,9 @@ ColumnLayout {
             ? i18nc("@label:textbox", "Search snippets")
             : i18nc("@label:textbox", "Search the clipboard")
         Keys.onPressed: event => {
+            if (page.drops(event)) {
+                return;
+            }
             if (event.key === Qt.Key_Alt) {
                 page.altHeld = true;
                 event.accepted = false;
@@ -776,11 +874,17 @@ ColumnLayout {
             event.accepted = false;
         }
         Keys.onDownPressed: event => {
+            if (page.drops(event)) {
+                return;
+            }
             page.keyboardMode = true;
             page.focusList();
             event.accepted = true;
         }
         Keys.onReturnPressed: event => {
+            if (page.drops(event)) {
+                return;
+            }
             if (page.activeTab === "snippets") {
                 page.chooseSnippet(Math.max(0, snippetsList.currentIndex));
             } else {
@@ -810,8 +914,10 @@ ColumnLayout {
         id: tabs
         objectName: "clipboardTabs"
         Layout.fillWidth: true
-        visible: page.mode === "list"
-        readonly property bool hasStarred: page.service !== null && page.service.starredCount > 0
+        visible: page.mode === "list" && !page.covered
+        enabled: !page.covered
+        // The Starred tab says that something is starred, so it is not there while covered.
+        readonly property bool hasStarred: page.service !== null && !page.covered && page.service.starredCount > 0
         property var starredTabItem: null
         // The bar gives its buttons its content height: 44 px tabs in touch mode.
         contentHeight: page.pal.touch ? 44 : Math.max(allTab.implicitHeight, snippetsTab.implicitHeight)
@@ -840,7 +946,7 @@ ColumnLayout {
             }
         }
         onCurrentIndexChanged: {
-            if (!tabs.activeFocus) {
+            if (!tabs.activeFocus || page.covered) {
                 return;
             }
             const entry = page.tabModel[currentIndex];
@@ -874,6 +980,7 @@ ColumnLayout {
         Layout.preferredHeight: Math.min(contentHeight, page.listMaxHeight)
         Layout.minimumHeight: count > 0 ? Math.min(contentHeight, page.metrics.px(120)) : 0
         visible: page.mode === "list" && page.activeTab !== "snippets" && count > 0
+        enabled: !page.covered
         clip: true
         spacing: page.metrics.px(2)
         interactive: contentHeight > height
@@ -882,7 +989,9 @@ ColumnLayout {
         keyNavigationEnabled: false
         activeFocusOnTab: true
         currentIndex: 0
-        model: page.service ? page.service.model : null
+        // Covered, there are no rows: nothing of the history is made, so nothing of it is drawn
+        // or named for assistive technology.
+        model: page.service && !page.covered ? page.service.model : null
         Accessible.role: Accessible.List
         Accessible.name: i18nc("@label", "Clipboard history")
 
@@ -891,7 +1000,7 @@ ColumnLayout {
             if (count > 0 && (currentIndex < 0 || currentIndex >= count)) {
                 currentIndex = currentIndex < 0 ? 0 : count - 1;
             }
-            if (count === 0 && activeFocus) {
+            if (count === 0 && activeFocus && !page.covered) {
                 search.forceActiveFocus(Qt.TabFocusReason);
             }
         }
@@ -903,6 +1012,9 @@ ColumnLayout {
             event.accepted = false;
         }
         Keys.onPressed: event => {
+            if (page.drops(event)) {
+                return;
+            }
             if (event.key === Qt.Key_Alt) {
                 page.altHeld = true;
                 event.accepted = false;
@@ -1048,6 +1160,7 @@ ColumnLayout {
         Layout.preferredHeight: Math.min(contentHeight, page.listMaxHeight)
         Layout.minimumHeight: count > 0 ? Math.min(contentHeight, page.metrics.px(120)) : 0
         visible: page.mode === "list" && page.activeTab === "snippets" && count > 0
+        enabled: !page.covered
         clip: true
         spacing: page.metrics.px(2)
         interactive: contentHeight > height
@@ -1056,7 +1169,7 @@ ColumnLayout {
         keyNavigationEnabled: false
         activeFocusOnTab: true
         currentIndex: 0
-        model: page.filteredSnippets
+        model: page.covered ? undefined : page.filteredSnippets
         Accessible.role: Accessible.List
         Accessible.name: i18nc("@label", "Snippets")
 
@@ -1065,7 +1178,7 @@ ColumnLayout {
             if (count > 0 && (currentIndex < 0 || currentIndex >= count)) {
                 currentIndex = currentIndex < 0 ? 0 : count - 1;
             }
-            if (count === 0 && activeFocus) {
+            if (count === 0 && activeFocus && !page.covered) {
                 search.forceActiveFocus(Qt.TabFocusReason);
             }
         }
@@ -1077,6 +1190,9 @@ ColumnLayout {
             event.accepted = false;
         }
         Keys.onPressed: event => {
+            if (page.drops(event)) {
+                return;
+            }
             if (event.key === Qt.Key_Alt) {
                 page.altHeld = true;
                 event.accepted = false;
@@ -1198,7 +1314,7 @@ ColumnLayout {
         Layout.fillWidth: true
         Layout.fillHeight: true
         Layout.minimumHeight: page.metrics.px(64)
-        visible: page.mode === "list" && !list.visible && !snippetsList.visible
+        visible: page.mode === "list" && !page.covered && !list.visible && !snippetsList.visible
         pal: page.pal
         metrics: page.metrics
         horizontalAlignment: Text.AlignHCenter
@@ -1213,15 +1329,16 @@ ColumnLayout {
     }
 
     // ---------------------------------------------------------------- editor
+    // Covered, the editor is not made: the draft stays with the page (modeDraft) for the reveal.
     Loader {
         Layout.fillWidth: true
         Layout.fillHeight: true
         Layout.preferredHeight: page.metrics.px(200)
-        active: page.mode === "edit"
+        active: page.mode === "edit" && !page.covered
         visible: active
         onLoaded: {
             page.modeFocus = item.textArea;
-            Qt.callLater(() => page.modeFocus && page.modeFocus.forceActiveFocus(Qt.TabFocusReason));
+            Qt.callLater(page.refocusAfterLoad);
         }
         sourceComponent: ColumnLayout {
             id: editView
@@ -1239,11 +1356,12 @@ ColumnLayout {
                 QQC2.TextArea {
                     id: editor
                     objectName: "clipboardEditor"
-                    text: page.modeText
+                    text: page.modeDraft
                     wrapMode: TextEdit.Wrap
                     textFormat: TextEdit.PlainText
                     Accessible.name: i18nc("@label:textbox", "Entry text")
                     Component.onCompleted: cursorPosition = text.length
+                    onTextEdited: page.modeDraft = text
                     // Enter saves as in the stock widget's editor; Shift+Enter starts a new line.
                     Keys.onPressed: event => {
                         if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter) && !(event.modifiers & Qt.ShiftModifier)) {
@@ -1284,16 +1402,17 @@ ColumnLayout {
     }
 
     // ---------------------------------------------------------------- snippet editor
+    // The fields write each edit back to the page, so an unsaved snippet outlives a cover.
     Loader {
         id: snippetEditLoader
         Layout.fillWidth: true
         Layout.fillHeight: true
         Layout.preferredHeight: page.metrics.px(290)
-        active: page.mode === "snippetEdit"
+        active: page.mode === "snippetEdit" && !page.covered
         visible: active
         onLoaded: {
             page.modeFocus = item.titleField;
-            Qt.callLater(() => page.modeFocus && page.modeFocus.forceActiveFocus(Qt.TabFocusReason));
+            Qt.callLater(page.refocusAfterLoad);
         }
         sourceComponent: ColumnLayout {
             id: snippetForm
@@ -1327,6 +1446,7 @@ ColumnLayout {
                 maximumLength: Snippets.MAX_TITLE
                 placeholderText: i18nc("@info:placeholder", "Title (optional)")
                 Accessible.name: i18nc("@label:textbox", "Snippet title")
+                onTextEdited: page.snippetEditTitle = text
                 Keys.onReturnPressed: event => {
                     snippetTagsField.forceActiveFocus(Qt.TabFocusReason);
                     event.accepted = true;
@@ -1341,6 +1461,7 @@ ColumnLayout {
                 text: page.snippetEditTags
                 placeholderText: i18nc("@info:placeholder", "Tags (comma-separated, optional)")
                 Accessible.name: i18nc("@label:textbox", "Snippet tags")
+                onTextEdited: page.snippetEditTags = text
                 Keys.onReturnPressed: event => {
                     snippetBodyField.forceActiveFocus(Qt.TabFocusReason);
                     event.accepted = true;
@@ -1361,6 +1482,7 @@ ColumnLayout {
                     Accessible.name: i18nc("@label:textbox", "Snippet text")
                     Component.onCompleted: cursorPosition = text.length
                     onTextChanged: page.snippetEditError = ""
+                    onTextEdited: page.snippetEditBody = text
                     // Ctrl+Enter saves; plain Enter starts a new line for multi-line snippets.
                     Keys.onPressed: event => {
                         if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter)
@@ -1427,18 +1549,26 @@ ColumnLayout {
     // ClipboardQrView.qml needs Prison's QML module; without it the Loader fails and a note says so.
     Loader {
         id: qrLoader
+        objectName: "clipboardQrLoader"
         Layout.fillWidth: true
         Layout.fillHeight: true
         Layout.preferredHeight: page.metrics.px(280)
-        active: page.mode === "qr"
+        active: page.mode === "qr" && !page.covered
         visible: active
         source: "ClipboardQrView.qml"
+        // Without the module there is no QR view to focus: the page shows its back button first.
+        onStatusChanged: {
+            if (status === Loader.Error) {
+                page.modeFocus = header.backButton;
+                Qt.callLater(page.refocusAfterLoad);
+            }
+        }
         onLoaded: {
             item.pal = Qt.binding(() => page.pal);
             item.metrics = Qt.binding(() => page.metrics);
             item.text = Qt.binding(() => page.modeText);
             page.modeFocus = item;
-            Qt.callLater(() => page.modeFocus && page.modeFocus.forceActiveFocus(Qt.TabFocusReason));
+            Qt.callLater(page.refocusAfterLoad);
         }
         FText {
             anchors.fill: parent
@@ -1452,17 +1582,77 @@ ColumnLayout {
         }
     }
 
+    // ---------------------------------------------------------------- cover
+    // What the sheet shows while covered, in place of everything above it. It names itself for
+    // assistive technology, as the Presentation page's notices do.
+    ColumnLayout {
+        objectName: "clipboardCover"
+        Layout.fillWidth: true
+        visible: page.covered
+        enabled: page.covered
+        spacing: page.metrics.px(10)
+
+        FText {
+            objectName: "clipboardCoverTitle"
+            Layout.fillWidth: true
+            Layout.minimumWidth: 0
+            pal: page.pal
+            metrics: page.metrics
+            font.weight: Font.Bold
+            text: i18nc("@info", "Clipboard history and snippets are hidden while Presentation is on or may be on.")
+            Accessible.role: Accessible.StaticText
+            Accessible.name: text
+            wrapMode: Text.WordWrap
+            elide: Text.ElideNone
+        }
+        FText {
+            objectName: "clipboardCoverNote"
+            Layout.fillWidth: true
+            Layout.minimumWidth: 0
+            pal: page.pal
+            metrics: page.metrics
+            px: 11.5
+            color: page.pal.secondary
+            text: i18nc("@info", "Reveal once shows them until this sheet closes or a new Presentation session starts. Other apps and clipboard tools are not covered.")
+            Accessible.role: Accessible.StaticText
+            Accessible.name: text
+            wrapMode: Text.WordWrap
+            elide: Text.ElideNone
+        }
+        RowLayout {
+            Layout.fillWidth: true
+            Item {
+                Layout.fillWidth: true
+            }
+            TextButton {
+                id: revealButton
+                objectName: "clipboardReveal"
+                Layout.minimumWidth: 0
+                Layout.maximumWidth: page.width
+                pal: page.pal
+                metrics: page.metrics
+                primary: true
+                radius: height / 2
+                // 44 px targets in touch mode (ADAPTIVE 5.3), as the editor's Save.
+                implicitHeight: page.pal.touch ? 44 : page.metrics.px(32)
+                sidePadding: page.metrics.px(14)
+                text: i18nc("@action:button", "Reveal once")
+                onClicked: page.revealOnce()
+            }
+        }
+    }
+
     // ---------------------------------------------------------------- footer
     Rectangle {
         Layout.fillWidth: true
         Layout.preferredHeight: page.metrics.hairline
-        visible: page.mode === "list"
+        visible: page.mode === "list" && !page.covered
         color: page.pal.overlay(0.08)
     }
     RowLayout {
         id: footer
         Layout.fillWidth: true
-        visible: page.mode === "list"
+        visible: page.mode === "list" && !page.covered
         spacing: page.metrics.px(8)
         Item {
             Layout.fillWidth: true
@@ -1472,6 +1662,9 @@ ColumnLayout {
             Layout.maximumWidth: page.width
             pal: page.pal
             metrics: page.metrics
+            // Disabled on the button itself: a disabled parent does not keep an item from taking
+            // the focus (Qt 6.12.1).
+            enabled: !page.covered
             implicitHeight: page.pal.touch ? 44 : page.metrics.px(32)
             radius: height / 2
             sidePadding: page.metrics.px(14)

@@ -97,8 +97,13 @@ FocusScope {
     // True while an outgoing Drag.Automatic session started from this shelf is active.
     // DropAreas on the pocket and top-bar chip reject self-drops while this is true.
     property bool draggingOut: false
+    property Item pickerButton: null
+    readonly property bool picking: pickerButton !== null
+    readonly property bool canPick: !busy && !draggingOut && !dragHovering && !picking
 
     signal closeRequested()
+    signal filesChosen(var urls)
+    signal pickerFailed()
     signal clearAllRequested()
     signal removeItemRequested(string path)
     signal removeItemsRequested(var paths)
@@ -115,6 +120,8 @@ FocusScope {
         dark: content.dark
     }
 
+    readonly property color surfaceColor: dark ? Qt.rgba(22 / 255, 27 / 255, 44 / 255, 0.94)
+                                               : Qt.rgba(246 / 255, 248 / 255, 253 / 255, 0.96)
     readonly property color ink: dark ? "#e8ebf4" : "#141827"
     readonly property color secondaryInk: dark ? "#a3abc2" : "#454d63"
     readonly property color dangerInk: dark ? "#ff8a8f" : "#b3262e"
@@ -141,6 +148,76 @@ FocusScope {
     Accessible.name: i18nc("@title", "Drag Shelf")
 
     Keys.onEscapePressed: content.closeRequested()
+
+    function focusPicker(): void {
+        if (canPick) {
+            addFiles.forceActiveFocus(Qt.ShortcutFocusReason);
+        }
+    }
+
+    function revealFocus(button: Item): void {
+        if (!bodyScroller.interactive) {
+            return;
+        }
+        for (let p = button.parent; p && p !== content; p = p.parent) {
+            if (p === bodyCol) {
+                const y = button.mapToItem(bodyCol, 0, 0).y;
+                // Leave room for the two-pixel focus ring.
+                if (y - 2 < bodyScroller.contentY) {
+                    bodyScroller.contentY = Math.max(0, y - 2);
+                } else if (y + button.height + 2 > bodyScroller.contentY + bodyScroller.height) {
+                    bodyScroller.contentY = y + button.height + 2 - bodyScroller.height;
+                }
+                return;
+            }
+        }
+    }
+
+    function finishPicking(urls: var): void {
+        const button = pickerButton;
+        if (!button) {
+            return;
+        }
+        pickerButton = null;
+        if (urls.length) {
+            filesChosen(urls);
+        }
+        Qt.callLater(() => {
+            if (button && button.visible && button.enabled && content.Window.window?.visible) {
+                content.Window.window.requestActivate();
+                button.forceActiveFocus(Qt.TabFocusReason);
+            }
+        });
+    }
+
+    Loader {
+        id: pickerLoader
+        active: content.picking
+        source: "ShelfPicker.qml"
+        function failed(): void {
+            // A synchronous load can fail while the picking binding is still evaluating.
+            Qt.callLater(() => {
+                if (content.picking) {
+                    content.pickerFailed();
+                    content.finishPicking([]);
+                }
+            });
+        }
+        onLoaded: {
+            if (!item.open(content.pickerButton === addFolder)) {
+                failed();
+            }
+        }
+        onStatusChanged: {
+            if (status === Loader.Error) {
+                failed();
+            }
+        }
+    }
+    Connections {
+        target: pickerLoader.item
+        function onFinished(urls) { content.finishPicking(urls); }
+    }
 
     // Shared drag-out completion path for both Drag All and per-item drag handles.
     function finishDragOut(paths: var, dropAction: int): void {
@@ -225,6 +302,7 @@ FocusScope {
         }
 
         activeFocusOnTab: visible && enabled
+        onActiveFocusChanged: if (activeFocus) content.revealFocus(btn)
         Accessible.role: Accessible.Button
         Accessible.name: btn.accessibleName.length > 0 ? btn.accessibleName : btn.label
         Accessible.onPressAction: if (btn.enabled) btn.clicked()
@@ -302,6 +380,7 @@ FocusScope {
         }
 
         activeFocusOnTab: visible && enabled
+        onActiveFocusChanged: if (activeFocus) content.revealFocus(iconBtn)
         Accessible.role: Accessible.Button
         Accessible.name: iconBtn.accessibleName
         Accessible.onPressAction: iconBtn.clicked()
@@ -339,10 +418,12 @@ FocusScope {
     ColumnLayout {
         id: mainColumn
         width: content.width
+        height: content.height
         spacing: content.metrics.px(10)
 
         // Exact height of non-scrolling siblings + ColumnLayout gaps when items are staged.
         readonly property real fixedSectionsHeight: headerRow.implicitHeight
+            + pickerRow.implicitHeight + mainColumn.spacing
             + (statusBanner.visible ? statusBanner.implicitHeight + mainColumn.spacing : 0)
             + dragAllHandle.implicitHeight
             + quickActionsRow.implicitHeight
@@ -413,6 +494,38 @@ FocusScope {
             }
         }
 
+        GridLayout {
+            id: pickerRow
+            Layout.fillWidth: true
+            columns: addFiles.implicitWidth + addFolder.implicitWidth + columnSpacing <= width ? 2 : 1
+            columnSpacing: content.metrics.px(8)
+            rowSpacing: columnSpacing
+
+            ShelfPillButton {
+                id: addFiles
+                objectName: "addFilesButton"
+                Layout.fillWidth: true
+                Layout.minimumHeight: 44
+                accentStyle: true
+                iconName: "document-open-symbolic"
+                label: i18nc("@action:button", "Add files…")
+                accessibleName: i18nc("@action:button", "Add files to Drag Shelf")
+                buttonEnabled: content.canPick
+                onClicked: if (content.canPick) content.pickerButton = addFiles
+            }
+            ShelfPillButton {
+                id: addFolder
+                objectName: "addFolderButton"
+                Layout.fillWidth: true
+                Layout.minimumHeight: 44
+                iconName: "folder-open-symbolic"
+                label: i18nc("@action:button", "Add folder…")
+                accessibleName: i18nc("@action:button", "Add folder to Drag Shelf")
+                buttonEnabled: content.canPick
+                onClicked: if (content.canPick) content.pickerButton = addFolder
+            }
+        }
+
         // ---- Inline status / error feedback ----
         Rectangle {
             id: statusBanner
@@ -452,6 +565,7 @@ FocusScope {
             visible: !content.hasItems
             implicitHeight: Math.max(content.metrics.px(116), emptyCol.implicitHeight + content.metrics.px(24))
             Layout.fillWidth: true
+            Layout.fillHeight: true
             Layout.preferredHeight: implicitHeight
             radius: 12
             color: content.dragHovering ? accent.soft(0.18) : content.rowFill
@@ -484,7 +598,7 @@ FocusScope {
                     horizontalAlignment: Text.AlignHCenter
                     text: content.dragHovering
                         ? i18nc("@info:placeholder", "Release to stage files")
-                        : i18nc("@info:placeholder", "Drop files here to stage")
+                        : i18nc("@info:placeholder", "Or drop files and folders here")
                     color: content.ink
                     font.family: content.metrics.family
                     font.weight: Font.Bold
@@ -494,7 +608,7 @@ FocusScope {
                     Layout.fillWidth: true
                     horizontalAlignment: Text.AlignHCenter
                     wrapMode: Text.Wrap
-                    text: i18nc("@info:placeholder", "Drag files back out to any app, create a ZIP, or send with one click.")
+                    text: i18nc("@info:placeholder", "Collect items from different folders, then copy their paths or create a ZIP.")
                     color: content.secondaryInk
                     font.family: content.metrics.family
                     font.pixelSize: content.metrics.font(11.5)
@@ -577,6 +691,7 @@ FocusScope {
             id: bodyScroller
             visible: content.hasItems
             Layout.fillWidth: true
+            Layout.fillHeight: true
             Layout.preferredHeight: Math.min(
                 bodyCol.implicitHeight,
                 Math.max(0, content.maxHeight - mainColumn.fixedSectionsHeight)

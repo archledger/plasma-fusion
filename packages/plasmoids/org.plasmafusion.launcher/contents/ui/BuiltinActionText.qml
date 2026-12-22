@@ -28,6 +28,10 @@ QtObject {
             "title": i18nc("@action:button launcher quick action", "Toggle Keep Awake"),
             "description": i18nc("@info launcher quick action description", "Prevent screen sleep and locking"),
         },
+        "next-favorite-output": {
+            "title": i18nc("@action:button launcher quick action", "Next Favorite Output"),
+            "description": i18nc("@info launcher quick action description", "Switch to the next connected audio output you starred"),
+        },
         "open-clipboard": {
             "title": i18nc("@action:button launcher quick action", "Open Clipboard & Snippets"),
             "description": i18nc("@info launcher quick action description", "Search clipboard history and saved snippets"),
@@ -63,6 +67,14 @@ QtObject {
         "lock-screen": {
             "title": i18nc("@action:button launcher quick action", "Lock Screen"),
             "description": i18nc("@info launcher quick action description", "Lock this session immediately"),
+        },
+        // Not a Quick Action: the row after each saved workspace set's Open row (commands.js
+        // workspaceReviewItem). The title keeps %1 for the set's name, which commands.js puts in:
+        // the argument "%1" puts the placeholder back (KI18n marks a placeholder without one).
+        "workspace-review": {
+            "title": i18nc("@action:button launcher row, %1 is a saved workspace set's name", "Review and Retry: %1", "%1"),
+            "description": i18nc("@info launcher row description",
+                                 "See where each app is first; nothing changes until you choose"),
         },
     })
 

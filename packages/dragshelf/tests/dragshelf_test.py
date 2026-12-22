@@ -1058,6 +1058,28 @@ sys.exit(1)
             },
         )
 
+    def test_disconnected_media_stops_the_entire_batch_before_sharing(self) -> None:
+        env = self._base_env()
+        first = self.files_dir / "first.txt"
+        first.touch()
+        media = self.files_dir / "media"
+        media.mkdir()
+        second = media / "second.txt"
+        second.touch()
+        paths = [str(first), str(second)]
+        inspected = run_cli(["inspect", "--", *paths], env)
+        self.assertEqual([item["path"] for item in parse_ascii_json(inspected.stdout)["items"]], paths)
+        media.rename(self.files_dir / "disconnected")
+        called = self.root / "called"
+        for tool in ("kdeconnect-cli", "localsend-cli"):
+            make_executable(self.bin_dir / tool, f"#!{sys.executable}\nopen({str(called)!r}, 'w').close()\n")
+        for args in (["send-kdeconnect", "phone"], ["send-localsend", "--to", "phone"]):
+            with self.subTest(command=args[0]):
+                result = run_cli([*args, "--", *paths], env)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(parse_ascii_json(result.stdout)["code"], "not_found")
+                self.assertFalse(called.exists())
+
     def test_send_kdeconnect_validates_device_id_files_and_invokes_per_file(self) -> None:
         f1 = self.files_dir / "photo.png"
         f2 = self.files_dir / "doc.pdf"

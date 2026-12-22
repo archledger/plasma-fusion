@@ -22,7 +22,7 @@ Status: new in the release after 0.5.0. Last edited 2026-10-16.
 | `packages/plasmoids/org.plasmafusion.livechips/metadata.json` | Plasma/Applet metadata (with `ConfigGeneral.qml` settings page) |
 | `.../contents/ui/main.qml` | the sources, the chips (compact representation), the panel (full representation), hidden when nothing is in use |
 | `.../contents/ui/ConfigGeneral.qml` | widget configuration page (`alwaysShowIsland`) |
-| `.../contents/ui/ChipRow.qml` | the chips in the bar: Keep awake, a recording, the privacy capsule, paired-phone battery |
+| `.../contents/ui/ChipRow.qml` | the chips in the bar: Quiet Session, Keep awake, a recording, the privacy capsule, paired-phone battery |
 | `.../contents/ui/InUsePanel.qml` | the panel: a row for each app or login, interactive Mute / Focus / Close / Stop sharing / End / SSH details & Disconnect, Application permissions |
 | `.../contents/ui/LineIcon.qml` | the board's 24-unit line glyphs (the pen menu's component) |
 | `.../contents/ui/Island.qml` | the island (board Island.dc.html): its window, its black shape and bubble, compact, opened and full-screen (when top bar auto-hides or `alwaysShowIsland` is enabled) |
@@ -36,7 +36,7 @@ Status: new in the release after 0.5.0. Last edited 2026-10-16.
 | `.../contents/ui/sources/PhoneBattery.qml` | paired-phone battery via Solid/UPower `BatteryControlModel` plus passive `DBusServiceWatcher` on `org.kde.kdeconnect` with zero `kdeconnectd` activation (a Loader: optional) |
 | `.../contents/ui/sources/StatusItems.qml` | the portal's and Spectacle's status items over D-Bus, their End and Activate |
 | `.../contents/ui/sources/RemoteLogins.qml` | systemd-logind's remote sessions (system bus) with session metadata and Disconnect |
-| `.../contents/ui/sources/KeepAwake.qml` | quick settings' timed Keep awake, read from its widget in the same bar |
+| `.../contents/ui/sources/KeepAwake.qml` | Keep awake and Quiet Session, read from Quick Settings in the same bar |
 | `.../contents/ui/sources/Exec.qml` | runs `pw-dump`, `plasma-fusion-v4l2-readers`, and confirmed camera/SSH actions (the executable engine; quick settings' Exec) |
 | `packages/livechips-v4l2/plasma-fusion-v4l2-readers` | pure-Python `/proc/<pid>/fd/*` `readlink`-only V4L2 camera reader scanner (never opens `/dev/video*`; tests in `packages/livechips-v4l2/tests/v4l2_readers_test.py`) |
 | `tools/build.d/68-livechips-v4l2.sh` | compiles, unit-tests, and stages `plasma-fusion-v4l2-readers` (`0755`) into `.local/libexec/plasma-fusion/` |
@@ -59,6 +59,7 @@ Status: new in the release after 0.5.0. Last edited 2026-10-16.
 | SSH | systemd-logind: sessions with `Remote=yes` (any user) that are not closing; `sshd` and `tailscaled` read as SSH, others as a remote login | ForegroundLink | none |
 | Recording | Spectacle's recording item, known by its tooltip title ("Spectacle is Recording", or "Spectacle is Recording with Sound" when Spectacle 6.8 records sound; its id is Spectacle's translated name); the time is Spectacle's own (`KFormat`, `0:42`); while it renders, no chip | ForegroundNegative on its tint | the round button: Activate (Spectacle's `finishRecording`) |
 | Keep awake | quick settings in the same bar: its widget's `keepAwakeUntil` (a timed Keep awake's end, else 0); "until turned off" has no chip (the status pill shows its cup) | text colour | a click opens quick settings on its Keep awake page (`openRequest` `keepawake`, with that widget's output) |
+| Quiet Session | the same widget's `quietSession`: time left, paused status or **Quiet** for an untimed session | text colour | opens **Pause**, **Resume** and **End** in Quick Settings (`openRequest` `quiet-session`, on this screen) |
 
 A status item is read again on each of its signals (Spectacle's tooltip changes every second). A
 reply that comes after its item unregistered is dropped (`chips.js` `readStarted()`: a token per
@@ -74,7 +75,7 @@ as long as both use the same translation.
 
 The privacy kinds share one capsule, left to right remote control, screen sharing, camera,
 microphone, SSH (the most serious first); one kind tints the capsule with its badge tint, several
-share a neutral one. Then the recording chip and, leftmost, Keep awake. Sizes (board): chips 22 px
+share a neutral one. The recording, Keep awake and Quiet Session chips sit to their left. Sizes (board): chips 22 px
 high, radius 11, 6 px apart, glyphs 14 px, figures in Space Grotesk 600 12 px; the panel is the
 Popups board's (360 px with its frame, rows 48 px, radius 12, 30 px badges, 28 px buttons). Every
 size that holds text goes through FusionMetrics (the user's text scale). The badge tints are the
@@ -83,7 +84,7 @@ ForegroundLink, #2359c4, is a little darker than the board's #2f6fdf: the scheme
 
 The panel opens from the capsule (a click, or the widget's shortcut if the user gives it one) and
 closes when nothing is left in it; on hover it shows as the capsule's interactive tooltip. From the
-keyboard, Tab reaches the Keep awake chip, the recording's stop button and the capsule, and Space or
+keyboard, Tab reaches Quiet Session, Keep awake, the recording's stop button and the capsule. Space or
 Return runs each, as the panel's buttons. Application permissions (System Settings, `kcm_app-permissions`)
 shows only where flatpak-kcm installed it.
 
@@ -217,8 +218,8 @@ line over dark content. iPhone shows the camera's and microphone's dots inside i
   bar hides. Off, in tablet posture (the bar always shows) and with nothing going on: no island.
   Its own sources (the music, the full-screen window) load only while the bar is hidden, so nothing
   runs for them with the switch off (the default).
-- **What** (`Chips.island()`): the privacy kinds always first, then a screen recording, a Keep awake
-  timer and the music playing; the first two show, the second in the bubble. In a full-screen window
+- **What** (`Chips.island()`): the privacy kinds always first, then a screen recording, Quiet Session,
+  Keep awake, music and phone battery. The first two show, the second in the bubble. In a full-screen window
   (`sources/FullScreen.qml`) only the privacy kinds, as 6 px dots in a 14 px capsule; the pointer on
   them shows the compact island (until the pointer leaves or full screen ends). A screen is full
   screen while its last activated window that is not minimized is (`Chips.fullScreenOf()`, the task

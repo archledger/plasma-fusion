@@ -53,6 +53,14 @@ Item {
     // view (review 4253488189).
     function syncPage(): void {
         const name = content.backend.page;
+        // Leaving the clipboard sheet ends its reveal now, before the page fades out: nothing of
+        // what it showed is drawn, named or reachable on the way out (ClipboardPage.qml).
+        if (name !== "clipboard" && clipboardPage.item) {
+            clipboardPage.item.conceal();
+        }
+        if (name === "quiet-session" && name !== _shownPage) {
+            scroller.contentY = 0;
+        }
         let forceSubStart = false;
         if (name === "clipboard") {
             if (!clipboardPage.active) {
@@ -86,6 +94,15 @@ Item {
         }
         const prev = _shownPage;
         _shownPage = name;
+        if (prev === "clipboard" && name !== "clipboard") {
+            // A focus still in the leaving sheet, or fallen back to its loader, goes to the page
+            // that follows it, unless the sheet's own back or opener gives it first (closePage).
+            Qt.callLater(() => {
+                if (content.focusInside(clipboardPage)) {
+                    content.focusFirst();
+                }
+            });
+        }
         const dir = (name === "main" && prev !== "main") ? -1 : 1;
         const shift = content.metrics.px(14);
         const slot = targetName => targetName === "main" ? 0 : (targetName === "clipboard" ? 1 : 2);
@@ -140,7 +157,8 @@ Item {
     // Focus moves with the page. The focus ring shows only when the page was opened
     // or closed from the keyboard, not after a click.
     function openPage(name: string, opener: Item) {
-        pageOpener = opener;
+        // Opening a session folds the duration choices and can hide the initiating row.
+        pageOpener = name === "quiet-session" ? mainPage.quietReturnTarget : opener;
         const reason = opener && opener.visualFocus ? Qt.TabFocusReason : Qt.OtherFocusReason;
         backend.pageDirect = false;
         backend.page = name;
@@ -154,12 +172,37 @@ Item {
     function closePage(fromKeyboard: bool) {
         const pageItem = content.pageItem;
         const keyboard = fromKeyboard || !!(pageItem && pageItem.firstFocusItem && pageItem.firstFocusItem.visualFocus);
+        // A page opened on its own has no opener: the focus goes to the top of quick settings,
+        // read when this runs, with the page changed. Queued before the page changes, so that it
+        // comes before the change's own focus pass (syncPage), which would reach the same item
+        // first and leave it without the keyboard's ring.
+        const openedFrom = pageOpener;
+        Qt.callLater(() => {
+            const opener = openedFrom || mainPage.firstFocusItem;
+            opener.forceActiveFocus(keyboard ? Qt.TabFocusReason : Qt.OtherFocusReason);
+        });
         backend.page = "main";
         backend.pageDirect = false;
-        // A page opened on its own has no opener: the focus goes to the top of quick settings.
-        const opener = pageOpener || mainPage.firstFocusItem;
-        Qt.callLater(() => opener.forceActiveFocus(keyboard ? Qt.TabFocusReason : Qt.OtherFocusReason));
         pageOpener = null;
+    }
+    // The owner is opening the pop-up on the page backend.page names (main.qml, setPopupOpen).
+    // The kept clipboard sheet starts every opening reset: a page that did not change since the
+    // pop-up closed ran no syncPage, and the reset has to come before the focus that the pop-up's
+    // visibility gives, which follows popupOpen after this. For a page that just changed, syncPage
+    // reset it already, and a second reset changes nothing more.
+    function opening(): void {
+        if (content.backend.page === "clipboard" && clipboardPage.item) {
+            clipboardPage.item.reset();
+        }
+    }
+    // Whether the keyboard focus is in `item` or below it.
+    function focusInside(item: Item): bool {
+        for (let at = content.Window.activeFocusItem; at; at = at.parent) {
+            if (at === item) {
+                return true;
+            }
+        }
+        return false;
     }
     function focusFirst() {
         const pageItem = content.pageItem;
@@ -201,9 +244,32 @@ Item {
             scroller.contentY = Math.min(scroller.contentHeight - scroller.height, bottom - scroller.height + innerBottom);
         }
     }
+    function followFocus(): void {
+        const item = content.Window.window?.activeFocusItem;
+        if (!item || !item.activeFocus || !content.open) {
+            return;
+        }
+        for (let parent = item; parent; parent = parent.parent) {
+            if (parent === column) {
+                content.ensureVisible(item);
+                return;
+            }
+        }
+    }
+    Connections {
+        target: content.Window.window
+        function onActiveFocusItemChanged() {
+            if (scroller.interactive && (content.backend.page === "main" || content.backend.page === "quiet-session")) {
+                Qt.callLater(content.followFocus);
+            }
+        }
+    }
     onOpenChanged: {
         if (open) {
             scroller.contentY = 0;
+        } else if (clipboardPage.item) {
+            // The clipboard sheet's reveal is for one opening (ClipboardPage.qml).
+            clipboardPage.item.conceal();
         }
     }
 
@@ -367,6 +433,8 @@ Item {
                             return audioComponent;
                         case "power":
                             return powerComponent;
+                        case "quiet-session":
+                            return quietComponent;
                         case "profiles":
                             return profilesComponent;
                         case "devices":
@@ -524,6 +592,23 @@ Item {
             metrics: content.metrics
             maxHeight: content.maxContentHeight - content.innerTop - content.innerBottom
             onBack: content.closePage(false)
+        }
+    }
+    Component {
+        id: quietComponent
+        QuietSessionPage {
+            backend: content.backend
+            pal: content.pal
+            metrics: content.metrics
+            onBack: content.closePage(false)
+            onShowDnd: {
+                if (content.backend.dnd.available) {
+                    content.closePage(false);
+                    mainPage.dndChoicesOpen = true;
+                } else {
+                    content.backend.dnd.openSettings();
+                }
+            }
         }
     }
     Component {

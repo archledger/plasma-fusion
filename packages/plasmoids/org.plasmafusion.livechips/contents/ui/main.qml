@@ -182,7 +182,8 @@ PlasmoidItem {
         "ssh": remoteLogins.inUse
     })
     readonly property bool hasPanelContent: capsule.kinds.length > 0 || phoneBatteries.length > 0
-    readonly property bool anything: hasPanelContent || statusItems.recording !== null || keepAwake.inUse
+    readonly property bool quietShown: keepAwake.quietText !== ""
+    readonly property bool anything: hasPanelContent || statusItems.recording !== null || keepAwake.inUse || quietShown
     readonly property bool dark: Kirigami.ColorUtils.brightnessForColor(Kirigami.Theme.backgroundColor) === Kirigami.ColorUtils.Dark
     readonly property rect screenGeometry: Plasmoid.containment ? Plasmoid.containment.screenGeometry : Qt.rect(0, 0, 0, 0)
     readonly property real screenTopInset: Chips.screenTopInset(
@@ -196,6 +197,7 @@ PlasmoidItem {
         "privacy": capsule.kinds,
         "recording": statusItems.recording !== null,
         "keepAwake": keepAwake.inUse,
+        "quiet": root.quietShown,
         "music": media !== null && media.playing,
         "musicOpened": island.opened === "music",
         "musicPlayer": media !== null && !!media.player,
@@ -220,11 +222,13 @@ PlasmoidItem {
         rows: root.islandRows
         recording: statusItems.recording
         keepAwakeLeft: keepAwake.inUse ? keepAwake.remaining : null
+        quietText: keepAwake.quietText
         media: root.media
         phoneBatteries: root.phoneBatteries
         pendingDisconnectId: remoteLogins.pendingDisconnectId
         onStopRecording: statusItems.stopRecording()
-        onOpenKeepAwake: keepAwake.open()
+        onOpenKeepAwake: keepAwake.open("keepawake")
+        onOpenQuiet: keepAwake.open("quiet-session")
         onFocusCamera: row => root.focusCameraReader({ name: row.app, pid: row.pid, appId: row.appId })
         onCloseCamera: row => root.closeCameraReader({ name: row.app, pid: row.pid, appId: row.appId })
         onCancelDisconnect: remoteLogins.cancelDisconnect()
@@ -278,7 +282,8 @@ PlasmoidItem {
     onSummaryChanged: console.debug(log, "livechips: state " + summary)
     // Test hook: the chips' places once the panel has laid the widget out again, when a chip comes
     // or goes (not when only the recording's time or Keep awake's moves on).
-    readonly property string layoutKey: Chips.layoutKey(capsule.kinds, statusItems.recording, keepAwake.inUse, phoneBatteries.length > 0)
+    readonly property string layoutKey: Chips.layoutKey(capsule.kinds, statusItems.recording, keepAwake.inUse,
+                                                      phoneBatteries.length > 0, quietShown)
     onLayoutKeyChanged: chipsReport.restart()
     Timer {
         id: chipsReport
@@ -327,12 +332,14 @@ PlasmoidItem {
             recording: statusItems.recording
             keepAwakeOn: keepAwake.inUse
             keepAwakeLeft: keepAwake.remaining
+            quietText: keepAwake.quietText
             phoneBatteries: root.phoneBatteries
             panelOpen: root.expanded
             onCapsuleClicked: root.expanded = !root.expanded
             onPhoneClicked: root.expanded = !root.expanded
             onStopRecording: statusItems.stopRecording()
-            onKeepAwakeClicked: keepAwake.open()
+            onKeepAwakeClicked: keepAwake.open("keepawake")
+            onQuietClicked: keepAwake.open("quiet-session")
         }
         // On hover the panel shows as the capsule's tooltip (the board's "click or hover"), not
         // while the pop-up is open.

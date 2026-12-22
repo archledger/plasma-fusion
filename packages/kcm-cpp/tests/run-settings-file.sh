@@ -393,6 +393,7 @@ cat >"$work/kga-v2-src.json" <<'JSON'
     "Plasma Fusion: Toggle Sticky Floating Window": [[402653264, 0, 0, 0]],
     "Plasma Fusion: Toggle Mic and Camera Kill Switch": [[301989963, 0, 0, 0]],
     "Plasma Fusion: Toggle Presentation Mode": [[301989968, 0, 0, 0]],
+    "Plasma Fusion: Next Favorite Output": [[301989967, 0, 0, 0]],
     "Plasma Fusion: Use Columns Layout": [[301989955, 0, 0, 0]],
     "Plasma Fusion: Toggle Window Floating": [[301989958, 0, 0, 0]],
     "Plasma Fusion: Toggle Tile Zoom": [[301989978, 0, 0, 0]],
@@ -422,6 +423,7 @@ assert ("kwin", "Plasma Fusion: Assign Window to Scratchpad") in pairs
 assert ("kwin", "Plasma Fusion: Toggle Sticky Floating Window") in pairs
 assert ("kwin", "Plasma Fusion: Toggle Mic and Camera Kill Switch") in pairs
 assert ("kwin", "Plasma Fusion: Toggle Presentation Mode") in pairs
+assert ("kwin", "Plasma Fusion: Next Favorite Output") in pairs
 assert ("kwin", "Plasma Fusion: Use Columns Layout") in pairs
 assert ("kwin", "Plasma Fusion: Toggle Window Floating") in pairs
 assert ("kwin", "Plasma Fusion: Toggle Tile Zoom") in pairs
@@ -461,6 +463,7 @@ cat >"$work/kga-v2-dst.json" <<'JSON'
     "Plasma Fusion: Toggle Sticky Floating Window": [],
     "Plasma Fusion: Toggle Mic and Camera Kill Switch": [],
     "Plasma Fusion: Toggle Presentation Mode": [],
+    "Plasma Fusion: Next Favorite Output": [],
     "Plasma Fusion: Use Columns Layout": [],
     "Plasma Fusion: Toggle Window Floating": [],
     "Plasma Fusion: Toggle Tile Zoom": [],
@@ -517,6 +520,7 @@ assert s["components"]["kwin"]["Plasma Fusion: Assign Window to Scratchpad"] == 
 assert s["components"]["kwin"]["Plasma Fusion: Toggle Sticky Floating Window"] == [[402653264, 0, 0, 0]], s
 assert s["components"]["kwin"]["Plasma Fusion: Toggle Mic and Camera Kill Switch"] == [[301989963, 0, 0, 0]], s
 assert s["components"]["kwin"]["Plasma Fusion: Toggle Presentation Mode"] == [[301989968, 0, 0, 0]], s
+assert s["components"]["kwin"]["Plasma Fusion: Next Favorite Output"] == [[301989967, 0, 0, 0]], s
 assert s["components"]["kwin"]["Plasma Fusion: Use Columns Layout"] == [[301989955, 0, 0, 0]], s
 assert s["components"]["kwin"]["Plasma Fusion: Toggle Window Floating"] == [[301989958, 0, 0, 0]], s
 assert s["components"]["kwin"]["Plasma Fusion: Toggle Tile Zoom"] == [[301989978, 0, 0, 0]], s
@@ -842,6 +846,596 @@ if [ -d "$fakedeco_dir/org.kde.kdecoration3" ]; then
     [ "$(kreadconfig6 --file "$2" --group General --key Order)" = "50467368-6164-4f77-8001-6368726f6d69,50467368-6164-4f77-8002-737465616d63" ] &&
     [ "$(kreadconfig6 --file plasmafusionrc --group Decoration --key ShadowCsd)" = true ]' _ "$work/shadow-ok.log" "$XDG_CONFIG_HOME/kwinrulesrc"
 fi
+export XDG_CONFIG_HOME=$work/config-c
+
+# ---- Export for sharing (previewSharingExport, exportForSharing, cancelSharingExport): one read
+# kept in memory until the copy is saved or the preview cancelled; clipboard snippets and Workspace
+# Sets left out unless chosen, with the Quick Keys, pins and fallbacks that open a set. The
+# fixtures are the CLI's (tools/device/tests/profile_io_test.py, imported), and the CLI runs
+# against the same stand-in shell so that the two writers are compared (share-check.py).
+top=$(cd "$powerfx/../.." && pwd)
+share=$work/share
+layouts=$work/data/plasma/look-and-feel/org.plasmafusion.dark.desktop/contents/layouts
+export XDG_CONFIG_HOME=$work/config-share TMPDIR=$work/tmp-share
+mkdir -p "$XDG_CONFIG_HOME" "$share" "$TMPDIR"
+python3 - "$top" "$share" "$XDG_CONFIG_HOME" <<'PY'
+import importlib.util, json, sys
+top, share, config = sys.argv[1:4]
+spec = importlib.util.spec_from_file_location("cli_fixtures", f"{top}/tools/device/tests/profile_io_test.py")
+fx = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(fx)
+# Device-local Quick Settings state: never in any settings file.
+LOCAL = {"lockedA2dpDevices": "A2dpIdQ7x", "lastVpnConnection": "VpnNameQ7x", "airplaneRestore": "AirplaneQ7x"}
+def base():
+    layout = fx._share_layout()
+    layout["panels"][0]["widgets"][1]["config"][0]["keys"].update(LOCAL)
+    return layout
+def write(name, text):
+    with open(f"{share}/{name}", "w", encoding="utf-8") as f:
+        f.write(text)
+def script(layout, extra=""):
+    return f"var L = {json.dumps(layout)};\n{extra}print(JSON.stringify(L));\n"
+write("export-layout.js", script(base()))
+icon = base()
+icon["panels"][1]["widgets"].append({"type": "org.kde.plasma.icon", "shortcut": "", "config": [
+    {"group": ["General"], "keys": {"url": f"file:///home/demo/.local/share/applications/{fx.SHARE_SET_DESKTOP}"}}]})
+write("export-layout-icon.js", script(icon))
+late = base()
+late["panels"][1]["widgets"][0]["config"][0]["keys"]["magnify"] = "LateLayoutQ9z"
+write("export-layout-late.js", script(late))
+# Over 8 MiB only through a dock pin that opens the set: a copy without the sets is small.
+write("export-layout-big.js", script(base(), 'L.panels[1].widgets[0].config[0].keys.launchers += ",applications:'
+                                     + fx.SHARE_SET_DESKTOP + '?" + "x".repeat(9 * 1024 * 1024);\n'))
+# Quick Keys at the edges of what Qt's JSON parser reads, then panel and widget settings named
+# after a set or holding personal text: each taken or refused by both tools alike, and no refusal
+# repeats a name (share-check.py names). The last one is refused.
+names = []
+for raw in fx.SHARE_READABLE_QUICK_KEYS + fx.SHARE_MALFORMED_QUICK_KEYS:
+    layout = base()
+    layout["panels"][0]["widgets"][0]["config"][0]["keys"]["quickKeys"] = raw
+    names.append(layout)
+names += fx._share_private_name_layouts()
+# A widget of a type the rules do not know is pointed at by its place: the second on the bottom
+# panel of the first screen in the CLI's cases, the first on each other edge of a second screen.
+places = {index: "widget 2 on the bottom panel of screen 1" for index, layout in enumerate(names)
+          if layout["panels"][1]["widgets"][-1]["type"].startswith(("org.example.", "workspace-set:"))}
+for location in ("top", "left", "right"):
+    layout = base()
+    layout["panels"][1].update(screen=1, location=location)
+    layout["panels"][1]["widgets"].insert(0, {"type": "org.example.private-marker-q71", "shortcut": "", "config": [
+        {"group": ["General"], "keys": {"url": "workspace-set:wsslugq7x"}}]})
+    places[len(names)] = f"widget 1 on the {location} panel of screen 2"
+    names.append(layout)
+for index, layout in enumerate(names):
+    write(f"names-{index}.js", script(layout))
+json.dump({"layouts": names, "readable": len(fx.SHARE_READABLE_QUICK_KEYS), "malformed": len(fx.SHARE_MALFORMED_QUICK_KEYS),
+           "markers": list(fx.SHARE_PRIVATE_NAME_MARKERS), "places": places}, open(f"{share}/names-cases.json", "w"))
+general = dict(LOCAL, sharedRevision="5", tileOrder="wifi,bluetooth,vpn", clipboardSnippets=fx._share_snippets_json())
+# The same shell with an empty tile order (the default one) for layout-shell-default-tiles.json.
+for name, tiles in (("layout-shell.json", general["tileOrder"]), ("layout-shell-default-tiles.json", "")):
+    json.dump({"knownWidgetTypes": ["org.plasmafusion.launcher", "org.plasmafusion.quicksettings", "org.plasmafusion.dock"],
+               "desktops": [{"id": 1, "widgets": []}],
+               "panels": [{"id": 2, "location": "top", "widgets": [
+                              {"id": 3, "type": "org.plasmafusion.launcher", "config": {}},
+                              {"id": 4, "type": "org.plasmafusion.quicksettings", "config": {"General": dict(general, tileOrder=tiles)}}]},
+                          {"id": 5, "location": "bottom", "widgets": [{"id": 6, "type": "org.plasmafusion.dock", "config": {}}]}]},
+              open(f"{share}/{name}", "w"))
+store = fx._share_set_store()
+json.dump(store, open(f"{config}/plasmafusion-workspacesets.json", "w"))
+json.dump({"version": 1, "sets": store["sets"] * 2}, open(f"{share}/store-duplicate.json", "w"))
+late_set = dict(store["sets"][0], id="lateq9z", name="LateSetQ9z")
+json.dump({"version": 1, "sets": store["sets"] + [late_set]}, open(f"{share}/store-late.json", "w"))
+open(f"{config}/plasmafusion-layouts.ini", "w").write("[DesktopLayouts]\nshare-desk=dwindle\n")
+late_snippets = json.dumps([{"id": "lateq9z", "title": "LateSnipQ9z", "tags": [], "body": "LateSnipQ9z"}])
+write("late-snippets.js", 'var w = panels()[0].widgets("org.plasmafusion.quicksettings")[0];\n'
+      f'w.currentConfigGroup = ["General"];\nw.writeConfig("clipboardSnippets", {json.dumps(late_snippets)});\nprint("ok");\n')
+json.dump({"snippets": list(fx.SHARE_SNIPPET_MARKERS), "sets": list(fx.SHARE_SET_MARKERS), "local": list(LOCAL.values()),
+           "late": ["LateSnipQ9z", "LateSetQ9z", "LateLayoutQ9z"], "setDesktop": fx.SHARE_SET_DESKTOP},
+          open(f"{share}/markers.json", "w"))
+PY
+cat >"$share/share-check.py" <<'PY'
+"""The checks of the sharing cases: share-check.py TOP CASE (exit 1 with the reason)."""
+import importlib.util, json, os, stat, sys
+top, case = sys.argv[1:3]
+share = os.path.dirname(os.path.abspath(__file__))
+work = os.path.dirname(share)
+markers = json.load(open(f"{share}/markers.json"))
+PRIVATE = markers["snippets"] + markers["sets"] + markers["local"]
+spec = importlib.util.spec_from_file_location("cli_profile_io", f"{top}/tools/device/profile-io.py")
+cli = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(cli)
+# The CLI's section order and names (tools/device/profile-io.py ALL_SECTIONS, SECTION_CLI_NAMES).
+NAMES = [cli.SECTION_CLI_NAMES[key] for key in cli.ALL_SECTIONS]
+KEYS = {cli.SECTION_CLI_NAMES[key]: key for key in cli.ALL_SECTIONS}
+
+def require(ok, what):
+    if not ok:
+        print("  " + what)
+        sys.exit(1)
+
+def lines(name):
+    return open(f"{work}/{name}.log", encoding="utf-8").read().splitlines()
+
+def gets(name, prop):
+    """The values of each "get PROP" in the session, in order."""
+    out, wanted = [], False
+    for line in lines(name):
+        if line.startswith("kcmctl: > "):
+            wanted = line == f"kcmctl: > get {prop}"
+        elif wanted and line.startswith(f"kcmctl: {prop}="):
+            out.append(line[len(f"kcmctl: {prop}="):])
+            wanted = False
+    return out
+
+def module_output(name):
+    # Everything but the commands kcmctl echoes, which hold this test's own paths.
+    return "\n".join(line for line in lines(name) if not line.startswith("kcmctl: > "))
+
+def leaks(text, extra=()):
+    folded = text.casefold()
+    return [m for m in PRIVATE + list(extra) if m.casefold() in folded]
+
+def rows(value):
+    return json.loads(value)
+
+def by_section(value):
+    return {row["section"]: row for row in rows(value)}
+
+def counts(section, value):
+    if section == "layout":
+        return [len(value["panels"]), sum(len(p["widgets"]) for p in value["panels"])]
+    if section == "quick-settings":
+        return len(value["tileOrder"])
+    return len(value)
+
+def shown(row):
+    return [row["panels"], row["widgets"]] if row["section"] == "layout" else row["count"]
+
+def previewed_sections(value):
+    return {row["section"]: shown(row) for row in rows(value) if row["included"]}
+
+def saved_sections(path):
+    f = json.load(open(path, encoding="utf-8"))
+    return {name: counts(name, f[KEYS[name]]) for name in NAMES if KEYS[name] in f}
+
+def file_bytes(path):
+    with open(path, "rb") as f:
+        return f.read().decode("utf-8")
+
+def normalized(layout):
+    # Quick Keys are JSON text: the CLI keeps Python's key order, the module Qt's (sorted).
+    layout = json.loads(json.dumps(layout))
+    for panel in layout["panels"]:
+        for widget in panel["widgets"]:
+            for group in widget["config"]:
+                if "quickKeys" in group["keys"]:
+                    group["keys"]["quickKeys"] = json.loads(group["keys"]["quickKeys"])
+    return layout
+
+def cli_line(row, removed):
+    # The --dry-run line of the CLI for a row of the module's preview.
+    name = row["section"]
+    if not row["included"]:
+        return f"[dry-run] {name}: {cli._export_section_size(KEYS[name], [0] * row['count'])} left out for sharing (add with --include-{name})"
+    text = cli._export_section_size(KEYS[name], {"layout": lambda: {"panels": [{"widgets": [0] * row["widgets"]}] + [{}] * (row["panels"] - 1)},
+                                                 "quick-settings": lambda: {"tileOrder": [0] * row["count"]}}.get(name, lambda: [0] * row["count"])())
+    line = f"[dry-run] {name}: {text} would export"
+    return line + (f" ({removed} Workspace Set reference(s) removed)" if name == "layout" and removed else "")
+
+if case == "preview":
+    previews = gets("share-preview", "sharingSections")
+    require(len(previews) == 9, f"nine previews read, got {len(previews)}")
+    first = rows(previews[0])
+    require([r["section"] for r in first] == NAMES, f"every section, in the CLI's order and names: {[r['section'] for r in first]}")
+    s = by_section(previews[0])
+    require(s["snippets"]["included"] is False and s["snippets"]["optional"] is True and s["snippets"]["count"] == 1,
+            f"snippets left out by default, 1 saved: {s['snippets']}")
+    require(s["workspace-sets"]["included"] is False and s["workspace-sets"]["optional"] is True and s["workspace-sets"]["count"] == 1,
+            f"Workspace Sets left out by default, 1 saved: {s['workspace-sets']}")
+    require(s["layout"]["included"] and [s["layout"]["panels"], s["layout"]["widgets"], s["layout"]["referencesRemoved"]] == [2, 3, 6],
+            f"2 panels, 3 widgets, 6 references removed: {s['layout']}")
+    require(all(r["included"] and not r["optional"] and r["readable"] for n, r in s.items() if n not in ("snippets", "workspace-sets")),
+            "the other sections go in")
+    require(s["quick-settings"]["count"] == 3 and s["desktop-layouts"]["count"] == 1, "3 tiles and 1 desktop")
+    # What a row says: the tiles of an order of their own, and what is left out of the copy.
+    require([s[n]["summary"] for n in ("quick-settings", "snippets", "workspace-sets")]
+            == ["Custom order of 3 tiles", "Left out (1 snippet)", "Left out (1 set)"],
+            f"the rows say the tile order and what is left out: {[s[n]['summary'] for n in ('quick-settings', 'snippets', 'workspace-sets')]}")
+    require(gets("share-preview", "sharingIncludeSnippets") == ["false"] * 3, "every preview starts unchecked (snippets)")
+    require(gets("share-preview", "sharingIncludeWorkspaceSets") == ["false"] * 3, "every preview starts unchecked (sets)")
+    snippets_on, sets_on, both_off = (by_section(v) for v in previews[1:4])
+    require(snippets_on["snippets"]["included"] and not snippets_on["workspace-sets"]["included"]
+            and snippets_on["layout"]["referencesRemoved"] == 6, "the snippets alone added")
+    require(sets_on["workspace-sets"]["included"] and not sets_on["snippets"]["included"]
+            and sets_on["layout"]["referencesRemoved"] == 0, "the Workspace Sets alone added, nothing removed")
+    require(previews[3] == previews[0], "unchecked again, the preview is the first one")
+    require(rows(previews[4]) == [], "nothing held after the copy is saved")
+    require(rows(previews[8]) == [], "nothing held after the last copy")
+    require(gets("share-preview", "sharingProblem") == [""], "nothing refused")
+    require(saved_sections(f"{share}/share.json") == previewed_sections(previews[3]), "saved_sections == previewed_sections (defaults)")
+    require(saved_sections(f"{share}/share-snippets.json") == previewed_sections(previews[5]), "saved_sections == previewed_sections (snippets)")
+    require(saved_sections(f"{share}/share-sets.json") == previewed_sections(previews[7]), "saved_sections == previewed_sections (sets)")
+    require(not os.path.exists(f"{share}/again.json"), "a second copy without a new preview is not written")
+    errors = gets("share-preview", "errorText")
+    require(errors[1] != "" and all(e == "" for i, e in enumerate(errors) if i != 1), f"only the second copy is refused: {errors}")
+    out = module_output("share-preview")
+    require(not leaks(out, [work]), f"the preview and its messages show no private text or path: {leaks(out, [work])}")
+    require(open(f"{share}/before.list").read() == open(f"{share}/after.list").read(), "the preview writes no file")
+    infos = gets("share-preview", "infoText")
+    require(infos[0] and not infos[1] and infos[2] and infos[3] and all(work not in i for i in infos),
+            f"each copy saved is reported, without the path: {infos}")
+elif case == "files":
+    full = file_bytes(f"{share}/full.json")
+    f = json.loads(full)
+    require(f["snippets"][0]["body"] == "SnipBodyQ7x" and f["workspaceSets"][0]["name"] == "WsNameQ7x"
+            and markers["setDesktop"] in full and "QkLabelQ7x" in full, "a full export keeps snippets, sets, pins and Quick Keys")
+    require(not [m for m in markers["local"] if m.casefold() in full.casefold()], "a full export holds no device-local state")
+    for name, kept in (("share", []), ("share-snippets", markers["snippets"]), ("share-sets", markers["sets"])):
+        path = f"{share}/{name}.json"
+        require(stat.S_IMODE(os.stat(path).st_mode) == 0o600, f"{name}: mode 0600")
+        text = file_bytes(path)
+        doc = json.loads(text)
+        require(doc["format"] == "plasma-fusion-settings" and doc["version"] == 2, f"{name}: a v2 settings file")
+        require(("snippets" in doc) == bool(kept is markers["snippets"]), f"{name}: snippets only when chosen")
+        require(("workspaceSets" in doc) == bool(kept is markers["sets"]), f"{name}: Workspace Sets only when chosen")
+        leaked = [m for m in leaks(text) if m not in kept]
+        require(not leaked, f"{name}: leaks {leaked}")
+        if kept is markers["sets"]:
+            require(markers["setDesktop"] in text and "QkLabelQ7x" in text, f"{name}: the pins and Quick Keys of the sets stay")
+    doc = json.load(open(f"{share}/share.json"))
+    dock = doc["layout"]["panels"][1]["widgets"][0]["config"][0]["keys"]
+    require(dock["launchers"] == ("applications:org.kde.dolphin.desktop,[act-1\\,act-2]\napplications:org.kde.konsole.desktop,"
+                                  "file:///home/demo/notes\\,draft.txt,applications:org.plasmafusion.pair-112233445566.desktop"),
+            f"the dock's other pins keep their text: {dock['launchers']!r}")
+    require(dock["launcherFallbacks"] == "applications:org.kde.kmail2.desktop=applications:org.kde.kontact.desktop", "the other fallback stays")
+    launcher = doc["layout"]["panels"][0]["widgets"][0]["config"][0]["keys"]
+    require([k["key"] for k in json.loads(launcher["quickKeys"])] == ["ed", "wx"], "the Quick Keys that open no set stay")
+    require(launcher["favorites"] == "org.kde.dolphin.desktop,preferred://browser" and launcher["hiddenApplications"] == "org.kde.kinfocenter.desktop",
+            "favourites and hidden apps without the set")
+elif case == "cli":
+    # The two writers on the same stand-in shell and files.
+    kcm = json.load(open(f"{share}/share.json"))
+    other = json.load(open(f"{share}/cli-share.json"))
+    require(sorted(kcm) == sorted(other), f"the same sections: {sorted(kcm)} and {sorted(other)}")
+    require(normalized(kcm["layout"]) == normalized(other["layout"]), "the same filtered layout")
+    for key in ("appPairs", "desktopLayouts", "quickSettings"):
+        require(kcm[key] == other[key], f"the same {key}")
+    first = rows(gets("share-preview", "sharingSections")[0])
+    removed = by_section(gets("share-preview", "sharingSections")[0])["layout"]["referencesRemoved"]
+    cli_lines = open(f"{share}/cli-preview.txt", encoding="utf-8").read().splitlines()
+    for row in first:
+        if row["section"] in ("settings", "shortcuts"):
+            continue  # two readers of their own: compared as sections above, not counted alike
+        require(cli_line(row, removed) in cli_lines, f"the CLI previews {row['section']} alike: {cli_line(row, removed)!r} not in {cli_lines}")
+    require(not leaks(open(f"{share}/cli-preview.txt").read() + open(f"{share}/cli-preview.err").read(), [work]),
+            "the CLI's preview shows nothing private either")
+elif case == "late":
+    sections = gets("share-late", "sharingSections")
+    text = file_bytes(f"{share}/late.json")
+    doc = json.loads(text)
+    require(not [m for m in markers["late"] if m.casefold() in text.casefold()], "nothing changed after the preview is in the copy")
+    require([s["body"] for s in doc["snippets"]] == ["SnipBodyQ7x"] and [s["id"] for s in doc["workspaceSets"]] == ["wsslugq7x"],
+            "the snippets and sets previewed")
+    require(doc["settings"]["iconsMode"] == 1 and gets("share-late", "iconsMode") == ["0"], "the settings applied when previewed")
+    require(saved_sections(f"{share}/late.json") == previewed_sections(sections[-1]), "saved_sections == previewed_sections (late changes)")
+    require(by_section(sections[-1])["layout"]["referencesRemoved"] == 0 and markers["setDesktop"] in text, "with the sets, their pins stay")
+elif case == "refused":
+    problems = gets("share-refused", "sharingProblem")
+    require(len(problems) == 2 and "org.kde.plasma.icon" in problems[0] and "url" in problems[0] and problems[1] == "",
+            f"refused, naming the widget and its key, then taken with the sets: {problems}")
+    require(open(f"{share}/refused.json").read() == "earlier export\n", "the destination stays as it was")
+    require(gets("share-refused", "errorText")[0] != "", "saving the refused copy says why")
+    require(not leaks(module_output("share-refused"), [work, "/home/demo"]), "the refusal shows no private text or path")
+    require(json.load(open(f"{share}/refused-included.json"))["workspaceSets"][0]["id"] == "wsslugq7x", "with the sets, the copy is saved")
+elif case == "names":
+    data = json.load(open(f"{share}/names-cases.json"))
+    count, readable, malformed = len(data["layouts"]), data["readable"], data["malformed"]
+    problems = gets("share-names", "sharingProblem")
+    errors = gets("share-names", "errorText")
+    require(len(problems) == count and len(errors) == count + 2, f"each case previewed: {len(problems)} {len(errors)}")
+    require(len(data["places"]) == 5, f"five widgets of unknown types: {data['places']}")
+    wrong = []
+    for index, layout in enumerate(data["layouts"]):
+        try:
+            cli.filter_workspace_set_references(layout)
+            cli_problem = ""
+        except ValueError as exc:
+            cli_problem = str(exc)
+        module = problems[index] or errors[index]
+        refused = index >= readable
+        quick_keys = readable <= index < readable + malformed
+        if bool(module) != refused or bool(cli_problem) != refused:
+            wrong.append(f"case {index}: expected {'refused' if refused else 'taken'}: module {module!r}, CLI {cli_problem!r}")
+        elif quick_keys and not ("quickKeys" in module and "quickKeys" in cli_problem):
+            wrong.append(f"case {index}: the Quick Keys are not named: {module!r} {cli_problem!r}")
+        elif str(index) in data["places"] and not (data["places"][str(index)] in module and data["places"][str(index)] in cli_problem):
+            wrong.append(f"case {index}: the widget is not pointed at by its place ({data['places'][str(index)]}): {module!r} {cli_problem!r}")
+        elif not refused:
+            # The saved copy's Quick Keys and the CLI's: the same value, UTF-8, and the text as it
+            # was when no Quick Key opened a set.
+            def quick(doc):
+                return doc["panels"][0]["widgets"][0]["config"][0]["keys"]["quickKeys"]
+            raw, theirs = quick(layout), quick(cli.filter_workspace_set_references(layout)[0])
+            ours = quick(json.load(open(f"{share}/names-{index}-copy.json", encoding="utf-8"))["layout"])
+            try:
+                same = json.loads(ours) == json.loads(theirs)
+            except ValueError:
+                same = ours == theirs
+            try:
+                theirs.encode("utf-8")
+            except UnicodeEncodeError:
+                same = False
+            if not same or ("workspace-set:" not in raw and not ours == theirs == raw):
+                wrong.append(f"case {index}: the Quick Keys differ: module {ours!r}, CLI {theirs!r}, panels {raw!r}")
+        found = leaks(module + "\n" + cli_problem, data["markers"])
+        if found:
+            wrong.append(f"case {index}: a refusal repeats {found}: module {module!r}, CLI {cli_problem!r}")
+    require(not wrong, "\n  ".join(wrong))
+    require(not leaks(module_output("share-names"), data["markers"] + [work]), "nothing the module said repeats a name from the panels")
+    require(errors[count] != "" and open(f"{share}/names-copy.json").read() == "earlier export\n",
+            "the refused copy is not saved, and the destination stays as it was")
+elif case == "pair":
+    problems = gets("share-pair", "sharingProblem")
+    require(len(problems) == 1 and "App Pairs" in problems[0], f"an App Pair that opens a set is refused: {problems}")
+    require(not leaks(module_output("share-pair"), [work]), "no private text")
+    require(not os.path.exists(f"{share}/pair.json"), "and nothing is written")
+elif case == "size":
+    errors = gets("share-size", "errorText")
+    require("the file would be 9.0 MiB" in errors[0] and not os.path.exists(f"{share}/big-full.json"), f"the full export is too large: {errors}")
+    problems = gets("share-size", "sharingProblem")
+    require(problems[0] == "" and "9.0 MiB" in problems[1] and "8 MiB" in problems[1], f"the size is of the copy chosen: {problems}")
+    require(not os.path.exists(f"{share}/big-included.json") and errors[1] != "", "too large with the sets: not written")
+    require(os.path.getsize(f"{share}/big-share.json") < 1024 * 1024 and not leaks(file_bytes(f"{share}/big-share.json")),
+            "without the sets the copy is small and is saved")
+elif case == "unreadable":
+    errors = gets("share-unreadable", "errorText")
+    require("workspace sets could not be read" in errors[0] and not os.path.exists(f"{share}/u-full.json"), f"a full export still fails: {errors}")
+    sets = by_section(gets("share-unreadable", "sharingSections")[0])["workspace-sets"]
+    require(sets["readable"] is False and "count" not in sets and sets["included"] is False, f"left out, without a count: {sets}")
+    problems = gets("share-unreadable", "sharingProblem")
+    require(problems[0] == "" and problems[1] != "" and problems[2] == "", f"they cannot be added: {problems}")
+    require("workspaceSets" not in json.load(open(f"{share}/u-share.json")), "the copy is saved without them")
+    require(not leaks(module_output("share-unreadable"), [work]), "no private text")
+elif case == "write":
+    errors = gets("share-write", "errorText")[:2]
+    require(len(errors) == 2 and all(e and work not in e for e in errors), f"write failures name no path: {errors}")
+    require(not os.path.exists(f"{share}/missing/copy.json") and open(f"{share}/link-target.json").read() == "keep-me\n",
+            "nothing written, the link's target unchanged")
+elif case == "default-tiles":
+    # An empty tile order is Quick Settings' default order of every tile, not no tiles.
+    row = by_section(gets("share-default-tiles", "sharingSections")[0])["quick-settings"]
+    require(row["summary"] == "Default tile order" and row["count"] == 0, f"the default tile order: {row}")
+    cli_lines = open(f"{share}/cli-default-tiles.txt", encoding="utf-8").read().splitlines()
+    require(cli_line(row, 0) == "[dry-run] quick-settings: default tile order would export" and cli_line(row, 0) in cli_lines,
+            f"the CLI says so too: {cli_line(row, 0)!r} in {cli_lines}")
+elif case == "cancel":
+    require(rows(gets("share-cancel", "sharingSections")[0]) == [], "nothing held after cancelling")
+    require(open(f"{share}/cancel.json").read() == "earlier export\n", "the destination stays as it was")
+    require(gets("share-cancel", "errorText")[0] != "", "a copy without a preview is refused")
+else:
+    require(False, f"unknown case {case}")
+PY
+cp "$share/export-layout.js" "$layouts/export-layout.js"
+scan="find $HOME $XDG_CONFIG_HOME $XDG_DATA_HOME $XDG_CACHE_HOME $XDG_STATE_HOME $XDG_RUNTIME_DIR $TMPDIR -printf '%p %s %T@\n'"
+LAYOUT=$share/layout-shell.json session share-preview "set sharingIncludeSnippets true" "set sharingIncludeWorkspaceSets true" \
+  "sh $scan | sort >$share/before.list" "call previewSharingExport" "sh $scan | sort >$share/after.list" \
+  "get sharingSections" "get sharingIncludeSnippets" "get sharingIncludeWorkspaceSets" "get sharingProblem" \
+  "set sharingIncludeSnippets true" "get sharingSections" \
+  "set sharingIncludeSnippets false" "set sharingIncludeWorkspaceSets true" "get sharingSections" \
+  "set sharingIncludeWorkspaceSets false" "get sharingSections" \
+  "call exportForSharing $share/share.json" "get errorText" "get infoText" "get sharingSections" \
+  "call exportForSharing $share/again.json" "get errorText" "get infoText" \
+  "call previewSharingExport" "get sharingIncludeSnippets" "get sharingIncludeWorkspaceSets" "set sharingIncludeSnippets true" "get sharingSections" \
+  "call exportForSharing $share/share-snippets.json" "get errorText" "get infoText" \
+  "call previewSharingExport" "get sharingIncludeSnippets" "get sharingIncludeWorkspaceSets" "get sharingSections" \
+  "set sharingIncludeWorkspaceSets true" "get sharingSections" \
+  "call exportForSharing $share/share-sets.json" "get errorText" "get infoText" "get sharingSections"
+check "sharing: the preview, the choices and the copies they make" python3 "$share/share-check.py" "$top" preview
+LAYOUT=$share/layout-shell.json session share-full "call exportSettings $share/full.json" \
+  "sh python3 $top/tools/device/profile-io.py export --for-sharing --dry-run >$share/cli-preview.txt 2>$share/cli-preview.err" \
+  "sh python3 $top/tools/device/profile-io.py export $share/cli-share.json --for-sharing 2>$share/cli-share.err"
+check "sharing: the copies leave out what was not chosen, the full export keeps it" python3 "$share/share-check.py" "$top" files
+check "sharing: the module and plasma-fusion export --for-sharing make the same copy" python3 "$share/share-check.py" "$top" cli
+LAYOUT=$share/layout-shell-default-tiles.json session share-default-tiles "call previewSharingExport" "get sharingSections" \
+  "call cancelSharingExport" \
+  "sh python3 $top/tools/device/profile-io.py export --for-sharing --dry-run >$share/cli-default-tiles.txt 2>/dev/null"
+check "sharing: both tools call an empty tile order the default one" python3 "$share/share-check.py" "$top" default-tiles
+# A translator's own separators between the counts: this module's catalog for a made-up language,
+# xx, in this HOME, read through a copy of the C.UTF-8 locale named xx_XX.UTF-8 (gettext ignores
+# LANGUAGE in the C locale).
+for locale_dir in /usr/lib/locale/C.utf8 /usr/lib/locale/C.UTF-8 ""; do [ -d "$locale_dir" ] && break; done
+mkdir -p "$work/locale" "$XDG_DATA_HOME/locale/xx/LC_MESSAGES"
+[ -n "$locale_dir" ] && cp -r "$locale_dir" "$work/locale/xx_XX.UTF-8"
+python3 - "$XDG_DATA_HOME/locale/xx/LC_MESSAGES/kcm_plasmafusion.mo" <<'PY'
+import struct, sys
+# msgctxt EOT msgid: msgstr, as msgfmt writes a GNU .mo file (little-endian, no hash table).
+entries = {
+    "": "Content-Type: text/plain; charset=UTF-8\nPlural-Forms: nplurals=2; plural=n != 1;\n",
+    "@info %1 count of panels, %2 count of widgets\x04%1, %2": "%1 + %2",
+    "@info %1 count of panels, %2 count of widgets, %3 count of Workspace Set references removed\x04%1, %2, %3": "%1 + %2 + %3",
+}
+keys = sorted(entries)
+originals, translations = [k.encode() for k in keys], [entries[k].encode() for k in keys]
+start, blob, tables = 28 + 16 * len(keys), b"", []
+for text in originals + translations:
+    tables.append(struct.pack("<2I", len(text), start + len(blob)))
+    blob += text + b"\0"
+header = struct.pack("<7I", 0x950412DE, 0, len(keys), 28, 28 + 8 * len(keys), 0, 0)
+open(sys.argv[1], "wb").write(header + b"".join(tables) + blob)
+PY
+LOCPATH=$work/locale LANG=xx_XX.UTF-8 LANGUAGE=xx LAYOUT=$share/layout-shell.json session share-l10n "call previewSharingExport" \
+  "get sharingSections" "set sharingIncludeWorkspaceSets true" "get sharingSections" "call cancelSharingExport"
+rm -r "$XDG_DATA_HOME/locale/xx"
+check "sharing: the counts are joined as the translation says" python3 -c '
+import json, sys
+if not sys.argv[2]:
+    sys.exit("  no C.UTF-8 locale in /usr/lib/locale to copy")
+rows = [line.split("=", 1)[1] for line in open(sys.argv[1], encoding="utf-8") if line.startswith("kcmctl: sharingSections=")]
+summaries = [{row["section"]: row for row in json.loads(value)}["layout"]["summary"] for value in rows]
+if summaries != ["2 panels + 3 widgets + 6 Workspace Set references removed", "2 panels + 3 widgets"]:
+    sys.exit(f"  the layout rows: {summaries}")' "$work/share-l10n.log" "$locale_dir"
+cp "$share/export-layout-icon.js" "$layouts/export-layout.js"
+printf 'earlier export\n' >"$share/refused.json"
+LAYOUT=$share/layout-shell.json session share-refused "call previewSharingExport" "get sharingProblem" \
+  "call exportForSharing $share/refused.json" "get errorText" \
+  "call previewSharingExport" "set sharingIncludeWorkspaceSets true" "get sharingProblem" "call exportForSharing $share/refused-included.json"
+check "sharing: a set named where it cannot be removed is refused" python3 "$share/share-check.py" "$top" refused
+names=()
+read -r count readable < <(python3 -c 'import json, sys; d = json.load(open(sys.argv[1])); print(len(d["layouts"]), d["readable"])' \
+  "$share/names-cases.json")
+for ((i = 0; i < count; i++)); do
+  names+=("sh cp $share/names-$i.js $layouts/export-layout.js" "call previewSharingExport" "get sharingProblem" "get errorText")
+  if ((i < readable)); then names+=("call exportForSharing $share/names-$i-copy.json"); fi
+done
+printf 'earlier export\n' >"$share/names-copy.json"
+LAYOUT=$share/layout-shell.json session share-names "${names[@]}" "call exportForSharing $share/names-copy.json" "get errorText"
+check "sharing: both tools take the same Quick Keys, and no refusal repeats a name from the panels" \
+  python3 "$share/share-check.py" "$top" names
+cp "$share/export-layout.js" "$layouts/export-layout.js"
+printf '[Desktop Entry]\nType=Application\nName=Set pair\nX-PlasmaFusion-PairLeft=%s\nX-PlasmaFusion-PairRight=org.kde.kate.desktop\n' \
+  org.plasmafusion.workspaceset-wsslugq7x.desktop >"$work/data/applications/org.plasmafusion.pair-5e75e75e75e7.desktop"
+LAYOUT=$share/layout-shell.json session share-pair "call previewSharingExport" "get sharingProblem" "call exportForSharing $share/pair.json"
+rm "$work/data/applications/org.plasmafusion.pair-5e75e75e75e7.desktop"
+check "sharing: an App Pair that opens a set is refused" python3 "$share/share-check.py" "$top" pair
+cp "$share/export-layout-big.js" "$layouts/export-layout.js"
+LAYOUT=$share/layout-shell.json session share-size "call exportSettings $share/big-full.json" "get errorText" \
+  "call previewSharingExport" "get sharingProblem" "set sharingIncludeWorkspaceSets true" "get sharingProblem" \
+  "call exportForSharing $share/big-included.json" "get errorText" "call previewSharingExport" "call exportForSharing $share/big-share.json"
+check "sharing: the size limit applies to the copy chosen" python3 "$share/share-check.py" "$top" size
+cp "$share/export-layout.js" "$layouts/export-layout.js"
+cp "$XDG_CONFIG_HOME/plasmafusion-workspacesets.json" "$share/store.json"
+cp "$share/store-duplicate.json" "$XDG_CONFIG_HOME/plasmafusion-workspacesets.json"
+LAYOUT=$share/layout-shell.json session share-unreadable "call exportSettings $share/u-full.json" "get errorText" \
+  "call previewSharingExport" "get sharingSections" "get sharingProblem" "set sharingIncludeWorkspaceSets true" "get sharingProblem" \
+  "set sharingIncludeWorkspaceSets false" "get sharingProblem" "call exportForSharing $share/u-share.json"
+cp "$share/store.json" "$XDG_CONFIG_HOME/plasmafusion-workspacesets.json"
+check "sharing: Workspace Sets that cannot be read are left out uncounted" python3 "$share/share-check.py" "$top" unreadable
+printf 'keep-me\n' >"$share/link-target.json"
+ln -sf "$share/link-target.json" "$share/link.json"
+LAYOUT=$share/layout-shell.json session share-write "call previewSharingExport" "call exportForSharing $share/missing/copy.json" "get errorText" \
+  "call previewSharingExport" "call exportForSharing $share/link.json" "get errorText"
+check "sharing: a copy that cannot be written names no path" python3 "$share/share-check.py" "$top" write
+printf 'earlier export\n' >"$share/cancel.json"
+LAYOUT=$share/layout-shell.json session share-cancel "call previewSharingExport" "call cancelSharingExport" "get sharingSections" \
+  "call exportForSharing $share/cancel.json" "get errorText"
+check "sharing: cancelled, nothing is held or written" python3 "$share/share-check.py" "$top" cancel
+LAYOUT=$share/layout-shell.json session share-late "call previewSharingExport" \
+  "sh busctl --user call org.kde.plasmashell /PlasmaShell org.kde.PlasmaShell evaluateScript s \"\$(cat $share/late-snippets.js)\" >/dev/null" \
+  "sh cp $share/store-late.json $XDG_CONFIG_HOME/plasmafusion-workspacesets.json" \
+  "sh cp $share/export-layout-late.js $layouts/export-layout.js" "set iconsMode 0" save "get iconsMode" \
+  "set sharingIncludeSnippets true" "set sharingIncludeWorkspaceSets true" "get sharingSections" \
+  "call exportForSharing $share/late.json"
+check "sharing: changes after the preview are not in the copy" python3 "$share/share-check.py" "$top" late
+# The copy, as saved, imported by someone with snippets, Quick Keys, pins, a tile order and
+# Workspace Sets of their own, none of the sender's (as profile_io_test.py's
+# test_sharing_round_trip_keeps_the_recipients_snippets_and_sets).
+recipient_entry=$work/data/applications/org.plasmafusion.workspaceset-recipq8r.desktop
+python3 - "$share" "$work/config-recipient" "$recipient_entry" <<'PY'
+import json, os, sys
+share, config, entry = sys.argv[1:4]
+mine = [{"id": "recipq8r", "title": "RecipSnipQ8r", "tags": [], "body": "RecipSnipQ8r"}]
+keys = [{"key": "rc", "target": "app:org.kde.kcalc.desktop", "label": "RecipQkQ8r"}]
+json.dump({"knownWidgetTypes": ["org.plasmafusion.launcher", "org.plasmafusion.quicksettings", "org.plasmafusion.dock"],
+           "desktops": [{"id": 1, "widgets": []}],
+           "panels": [{"id": 2, "location": "top", "widgets": [
+                          {"id": 3, "type": "org.plasmafusion.launcher", "config": {"General": {"quickKeys": json.dumps(keys), "staleQ8r": "x"}}},
+                          {"id": 4, "type": "org.plasmafusion.quicksettings", "config": {"General": {
+                              "sharedRevision": "5", "tileOrder": "wifi", "clipboardSnippets": json.dumps(mine),
+                              "lastVpnConnection": "RecipVpnQ8r", "staleQ8r": "x"}}}]},
+                      {"id": 5, "location": "bottom", "widgets": [
+                          {"id": 6, "type": "org.plasmafusion.dock", "config": {"General": {
+                              "launchers": "applications:org.kde.kcalc.desktop", "staleQ8r": "x"}}}]}]},
+          open(f"{share}/layout-recipient.json", "w"))
+os.makedirs(config)
+store = json.load(open(f"{os.path.dirname(share)}/config-share/plasmafusion-workspacesets.json"))
+store["sets"][0].update(id="recipq8r", name="RecipSetQ8r", desktopEntry=True)
+json.dump(store, open(f"{config}/plasmafusion-workspacesets.json", "w"))
+with open(entry, "w", encoding="utf-8") as f:
+    f.write("[Desktop Entry]\nType=Application\nName=RecipSetQ8r\nX-PlasmaFusion-WorkspaceSet=recipq8r\n")
+PY
+cp "$work/config-recipient/plasmafusion-workspacesets.json" "$share/recipient-store.json"
+cp "$recipient_entry" "$share/recipient-entry.desktop"
+find "$work/data/applications" -name 'org.plasmafusion.workspaceset-*' -printf '%f\n' | sort >"$share/recipient-entries.list"
+cp "$layouts/import-layout.js" "$share/import-layout-before.js"
+# The stand-in shell cannot make panels: this import-layout.js empties the recipient's in its remove
+# step and makes the copy's widgets, with their settings, in them in its add step. The recipient's
+# Quick Settings widget and its snippets are gone until the module gives them back.
+cat >"$layouts/import-layout.js" <<'JS'
+var ps = panels();
+if (PHASE === "remove") {
+    for (var i = 0; i < ps.length; ++i) {
+        var ws = ps[i].widgets();
+        for (var j = ws.length - 1; j >= 0; --j) ws[j].remove();
+    }
+    print(JSON.stringify({ removed: ps.length }));
+} else {
+    var made = 0;
+    for (var i = 0; i < LAYOUT.panels.length && i < ps.length; ++i) {
+        var want = LAYOUT.panels[i].widgets;
+        for (var j = 0; j < want.length; ++j) {
+            var w = ps[i].addWidget(want[j].type);
+            ++made;
+            for (var g = 0; g < want[j].config.length; ++g) {
+                w.currentConfigGroup = want[j].config[g].group;
+                for (var k in want[j].config[g].keys) w.writeConfig(k, want[j].config[g].keys[k]);
+            }
+        }
+    }
+    print(JSON.stringify({ panels: LAYOUT.panels.length, widgets: made, screens: screenCount, notInstalled: [], leftOut: 0, keys: [] }));
+}
+JS
+XDG_CONFIG_HOME=$work/config-recipient LAYOUT=$share/layout-recipient.json session share-import "call importSettings $share/share.json"
+cp "$share/import-layout-before.js" "$layouts/import-layout.js"
+check "sharing: an imported copy replaces the panels and keeps the recipient's snippets and Workspace Sets" \
+  python3 - "$work" "$share" "$recipient_entry" <<'PY'
+import json, os, sys
+work, share, entry = sys.argv[1:4]
+markers = json.load(open(f"{share}/markers.json"))
+log = open(f"{work}/share-import.log", encoding="utf-8").read().splitlines()
+errors = [line for line in log if line.startswith("kcmctl: errorText=")]
+shared = json.load(open(f"{share}/share.json"))
+after = json.load(open(f"{work}/layout.json"))
+wrong = []
+def want(ok, what):
+    if not ok:
+        wrong.append(what)
+want(errors == ["kcmctl: errorText="], f"no error: {errors}")
+want([[w["type"] for w in p["widgets"]] for p in after["panels"]]
+     == [["org.plasmafusion.launcher", "org.plasmafusion.quicksettings"], ["org.plasmafusion.dock"]], f"the copy's widgets: {after['panels']}")
+# A key only the recipient's own widgets had: gone with them.
+want(not [w["type"] for p in after["panels"] for w in p["widgets"] if "staleQ8r" in w["config"].get("General", {})],
+     "the recipient's widgets were removed and the copy's made")
+# Every setting of the copy's widgets, as the copy holds it (Quick Settings: below).
+for panel, saved in zip(after["panels"], shared["layout"]["panels"]):
+    for widget, copy in zip(panel["widgets"], saved["widgets"]):
+        if widget["type"] == "org.plasmafusion.quicksettings":
+            continue
+        for group in copy["config"]:
+            have = widget["config"].get("/".join(group["group"]), {})
+            for key, value in group["keys"].items():
+                want(have.get(key) == value, f"{widget['type']} {key}: {have.get(key)!r}, the copy has {value!r}")
+top, bottom = after["panels"]
+launcher = top["widgets"][0]["config"].get("General", {})
+want([k["key"] for k in json.loads(launcher.get("quickKeys", "[]"))] == ["ed", "wx"], f"the copy's Quick Keys, without the set's: {launcher}")
+dock = bottom["widgets"][0]["config"].get("General", {})
+want("kcalc" not in dock.get("launchers", "") and "org.kde.dolphin.desktop" in dock.get("launchers", ""), f"the copy's pins: {dock}")
+qs = top["widgets"][1]["config"]["General"]
+want([s["title"] for s in json.loads(qs.get("clipboardSnippets", "[]"))] == ["RecipSnipQ8r"], f"the recipient's snippets back: {qs}")
+want(qs.get("lastVpnConnection") == "RecipVpnQ8r", f"the recipient's local Quick Settings state back: {qs}")
+want(qs.get("tileOrder") == ",".join(shared["quickSettings"]["tileOrder"]) != "wifi", f"the copy's tile order: {qs}")
+text = json.dumps(after, ensure_ascii=False).casefold()
+want(not [m for m in markers["snippets"] + markers["sets"] + markers["local"] if m.casefold() in text], "none of the sender's")
+want(open(f"{work}/config-recipient/plasmafusion-workspacesets.json", "rb").read() == open(f"{share}/recipient-store.json", "rb").read(),
+     "the recipient's Workspace Sets as they were")
+want(open(entry, "rb").read() == open(f"{share}/recipient-entry.desktop", "rb").read(), "the recipient's set entry as it was")
+entries = sorted(f for f in os.listdir(os.path.dirname(entry)) if f.startswith("org.plasmafusion.workspaceset-"))
+want(entries == open(f"{share}/recipient-entries.list").read().split(), f"no set entry added or removed: {entries}")
+if wrong:
+    print("  " + "\n  ".join(wrong))
+sys.exit(1 if wrong else 0)
+PY
+rm "$recipient_entry"
+unset TMPDIR
 export XDG_CONFIG_HOME=$work/config-c
 
 # ---- Without the Global Theme's scripts there is nothing to export or import with.

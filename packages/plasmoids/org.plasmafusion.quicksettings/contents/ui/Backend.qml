@@ -466,12 +466,7 @@ Item {
 
     readonly property var sessionService: sessionLoader.item
     readonly property var execService: execLoader.item
-    onExecServiceChanged: {
-        _drainPendingKillSwitch();
-        if (execService && popupOpen) {
-            presentation.refresh();
-        }
-    }
+    onExecServiceChanged: _drainPendingKillSwitch()
 
     Binding {
         target: netLoader.item
@@ -736,6 +731,37 @@ Item {
     }
 
     // ------------------------------------------------------------------ audio
+    readonly property FavoriteOutputs favoriteOutputs: FavoriteOutputs {
+        id: outputSelector
+        current: backend.audio.s ? backend.audio.s.sink : null
+        outputs: backend.audio.sinkModel
+        cardModel: backend.audio.cardModel
+        unavailablePort: backend.audio.s ? backend.audio.s.unavailablePort : -1
+        execService: backend.execService
+        onConfirmed: label => {
+            // Plasma's audio service owns the output OSD and the user's choice to hide it.
+            const device = outputSelector.current;
+            const request = Instances.outputSwitchSequence;
+            const token = outputSelector.life;
+            const announce = () => {
+                if (!token || !token.alive || !device || outputSelector.current !== device
+                        || Instances.outputSwitchSequence !== request) {
+                    return;
+                }
+                const text = label ? i18nc("@info:osd", "Audio output: %1", label)
+                                   : i18nc("@info:osd", "Audio output switched");
+                backend.dbus("org.kde.plasmashell", "/org/kde/osdService", "org.kde.osdService", "showText",
+                             [new DBus.string("audio-card"), new DBus.string(text)], "(ss)");
+            };
+            DBus.SessionBus.asyncCall({
+                service: "org.kde.kded6", path: "/kded", iface: "org.kde.kded6", member: "loadedModules"
+            }, reply => {
+                if (!reply.value.includes("audioshortcutsservice")) {
+                    announce();
+                }
+            }, announce);
+        }
+    }
     readonly property var audio: QtObject {
         readonly property var s: audioLoader.item
         readonly property bool available: s ? s.available : false
@@ -982,6 +1008,7 @@ Item {
         }
     }
     // ------------------------------------------------------------------ do not disturb
+    readonly property var quietSession: notifLoader.item?.quietSession ?? null
     readonly property var dnd: QtObject {
         readonly property var s: notifLoader.item
         readonly property bool available: s ? s.serverValid : false
@@ -1891,9 +1918,15 @@ Item {
 
     // ------------------------------------------------------------------ presentation privacy curtain
     readonly property PresentationController presentation: PresentationController {
-        execService: backend.execService
-        loading: execLoader.active && execLoader.status !== Loader.Error
+        execService: Instances.presentationExec.item
+        loading: Instances.presentationExec.status !== Loader.Error
         popupOpen: backend.popupOpen
+        Component.onCompleted: Instances.presentationExec.active = true
+        onExecServiceChanged: {
+            if (execService && popupOpen) {
+                refresh();
+            }
+        }
         onAttentionRequested: text => {
             DBus.SessionBus.asyncCall({
                 "service": "org.kde.plasmashell",
@@ -1908,6 +1941,10 @@ Item {
     function togglePresentation(): bool {
         return presentation.toggle(true);
     }
+    // What this bar's clipboard view shows while Presentation is on: the protection every bar
+    // shares and the period it belongs to (global/Instances.qml).
+    readonly property bool clipboardProtected: Instances.clipboardProtected
+    readonly property int clipboardProtection: Instances.clipboardProtection
 
     // ------------------------------------------------------------------ session / header buttons
     // Copy text from the screen: the helper from the places the setup looks in, in its order

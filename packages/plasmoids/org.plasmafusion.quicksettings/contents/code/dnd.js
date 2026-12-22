@@ -18,6 +18,14 @@ var DAY = 24 * HOUR;
 // such a one a year ahead and shows no end for it either).
 var FAR = 100 * DAY;
 
+function quietDuration(minutes) {
+    return [30, 60, 240, 0].includes(minutes) ? minutes * 60000 : -1;
+}
+
+function quietRemaining(deadline, now, previous) {
+    return Math.max(0, Math.min(previous, deadline - now));
+}
+
 // The end of "Until tomorrow morning" for a Do Not Disturb started at `now` (a Date).
 function untilMorning(now) {
     var end = new Date(now.getTime());

@@ -434,10 +434,12 @@ function extractDropUris(urlsOrText) {
     const seen = {};
     const out = [];
     for (let i = 0; i < rawList.length; ++i) {
-        const line = String(rawList[i] || "").trim();
-        if (line.length === 0 || line.startsWith("#") || hasNul(line) || /[\r\n]/.test(line)) {
+        const raw = String(rawList[i] || "");
+        if (!raw.trim() || raw.startsWith("#") || hasNul(raw) || /[\r\n]/.test(raw)) {
             continue;
         }
+        // QUrl can display whitespace literally, including a space at the end of a filename.
+        const line = raw.replace(/\s/g, ch => encodeURIComponent(ch));
         if (!seen[line]) {
             seen[line] = true;
             out.push(line);

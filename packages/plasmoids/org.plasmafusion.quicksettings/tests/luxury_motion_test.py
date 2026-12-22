@@ -1060,6 +1060,35 @@ def run_factor(stage_home, factor):
                   and not clip_loader.isVisible() and clip_loader.property("active") is True,
                   "factor 1: pop back settles centered and keeps clipboardPage active")
 
+    # The Quiet Session entry is below the entire tile grid. The controls on the next page
+    # start at the top even when the grid was scrolled to its last row.
+    popup.setProperty("maxOuterHeight", 200.0)
+    popup.setHeight(200)
+    backend.setProperty("popupOpen", True)
+    main_page.setProperty("dndChoicesOpen", True)
+    QTest.qWait(150)
+    scroller = find_name(popup, "sheetScroller")
+    entry = find_name(main_page, "open-quiet-session")
+    pview.requestActivate()
+    QTest.qWait(50)
+    check(entry.isVisible() and entry.isEnabled(), "The populated grid exposes the Quiet Session entry")
+    entry.forceActiveFocus(Qt.TabFocusReason)
+    QTest.qWait(50)
+    check(entry.mapToItem(scroller, QPointF(0, entry.height())).y() <= scroller.height() + 0.5,
+          "Tab brings the Quiet Session entry into a short panel")
+    scroller.setProperty("contentY", scroller.property("contentHeight") - scroller.height())
+    QTest.keyClick(pview, Qt.Key_Return)
+    QTest.qWait(400)
+    check(backend.property("page") == "quiet-session" and scroller.property("contentY") < 1,
+          "Opening Quiet Session resets the grid's scroll offset")
+    check(pview.activeFocusItem() and pview.activeFocusItem().property("visualFocus"),
+          "Keyboard entry shows a focus ring on the new page")
+    evaluated(proot, 'root.findByName(popup, "quiet-0").forceActiveFocus(Qt.TabFocusReason)')
+    QTest.qWait(50)
+    last = pview.activeFocusItem()
+    check(last and last.objectName() == "quiet-0"
+          and last.mapToItem(scroller, QPointF(0, last.height())).y() <= scroller.height() + 0.5,
+          "The last duration scrolls into the short viewport")
     pview.close()
 
     # ---- 3. Desktop Cards (weathercard, calendarcard, systemcard) ----

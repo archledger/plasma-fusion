@@ -24,6 +24,7 @@ for (const mode of ["vpn", "accessibility", "presentation", "precall", "toggle-n
     assert.deepStrictEqual(parse(mode + " 1760000000000"), { mode: mode, output: "" }, mode + " space-delimited");
 }
 assert.strictEqual(parse("").mode, "", "no request");
+assert.deepStrictEqual(parse("next-favorite-output:123:DP-1"), { mode: "next-favorite-output", output: "DP-1" });
 assert.strictEqual(parse(undefined).mode, "");
 
 // An output named: the widget on it acts, the others do not.
