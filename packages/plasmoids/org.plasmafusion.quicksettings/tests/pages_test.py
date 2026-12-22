@@ -929,9 +929,6 @@ Rectangle {
     }
     function dropBar(): void {
         secondBar.active = false;
-        // What it asked is never answered.
-        root.replies[1] = [];
-        root.pending1 = 0;
     }
     function restoreBar(): void { secondBar.active = true; }
     function setHidden(on: bool): bool { return Instances.setHideClipboardPreviews(on); }
@@ -955,13 +952,16 @@ Rectangle {
         execService: firstRunner
         popupOpen: true
     }
+    // The shared command runner outlives the bar that asked it to start Presentation.
+    QtObject {
+        id: secondRunner
+        function run(command, callback): void { root.send(1, command, callback); }
+    }
     Loader {
         id: secondBar
         active: true
         sourceComponent: PresentationController {
-            execService: QtObject {
-                function run(command, callback): void { root.send(1, command, callback); }
-            }
+            execService: secondRunner
             popupOpen: true
         }
     }
@@ -1121,7 +1121,7 @@ def test_clipboard_protection():
     reply(root, 0, off)
     check(not state(root)[1], "A check made after the failed start shows Off and uncovers every bar")
 
-    # A bar's widget goes while its start is on its way: the answer never comes.
+    # The bar goes away before the start finishes. Even a check made after it left can race the start.
     ask(root, 1, "enter")
     ask(root, 0, "refresh")
     QMetaObject.invokeMethod(root, "dropBar")
@@ -1129,6 +1129,17 @@ def test_clipboard_protection():
     check(state(root)[1], "A bar that leaves with its start on its way leaves the session covered")
     reply(root, 0, off)
     check(state(root)[1], "A check made during the lost start cannot uncover what it may have begun")
+    ask(root, 0, "refresh")
+    reply(root, 0, off)
+    check(state(root)[1] and not switch.isEnabled() and not set_hidden(root, False),
+          "An Off check after the bar left cannot uncover or allow an opt-out while the start is pending")
+    ask(root, 0, "refresh")
+    reply(root, 1, good)
+    reply(root, 0, off)
+    check(state(root)[1], "A check sent before the lost bar's start finished cannot uncover even if it answers later")
+    ask(root, 0, "refresh")
+    reply(root, 0, good)
+    check(state(root)[1], "The surviving bar sees the session that started")
     ask(root, 0, "refresh")
     reply(root, 0, off)
     check(not state(root)[1], "A check made after the bar left shows Off and uncovers every bar")
@@ -3026,6 +3037,7 @@ Item {
         id: backend
         objectName: "backend"
         leader: false
+        barCompact: true
         // The probe scripts the helper's answers, so the command runner is never asked.
         Component.onCompleted: presentation.execService = runner
     }
@@ -3208,11 +3220,11 @@ backend.setProperty("page", "clipboard")
 QTest.qWait(120)
 assert page.property("covered") is True
 
-# Opened from an item of the quick settings page (openPage with an opener): the sheet's own back
-# gives that item the focus, with its ring.
+# Use the compact bar's Clipboard row as the opener. A Wi-Fi details button can be
+# hidden on a machine without network devices. Back must restore the opener's focus ring.
 QMetaObject.invokeMethod(popup, "closePage", Q_ARG(bool, True))
 QTest.qWait(650)
-opener = evaluated(layer, "mainPage.wifiDetails")  # the id lives where the loader does
+opener = find("sheet-clipboard")
 assert opener is not None and opener.isVisible() and not same_item(opener, evaluated(layer, "mainPage.firstFocusItem"))
 QMetaObject.invokeMethod(popup, "openPage", Q_ARG(str, "clipboard"), Q_ARG(QQuickItem, opener))
 QTest.qWait(120)
@@ -3785,6 +3797,17 @@ assert notif_loader.property("item").property("count") == 2, "ready DND toggle r
 assert ka_loader.property("item").property("count") == 2, "ready KeepAwake toggle runs immediately"
 assert a11y_item.property("count") == 2, "ready Grayscale toggle runs immediately"
 assert osk_item.property("count") == 2, "ready OSK toggle runs immediately"
+
+# The scripted two-bar test relies on the actual runner surviving the widget too.
+shared_runner = QQmlExpression(bctx, backend, '''
+    !!backend.presentation.execService && backend.presentation.execService === Instances.presentationExec.item
+''')
+for _ in range(100):
+    if shared_runner.evaluate()[0] is True:
+        break
+    QTest.qWait(20)
+else:
+    raise AssertionError("Presentation must use the shared runner even before the popup opens")
 
 # Dark style toggle must reset any stale GTK portal high-contrast key in both the paired
 # DarkModeControl branch and the unpaired plasma-apply-lookandfeel fallback branch.

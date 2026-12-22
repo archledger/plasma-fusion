@@ -118,6 +118,13 @@ QtObject {
     }
     property bool hideClipboardPreviews:
         Clip.hidePreviewsFromSetting(privacySettings.value("hideClipboardPreviews", true))
+    // A helper that can start Presentation must keep its source and its callback when
+    // the requesting bar goes away. Load the runner once, when the first backend starts.
+    readonly property Loader presentationExec: Loader {
+        active: false
+        asynchronous: true
+        source: "../services/Exec.qml"
+    }
     // The last answer showed Presentation off. It starts false: until the helper has answered, the
     // session is not known to be off.
     property bool presentationOffConfirmed: false
@@ -152,7 +159,7 @@ QtObject {
     // A widget asks the helper. One that may start Presentation covers every bar first, and a
     // reveal given while the state was uncertain ends with the period it belongs to. The result
     // is the request's number, for its answer.
-    function presentationRequested(activating: bool): int {
+    function presentationRequested(activating: bool, receiver: QtObject): int {
         const afterStart = presentationStarting > 0;
         const wasProtected = clipboardProtected;
         if (activating) {
@@ -165,9 +172,23 @@ QtObject {
             }
         }
         const order = ++presentationOrder;
-        presentationPending[order] = { activating: activating, afterStart: afterStart };
+        presentationPending[order] = { activating: activating, afterStart: afterStart, receiver: receiver };
         return order;
     }
+
+    // The callback belongs to this singleton too. After the bar leaves, completion ends
+    // the wait but a fresh check must still confirm Off before previews can appear.
+    function dispatchPresentation(order: int, runner: var, command: string, shortcut: bool): void {
+        runner.run(command, (code, output) => {
+            const request = presentationPending[order];
+            if (request && request.receiver) {
+                request.receiver.finish(code, output, shortcut);
+            } else {
+                presentationAnswered(order, false, false, "");
+            }
+        });
+    }
+
     // The answer to the request that took `order`. `known` is false when the helper could not read
     // its state: the session then stays uncertain, which is not off. `session` is the helper's
     // name for the session, empty when it gives none.
@@ -207,17 +228,13 @@ QtObject {
             ++clipboardProtection;
         }
     }
-    // The widget that made request `order` left, or the request was replaced: it never answers.
-    // What the helper did with a start is then not known, so nothing shows Off until a request
-    // made since, with nothing on its way, answers.
+    // Disconnect a superseded or destroyed controller without losing track of its start.
     function presentationAbandoned(order: int): void {
         const request = presentationPending[order];
-        if (!request) {
-            return;
-        }
-        delete presentationPending[order];
-        if (request.activating) {
-            --presentationStarting;
+        if (request && request.activating) {
+            request.receiver = null;
+        } else {
+            delete presentationPending[order];
         }
     }
 }

@@ -20,10 +20,8 @@ QtObject {
     property bool busy: false
     property bool refreshing: false
     property var pendingToggles: []
-    property int generation: 0
     // The request on its way, by its number in the shared protection; 0 when none is.
     property int outstanding: 0
-    readonly property var life: QtObject { property bool alive: true }
     readonly property string kind: Presentation.statusKind(result)
     readonly property bool available: !!execService && (!result || !result.missingHelper)
     readonly property bool needsAttention: kind === "partial" || kind === "restore" || kind === "unverified"
@@ -45,10 +43,7 @@ QtObject {
         }
     }
 
-    Component.onDestruction: {
-        life.alive = false;
-        forget();
-    }
+    Component.onDestruction: forget()
     onExecServiceChanged: Qt.callLater(drain)
     onLoadingChanged: Qt.callLater(drain)
 
@@ -58,8 +53,7 @@ QtObject {
         }
     }
 
-    // The request on its way will not answer after all (the widget left, or a newer request
-    // replaced it): the shared protection must not wait for it.
+    // The shared runner may finish after this widget goes away or replaces its request.
     function forget(): void {
         if (outstanding) {
             Instances.presentationAbandoned(outstanding);
@@ -98,21 +92,15 @@ QtObject {
 
     // `activating`: the request may start Presentation, so the clipboard views cover before it.
     function run(command: string, status: bool, shortcut: bool, activating: bool): void {
-        const token = life;
-        const current = ++generation;
         forget();
-        outstanding = Instances.presentationRequested(activating);
+        outstanding = Instances.presentationRequested(activating, controller);
         refreshing = status;
         busy = !status;
         if (!execService || !command) {
             finish(1, "", shortcut);
             return;
         }
-        execService.run(command, (code, output) => {
-            if (token && token.alive && current === controller.generation) {
-                controller.finish(code, output, shortcut);
-            }
-        });
+        Instances.dispatchPresentation(outstanding, execService, command, shortcut);
     }
 
     function refresh(): void {

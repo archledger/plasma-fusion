@@ -1096,24 +1096,27 @@ def frame():
 
 def pixels(img, x0, y0, x1, y1, accept):
     """Pixels of the frame inside the rectangle (in scene coordinates) whose colour `accept` takes."""
-    x0, y0 = max(0, int(x0)), max(0, int(y0))
-    x1, y1 = min(img.width(), int(x1)), min(img.height(), int(y1))
+    # The offscreen grab can report a pixel ratio of 1 even at 200%. Use its actual
+    # dimensions, keeping every device pixel for the marker and background checks.
+    sx, sy = img.width() / view.width(), img.height() / view.height()
+    x0, y0 = max(0, round(x0 * sx)), max(0, round(y0 * sy))
+    x1, y1 = min(img.width(), round(x1 * sx)), min(img.height(), round(y1 * sy))
     data = img.constBits().tobytes()
-    stride = img.width() * 4
+    stride = img.bytesPerLine()
     return sum(1 for y in range(y0, y1) for x in range(x0, x1)
                if accept(data[y * stride + 4 * x + 2], data[y * stride + 4 * x + 1], data[y * stride + 4 * x]))
 
 
 def magenta(img):
     """Pixels of the marker picture's colour."""
-    return pixels(img, 0, 0, img.width(), img.height(), lambda r, g, b: r > 200 and b > 200 and g < 90)
+    return pixels(img, 0, 0, view.width(), view.height(), lambda r, g, b: r > 200 and b > 200 and g < 90)
 
 
 def off_card(img, top):
     """Pixels below `top` that differ from the card's colour. `top` is the end of an item, and the
     focus ring of a control at its end reaches 4 px beyond it (FocusRing.qml)."""
     r, g, b = (25, 32, 48) if root.property("dark") else (244, 246, 252)
-    return pixels(img, 0, top + 5, img.width(), img.height(),
+    return pixels(img, 0, top + 5, view.width(), view.height(),
                   lambda pr, pg, pb: abs(pr - r) + abs(pg - g) + abs(pb - b) > 12)
 
 

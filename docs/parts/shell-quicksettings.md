@@ -1869,7 +1869,8 @@ Show notifications off, the bell's empty list, the clipboard page).
   `Alt+1`–`Alt+9` quick-pick on both tabs from list and search, and bare-digit search preservation;
   the cover while the state says protected: an open sheet covered in the same turn, with the frame
   grabbed right after the change holding no marker text or picture and no later frame bringing
-  any back, the accessible tree without the marker, the unsaved edit and the unsaved snippet, only
+  any back (the scan maps logical coordinates to the captured frame's pixel dimensions),
+  the accessible tree without the marker, the unsaved edit and the unsaved snippet, only
   Back and Reveal once as controls, the explanation and the button drawn and nothing below them,
   no row made, the Starred tab gone, the search text gone, Reveal once focused with its ring and
   reported as a focused button, the hidden list taking no focus, the header's four buttons and
@@ -2014,8 +2015,9 @@ in `DEFAULT_HIDDEN` (`contents/code/tiles.js`, preserving the default `356 px` Q
 height) so users can enable them in Edit Mode, open their drill-down pages directly via `openRequest`
 (`precall` / `presentation`), or bind the unbound KWin global shortcuts registered in
 `plasmafusion-snap` (`Plasma Fusion: Toggle Mic and Camera Kill Switch` and
-`Plasma Fusion: Toggle Presentation Mode` -> `toggle-killswitch` / `toggle-presentation`). Neither
-adds a new `plasma5support` `executable` DataSource: both reuse `Backend.execService`.
+`Plasma Fusion: Toggle Presentation Mode` -> `toggle-killswitch` / `toggle-presentation`). The kill
+switch uses `Backend.execService`. Presentation uses one instance of `services/Exec.qml` shared
+by all the bars so its commands can finish after removal of the requesting bar.
 
 ### Global Mic & Camera Kill Switch and Pre-Call Check (`PreCallPage.qml`, `plasma-fusion-camera-kill`)
 
@@ -2146,8 +2148,8 @@ adds a new `plasma5support` `executable` DataSource: both reuse `Backend.execSer
   establish Off. In these cases only the view's own Reveal once leads to the sheet's content.
 - **The protection every bar shares** (`global/Instances.qml`; `Backend.clipboardProtected` and
   `Backend.clipboardProtection` for this bar's view): a session belongs to the whole desktop, but
-  the helper answers only the widget that asked, so `PresentationController` gives each request
-  and each answer to one shared state as well.
+  each widget has its own `PresentationController`. The controllers share the protection
+  state across requests and replies.
   - `clipboardProtected` is true while a session is on, is being started, or is not known to be
     off. It is false only with the preference off or after an answer showed Presentation off, and
     it starts true: until the first answer (the sheet's opening check) a view is covered.
@@ -2164,17 +2166,12 @@ adds a new `plasma5support` `executable` DataSource: both reuse `Backend.execSer
     An answer made or arriving in that state cannot show Off, whichever order the answers come
     in: a check cannot uncover a session another bar is starting or has just started, and the
     start's own answer still counts.
-  - A bar's own request is the other case. When its widget leaves, or a newer request of the same
-    bar replaces it, that request leaves the count at once, because its answer could no longer
-    reach the protection. That cancels nothing. The helper's process belongs to Plasma's
-    executable engine, which drops a source nobody uses at its next usage check and deletes the
-    process object with it (Plasma5Support 6.8.4: `DataContainer::checkUsage` and the executable
-    container's destructor). That neither undoes what the helper had already changed nor is a
-    guarantee of an immediate end: in one offscreen run an inert delayed command finished under a
-    kept service, and had not 1.1 s after the service was destroyed. A start that was on its way
-    therefore leaves the state uncertain and covered, like a failed one, until a request made
-    since, with nothing on its way, answers: the next opening check, or Check again. Nothing is
-    asked to find out.
+  - The shared `Instances` object owns the Presentation command runner and its callbacks.
+    Removing a bar or replacing its request disconnects that controller. A start still counts
+    until the helper finishes. An Off check made during the start cannot uncover another
+    bar's clipboard or unlock its preference, even if the check answers after the start.
+    After a detached start finishes, the next opening check or *Check again* can confirm Off.
+    No polling is needed.
   - `clipboardProtection` counts the protection periods. It changes whenever the cover starts
     again: a start, an uncertain answer after the state was known off, or a check that sees another
     session. The helper names each session (`session`). A check that sees a name other than the
@@ -2190,7 +2187,7 @@ adds a new `plasma5support` `executable` DataSource: both reuse `Backend.execSer
     answer. `restore-profile.sh` leaves the preference file in place.
 - Tests: `tests/clipboard.test.js` (`hidePreviewsFromSetting`: the boolean false and the text
   `false` opt out; true, `False`, padded or empty text, a number, a missing and a malformed value
-  keep the protection on). `tests/pages_test.py`, `test_clipboard_protection` (101 checks) runs two
+  keep the protection on). `tests/pages_test.py`, `test_clipboard_protection` (104 checks) runs two
   controllers on the shared `Instances` with scripted helper answers: covered until the first
   answer and the switch locked until then, a start covering before its reply, two bars, a check
   answering Off during another bar's pending start in both answer orders, a failed start, a bar
@@ -2201,8 +2198,8 @@ adds a new `plasma5support` `executable` DataSource: both reuse `Backend.execSer
   an invalid name, the switch and the shared setter refusing changes before Off is confirmed, while
   unknown, without the helper and while another bar's session is on, the opt-out while off and its
   file, the opt-out read by a new engine, nothing asked while idle, and no call to the clipboard
-  service. The suite's backend probe checks `Backend.qml` for both properties before any popup
-  exists. The suite runs in a throw-away HOME, because the preference is a file of the HOME, and
+  service. The suite's backend probe checks both properties and the shared command runner
+  before any popup exists. The suite runs in a throw-away HOME, because the preference is a file of the HOME, and
   removes it when the process ends, also after a failed assertion. After the opt-out is written,
   and for a file written by hand with `true`, `false`, `False`, `maybe`, an empty value and no file
   at all, a process of its own loads `Instances` from that directory and reports what it read: the
