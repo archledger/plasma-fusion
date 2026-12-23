@@ -107,21 +107,45 @@ else
   want_nix_path="/nix/store/abc123-coreutils-9.5/bin:/run/current-system/sw/bin:/usr/sbin:/usr/bin:/sbin:/bin"
   want_fhs_path="/usr/sbin:/usr/bin:/sbin:/bin"
 
+  # bash -c has no source file. Before enabling nounset, give kcov's trace prompt the
+  # same fallback as the helper. Keep the simulated invocation in $0 and tracing active.
+  probe_setup=$(cat <<'EOF'
+if [[ $PS4 == 'kcov@${BASH_SOURCE}@${LINENO}@' ]]; then
+  PS4='kcov@${BASH_SOURCE:-$0}@${LINENO}@'
+fi
+set -euo pipefail
+EOF
+  )
+
   # (a) Invoked from /nix/store/*: keep top-level /nix/store/<drv>/bin + /run/current-system/sw/bin;
   #     reject nested /nix/store/a/b/bin, traversal paths, and untrusted caller directories.
-  got_store=$(PATH="$nix_probe_path" "$BASH" -c '
-    set -euo pipefail
-    eval "$1"
-    printf "%s\n" "$PATH"
-  ' /nix/store/fake-plasma-fusion/libexec/plasma-fusion-charge-limit "$path_guard") || got_store=""
+  store_helper=/nix/store/fake-plasma-fusion/libexec/plasma-fusion-charge-limit
+  probe_store() {
+    PATH="$nix_probe_path" "$BASH" -c "$probe_setup"'
+      eval "$1"
+      printf "%s\n" "$PATH"
+    ' "$store_helper" "$path_guard"
+  }
+  got_store=$(probe_store) || got_store=""
   if [ "$got_store" != "$want_nix_path" ]; then
     echo "args_test: /nix/store invocation PATH mismatch: got '$got_store', expected '$want_nix_path'" >&2
     fail=1
   fi
 
+  # Reproduce kcov 43's trace prompt even in builds without kcov (#396).
+  cat >"$tmp/trace-env" <<'EOF'
+BASH_XTRACEFD=9
+PS4='kcov@${BASH_SOURCE}@${LINENO}@'
+set -x
+EOF
+  traced=$(BASH_ENV="$tmp/trace-env" probe_store 9>"$tmp/trace") || traced=""
+  if [ "$traced" != "$want_nix_path" ] || ! grep -Fq "kcov@$store_helper@" "$tmp/trace"; then
+    echo "args_test: traced store invocation lost the pinned PATH or trace source" >&2
+    fail=1
+  fi
+
   # (b) Invoked outside /nix/store/* in a non-FHS Nix build sandbox (! -x /usr/bin/id && ! -x /bin/id && -d /nix/store).
-  got_sandbox=$(PATH="$nix_probe_path" "$BASH" -c '
-    set -euo pipefail
+  got_sandbox=$(PATH="$nix_probe_path" "$BASH" -c "$probe_setup"'
     [() {
       case "$*" in
         "! -x /usr/bin/id ]"|"! -x /bin/id ]"|"-d /nix/store ]") return 0 ;;
@@ -137,8 +161,7 @@ else
   fi
 
   # (c) Invoked outside /nix/store/* on a standard FHS host (-x /usr/bin/id): strip all Nix PATH entries.
-  got_fhs=$(PATH="$nix_probe_path" "$BASH" -c '
-    set -euo pipefail
+  got_fhs=$(PATH="$nix_probe_path" "$BASH" -c "$probe_setup"'
     [() {
       case "$*" in
         "! -x /usr/bin/id ]") return 1 ;;

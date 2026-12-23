@@ -125,6 +125,12 @@ out-of-range conf refusal), and the `system-sleep` hook (`pre` no-op, `post` mis
 `post` restore, and `post` with TLP active). `tools/build.d/87-charge-limit.sh` also checks `bash -n`,
 `sh -n`, `shellcheck -x`, `xmllint`, and unit/udev/hook invariants.
 
+The PATH tests run the helper's guard with three simulated invocation environments. They cover
+a Nix store executable, a non-FHS Nix sandbox and a standard FHS system. The store case also runs
+with kcov 43's trace prompt and checks the trace source and the resulting PATH. In these
+`bash -c` probes, Bash has no source file at the top level. The prompt uses the simulated
+invocation name (`$0`) there so tracing still works with `set -u` (#396).
+
 Laptop (UX5406S, ASUS): `get` prints `85 -1` (an existing limit, no start threshold) and, since the
 TLP check (2026-10-02; TLP 1.10.2 with STOP_CHARGE_THRESH_BAT0=85 in /etc/tlp.d/01-charge-limit.conf),
 `managed=tlp`; `set` without root exits 77, `set 30` exits 64. ThinkPad (no TLP): `get` prints
