@@ -5,10 +5,9 @@ SPDX-License-Identifier: CC-BY-SA-4.0
 
 # Plasma Fusion feature audit
 
-**Decision for the [release plan](ROADMAP.md#planned), 23 December 2026.** Finish the nine
-merged changes, protect the existing desktop and put no further feature on the calendar.
-Keep working features available. Reduce the number of places that can disagree about a
-setting, a window or a privacy control before considering another way to change it.
+**Keep every existing feature and its current entry points.** The [release plan][plan]
+finishes the nine merged changes and closes gaps in existing tasks. No feature is marked
+for removal, relocation or a change of default. No new capability has a release slot.
 
 ## Evidence and limits
 
@@ -23,13 +22,34 @@ requests. The owner opened 43 and bots opened seven. The other five reports conc
 [time zones][i158], [login][i258], [German translation][i259], [VPN state][i324] and
 [panel width][i331]. The only [Discussion][welcome] was a welcome announcement. These
 examples identify tasks people struggled with. They tell us little about usage. A working feature
-may attract no reports at all. Removing one would need separate evidence, notice, a migration
-path and a way to recover saved settings.
+may attract no reports at all. Silence is no reason to retire it.
 
 For each task, consider what the user can already do with Plasma Fusion, [KDE Plasma][kde]
 or a separate application. Look at what remains difficult, how serious it is, what runs at
 idle, what can break across updates and how to undo it. A second control can be useful for
 touch or keyboard access. A second copy of the same state is a maintenance risk.
+
+## What counts as complete
+
+Start with the task the feature already promises on the user's profile. Follow it from
+the familiar entry point to the intended result. Check what happens if a dependency goes
+away, how the user can recover or cancel, and what survives an upgrade. Test the supported
+input methods and accessibility settings. A missing step in that task is maintenance and
+can be fixed proactively.
+
+| Existing task | Finish the task | A separate feature request |
+| --- | --- | --- |
+| Reopen a Workspace Set | Show missing apps and retry the selection. | A new layout engine |
+| Present privately | Show failed protections and let the user retry or exit. | A meeting service |
+| Arrange windows | Preserve tiles on reconnect and restore the floating frame. | Window tabs |
+| Share settings | Preview and save only the selected sections. | A new profile type |
+| Preview a file | Report an unsupported track and let the user open the file. | A media editor |
+
+These are examples of the boundary. Some of the steps already work. For each area below,
+record the supported task, profile, tested build and result. Mark it complete when the normal
+path and relevant failure and recovery cases pass. For a failure, keep the reproduction and
+the test that proves the correction. Leave untested cases visible. Do not keep extending the
+task to cover adjacent ideas.
 
 ## Existing features
 
@@ -59,7 +79,7 @@ The decisions below leave defaults, shortcuts, profiles, packages and support un
 
 ### Controls, communication and privacy
 
-- **Simplify [Quick Settings](parts/shell-quicksettings.md).** Keep editable tiles, width,
+- **Keep [Quick Settings](parts/shell-quicksettings.md).** Keep editable tiles, width,
   Wi-Fi, portal sign-in, VPN, Bluetooth, sound, brightness, airplane mode and accessibility
   controls. The [VPN report][i324] and [width report][i331] justify visible status and
   readable device names. Check a long network name and a failed connection. Hand detailed
@@ -92,8 +112,8 @@ The decisions below leave defaults, shortcuts, profiles, packages and support un
 - **Keep [Copy Text](parts/copytext-cpp.md) on demand.** OCR, pinning, color and code reading
   turn a selection into usable content. Check missing recognition support and cancellation.
   Avoid a background capture service or an additional screenshot library.
-- **Consolidate [settings and profiles](parts/kcm-cpp.md).** Keep the command line and
-  System Settings working with the same profile format. Compare exports, scope and restore
+- **Keep [settings and profiles](parts/kcm-cpp.md) consistent.** Verify that the CLI and
+  System Settings use the same profile format. Compare exports, scope and restore
   results. Test old profiles and a filtered export with references to omitted workspaces.
   A preview should expose what will travel to the other machine.
 
@@ -245,6 +265,7 @@ tiling stays Wayland-only.
 A blocker disappearing is a reason to reassess the task. It is never a reason to install a
 new service or enable a new control by default.
 
+[plan]: ROADMAP.md#planned
 [diff]: https://github.com/archledger/plasma-fusion/compare/v0.12.0...39a8ba12ae15
 [issues]: https://github.com/archledger/plasma-fusion/issues?q=is%3Aissue+created%3A%3C2026-12-23
 [welcome]: https://github.com/archledger/plasma-fusion/discussions/334

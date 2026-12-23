@@ -1,9 +1,8 @@
 # Roadmap, October 2026 to October 2027
 
-Updated 2026-12-23. The priority is to keep a working desktop through a system update, a
-change of hardware or an interrupted task. We will finish the work already merged, address
-reliability and machine compatibility, then maintain that scope. There is no standing list of
-features to build before 1.0.
+Updated 2026-12-23. **Keep every existing feature where people find it today.** Finish the
+tasks the desktop already offers, then stop adding features by default. The work continues
+on reliability, accessibility, performance and machines where those tasks break.
 
 - [Release plan](#planned) and [what qualifies for a new feature](#when-to-add-a-feature)
 - [Feature audit](FEATURE-AUDIT.md) with decisions, evidence and reasons to reconsider
@@ -77,26 +76,32 @@ mixed scaling, suspend and resume, battery use, touch and pen input. Publish the
 actually checked, outstanding failures and recovery steps. A VM result cannot establish
 physical hotplug, GPU or battery behavior. Unresolved hardware claims stay unverified.
 
-### 0.15.0 · Optional review of unmet needs
+### 0.15.0 · Finish existing features and close the scope
 
-There are **no scheduled additions** here. Only consider a narrowly scoped request that
-passes the [feature decision](#when-to-add-a-feature). Agree on a test and a way back before
-implementation. If no request qualifies, skip this milestone and proceed to consolidation.
-Scrolling tiling, window tabs and wallpapers per desktop have no reserved release.
+Use the [completion checks](FEATURE-AUDIT.md#what-counts-as-complete) on the existing
+features. List any missing steps in a supported task, the affected systems and the result
+that will close each gap. Fix the gaps without moving controls, retiring features or breaking
+saved settings. If the tasks already work end to end, skip this release.
 
-### 0.16.0 · Consolidate what ships
+**Stop adding features once those tasks are complete.** Keep fixing defects as they turn up.
+A new layout, a new service or another use for an existing tool is a separate proposal even
+if it fits in an existing menu. Scrolling tiling, window tabs and wallpapers per desktop
+have no reserved release.
 
-Check the overlapping controls in the [audit](FEATURE-AUDIT.md#existing-features). Prefer a
-shared source of settings and clearer recovery guidance. Verify keyboard access, text scaling,
-reduced motion, translations, old profiles and existing shortcuts before simplifying a surface.
-Compare startup, idle activity and interaction times with the previous release under the same
-conditions. Investigate budget failures and record any trade-offs. No feature removal follows
-automatically from this review.
+### 0.16.0 · Verify the finished desktop
+
+Check that existing ways to perform the same task agree. For example, compare the profile
+exported in System Settings with the command-line export using the same choices. Preserve
+both entry points. Verify keyboard access, text scaling, reduced motion, translations,
+old profiles and shortcuts across upgrades. Compare startup, idle activity and interaction
+times with the previous release under the same conditions. Investigate budget failures and
+record any trade-offs.
 
 ### 1.0 · Stability decision
 
 Call the supported scope stable only when all of the following hold.
 
+- The completion checks pass for the supported tasks on the profiles that offer them.
 - The documented release matrix passes on the proposed revision, including both Full targets.
   A user can upgrade from the previous release, sign in, restore settings and return to Stock
   through the documented paths.
@@ -117,7 +122,8 @@ support, compatibility, performance, translations and documentation can proceed 
 needed. A reproducible problem affecting one person can be enough. Use the
 [private reporting route](../SECURITY.md) for security concerns.
 
-For a new capability, start with a task someone using Plasma Fusion cannot complete. Use
+A new feature is an exception. Only reopen that decision for a concrete task someone
+using Plasma Fusion has asked for and cannot complete with the existing tools. Use
 [Ideas](https://github.com/archledger/plasma-fusion/discussions/categories/ideas). A maintainer
 can summarize feedback received elsewhere with permission and without personal details.
 Research suggests questions to ask. It does not establish demand on its own.
