@@ -57,7 +57,7 @@
 %endif
 
 Name:           plasma-fusion
-Version:        0.12.0
+Version:        0.13.0
 Release:        1%{?dist}
 Summary:        Plasma Fusion desktop for KDE Plasma 6 (themes, widgets, icons, fonts)
 
@@ -819,6 +819,14 @@ grep -qx 'Exec=%{_libexecdir}/plasma-fusion/plasma-fusion-copytext-overlay' \
 %endif
 
 %changelog
+* Tue Dec 22 2026 Wisbendji Fimerlus <archledger236@gmail.com> - 0.13.0-1
+- Report partial Workspace Set opens and retry selected apps.
+- Retry incomplete Presentation changes and cover clipboard previews.
+- Switch between favorite outputs and pause or resume a Quiet Session.
+- Choose files and folders in Drag Shelf and audio tracks in Quick Look.
+- Preview settings exports and omit private sections when sharing.
+- Fix links in the installed handbook.
+
 * Sat Dec 19 2026 Wisbendji Fimerlus <archledger236@gmail.com> - 0.12.0-1
 - Stock Plasma Wayland shell exclusives: drop-down scratchpad, Always-on-Top
   border and sticky floating toggle, Named Workspace Sets (3+ apps), Wayland

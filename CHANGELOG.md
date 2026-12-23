@@ -7,6 +7,49 @@ SPDX-License-Identifier: CC-BY-SA-4.0
 
 Newest first. Each release lists the Plasma series it was tested with and the systems it supports.
 
+## 0.13.0 (2026-12-22)
+
+### Opening a workspace
+
+- The launcher warns when a launch request fails, a saved display is missing or KWin
+  does not acknowledge the placement plan (#379).
+- Review the apps in a saved Workspace Set before changing the desktop. Retry just the
+  apps you select and confirm before moving an open window (#388).
+
+### Presenting and sharing
+
+- Quick Settings shows which Presentation protections or restore steps still need
+  attention. Retry failed changes without losing the original settings (#380).
+- Presentation hides previews and snippets in the Quick Settings clipboard by default.
+  **Reveal once** shows them until you leave the page or start a new Presentation
+  session. Pasting and other clipboard tools are unaffected (#389).
+- Preview a settings export before sharing it. Sharing omits snippets and saved Workspace
+  Sets by default. Full backups still include them (#387).
+
+### Everyday controls
+
+- Star audio outputs in Sound and cycle through connected favorites from the launcher
+  or a shortcut. Unplugging a device keeps its place in the list (#381).
+- Pause a Quiet Session and resume with the time left. Ending the session leaves other
+  Do Not Disturb rules in effect (#383).
+- Add files and folders to Drag Shelf with a chooser. Cancelling leaves the shelf
+  intact (#384).
+- Switch embedded audio tracks in Quick Look without losing your place, even when
+  playback is paused (#386).
+
+The desktop tour has new examples, and links between pages now work in the installed
+handbook (#378).
+
+### Compatibility
+
+The tested Plasma series remain 6.7 and 6.8. Stock targets Fedora 44 and 45, Arch Linux,
+Ubuntu 26.10, Debian testing and unstable, KDE neon and NixOS. Full keeps the same KWin
+pin (`v6.8.4-pf2`) on Fedora 44 and Arch Linux. The installer refuses SteamOS, RHEL and
+its derivatives, and unsupported Plasma series. The
+[system table](docs/user/SETUP.md#supported-vs-refused-systems) lists manual steps and
+shared-package-only systems. See [release tests](docs/parts/release-tests.md) for results
+by revision.
+
 ## 0.12.0 (2026-12-19)
 
 Tested with Plasma 6.7 and 6.8: Fedora 44's Plasma 6.8.4 (KDE Frameworks 6.33, Qt 6.11.3) in the
