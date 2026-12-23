@@ -869,8 +869,10 @@ Left/Right/Up/Down` require `applyWorkspaceLayout`:
   Two windows can be fullscreen at once and return in either order without trading slots.
   Switching to Floating restores the saved positions and respects subsequent manual moves.
 - **Reconnecting a secondary output (#395).** On an unchanged work area, the placement script
-  resubmits the existing cells when KWin requests the saved floating positions during a
-  display change. A move back to a saved frame without resizing waits one event-loop turn
+  resubmits the existing cells when KWin requests the saved floating positions or the
+  positions restored on fullscreen exit during a display change. A temporary master cell
+  stays separate from the user's floating position. A move back to a saved frame without
+  resizing waits one event-loop turn
   for the display signal. Without it, the move still detaches the window. A panel appearing
   or disappearing can cause KWin to reissue geometry requests even on another output.
   The script refreshes cells that are still in place or awaiting a client commit so KWin

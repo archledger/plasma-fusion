@@ -1100,6 +1100,16 @@ Item {
                 focusWin(b);
                 scFocusMaster.activated();
                 expect(ws.activeWindow === a, "fullscreen: A is master again");
+                if (overlapping) {
+                    // KWin tracked C's ordinary fullscreen exit to the temporary master
+                    // cell. Its later automatic return to the stack did not replace that.
+                    ws.screens = [out1];
+                    b.requestedGeometry = floats[1];
+                    c.requestedGeometry = cells[0];
+                    ws.screens = [out1, out2];
+                    clients.forEach(w => { w.frameGeometry = w.requestedGeometry; });
+                    checkFrames(cells, "reconnect after fullscreen");
+                }
                 if (scenario === "moved") {
                     restore[0] = Qt.rect(120, 110, 500, 380);
                     a.interactiveMoveResizeStarted();

@@ -2976,7 +2976,8 @@ Item {
             for (const id of Object.keys(source)) {
                 const entry = source[id];
                 if (entry) {
-                    copy[id] = { window: entry.window, floating: cloneRect(entry.floating) };
+                    copy[id] = { window: entry.window, floating: cloneRect(entry.floating),
+                                 fullscreenExit: cloneRect(entry.fullscreenExit) };
                 }
             }
             return copy;
@@ -3310,6 +3311,13 @@ Item {
             }
         }
 
+        // KWin also tracks the ordinary geometry restored on leaving fullscreen, which
+        // can be a temporary master cell. It must never replace the user's saved float.
+        function matchesWorkspaceReplay(member: var, rect: var, slack: real): bool {
+            return Tiling.isOwnCell(member.floating, rect, slack)
+                || Tiling.isOwnCell(member.fullscreenExit, rect, slack);
+        }
+
         function canRefreshWorkspaceCell(view: var, cell: var, allowReplay: bool): bool {
             const member = view.windows[cell.id];
             const w = member?.window;
@@ -3321,7 +3329,7 @@ Item {
             const slack = landingSlack();
             // A client may not have committed its first configure yet. KWin can silently
             // supersede that revision on the next commit, after the last output event.
-            return (allowReplay && Tiling.isOwnCell(member.floating, requested, slack))
+            return (allowReplay && matchesWorkspaceReplay(member, requested, slack))
                 || (Tiling.isOwnCell(cell.rect, requested, slack)
                     && (Boolean(view.pendingRevision) || Tiling.isOwnCell(cell.rect, root.frameRect(w), slack)));
         }
@@ -4198,6 +4206,8 @@ Item {
             const currentIds = view.cells.map(cell => cell.id);
             const savedBaseline = workspaceFloatingBaselines[id];
             const baselineMatched = workspaceBaselineMatches(savedBaseline, String(desktop.id), activity);
+            const slot = baselineMatched && savedBaseline.activity === activity
+                && savedBaseline.fullscreenSlot?.output === output ? savedBaseline.fullscreenSlot : null;
             let plan = null;
             if (view.mode === "dwindle") {
                 plan = Dwindle.planInsertion(view.tree, view.cells, focused, id, area, nextGap, minimumFor);
@@ -4213,9 +4223,7 @@ Item {
                 const colFocusFrac = colFocusId !== "" ? (view.columnFocusFraction || 0) : 0;
                 plan = Tiling.planWorkspaceColumns(colIds, colFocusId, area, nextGap, colFocusFrac, minimumFor);
             } else {
-                const slot = baselineMatched && savedBaseline.activity === activity
-                    ? savedBaseline.fullscreenSlot : null;
-                const index = slot?.output === output
+                const index = slot
                     ? slot.index - reservedFullscreenSlots(view).filter(i => i < slot.index).length
                     : currentIds.length;
                 currentIds.splice(index, 0, id);
@@ -4238,6 +4246,7 @@ Item {
             const prevZoomedId = view.zoomedId || "";
             const prevZoomedRect = view.zoomedRect || null;
             view.windows[id] = { window: w,
+                fullscreenExit: slot ? cloneRect(root.frameRect(w)) : null,
                 floating: fallbackFloatingRect || remembered || cloneRect(root.frameRect(w)) };
             view.tree = plan.tree;
             view.cells = plan.cells;
@@ -4679,7 +4688,7 @@ Item {
                 }
                 // A move without a resize can commit inside PlacementTracker::restore,
                 // before screensChanged. Give that signal one turn to supersede the move.
-                if (!confirmed && Tiling.isOwnCell(view.windows[id].floating, frame, slack)) {
+                if (!confirmed && matchesWorkspaceReplay(view.windows[id], frame, slack)) {
                     Qt.callLater(() => {
                         if (root.watched[id] === entry) {
                             maybeDetachExternalWorkspaceMove(entry, true);
