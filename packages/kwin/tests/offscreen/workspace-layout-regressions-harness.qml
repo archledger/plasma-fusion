@@ -201,6 +201,7 @@ Item {
         property bool simulateFractionalScaleSnap: false
         property bool forceNextSuperseded: false
         property bool deferNextWorkspaceCommit: false
+        property bool deferNextZoomCommit: false
         property bool deferNextWorkspaceRestore: false
         property int deferredWorkspaceRevision: 0
         readonly property var leaf: ({ transient: true })
@@ -326,6 +327,12 @@ Item {
                 for (let i = 0; i < cells.length; ++i) {
                     const cell = cells[i];
                     const w = ws.windows.find(item => String(item.internalId) === cell.id);
+                    // KWin rejects overlapping non-restore targets in a single batch.
+                    const r = cell.frame;
+                    if (cells.slice(0, i).some(({ frame: t }) => r.x < t.x + t.width
+                            && t.x < r.x + r.width && r.y < t.y + t.height && t.y < r.y + r.height)) {
+                        return 2;
+                    }
                     // Real KWin rejects minimized, X11, and unfit (minSize / maxSize) windows in workspace batches.
                     if (!w || w.deleted || w.minimized || w.x11Client === true
                             || String(w).indexOf("X11Window") >= 0
@@ -362,6 +369,10 @@ Item {
                 return { result: result, revision: 0 };
             }
             const revision = ++nextWorkspaceRevision;
+            if (!restoring && deferNextZoomCommit && cells.length === 1) {
+                deferNextZoomCommit = false;
+                deferNextWorkspaceCommit = true;
+            }
             if (forceNextSuperseded) {
                 forceNextSuperseded = false;
                 workspaceLayoutStatuses[String(revision)] = 3;
@@ -1032,6 +1043,117 @@ Item {
         }
         closeWin(wc1);
         closeWin(wc2);
+
+        // #394 / #395: the ordering observed on Full with three Wayland clients.
+        const floats = [Qt.rect(100, 90, 425, 331), Qt.rect(360, 220, 425, 331),
+                        Qt.rect(620, 350, 425, 331)];
+        const cells = [Qt.rect(0, 34, 716, 866), Qt.rect(724, 471, 716, 429),
+                       Qt.rect(724, 34, 716, 429)];
+        for (const scenario of ["fullscreen", "moved", "settled", "delayed", "paused", "zoom", "sameSize"]) {
+            const restore = floats.slice();
+            if (scenario === "sameSize") {
+                restore[1] = Qt.rect(360, 220, cells[1].width, cells[1].height);
+            }
+            const clients = restore.map((rect, i) =>
+                addWin(scenario + i, "org.example." + scenario + i, rect, d1, out1));
+            const [a, b, c] = clients;
+            const checkFrames = (frames, step) => clients.forEach((w, i) =>
+                expect(sameRect(w.frameGeometry, frames[i]),
+                    scenario + " " + step + " client " + i + " got " + w.frameGeometry));
+            ws.screens = [out1, out2];
+            focusWin(a);
+            facade.deferNextWorkspaceCommit = scenario === "delayed" || scenario === "paused";
+            scUseMs.activated();
+            checkFrames(cells, "initial");
+            if (scenario === "fullscreen" || scenario === "moved") {
+                if (scenario === "fullscreen") {
+                    // An all-activities master also belongs to a second, later-created view.
+                    ws.currentActivity = "act-2";
+                    focusWin(b);
+                    tilerObj.reconcilePreferred();
+                    ws.currentActivity = "act-1";
+                    focusWin(a);
+                    tilerObj.reconcilePreferred();
+                }
+                // XdgToplevel commits the frame before announcing the new fullscreen state.
+                a.moveable = a.resizeable = false;
+                a.frameGeometry = out1.geometry;
+                a.fullScreen = true;
+                expect(sameRect(c.frameGeometry, cells[0]), "fullscreen: survivors reflow");
+                a.frameGeometry = cells[0];
+                a.moveable = a.resizeable = true;
+                a.fullScreen = false;
+                tilerObj.reconcilePreferred();
+                checkFrames(cells, "exit");
+                focusWin(b);
+                scFocusMaster.activated();
+                expect(ws.activeWindow === a, "fullscreen: A is master again");
+                if (scenario === "moved") {
+                    restore[0] = Qt.rect(120, 110, 500, 380);
+                    a.interactiveMoveResizeStarted();
+                    a.frameGeometry = restore[0];
+                    a.interactiveMoveResizeFinished();
+                    ws.screens = [out1];
+                    expect(sameRect(a.frameGeometry, restore[0]), "keep an intervening user move");
+                }
+            } else {
+                const expected = cells.slice();
+                if (scenario === "zoom") {
+                    scTileZoom.activated();
+                    expected[0] = ws.maximizeArea;
+                }
+                for (let cycle = 0; cycle < 2; ++cycle) {
+                    const paused = scenario === "paused" && cycle === 0;
+                    if ((scenario === "delayed" || paused) && cycle === 0) {
+                        b.frameGeometry = floats[1];
+                        b.requestedGeometry = cells[1];
+                        if (!paused) {
+                            facade.workspaceLayoutStatuses[String(facade.deferredWorkspaceRevision)] = 3;
+                        }
+                    }
+                    ws.screens = [out1];
+                    if (!paused) {
+                        b.frameGeometry = cells[1];
+                    }
+                    // PlacementTracker requests the old positions before screensChanged.
+                    clients.forEach((w, i) => { w.requestedGeometry = restore[i]; });
+                    if (scenario === "sameSize") {
+                        b.frameGeometry = restore[1]; // a move without resize commits synchronously
+                    }
+                    const waitForZoom = scenario === "zoom" && cycle === 0;
+                    const waitForPeers = scenario === "zoom" && cycle === 1;
+                    facade.deferNextZoomCommit = waitForZoom;
+                    facade.deferNextWorkspaceCommit = waitForPeers;
+                    ws.screens = [out1, out2];
+                    if (waitForPeers || waitForZoom) {
+                        const revision = facade.deferredWorkspaceRevision;
+                        const zoomView = tilerObj.activeWorkspaceView();
+                        expect(sameRect(a.requestedGeometry, expected[0]),
+                            "replace the zoom replay before the client gets its old configure");
+                        expect(!zoomView.isSettled, "zoom confirmation waits for both native batches");
+                        facade.workspaceLayoutStatuses[String(revision)] = 1;
+                        facade.workspaceLayoutSettled(revision);
+                        expect(zoomView.isSettled, "zoom confirmed after both batches settle");
+                    }
+                    if (paused) {
+                        facade.workspaceLayoutStatuses[String(facade.deferredWorkspaceRevision)] = 3;
+                    }
+                    clients.forEach(w => { w.frameGeometry = w.requestedGeometry; });
+                    checkFrames(expected, "reconnect " + cycle);
+                }
+                if (scenario === "zoom") {
+                    // A new size limit can make only the enlarged window infeasible.
+                    a.maxSize = { width: 800, height: 900 };
+                    ws.screens = [out1];
+                    checkFrames(cells, "zoom refused");
+                }
+            }
+            focusWin(a);
+            scTileWs.activated();
+            checkFrames(restore, "return to Floating");
+            clients.forEach(closeWin);
+            ws.screens = [out1];
+        }
 
         // =====================================================================
         // BE-16: Third-snap external frameGeometry write detaches from workspaceDwindleViews cleanly
@@ -2044,6 +2166,9 @@ Item {
         let wRev2Auto = null;
         let wRev3a = null;
         let wRev3b = null;
+        let panelClients = [];
+        let nextTurn = false;
+        let panelRevision = 0;
         let wRev4a = null;
         let wRev4b = null;
         let rev4Checked = false;
@@ -2200,6 +2325,64 @@ Item {
                         "Rev3: Floating after maximize/unmaximize preserves original baseline (got " + wRev3a.frameGeometry + ")");
                     closeWin(wRev3a);
                     closeWin(wRev3b);
+
+                    // #395: the panel comes back after screensChanged. KWin rearranges
+                    // even unchanged cells and their restore needs a fresh provider request.
+                    ws.screens = [out1, out2];
+                    panelClients = floats.map((rect, i) =>
+                        addWin("panel" + i, "org.example.panel" + i, rect, d1, out1));
+                    focusWin(panelClients[0]);
+                    scUseMs.activated();
+                    facade.workspaceBatchLog = [];
+                    ws.windowAdded({ dock: true, normalWindow: false, output: out2 });
+                    Qt.callLater(() => { nextTurn = true; });
+                }
+            },
+            {
+                name: "#395: secondary panel returns after reconnect",
+                until: () => nextTurn,
+                run: () => {
+                    const batch = facade.workspaceBatchLog[0];
+                    expect(batch && !batch.restoring && batch.ids.join() === "panel0,panel2,panel1",
+                        "refresh all unchanged cells in the original order");
+                    ws.screens = [out1];
+                    scTileZoom.activated();
+                    panelClients.forEach((w, i) => { w.requestedGeometry = floats[i]; });
+                    facade.deferNextWorkspaceCommit = true;
+                    ws.screens = [out1, out2];
+                    panelRevision = facade.deferredWorkspaceRevision;
+                    ws.windowAdded({ dock: true, normalWindow: false, output: out2 });
+                    nextTurn = false;
+                    Qt.callLater(() => { nextTurn = true; });
+                }
+            },
+            {
+                name: "#395: returning panel supersedes the pending peers of a zoomed window",
+                until: () => nextTurn,
+                run: () => {
+                    facade.workspaceLayoutStatuses[String(panelRevision)] = 3;
+                    panelClients.forEach(w => { w.frameGeometry = w.requestedGeometry; });
+                    expect(sameRect(panelClients[0].frameGeometry, ws.maximizeArea),
+                        "restore zoom even if the panel supersedes the first peer batch");
+                    scTileZoom.activated();
+                    // The same move outside an output change belongs to the user.
+                    panelClients[1].frameGeometry = floats[1];
+                    nextTurn = false;
+                    Qt.callLater(() => { nextTurn = true; });
+                }
+            },
+            {
+                name: "#395: deliberate move back to the saved position",
+                until: () => nextTurn,
+                run: () => {
+                    expect(sameRect(panelClients[2].frameGeometry, Qt.rect(724, 34, 716, 866)),
+                        "moving B to its floating frame reflows the remaining two clients");
+                    scTileWs.activated();
+                    panelClients.forEach((w, i) => {
+                        expect(sameRect(w.frameGeometry, floats[i]), "panel restore client " + i);
+                        closeWin(w);
+                    });
+                    ws.screens = [out1];
 
                     // Review Regression 4: MasterFraction config change while another activity is active
                     // must apply when switching back to that activity, while preserving toggled width when unchanged.

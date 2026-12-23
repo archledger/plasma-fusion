@@ -1862,12 +1862,18 @@ Item {
     Connections {
         target: Workspace
         function onWindowAdded(w) {
+            if (w?.dock) {
+                Qt.callLater(tiler.recoverWorkspacePlacements);
+            }
             if (!Tiling.alive(w) || !w.normalWindow || w.transient || w.modal) {
                 return;
             }
             root.windowOpened(w, true);
         }
         function onWindowRemoved(w) {
+            if (w?.dock) {
+                Qt.callLater(tiler.recoverWorkspacePlacements);
+            }
             if (w) {
                 root.windowClosed(w);
             }
@@ -1884,6 +1890,7 @@ Item {
         function onScreensChanged() {
             if (tiler.canResizeWidth) {
                 tiler.pruneWorkspaceDwindleViews();
+                tiler.recoverWorkspacePlacements(true);
             }
             // The output geometry moved (a screen changed): the master's tile is relative to
             // the output's root, so the native layer rescales it, and the stack's divider
@@ -3132,13 +3139,29 @@ Item {
             return false;
         }
 
+        // A zoom refresh has two disjoint native revisions but one logical settlement.
+        // Keep the peer revision as the view's key and accept signals from either half.
+        function workspaceBatchForRevision(rev: string): var {
+            return workspaceDwindleBatches[rev]
+                || Object.values(workspaceDwindleBatches).find(batch => batch.zoomRevision === rev);
+        }
+
+        function workspaceBatchStatus(batch: var): int {
+            const status = api.workspaceLayoutStatus(Number(batch.revision));
+            if (!batch.zoomRevision || (status !== 0 && status !== 1)) {
+                return status;
+            }
+            const zoom = api.workspaceLayoutStatus(Number(batch.zoomRevision));
+            return zoom === 1 ? status : zoom;
+        }
+
         function pruneWorkspaceLayoutBatches(): void {
             if (typeof api?.workspaceLayoutStatus !== "function") {
                 return;
             }
             for (const rev of Object.keys(workspaceDwindleBatches)) {
                 const batch = workspaceDwindleBatches[rev];
-                const st = api.workspaceLayoutStatus(Number(rev));
+                const st = workspaceBatchStatus(batch);
                 if (st === 3 || st === -1) {
                     delete workspaceDwindleBatches[rev];
                     delete workspaceDwindleEarlyMismatches[rev];
@@ -3260,6 +3283,47 @@ Item {
             }
             const cell = view.cells?.find(c => c.id === id);
             return cell ? cell.rect : null;
+        }
+
+        // PlacementTracker can request the saved floats before screensChanged. Replace
+        // those requests synchronously, before clients commit apparent external moves.
+        // Later, a panel's strut can make checkWorkspacePosition rewrite even identical
+        // rectangles as ordinary requests. Only refresh cells still in place then: KWin
+        // requires a provider-owned request to restore the float when tiling ends.
+        function recoverWorkspacePlacements(screensChanged = false): void {
+            if (root.going || !canPlaceWorkspaceDwindle || workspaceDwindleDispatch) {
+                return;
+            }
+            for (const view of Object.values(workspaceDwindleViews)) {
+                if (!isWorkspaceViewLive(view) || view.activity !== String(Workspace.currentActivity)
+                        || view.needsRefit || workspaceDwindleBatches[view.pendingRevision]?.restore
+                        || !Tiling.sameRect(view.area, workspaceArea(view.output, view.desktop))) {
+                    continue;
+                }
+                const cells = view.cells.map(({ id }) => ({ id: id, rect: expectedCellRect(view, id) }));
+                if (cells.every(cell => canRefreshWorkspaceCell(view, cell, screensChanged))) {
+                    const result = submitWorkspaceDwindle(view, cells, false, { splitZoom: view.zoomedId });
+                    if (result === 2 && view.zoomedId) { // InvalidGeometry, e.g. a new maxSize
+                        unzoomWorkspaceView(view);
+                    }
+                }
+            }
+        }
+
+        function canRefreshWorkspaceCell(view: var, cell: var, allowReplay: bool): bool {
+            const member = view.windows[cell.id];
+            const w = member?.window;
+            if (!Tiling.eligibleForStack(w) || !Tiling.onWorkspace(w, view.desktop, view.activity, view.output)
+                    || w.move || w.resize || root.watched[cell.id]?.dragging) {
+                return false;
+            }
+            const requested = root.requestedRect(w);
+            const slack = landingSlack();
+            // A client may not have committed its first configure yet. KWin can silently
+            // supersede that revision on the next commit, after the last output event.
+            return (allowReplay && Tiling.isOwnCell(member.floating, requested, slack))
+                || (Tiling.isOwnCell(cell.rect, requested, slack)
+                    && (Boolean(view.pendingRevision) || Tiling.isOwnCell(cell.rect, root.frameRect(w), slack)));
         }
 
         function unzoomWorkspaceView(view: var, submitCells = true, submitOptions = null): bool {
@@ -3501,14 +3565,21 @@ Item {
                 }
                 if (!Workspace.screens.includes(view.output) || !liveDesktop || excludedState
                         || !Tiling.onWorkspace(w, liveDesktop, view.activity, view.output)) {
+                    // An all-activities window may leave several views. Keep the slot and
+                    // baseline of the active one regardless of their creation order.
                     if (excludedState && liveDesktop && Workspace.screens.includes(view.output)
                             && Tiling.onWorkspace(w, liveDesktop, view.activity, view.output)
+                            && (view.activity === String(Workspace.currentActivity)
+                                || workspaceFloatingBaselines[id]?.activity !== String(Workspace.currentActivity))
                             && view.windows[id]?.floating) {
                         workspaceFloatingBaselines[id] = {
                             window: w,
                             desktopId: String(liveDesktop.id),
                             activity: view.activity,
                             floating: cloneRect(view.windows[id].floating),
+                            fullscreenSlot: w.fullScreen && view.mode === "master-stack"
+                                ? { output: view.output, index: view.cells.findIndex(cell => cell.id === id) }
+                                : null,
                             pendingRevision: "",
                             fromRestore: false
                         };
@@ -4106,6 +4177,8 @@ Item {
             const focused = view.windows[view.focused] ? view.focused : view.cells[0]?.id ?? null;
             const minimumFor = member => workspaceMinimum(member === id ? w : view.windows[member].window);
             const currentIds = view.cells.map(cell => cell.id);
+            const savedBaseline = workspaceFloatingBaselines[id];
+            const baselineMatched = workspaceBaselineMatches(savedBaseline, String(desktop.id), activity);
             let plan = null;
             if (view.mode === "dwindle") {
                 plan = Dwindle.planInsertion(view.tree, view.cells, focused, id, area, nextGap, minimumFor);
@@ -4121,7 +4194,10 @@ Item {
                 const colFocusFrac = colFocusId !== "" ? (view.columnFocusFraction || 0) : 0;
                 plan = Tiling.planWorkspaceColumns(colIds, colFocusId, area, nextGap, colFocusFrac, minimumFor);
             } else {
-                plan = Tiling.planWorkspaceMasterStack(currentIds.concat(id), view.cells[0]?.id,
+                const slot = baselineMatched && savedBaseline.activity === activity
+                    ? savedBaseline.fullscreenSlot : null;
+                currentIds.splice(slot?.output === output ? slot.index : currentIds.length, 0, id);
+                plan = Tiling.planWorkspaceMasterStack(currentIds, currentIds[0],
                     area, nextGap, view.fraction, minimumFor);
             }
             if (!plan) {
@@ -4129,8 +4205,6 @@ Item {
                     ? overflowWorkspaceWindow(w, remembered, view)
                     : declineWorkspaceWindow(w, desktop, output);
             }
-            const savedBaseline = workspaceFloatingBaselines[id];
-            const baselineMatched = workspaceBaselineMatches(savedBaseline, String(desktop.id), activity);
             const fallbackFloatingRect = baselineMatched
                 ? cloneRect(savedBaseline.floating) : existingWorkspaceFloating(id, desktop, activity);
             const prevTree = view.tree;
@@ -4526,12 +4600,16 @@ Item {
         // Detach a settled workspace-tiled window whose geometry was moved externally (e.g.,
         // plasmafusion-snap placing a 1/3 geometry snap) without fighting work-area moves or
         // terminal cell-size rounding.
-        function maybeDetachExternalWorkspaceMove(entry: var): bool {
+        function maybeDetachExternalWorkspaceMove(entry: var, confirmed = false): bool {
             if (root.going || !canPlaceWorkspaceDwindle || workspaceDwindleDispatch || !entry) {
                 return false;
             }
             const w = entry.w;
-            if (!Tiling.alive(w) || entry.dragging || w.move || w.resize) {
+            // On Wayland the fullscreen frame can arrive before fullScreenChanged. KWin
+            // has already disabled moving and resizing by then. Leave the baseline and
+            // slot for workspaceWindowContextChanged instead of recording a manual float.
+            if (!Tiling.alive(w) || entry.dragging || w.move || w.resize
+                    || (!w.moveable && !w.resizeable)) {
                 return false;
             }
             // Skip maximize, fullscreen, tile, minimize, keepAbove, and scratchpad/hidden
@@ -4577,6 +4655,16 @@ Item {
                 if (requested && Tiling.isOwnCell(expected, requested, slack)) {
                     continue;
                 }
+                // A move without a resize can commit inside PlacementTracker::restore,
+                // before screensChanged. Give that signal one turn to supersede the move.
+                if (!confirmed && Tiling.isOwnCell(view.windows[id].floating, frame, slack)) {
+                    Qt.callLater(() => {
+                        if (root.watched[id] === entry) {
+                            maybeDetachExternalWorkspaceMove(entry, true);
+                        }
+                    });
+                    return false;
+                }
                 if (view.activity === String(Workspace.currentActivity)) {
                     movedDesktopId = String(liveDesktop.id);
                 }
@@ -4605,7 +4693,7 @@ Item {
                 }
                 const rev = pending[0];
                 delete workspaceDwindleEarlyMismatches[rev];
-                const batch = workspaceDwindleBatches[rev];
+                const batch = workspaceBatchForRevision(rev);
                 if (batch) {
                     recoverWorkspaceLayoutBatch(batch);
                 }
@@ -4618,24 +4706,26 @@ Item {
                 workspaceDwindleEarlyMismatches[rev] = true;
                 return;
             }
-            const batch = workspaceDwindleBatches[rev];
+            const batch = workspaceBatchForRevision(rev);
             if (batch) {
                 recoverWorkspaceLayoutBatch(batch);
             }
         }
 
         function onWorkspaceLayoutSettled(revision: var): void {
-            const rev = String(revision);
-            const batch = workspaceDwindleBatches[rev];
+            const batch = workspaceBatchForRevision(String(revision));
             if (!batch) {
                 return;
             }
+            const rev = batch.revision;
             if (String(batch.view.pendingRevision) !== rev) {
                 cancelShortcutOsd(batch.osd);
                 delete workspaceDwindleBatches[rev];
                 return;
             }
-            finishWorkspaceLayoutBatch(batch);
+            if (!batch.zoomRevision || workspaceBatchStatus(batch) === 1) {
+                finishWorkspaceLayoutBatch(batch);
+            }
         }
 
         function workspaceLayoutSnapshot(view: var): var {
@@ -5141,8 +5231,22 @@ Item {
                     return 0;
                 }
                 const detailed = typeof api.applyWorkspaceLayoutDetailed === "function";
-                const answer = detailed ? api.applyWorkspaceLayoutDetailed(view.output, view.desktop, frames, restore, providerToken)
-                    : { result: api.applyWorkspaceLayout(view.output, view.desktop, frames, restore, providerToken), revision: 0 };
+                const apply = targets => detailed
+                    ? api.applyWorkspaceLayoutDetailed(view.output, view.desktop, targets, restore, providerToken)
+                    : { result: api.applyWorkspaceLayout(view.output, view.desktop, targets, restore, providerToken), revision: 0 };
+                // KWin refuses overlapping targets. Issue both batches before returning
+                // to the event loop so no client receives the stale floating configure.
+                const zoom = options?.splitZoom;
+                const answer = apply(zoom ? frames.filter(f => f.id !== zoom) : frames);
+                let zoomRevision = "";
+                if (zoom && answer.result === 0) {
+                    const second = apply(frames.filter(f => f.id === zoom));
+                    if (second.result !== 0) {
+                        view.isSettled = false;
+                        return second.result;
+                    }
+                    zoomRevision = String(second.revision);
+                }
                 const result = answer.result;
                 if (result !== 0 || !detailed) {
                     if (result === 0 && !detailed && !restore) {
@@ -5168,7 +5272,8 @@ Item {
                         delete workspaceDwindleEarlyMismatches[oldRev];
                     }
                 }
-                const batch = { revision: revision, view: view, previous: previous, restore: restore,
+                const batch = { revision: revision, zoomRevision: zoomRevision,
+                                view: view, previous: previous, restore: restore,
                                 windows: cloneWorkspaceWindows(view.windows),
                                 cells: cells.map(cell => ({ id: cell.id, rect: cloneRect(cell.rect) })),
                                 terminal: Boolean(options && options.terminal),
@@ -5178,13 +5283,14 @@ Item {
                 trackShortcutOsd(batch.osd);
                 view.pendingRevision = revision;
                 view.isSettled = false;
-                const status = api.workspaceLayoutStatus(answer.revision);
-                if (workspaceDwindleEarlyMismatches[revision] || status === 2) {
+                const status = workspaceBatchStatus(batch);
+                if (workspaceDwindleEarlyMismatches[revision]
+                        || workspaceDwindleEarlyMismatches[zoomRevision] || status === 2) {
                     cancelShortcutOsd(batch.osd);
                     delete workspaceDwindleEarlyMismatches[revision];
                     deferredRecovery = batch;
                     return 6;
-                } else if (status === 3) {
+                } else if (status === 3 || status === -1) {
                     cancelShortcutOsd(batch.osd);
                     delete workspaceDwindleBatches[revision];
                     delete workspaceDwindleEarlyMismatches[revision];
