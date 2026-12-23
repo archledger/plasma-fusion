@@ -610,6 +610,11 @@ Checked on 2026-10-02 in Fedora 44 containers.
   backport. A core dump fails the run (`coredumps.json` lists them).
 - **`compiled` fails on a warning**: fix the warning; a deprecation from a Fedora update stays a
   warning and does not fail the build.
+- **KDE neon image pull fails in `packages`**: the runner's Docker manifest request received
+  HTTP 403 before checkout (#393). The neon job uses Podman as in the release VM harness. It
+  pulls KDE's official `plasma:user` image, logs the digest and runs the package tests by image
+  ID with the checkout and source archive mounted read-only. A failed pull fails the job.
+  Check for `deb (neon): ok` after the digest before counting the package test as passed.
 - **A `.debs` job of `packages` fails at `from PySide6 import`** with a `libpyside6` or
   `libshiboken6` library missing: the image's PySide6 is older than its archive, and the modules
   the build requirements add accept the image's older QtCore, whose library the new transitional

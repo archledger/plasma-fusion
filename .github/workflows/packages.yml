@@ -156,9 +156,6 @@ jobs:
           - name: Ubuntu 26.10
             image: docker.io/library/ubuntu:26.10
             target: ubuntu:stonking
-          - name: KDE neon
-            image: invent-registry.kde.org/neon/docker-images/plasma:user
-            target: neon
     steps:
       - name: Install git (checkout runs inside the container)
         run: apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq git ca-certificates >/dev/null
@@ -173,3 +170,24 @@ jobs:
         env:
           TARGET: ${{ matrix.target }}
         run: tools/tests/packages/deb.sh "$TARGET" "$RUNNER_TEMP/src/plasma-fusion-$(cat VERSION).tar.gz" "$RUNNER_TEMP/debs"
+
+  # The runner's Docker manifest request can fail before checkout (#393). Use the
+  # release harness's Podman client and keep the image and package tests identical.
+  neon:
+    name: KDE neon .debs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Source tarball of this commit
+        run: packaging/make-source.sh --output "$RUNNER_TEMP/src"
+      - name: Build, lint, install
+        run: |
+          set -euo pipefail
+          image=$(podman pull --quiet invent-registry.kde.org/neon/docker-images/plasma:user)
+          podman image inspect --format 'KDE neon digest {{.Digest}}' "$image"
+          podman run --rm --pull=never --user root --workdir /src \
+            --volume "$GITHUB_WORKSPACE:/src:ro" --volume "$RUNNER_TEMP/src:/source:ro" \
+            "$image" bash tools/tests/packages/deb.sh neon "/source/plasma-fusion-$(cat VERSION).tar.gz" /tmp/debs
