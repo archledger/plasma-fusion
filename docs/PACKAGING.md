@@ -148,13 +148,13 @@ applicable license text:
 
 ```bash
 # 1. Use HEAD for a committed snapshot. For local edits, replace --ref HEAD with --worktree.
-packaging/make-source.sh --ref HEAD --output build/source
+tarball=$(packaging/make-source.sh --ref HEAD --output build/source)
+printf '%s\n' "$tarball"
 
 # 2. Build Fedora RPMs (shared + all compiled parts; requires Fedora 44 builddeps)
 packaging/build-rpm.sh --compiled
 
-# 3. Build Debian / KDE neon / Ubuntu packages from a source tarball (inside target container)
-tarball="build/source/plasma-fusion-$(cat VERSION).tar.gz"
+# 3. In each target container, set tarball to the mounted path of the archive printed above.
 packaging/build-deb.sh --tarball "$tarball" --target debian:testing --output build/deb
 packaging/build-deb.sh --tarball "$tarball" --target neon --output build/neon
 packaging/build-deb.sh --tarball "$tarball" --target ubuntu:stonking --source --output build/ppa
