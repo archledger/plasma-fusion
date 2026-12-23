@@ -866,6 +866,7 @@ Left/Right/Up/Down` require `applyWorkspaceLayout`:
   before announcing fullscreen. It has already disabled moving and resizing at that point.
   The other windows fill the available space while the window is fullscreen. When it returns
   to the same desktop, activity and output, it rejoins its previous slot, including master.
+  Two windows can be fullscreen at once and return in either order without trading slots.
   Switching to Floating restores the saved positions and respects subsequent manual moves.
 - **Reconnecting a secondary output (#395).** On an unchanged work area, the placement script
   resubmits the existing cells when KWin requests the saved floating positions during a

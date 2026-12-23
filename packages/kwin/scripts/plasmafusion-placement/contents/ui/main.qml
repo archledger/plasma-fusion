@@ -3516,6 +3516,26 @@ Item {
             return out;
         }
 
+        // The visible cells close ranks during fullscreen. Count earlier absences when
+        // saving a slot, then discount the ones still absent when the window returns.
+        function reservedFullscreenSlots(view: var): var {
+            return Object.values(workspaceFloatingBaselines)
+                .filter(entry => entry.fullscreenSlot?.output === view.output
+                    && entry.desktopId === String(view.desktop.id) && entry.activity === view.activity)
+                .map(entry => entry.fullscreenSlot.index)
+                .sort((a, b) => a - b);
+        }
+
+        function workspaceFullscreenSlot(view: var, id: string): var {
+            let index = view.cells.findIndex(cell => cell.id === id);
+            for (const reserved of reservedFullscreenSlots(view)) {
+                if (reserved <= index) {
+                    ++index;
+                }
+            }
+            return { output: view.output, index: index };
+        }
+
         function workspaceWindowContextChanged(w: var): void {
             if (root.going || workspaceDwindleDispatch || !Tiling.alive(w)) {
                 return;
@@ -3578,8 +3598,7 @@ Item {
                             activity: view.activity,
                             floating: cloneRect(view.windows[id].floating),
                             fullscreenSlot: w.fullScreen && view.mode === "master-stack"
-                                ? { output: view.output, index: view.cells.findIndex(cell => cell.id === id) }
-                                : null,
+                                ? workspaceFullscreenSlot(view, id) : null,
                             pendingRevision: "",
                             fromRestore: false
                         };
@@ -4196,7 +4215,10 @@ Item {
             } else {
                 const slot = baselineMatched && savedBaseline.activity === activity
                     ? savedBaseline.fullscreenSlot : null;
-                currentIds.splice(slot?.output === output ? slot.index : currentIds.length, 0, id);
+                const index = slot?.output === output
+                    ? slot.index - reservedFullscreenSlots(view).filter(i => i < slot.index).length
+                    : currentIds.length;
+                currentIds.splice(index, 0, id);
                 plan = Tiling.planWorkspaceMasterStack(currentIds, currentIds[0],
                     area, nextGap, view.fraction, minimumFor);
             }

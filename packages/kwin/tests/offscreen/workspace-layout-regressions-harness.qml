@@ -1049,7 +1049,8 @@ Item {
                         Qt.rect(620, 350, 425, 331)];
         const cells = [Qt.rect(0, 34, 716, 866), Qt.rect(724, 471, 716, 429),
                        Qt.rect(724, 34, 716, 429)];
-        for (const scenario of ["fullscreen", "moved", "settled", "delayed", "paused", "zoom", "sameSize"]) {
+        for (const scenario of ["fullscreen", "moved", "firstOut", "lastOut",
+                                "settled", "delayed", "paused", "zoom", "sameSize"]) {
             const restore = floats.slice();
             if (scenario === "sameSize") {
                 restore[1] = Qt.rect(360, 220, cells[1].width, cells[1].height);
@@ -1065,7 +1066,8 @@ Item {
             facade.deferNextWorkspaceCommit = scenario === "delayed" || scenario === "paused";
             scUseMs.activated();
             checkFrames(cells, "initial");
-            if (scenario === "fullscreen" || scenario === "moved") {
+            const overlapping = scenario === "firstOut" || scenario === "lastOut";
+            if (scenario === "fullscreen" || scenario === "moved" || overlapping) {
                 if (scenario === "fullscreen") {
                     // An all-activities master also belongs to a second, later-created view.
                     ws.currentActivity = "act-2";
@@ -1080,10 +1082,20 @@ Item {
                 a.frameGeometry = out1.geometry;
                 a.fullScreen = true;
                 expect(sameRect(c.frameGeometry, cells[0]), "fullscreen: survivors reflow");
-                a.frameGeometry = cells[0];
-                a.moveable = a.resizeable = true;
-                a.fullScreen = false;
-                tilerObj.reconcilePreferred();
+                if (overlapping) {
+                    // C temporarily occupies A's slot. Exclude C as well, leaving only B.
+                    c.moveable = c.resizeable = false;
+                    c.frameGeometry = out1.geometry;
+                    c.fullScreen = true;
+                    expect(sameRect(b.frameGeometry, ws.maximizeArea), "B fills the empty workspace");
+                }
+                const returns = !overlapping ? [a] : scenario === "firstOut" ? [a, c] : [c, a];
+                for (const w of returns) {
+                    w.frameGeometry = cells[0];
+                    w.moveable = w.resizeable = true;
+                    w.fullScreen = false;
+                    tilerObj.reconcilePreferred();
+                }
                 checkFrames(cells, "exit");
                 focusWin(b);
                 scFocusMaster.activated();
