@@ -862,6 +862,25 @@ Left/Right/Up/Down` require `applyWorkspaceLayout`:
   set. External geometry writes on settled views (such as `plasmafusion-snap` placing a 1/3 snap)
   detach the moved window and reflow its peers while preserving terminal cell-size rounding and
   work-area-move refits.
+- **Fullscreen in Master/Stack (#394).** On Wayland, KWin can commit the fullscreen frame
+  before announcing fullscreen. It has already disabled moving and resizing at that point.
+  The other windows fill the available space while the window is fullscreen. When it returns
+  to the same desktop, activity and output, it rejoins its previous slot, including master.
+  Two windows can be fullscreen at once and return in either order without trading slots.
+  Switching to Floating restores the saved positions and respects subsequent manual moves.
+- **Reconnecting a secondary output (#395).** On an unchanged work area, the placement script
+  resubmits the existing cells when KWin requests the saved floating positions or the
+  positions restored on fullscreen exit during a display change. A temporary master cell
+  stays separate from the user's floating position. A move back to a saved frame without
+  resizing waits one event-loop turn
+  for the display signal. Without it, the move still detaches the window. A panel appearing
+  or disappearing can cause KWin to reissue geometry requests even on another output.
+  The script refreshes cells that are still in place or awaiting a client commit so KWin
+  can restore them on the next switch to Floating. Tile Zoom submits separate batches for
+  the peers and the enlarged window in the same event-loop turn and waits for both to settle.
+  If the enlarged window no longer fits, the script tries the underlying layout. Active
+  drags, resizes and unrelated requests prevent a refresh.
+  The temporary tiling session retains its separate output-change behavior.
 - **Transient `Busy(3)` retries:** A `Busy(3)` answer from KWin during newcomer admission schedules
   a bounded retry (`workspaceAddRetry`) without marking the window declined or emitting a
   "does not fit" notification.
