@@ -27,6 +27,7 @@ subsystem under [`parts/`](parts/system.md).
 - [First 5 minutes](user/FIRST-5-MINUTES.md): tour the desktop and try the tools in `v0.12.0`.
 - [Design boards (`design/README.md`)](../design/README.md) — the visual reference for every colour, size, and drawing.
 - [Build plan (`PLAN.md`)](PLAN.md) & [Roadmap (`ROADMAP.md`)](ROADMAP.md) — design decisions, milestones, and explicit non-goals.
+- [Feature audit](FEATURE-AUDIT.md) — how to finish existing tasks and assess new requests.
 
 ## User guides
 
