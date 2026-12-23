@@ -139,7 +139,8 @@ PS4='kcov@${BASH_SOURCE}@${LINENO}@'
 set -x
 EOF
   traced=$(BASH_ENV="$tmp/trace-env" probe_store 9>"$tmp/trace") || traced=""
-  if [ "$traced" != "$want_nix_path" ] || ! grep -Fq "kcov@$store_helper@" "$tmp/trace"; then
+  if [ "$traced" != "$want_nix_path" ] ||
+     ! grep -Eq "kcov@$store_helper@[0-9]+@export PATH=" "$tmp/trace"; then
     echo "args_test: traced store invocation lost the pinned PATH or trace source" >&2
     fail=1
   fi
