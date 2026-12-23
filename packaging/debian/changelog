@@ -1,3 +1,14 @@
+plasma-fusion (0.13.0-1) unstable; urgency=medium
+
+  * Report partial Workspace Set opens and retry selected apps.
+  * Retry incomplete Presentation changes and cover clipboard previews.
+  * Switch between favorite outputs and pause or resume a Quiet Session.
+  * Choose files and folders in Drag Shelf and audio tracks in Quick Look.
+  * Preview settings exports and omit private sections when sharing.
+  * Fix links in the installed handbook.
+
+ -- Wisbendji Fimerlus <archledger236@gmail.com>  Tue, 22 Dec 2026 22:37:34 -0500
+
 plasma-fusion (0.12.0-1) unstable; urgency=medium
 
   * Stock Plasma Wayland shell exclusives: drop-down scratchpad, Always-on-Top
