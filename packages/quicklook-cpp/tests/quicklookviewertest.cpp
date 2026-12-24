@@ -678,13 +678,15 @@ private Q_SLOTS:
         // A second switch inside the seek's 150 ms window: the seek restored by the first switch is
         // still pending, so the second switch can snap back to the pre-seek position as well.
         QVERIFY(sliderSeek(slider, 1800.0));
-        const double seekTime = viewer->property("pendingSeekTimeMs").toDouble();
+        // Compare whole milliseconds exactly. Fuzzy comparison at epoch scale can miss a 1 ms change.
+        const qint64 seekTime = viewer->property("pendingSeekTimeMs").toLongLong();
         QVERIFY(player->setProperty("position", 300));
         QVERIFY(switchAfterSeek(0, 0));
         QCOMPARE(viewer->property("selectedAudioTrack").toInt(), 0);
-        QCOMPARE(viewer->property("pendingSeekTimeMs").toDouble(), seekTime);
+        QCOMPARE(viewer->property("pendingSeekTimeMs").toLongLong(), seekTime);
         QVERIFY(player->setProperty("position", 300));
         QVERIFY(switchAfterSeek(2, 150));
+        QCOMPARE(viewer->property("pendingSeekTimeMs").toLongLong(), seekTime);
         QCOMPARE(viewer->property("selectedAudioTrack").toInt(), 2);
         span = observePlaying(player, 2000.0, 0, 1000);
         QVERIFY2(span.lowest >= 1750.0,
