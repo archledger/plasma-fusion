@@ -89,6 +89,10 @@ off (`tools/tests/status-unit.sh` case 30).
 The CI workflow `packages` checks Fedora, Arch, Debian testing, Ubuntu and KDE neon builds in
 containers (`tools/tests/packages/`). The [NixOS](nixos.md) package builds run separately.
 
+The seven compiled Arch packages depend on `gcc-libs`. The split PKGBUILD also lists it in
+`makedepends` because makepkg resolves build dependencies before it runs the individual package
+functions. The Arch job checks the recipe and built packages with namcap before installation.
+
 ## The profile and the compositor's capabilities
 
 `plasma-fusion status` says which profile this is and what the running KWin can do
