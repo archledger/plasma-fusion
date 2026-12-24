@@ -170,6 +170,10 @@ Item {
     }
 
     function selectAudioTrack(index: int): void {
+        selectAudioTrackAt(index, Date.now());
+    }
+
+    function selectAudioTrackAt(index: int, nowMs: real): void {
         if (backendUnavailable || failed) {
             return;
         }
@@ -188,7 +192,7 @@ Item {
             }
             return;
         }
-        const elapsedSinceSeek = pendingSeekTarget >= 0 ? (Date.now() - pendingSeekTimeMs) : -1;
+        const elapsedSinceSeek = pendingSeekTarget >= 0 ? (nowMs - pendingSeekTimeMs) : -1;
         const preserveSeekTarget = (elapsedSinceSeek >= 0 && elapsedSinceSeek <= 150)
             ? pendingSeekTarget
             : -1;

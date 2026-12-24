@@ -210,10 +210,12 @@ wrapped with its QML modules). The main package recommends it (Arch: optdepends)
   switches tracks in the same turn. It samples for 500 to 1200 ms, requiring at least 200 ms
   of progress from the position measured just after seeking. No sample may fall more than
   50 ms behind that position, and the last must be below 2900 ms. A separate test forces
-  a jump back to 300 ms to check that the switch restores a fresh seek, and again after a
-  second switch inside the 150 ms window. A paused switch to the silent track keeps the
-  exact position and state, an out-of-range index keeps the selection, and the next file
-  starts on its first track. Other checks cover real
+  a jump back to 300 ms. It supplies the switch time relative to the slider seek so a slow
+  backend cannot consume the test window. A switch at 150 ms must restore the seek, even
+  after an earlier switch at 0 ms. A switch at 151 ms must leave playback at the new position.
+  The real playback cases still use the system clock. A paused switch to the silent track
+  keeps the exact position and state, an out-of-range index keeps the selection, and the
+  next file starts on its first track. Other checks cover real
   `bad-track.mka` codec-rejection handling without false selection and its recovery after moving
   away and back, open-menu model stability and in-place item reset, supplementary-Unicode title
   truncation in `recording-unicode.mka`, the selector's accessible name and current track through
