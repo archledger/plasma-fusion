@@ -8,12 +8,12 @@
 #   curl -fsSL https://github.com/archledger/plasma-fusion/releases/latest/download/install.sh | sh
 #   ... | sh -s -- update | uninstall | status
 #   ... | sh -s -- --dry-run          check everything, print the plan, change nothing
-#   ... | sh -s -- --full             Fedora: the full profile - the seven packages with the pinned
+#   ... | sh -s -- --full             Fedora: the full profile - the core packages with the pinned
 #                                    KWin fork from its own Copr repository (ADR 0001); without
 #                                    it, a fresh install there asks which profile (Enter: stock).
 #                                    Arch, where a release offers it: the same from its signed
 #                                    pacman repository, in one pacman -Syu
-#   ... | sh -s -- --full-restore     back to stock KWin; the seven packages stay (they run on stock)
+#   ... | sh -s -- --full-restore     back to stock KWin; the core packages stay (they run on stock)
 #
 # Channels:
 #   Fedora                  the signed Copr repository archledger/plasma-fusion (dnf)
@@ -29,14 +29,14 @@
 # only, no setup step: SSH, or for other users), --light, --dark, --auto, --no-auto, --keep-layout,
 # --keep-shortcuts (passed to plasma-fusion setup), --insecure-no-sig (release files: HTTPS and
 # SHA256 only), --full (Fedora, and Arch where offered: the full profile, the KWin fork's own
-# repository), --full-restore (back to stock KWin; the seven packages stay). Exit codes: 0 done or
+# repository), --full-restore (back to stock KWin; the core packages stay). Exit codes: 0 done or
 # nothing to do, 1 error, 2 usage, 3 refused (nothing changed), 4 declined.
 #
 # Integrity: dnf and apt check the Copr and PPA signatures; the AUR package builds the signed git tag;
 # release files are checked against SHA256SUMS, whose signature must verify against the pinned key
 # below (a missing signature stops the installer). Safety: it runs as your user and asks for sudo
 # for the package step only; it checks everything before it asks (Arch's --full checks its
-# repository with sudo once you agree, before it changes anything); it never downgrades the seven
+# repository with sudo once you agree, before it changes anything); it never downgrades the core
 # packages (the full profile does replace Fedora's KWin with the pinned fork build, a downgrade
 # while Fedora's is newer, and its plan says so); it installs neither Plasma nor a login screen or
 # boot splash; the whole script is one function, so a truncated download does nothing. Read it first:
@@ -263,7 +263,7 @@ full_swap_packages() {
   $SUDO dnf -y copr enable "$FULL_REPO" "fedora-$FEDORA-x86_64" ||
     die "could not enable the full profile's repository ($FULL_REPO); the stock KWin is untouched."
   $SUDO dnf -y install plasma-fusion-full ||
-    die "dnf could not install the full profile (the metapackage pulls the seven packages and the pinned KWin). Fix and run --full again, or take the repository off: sudo dnf -y copr remove $FULL_REPO"
+    die "dnf could not install the full profile (the metapackage pulls the core packages and the pinned KWin). Fix and run --full again, or take the repository off: sudo dnf -y copr remove $FULL_REPO"
   # shellcheck disable=SC2086 # one lock per package, right after the transaction
   $SUDO dnf -y versionlock add $FULL_KWIN_PKGS ||
     die "the full profile is installed but its version lock failed; run it now: sudo dnf -y versionlock add $FULL_KWIN_PKGS (until then a system update can replace the fork)."
@@ -271,8 +271,8 @@ full_swap_packages() {
 
 # Undo the full profile's package step: the lock, the metapackage, the repository, then
 # distro-sync the KWin set back to stock and verify it arrived there (a repository left enabled
-# would win the sync, so the check catches it). The seven Plasma Fusion packages stay; they run on
-# stock KWin. WHY is "uninstall" when the seven go next.
+# would win the sync, so the check catches it). The core packages stay; they run on
+# stock KWin. WHY is "uninstall" when the core packages go next.
 full_restore_kwin() {
   # The record first, while nothing has changed: where it may be there and sudo cannot read
   # it, going on would take the failed read for "no record" and sync by the names alone.
@@ -282,7 +282,7 @@ full_restore_kwin() {
   $SUDO dnf -y versionlock delete $FULL_KWIN_PKGS ||
     die "could not remove the version lock; run: sudo dnf -y versionlock delete $FULL_KWIN_PKGS"
   if full_meta_installed; then
-    # --no-autoremove: on a fresh --full the seven came in as the metapackage's dependencies, and
+    # --no-autoremove: on a fresh --full the core packages came in as the metapackage's dependencies, and
     # dnf's clean_requirements_on_remove default would take them with it - the restore promises
     # they stay (they run on stock KWin); the regular uninstall removes them explicitly.
     $SUDO dnf -y remove --no-autoremove plasma-fusion-full ||
@@ -323,7 +323,7 @@ full_restore_kwin() {
     die "KWin is still the fork ($(pkg_evr kwin)): a repository still offers it. Check 'dnf repolist | grep $FULL_REPO', remove it, then: sudo dnf -y distro-sync $FULL_KWIN_PKGS"
   say "KWin is stock again ($(pkg_evr kwin))."
   $SUDO rm -f "$(full_restore_file)"
-  [ "${1:-}" = uninstall ] || say "The seven Plasma Fusion packages stay installed; they run on stock KWin."
+  [ "${1:-}" = uninstall ] || say "The core packages stay installed; they run on stock KWin."
 }
 
 # ---------- the full profile on Arch ----------
@@ -644,7 +644,7 @@ $undo}"
     say "added [$FULL_ARCH_SECTION] to $conf, as its first repository (the old file: $backup)"
   fi
   before=$(LC_ALL=C pacman -Q 2>/dev/null)
-  say "pacman -Syu --noconfirm plasma-fusion-full: one transaction replaces the stock KWin and the seven packages, and upgrades the rest of the system"
+  say "pacman -Syu --noconfirm plasma-fusion-full: one transaction replaces the stock KWin and the core packages, and upgrades the rest of the system"
   if ! $SUDO pacman -Syu --noconfirm plasma-fusion-full </dev/null; then
     [ "$(LC_ALL=C pacman -Q 2>/dev/null)" != "$before" ] ||
       arch_full_undo "pacman did not install the full profile, and no package changed (pacman says why above)."
@@ -671,7 +671,7 @@ $undo}"
   echo complete=1 | $SUDO tee -a "$rf" >/dev/null ||
     die "the full profile is installed, but the record $rf could not be marked complete=1."
   say "$FULL_ARCH_WARNING"
-  say "To return to stock KWin later: --full-restore (the seven packages stay installed)."
+  say "To return to stock KWin later: --full-restore (the core packages stay installed)."
 }
 # WHY: stop, with the commands that take off what --full added (arch_full_swap's undo).
 arch_full_undo() {
@@ -1482,7 +1482,7 @@ arch_check_staged_pkgver() {
     fi
   done
   if [ -n "$_cp_older" ]; then
-    refuse "staged AUR stock packages are older than the installed pkgver: $_cp_older. Retry install.sh --full-restore with a fresh clean build once the AUR offers all seven packages at matching or newer pkgver."
+    refuse "staged AUR stock packages are older than the installed pkgver: $_cp_older. Retry install.sh --full-restore with a fresh clean build once the AUR offers all core packages at matching or newer pkgver."
   fi
 }
 
@@ -2233,7 +2233,7 @@ arch_full_restore_run() {
     say "Plan:"
     echo "  Step 1: build stock packages ($PKGS) from the signed release PKGBUILD in a clean chroot excluding [$RESTORE_SECTION], verify built-against/navigation and check pkgver >= installed (before stopping Plasma)" >&2
     echo "  keep Plasma stopped during the swap and verification (refuses if run inside a graphical session)" >&2
-    echo "  Steps 2-4: run pf-arch-restore --mode restore (one libalpm transaction excluding [$RESTORE_SECTION]: remove plasma-fusion-full and kwin-fusion, install stock kwin, upgrade held plasma members + sysupgrade, install the seven staged stock packages)" >&2
+    echo "  Steps 2-4: run pf-arch-restore --mode restore (one libalpm transaction excluding [$RESTORE_SECTION]: remove plasma-fusion-full and kwin-fusion, install stock kwin, upgrade held plasma members + sysupgrade, install the staged stock packages)" >&2
     echo "  Step 5: verify stock state, then remove [$RESTORE_SECTION] (if added), repository key (if added), and /var/lib/plasma-fusion/full-restore.txt last" >&2
     if full_record_hidden; then
       echo "  note: /var/lib/plasma-fusion is root-only; sudo reads full-restore.txt after consent" >&2
@@ -2282,7 +2282,7 @@ arch_full_restore_run() {
        [ "$(upstream_of "$_fr_kwin_was")" != "$(upstream_of "$_fr_kwin_now")" ]; then
       say "KWin $(upstream_of "$_fr_kwin_was") is now stock $(upstream_of "$_fr_kwin_now"): in your next Plasma session, run: plasma-fusion update (until then a login is in safe mode: KDE's own lock screen and desktop, the Aurorae title bars)."
     fi
-    say "Plasma Fusion now runs on stock KWin (the seven packages stay installed). Start your display manager or log back into Plasma."
+    say "Plasma Fusion now runs on stock KWin (the core packages stay installed). Start your display manager or log back into Plasma."
     exit 0
   fi
 
@@ -2575,7 +2575,7 @@ plan() {
       if [ "$FULL" = 1 ]; then
         echo "  sudo tee /var/lib/plasma-fusion/full-restore.txt   (records the stock KWin for --full-restore)"
         echo "  sudo dnf -y copr enable $FULL_REPO fedora-$FEDORA-x86_64"
-        echo "  sudo dnf -y install plasma-fusion-full   (the seven packages + the pinned kwin, kwin-common, kwin-libs; replaces the stock KWin)"
+        echo "  sudo dnf -y install plasma-fusion-full   (the core packages + the pinned kwin, kwin-common, kwin-libs; replaces the stock KWin)"
         echo "  sudo dnf -y versionlock add $FULL_KWIN_PKGS   (the pin: the set moves together or not at all)"
         kwin_note "$PF_FULL_PIN" "$(pkg_evr kwin)" "the full profile's KWin" "Fedora's"
         echo "  note: the fork takes KWin security fixes on its weekly cadence, which can lag Fedora by days (ADR 0001)."
@@ -2599,9 +2599,9 @@ plan() {
         echo "  sudo tee /var/lib/plasma-fusion/full-restore.txt   (records the stock KWin and what --full adds, for the way back)"
         echo "  sudo pacman-key --add -; sudo pacman-key --lsign-key $ARCH_KEY_FP   (the repository's key, checked against that fingerprint; added only if pacman lacks it)"
         echo "  sudo cp /etc/pacman.conf /var/lib/plasma-fusion/pacman.conf.XXXXXX   (a backup), then [$FULL_ARCH_SECTION] with Server = $FULL_ARCH_SERVER before the first repository in /etc/pacman.conf   (if it is not there)"
-        echo "  sudo pacman -Syu --noconfirm plasma-fusion-full   (one transaction: kwin-fusion replaces kwin, the seven become the full builds, and the rest of the system is upgraded)"
+        echo "  sudo pacman -Syu --noconfirm plasma-fusion-full   (one transaction: kwin-fusion replaces kwin, the core packages become the full builds, and the rest of the system is upgraded)"
         echo "  note: $FULL_ARCH_WARNING"
-        echo "  note: --full-restore returns to stock KWin (the seven packages stay installed)."
+        echo "  note: --full-restore returns to stock KWin (the core packages stay installed)."
       elif [ "$ARCH_FULL_UPDATE" = 1 ]; then
         echo "  sudo pacman -Syu   (the full profile's repository moves the set with the whole system; pacman asks its own questions)"
         echo "  note: $FULL_ARCH_WARNING"
@@ -2891,12 +2891,12 @@ channel and runs the per-user setup in your Plasma session (docs/parts/installer
   curl -fsSL https://github.com/archledger/plasma-fusion/releases/latest/download/install.sh | sh
   ... | sh -s -- update | uninstall | status
   ... | sh -s -- --dry-run          check everything, print the plan, change nothing
-  ... | sh -s -- --full             Fedora: the full profile - the seven packages with the pinned
+  ... | sh -s -- --full             Fedora: the full profile - the core packages with the pinned
                                    KWin fork from its own Copr repository (ADR 0001); without
                                    it, a fresh install there asks which profile (Enter: stock).
                                    Arch, where a release offers it: the same from its signed
                                    pacman repository, in one pacman -Syu
-  ... | sh -s -- --full-restore     back to stock KWin; the seven packages stay (they run on stock)
+  ... | sh -s -- --full-restore     back to stock KWin; the core packages stay (they run on stock)
 
 Channels:
   Fedora                  the signed Copr repository archledger/plasma-fusion (dnf)
@@ -2912,14 +2912,14 @@ Options: --yes, -y (no question; needed without a terminal), --dry-run, --packag
 only, no setup step: SSH, or for other users), --light, --dark, --auto, --no-auto, --keep-layout,
 --keep-shortcuts (passed to plasma-fusion setup), --insecure-no-sig (release files: HTTPS and
 SHA256 only), --full (Fedora, and Arch where offered: the full profile, the KWin fork's own
-repository), --full-restore (back to stock KWin; the seven packages stay). Exit codes: 0 done or
+repository), --full-restore (back to stock KWin; the core packages stay). Exit codes: 0 done or
 nothing to do, 1 error, 2 usage, 3 refused (nothing changed), 4 declined.
 
 Integrity: dnf and apt check the Copr and PPA signatures; the AUR package builds the signed git tag;
 release files are checked against SHA256SUMS, whose signature must verify against the pinned key
 below (a missing signature stops the installer). Safety: it runs as your user and asks for sudo
 for the package step only; it checks everything before it asks (Arch's --full checks its
-repository with sudo once you agree, before it changes anything); it never downgrades the seven
+repository with sudo once you agree, before it changes anything); it never downgrades the core
 packages (the full profile does replace Fedora's KWin with the pinned fork build, a downgrade
 while Fedora's is newer, and its plan says so); it installs neither Plasma nor a login screen or
 boot splash; the whole script is one function, so a truncated download does nothing. Read it first:
@@ -3186,7 +3186,7 @@ main() {
     if kwin_is_fork; then
       kwin_note "$rec_kwin" "$(pkg_evr kwin)" "the stock KWin" "the full profile's KWin" >&2
     fi
-    echo "  the seven Plasma Fusion packages stay installed (they run on stock KWin)" >&2
+    echo "  the core packages stay installed (they run on stock KWin)" >&2
     # The login check compares KWin's upstream version, so a restore that changes it has the new
     # set recorded, as plasma-fusion update does: here in the user's Plasma session, by the user
     # there otherwise (#198). The record names the sync's target, but a recorded KWin the

@@ -67,8 +67,9 @@ The release key in `.github/release-signing-key.asc` also signs the annotated re
 
 The `PKGS` list in `scripts/install.sh` names [eight core packages](system.md): the shared
 `plasma-fusion` package and seven compiled parts, including `plasma-fusion-launcherentry` for
-dock badges and download progress. Some messages in the signed `v0.12.0` installer still say
-“seven packages”. Both profiles use all eight. Neither installs Fedora's optional
+dock badges and download progress. Both profiles use all eight. The installer calls them
+“core packages” in its help and plans. The signed `v0.12.0` and `v0.13.0` installers still
+say “seven packages” in some messages. Neither profile installs Fedora's optional
 `plasma-fusion-notifications` applet.
 
 | System (`/etc/os-release`) | Channel | What it runs |

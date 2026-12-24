@@ -656,24 +656,37 @@ private Q_SLOTS:
         QVERIFY2(span.reached, qPrintable(QStringLiteral("Playing switch failed to advance from %1 within 1000 ms").arg(soughtPlaying)));
         QCOMPARE(playbackState(player), QStringLiteral("PlayingState"));
 
-        // Deterministic snap-back regression: simulate GStreamer's pre-seek snap-back right after
-        // a real slider seek and verify selectAudioTrack() restores the just-requested user seek.
+        // Only the simulated rewind needs a controlled clock. A real backend seek can block for
+        // longer than the entire window before the test gets to switch tracks.
+        const auto switchAfterSeek = [viewer](int index, int ageMs) {
+            const double nowMs = viewer->property("pendingSeekTimeMs").toDouble() + ageMs;
+            return QMetaObject::invokeMethod(viewer, "selectAudioTrackAt", Q_ARG(int, index), Q_ARG(double, nowMs));
+        };
+
+        // GStreamer can report the pre-seek position. The last millisecond is still protected.
         QVERIFY(sliderSeek(slider, 1800.0));
-        player->setProperty("position", 300);
-        QVERIFY(QMetaObject::invokeMethod(viewer, "selectAudioTrack", Q_ARG(int, 2)));
+        QCOMPARE(viewer->property("pendingSeekTarget").toReal(), 1800.0);
+        QVERIFY(viewer->property("pendingSeekTimeMs").toDouble() > 0);
+        QVERIFY(player->setProperty("position", 300));
+        QVERIFY(switchAfterSeek(2, 150));
         QCOMPARE(viewer->property("selectedAudioTrack").toInt(), 2);
         span = observePlaying(player, 2000.0, 0, 1000);
-        QVERIFY2(span.lowest >= 1750.0, qPrintable(QStringLiteral("User seek was not preserved after snap-back: observed=%1").arg(span.lowest)));
+        QVERIFY2(span.lowest >= 1750.0, qPrintable(QStringLiteral("Seek to 1800 ms lost at age 150 ms: observed=%1").arg(span.lowest)));
         QVERIFY2(span.reached, "Preserved seek failed to advance to >= 2000 ms within 1000 ms");
         QCOMPARE(playbackState(player), QStringLiteral("PlayingState"));
 
         // A second switch inside the seek's 150 ms window: the seek restored by the first switch is
         // still pending, so the second switch can snap back to the pre-seek position as well.
         QVERIFY(sliderSeek(slider, 1800.0));
-        player->setProperty("position", 300);
-        QVERIFY(QMetaObject::invokeMethod(viewer, "selectAudioTrack", Q_ARG(int, 0)));
-        player->setProperty("position", 300);
-        QVERIFY(QMetaObject::invokeMethod(viewer, "selectAudioTrack", Q_ARG(int, 2)));
+        // Compare whole milliseconds exactly. Fuzzy comparison at epoch scale can miss a 1 ms change.
+        const qint64 seekTime = viewer->property("pendingSeekTimeMs").toLongLong();
+        QVERIFY(player->setProperty("position", 300));
+        QVERIFY(switchAfterSeek(0, 0));
+        QCOMPARE(viewer->property("selectedAudioTrack").toInt(), 0);
+        QCOMPARE(viewer->property("pendingSeekTimeMs").toLongLong(), seekTime);
+        QVERIFY(player->setProperty("position", 300));
+        QVERIFY(switchAfterSeek(2, 150));
+        QCOMPARE(viewer->property("pendingSeekTimeMs").toLongLong(), seekTime);
         QCOMPARE(viewer->property("selectedAudioTrack").toInt(), 2);
         span = observePlaying(player, 2000.0, 0, 1000);
         QVERIFY2(span.lowest >= 1750.0,
@@ -683,29 +696,23 @@ private Q_SLOTS:
 
         // Settled switch (> 150 ms after any user seek) must not issue an unconditional second seek.
         QTest::qWait(200);
-        player->setProperty("position", 500);
+        QCOMPARE(viewer->property("pendingSeekTarget").toReal(), 1800.0);
+        QVERIFY(player->setProperty("position", 500));
         QVERIFY(QMetaObject::invokeMethod(viewer, "selectAudioTrack", Q_ARG(int, 0)));
         QCOMPARE(viewer->property("selectedAudioTrack").toInt(), 0);
         const qreal settledPos = position(player);
         QVERIFY2(settledPos < 1000.0, qPrintable(QStringLiteral("Settled switch unexpectedly jumped to %1").arg(settledPos)));
 
-        // A user seek stops being preserved 150 ms after it was requested. Seek with the slider and
-        // let it land first (a slow event loop only lengthens the wait), then move elsewhere once
-        // more than 150 ms have passed while the seek is still pending (no playback change cleared
-        // it), so only its expiry can keep the next switch from going back to it.
+        // Exercise the first expired millisecond while the target is still pending.
         QVERIFY(sliderSeek(slider, 1800.0));
-        QElapsedTimer sinceSeek;
-        sinceSeek.start();
         QTRY_VERIFY_WITH_TIMEOUT(position(player) >= 1750.0, 2000);
-        QTest::qWait(std::max<qint64>(0, 200 - sinceSeek.elapsed()));
-        QVERIFY(sinceSeek.elapsed() > 150);
-        QCOMPARE(viewer->property("pendingSeekTarget").toReal(), 1800.0);
-        player->setProperty("position", 300);
+        QVERIFY(player->setProperty("position", 300));
         QTRY_VERIFY_WITH_TIMEOUT(position(player) < 1000.0, 2000);
-        QVERIFY(QMetaObject::invokeMethod(viewer, "selectAudioTrack", Q_ARG(int, 1)));
+        QCOMPARE(viewer->property("pendingSeekTarget").toReal(), 1800.0);
+        QVERIFY(switchAfterSeek(1, 151));
         QCOMPARE(viewer->property("selectedAudioTrack").toInt(), 1);
         const qreal afterExpiry = position(player);
-        QVERIFY2(afterExpiry < 1000.0, qPrintable(QStringLiteral("Switch reused an expired seek: observed=%1").arg(afterExpiry)));
+        QVERIFY2(afterExpiry < 1000.0, qPrintable(QStringLiteral("Switch reused the 1800 ms seek at age 151 ms: observed=%1").arg(afterExpiry)));
         span = observePlaying(player, afterExpiry + 200.0, 0, 1000);
         QVERIFY2(span.highest < 1750.0, qPrintable(QStringLiteral("Switch went back to an expired seek: observed=%1").arg(span.highest)));
         QVERIFY2(span.reached, qPrintable(QStringLiteral("Playback after the switch failed to advance from %1").arg(afterExpiry)));
@@ -715,8 +722,9 @@ private Q_SLOTS:
         QVERIFY(QMetaObject::invokeMethod(player, "pause"));
         QTRY_COMPARE_WITH_TIMEOUT(playbackState(player), QStringLiteral("PausedState"), 2000);
         QVERIFY(sliderSeek(slider, 1800.0));
-        player->setProperty("position", 300);
-        QVERIFY(QMetaObject::invokeMethod(viewer, "selectAudioTrack", Q_ARG(int, 2)));
+        QVERIFY(player->setProperty("position", 300));
+        QVERIFY(switchAfterSeek(2, 150));
+        QCOMPARE(viewer->property("selectedAudioTrack").toInt(), 2);
         QTest::qWait(200);
         QCOMPARE(playbackState(player), QStringLiteral("PausedState"));
         QCOMPARE(player->property("position").toLongLong(), 1800);

@@ -612,6 +612,7 @@ for SHNAME in "${shells[@]}"; do
   expect "--help exits 0" [ "$direct_rc" = 0 ]
   expect "--help prints to stdout with empty stderr" bash -c '[ -s "$0" ] && [ ! -s "$1" ]' "$direct_help_out" "$direct_help_err"
   expect "--help documents -y and --no-auto" bash -c 'grep -qF -- "-y" "$0" && grep -qF -- "--no-auto" "$0"' "$direct_help_out"
+  expect "--help describes the core packages kept on restore" grep -Fq "the core packages stay" "$direct_help_out"
   env -i HOME="$CASE/home" PATH="$SAFE_BIN" "$sh" -s -- --help <"$INSTALLER" >"$piped_help_out" 2>"$piped_help_err"
   piped_rc=$?
   expect "piped --help exits 0" [ "$piped_rc" = 0 ]
@@ -795,6 +796,7 @@ for SHNAME in "${shells[@]}"; do
   CAND=archledger/plasma-fusion-full-candidates
   EXTRA_ENV="PLASMA_FUSION_DEV_FULL_FEDORA=44 PLASMA_FUSION_DEV_FULL_REPO=$CAND" run "$sh" $FED -- --full --dry-run
   expect "a candidates project is the repository the --full plan enables" has_out "dnf -y copr enable $CAND fedora-44-x86_64"
+  expect "  the Fedora plan includes the core packages" has_out "the core packages + the pinned kwin"
   expect "  and the live project is not" bash -c '! grep -q "copr enable archledger/plasma-fusion-full fedora-" <<<"$0"' "$OUT"
   EXTRA_ENV="PLASMA_FUSION_DEV_FULL_FEDORA=44 PLASMA_FUSION_DEV_FULL_REPO=$CAND" VERSIONS="$P675 kwin-common=6.7.5 kwin-libs=6.7.5" \
     run "$sh" $FED -- --full --yes
@@ -936,7 +938,7 @@ for SHNAME in "${shells[@]}"; do
   VERSIONS=$FULLV KWIN_RUNNING=6.8.2-3.fc44.pf3 EXTRA_ENV="PLASMA_FUSION_DEV_FULL_REPO=$CAND" run "$sh" $FED -- --full-restore --yes
   expect "--full-restore removes the candidates project when that is the one it was given" has_log "dnf -y copr remove $CAND"
   expect "  and reports the stock KWin" has_out "stock again (6.8.2-3.fc44)"
-  expect "  the seven stay installed" has_out "stay"
+  expect "  Fedora restore keeps the core packages" has_out "The core packages stay installed"
   expect "  exits 0" [ "$RC" = 0 ]
   # the recorded EVRs are the restore's target (ADR 0001): the machine returns to the stock
   # KWin it had, not to whatever the repositories offer now - this pair proves the write and
@@ -1349,6 +1351,8 @@ for SHNAME in "${shells[@]}"; do
   # install itself runs with the real pacman: tools/tests/packages/arch-full-install.sh.
   EXTRA_ENV="PLASMA_FUSION_DEV_FULL_ARCH=1" run "$sh" $AUR -- --full --dry-run
   expect "--full on Arch plans one pacman transaction" has_out "sudo pacman -Syu --noconfirm plasma-fusion-full"
+  expect "  the Arch plan upgrades the core packages" has_out "the core packages become the full builds"
+  expect "  restore keeps the core packages" has_out "the core packages stay installed"
   expect "  checked first in a scratch root" has_out "pacman -Sup plasma-fusion-full, in a scratch root"
   expect "  after the repository's key and section" has_out "[plasma-fusion-full] with Server = https://github.com/archledger/plasma-fusion-full-arch/releases/latest/download"
   expect "  saying what not to answer" has_out 'If pacman -Syu asks "Remove plasma-fusion-full? [y/N]", answer no and wait for a matching set.'
@@ -1463,12 +1467,12 @@ EOF
   expect "  saying to run from a TTY or SSH" has_out "TTY"
   expect "  with nothing changed" no_change
 
-  # Stage 2: full-Arch uninstall --dry-run works from TTY/SSH and from inside Plasma, without 7-pkg AUR build or sudo.
+  # Full-Arch uninstall works from a TTY or Plasma without staging the stock packages.
   SESSION='' PROVIDES=kwin=kwin-fusion VERSIONS=$ARCHFULL \
     run "$sh" $AUR -- uninstall --dry-run
   expect "full-Arch uninstall --dry-run from TTY/SSH exits 0" [ "$RC" = 0 ]
   expect "  plans single libalpm transaction" has_out "libalpm"
-  expect "  does not plan AUR build of seven packages" hasnt_out "clean chroot"
+  expect "  does not plan an AUR build" hasnt_out "clean chroot"
   expect "  asks for no sudo" no_change
   PROVIDES=kwin=kwin-fusion VERSIONS=$ARCHFULL KWIN_RUNNING=6.8.4 \
     EXTRA_ENV="WAYLAND_DISPLAY=wayland-0" run "$sh" $AUR -- uninstall --dry-run
@@ -1515,7 +1519,7 @@ while [ $# -gt 0 ]; do
 done
 printf 'build-hook conf=%s stage=%s\n' "$conf" "$stage" >>"$FAKE_LOG"
 mkdir -p "$stage"
-seven="plasma-fusion plasma-fusion-decoration plasma-fusion-settings plasma-fusion-navigation plasma-fusion-quicklook plasma-fusion-copytext plasma-fusion-style plasma-fusion-launcherentry"
+core_pkgs="plasma-fusion plasma-fusion-decoration plasma-fusion-settings plasma-fusion-navigation plasma-fusion-quicklook plasma-fusion-copytext plasma-fusion-style plasma-fusion-launcherentry"
 sha=$(printf '%064d' 1 | tr '0' 'a')
 {
   printf 'repo\tcore\t%s\n' "$sha"
@@ -1525,7 +1529,7 @@ sha=$(printf '%064d' 1 | tr '0' 'a')
   printf 'kwin_ver\t6.9.0-1\n'
 } >"$manifest"
 work=$(mktemp -d)
-for p in $seven; do
+for p in $core_pkgs; do
   rm -rf "$work/pkg" && mkdir -p "$work/pkg"
   printf 'pkgname = %s\npkgbase = plasma-fusion\npkgver = %s\narch = any\n' "$p" "${FAKE_BUILD_PKGVER:-0.9.1-1}" >"$work/pkg/.PKGINFO"
   if [ "$p" = plasma-fusion-navigation ]; then
@@ -1662,6 +1666,7 @@ EOF
     EXTRA_ENV="CASE_STOP_FLAG=$CASE/plasma-running-flag FAKE_GPGDIR=$ARCH_GPG PLASMA_FUSION_DEV_ARCH_BUILD_HOOK=$CASE/fake-build-hook PLASMA_FUSION_DEV_ARCH_RESTORE_HELPER=$CASE/fake-restore-helper PLASMA_FUSION_DEV_ARCH_PLASMA_CHECK=$CASE/plasma-toggle-check PLASMA_FUSION_DEV_ARCH_STOP_HOOK=$CASE/fake-stop-hook" \
     run "$sh" $AUR -- --full-restore --yes
   expect "end-to-end --full-restore with Step 5 cleanup exits 0" [ "$RC" = 0 ]
+  expect "  Arch restore keeps the core packages" has_out "Plasma Fusion now runs on stock KWin (the core packages stay installed)"
   expect "  stopped Plasma via hook" has_log "stop-hook"
   expect "  removed [plasma-fusion-full] section" bash -c '! grep -q "^\[plasma-fusion-full\]" "$0"' "$ARCHCONF"
   expect "  preserved # [plasma-fusion-full] comments" bash -c 'grep -qF "# [plasma-fusion-full] comment in options to preserve" "$0" && grep -qF "# [plasma-fusion-full] comment above section to preserve" "$0"' "$ARCHCONF"
