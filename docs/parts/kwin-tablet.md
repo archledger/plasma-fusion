@@ -87,7 +87,12 @@ applies them. No KWin reconfigure is needed.
   the windows at enter ("maximized on open" in the log) and gets its own geometry back on leave
   (ThinkPad private session 2026-10-02: xmessage -geometry 600x400+0+0 maximized, 600x450 in
   laptop posture, maximized again; KWrite still maximized by placement alone).
-- **Leave**: first, while borderless is still on, the windows this script maximized are
+- **Leave**: when returning to laptop mode with windows opened in tablet mode, the top bar
+  can shrink before KWin releases the extra space. In that case the script waits one more
+  300 ms interval before restoring the windows. It retries only once because a second panel
+  may reserve that space permanently.
+
+  First, while borderless is still on, the windows this script maximized are
   un-maximized (KWin puts back their laptop geometry); windows first opened in tablet mode, dialogs
   included, get `setMaximize(false, false, rect)` with 70 % of the work area, centred (on the parent
   for dialogs); tiles get their title bar back; then the options are restored, and windows still
@@ -532,7 +537,8 @@ Tests:
   test stubs and verifies `enter()` -> `leave()` preserves `noBorder === true` on CSD windows
   (maximized, re-maximized, un-minimized, opened floating or maximized, tiled, and CSD dialogs)
   while restoring `noBorder = false` on SSD windows and SSD maximized transient/modal/skip-taskbar
-  dialogs whose title bar `borderlessMaximizedWindows` hid (37 checks).
+  dialogs whose title bar `borderlessMaximizedWindows` hid. Scenario 10 also checks placement when
+  the laptop work area updates after the top bar shrinks.
 - `tests/vsession/scenario-tablet-titlebars.sh` (private session on the ThinkPad, 1440 x 900, KWin
   6.7.5; 2026-10-19, tb-9: all 19 checks pass, scenario rc 0):
   - **On the laptop** (check 0), KWin applies the rules as the policy must read them. KCalc and

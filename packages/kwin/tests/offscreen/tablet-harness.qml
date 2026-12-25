@@ -574,7 +574,28 @@ Item {
         expect(csdFsToFloat.noBorder === true, "s9: CSD exiting fullscreen to floating then maximized keeps noBorder === true on leave()");
         expect(ssdStaysFs.noBorder === true, "s9: window still fullscreen at leave() keeps noBorder === true");
 
-        done = true;
+        // The panel is already 34 px high but KWin still reserves its tablet height of 44 px.
+        resetWorkspace(false);
+        KWinStubs.Workspace.maximizeArea = Qt.rect(0, 44, 1440, 856);
+        script.enter();
+        const opened = mkWin({
+            internalId: "s10-dolphin", resourceClass: "org.kde.dolphin",
+            maximizeMode: 3, noBorder: true
+        });
+        addWindow(opened);
+        script.barWindows = [{
+            dock: true, resourceClass: "plasmashell", output: screenObj, deleted: false,
+            x: 0, y: 0, width: 1440, height: 34, hidden: false
+        }];
+        script.appliedChanged.connect(function () {
+            expect(opened.frameGeometry === Qt.rect(216, 164, 1008, 606),
+                "s10: center the window at 70% of the laptop work area");
+            expect(!opened.noBorder && opened.maximizeMode === 0, "s10: restore the title bar");
+            harness.done = true;
+        });
+        script.sync();
+        expect(script.applied && opened.maximizeMode === 3, "s10: wait for the laptop work area");
+        KWinStubs.Workspace.maximizeArea = Qt.rect(0, 34, 1440, 866);
     }
 
     Component.onCompleted: Qt.callLater(runAll)
