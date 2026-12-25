@@ -2977,7 +2977,7 @@ Item {
                 const entry = source[id];
                 if (entry) {
                     copy[id] = { window: entry.window, floating: cloneRect(entry.floating),
-                                 fullscreenExit: cloneRect(entry.fullscreenExit) };
+                                 restoreFrame: cloneRect(entry.restoreFrame) };
                 }
             }
             return copy;
@@ -3311,11 +3311,11 @@ Item {
             }
         }
 
-        // KWin also tracks the ordinary geometry restored on leaving fullscreen, which
+        // KWin also tracks the frame restored after fullscreen or maximize, which
         // can be a temporary master cell. It must never replace the user's saved float.
         function matchesWorkspaceReplay(member: var, rect: var, slack: real): bool {
             return Tiling.isOwnCell(member.floating, rect, slack)
-                || Tiling.isOwnCell(member.fullscreenExit, rect, slack);
+                || Tiling.isOwnCell(member.restoreFrame, rect, slack);
         }
 
         function canRefreshWorkspaceCell(view: var, cell: var, allowReplay: bool): bool {
@@ -3524,19 +3524,19 @@ Item {
             return out;
         }
 
-        // The visible cells close ranks during fullscreen. Count earlier absences when
-        // saving a slot, then discount the ones still absent when the window returns.
-        function reservedFullscreenSlots(view: var): var {
+        // Visible cells close ranks during fullscreen or maximize. Count earlier absences
+        // when saving a slot, then discount those still absent when the window returns.
+        function reservedStackSlots(view: var): var {
             return Object.values(workspaceFloatingBaselines)
-                .filter(entry => entry.fullscreenSlot?.output === view.output
+                .filter(entry => entry.stackSlot?.output === view.output
                     && entry.desktopId === String(view.desktop.id) && entry.activity === view.activity)
-                .map(entry => entry.fullscreenSlot.index)
+                .map(entry => entry.stackSlot.index)
                 .sort((a, b) => a - b);
         }
 
-        function workspaceFullscreenSlot(view: var, id: string): var {
+        function workspaceStackSlot(view: var, id: string): var {
             let index = view.cells.findIndex(cell => cell.id === id);
-            for (const reserved of reservedFullscreenSlots(view)) {
+            for (const reserved of reservedStackSlots(view)) {
                 if (reserved <= index) {
                     ++index;
                 }
@@ -3575,7 +3575,8 @@ Item {
                 }
             }
             let changed = false;
-            const excludedState = w.fullScreen || w.maximizeMode !== 0 || !!w.tile
+            const expanded = w.fullScreen || w.maximizeMode !== 0;
+            const excludedState = expanded || !!w.tile
                 || Boolean(w.keepAbove) || Boolean(w.minimized)
                 || Boolean(w.skipTaskbar) || Boolean(w.skipSwitcher);
             if (excludedState && pendingWorkspaceAdds[id]) {
@@ -3605,8 +3606,8 @@ Item {
                             desktopId: String(liveDesktop.id),
                             activity: view.activity,
                             floating: cloneRect(view.windows[id].floating),
-                            fullscreenSlot: w.fullScreen && view.mode === "master-stack"
-                                ? workspaceFullscreenSlot(view, id) : null,
+                            stackSlot: expanded && view.mode === "master-stack"
+                                ? workspaceStackSlot(view, id) : null,
                             pendingRevision: "",
                             fromRestore: false
                         };
@@ -4207,7 +4208,7 @@ Item {
             const savedBaseline = workspaceFloatingBaselines[id];
             const baselineMatched = workspaceBaselineMatches(savedBaseline, String(desktop.id), activity);
             const slot = baselineMatched && savedBaseline.activity === activity
-                && savedBaseline.fullscreenSlot?.output === output ? savedBaseline.fullscreenSlot : null;
+                && savedBaseline.stackSlot?.output === output ? savedBaseline.stackSlot : null;
             let plan = null;
             if (view.mode === "dwindle") {
                 plan = Dwindle.planInsertion(view.tree, view.cells, focused, id, area, nextGap, minimumFor);
@@ -4224,7 +4225,7 @@ Item {
                 plan = Tiling.planWorkspaceColumns(colIds, colFocusId, area, nextGap, colFocusFrac, minimumFor);
             } else {
                 const index = slot
-                    ? slot.index - reservedFullscreenSlots(view).filter(i => i < slot.index).length
+                    ? slot.index - reservedStackSlots(view).filter(i => i < slot.index).length
                     : currentIds.length;
                 currentIds.splice(index, 0, id);
                 plan = Tiling.planWorkspaceMasterStack(currentIds, currentIds[0],
@@ -4246,7 +4247,7 @@ Item {
             const prevZoomedId = view.zoomedId || "";
             const prevZoomedRect = view.zoomedRect || null;
             view.windows[id] = { window: w,
-                fullscreenExit: slot ? cloneRect(root.frameRect(w)) : null,
+                restoreFrame: slot ? cloneRect(root.frameRect(w)) : null,
                 floating: fallbackFloatingRect || remembered || cloneRect(root.frameRect(w)) };
             view.tree = plan.tree;
             view.cells = plan.cells;

@@ -862,10 +862,11 @@ Left/Right/Up/Down` require `applyWorkspaceLayout`:
   set. External geometry writes on settled views (such as `plasmafusion-snap` placing a 1/3 snap)
   detach the moved window and reflow its peers while preserving terminal cell-size rounding and
   work-area-move refits.
-- **Fullscreen in Master/Stack (#394).** On Wayland, KWin can commit the fullscreen frame
-  before announcing fullscreen. It has already disabled moving and resizing at that point.
-  The other windows fill the available space while the window is fullscreen. When it returns
-  to the same desktop, activity and output, it rejoins its previous slot, including master.
+- **Maximize and fullscreen in Master/Stack.** When you maximize a window or enter fullscreen,
+  the other windows fill the available space. Restoring the window on the same desktop,
+  activity and output puts it back in its original master or stack position.
+  On Wayland, KWin can commit the fullscreen frame before announcing fullscreen (#394).
+  It has already disabled moving and resizing at that point.
   Two windows can be fullscreen at once and return in either order without trading slots.
   Switching to Floating restores the saved positions and respects subsequent manual moves.
 - **Reconnecting a secondary output (#395).** On an unchanged work area, the placement script

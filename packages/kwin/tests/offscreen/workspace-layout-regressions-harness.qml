@@ -1049,7 +1049,8 @@ Item {
                         Qt.rect(620, 350, 425, 331)];
         const cells = [Qt.rect(0, 34, 716, 866), Qt.rect(724, 471, 716, 429),
                        Qt.rect(724, 34, 716, 429)];
-        for (const scenario of ["fullscreen", "moved", "firstOut", "lastOut",
+        const maximizeCases = ["maximizeMaster", "maximizeBottom", "maximizeTop"];
+        for (const scenario of [...maximizeCases, "fullscreen", "moved", "firstOut", "lastOut",
                                 "settled", "delayed", "paused", "zoom", "sameSize"]) {
             const restore = floats.slice();
             if (scenario === "sameSize") {
@@ -1067,7 +1068,27 @@ Item {
             scUseMs.activated();
             checkFrames(cells, "initial");
             const overlapping = scenario === "firstOut" || scenario === "lastOut";
-            if (scenario === "fullscreen" || scenario === "moved" || overlapping) {
+            const maximized = maximizeCases.indexOf(scenario);
+            if (maximized >= 0) {
+                const w = clients[maximized];
+                focusWin(w);
+                // Wayland commits the new frame before announcing the mode change.
+                w.maximizedAboutToChange(3);
+                w.frameGeometry = ws.maximizeArea;
+                w.maximizeMode = 3;
+                w.maximizedChanged();
+                expect(sameRect((w === a ? c : a).frameGeometry, cells[0]),
+                    scenario + " survivors reflow");
+                w.maximizedAboutToChange(0);
+                w.frameGeometry = cells[maximized];
+                w.maximizeMode = 0;
+                w.maximizedChanged();
+                tilerObj.reconcilePreferred();
+                checkFrames(cells, "restore");
+                focusWin(b);
+                scFocusMaster.activated();
+                expect(ws.activeWindow === a, scenario + " A is master again");
+            } else if (scenario === "fullscreen" || scenario === "moved" || overlapping) {
                 if (scenario === "fullscreen") {
                     // An all-activities master also belongs to a second, later-created view.
                     ws.currentActivity = "act-2";
