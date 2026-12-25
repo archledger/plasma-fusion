@@ -868,6 +868,7 @@ Left/Right/Up/Down` require `applyWorkspaceLayout`:
   On Wayland, KWin can commit the fullscreen frame before announcing fullscreen (#394).
   It has already disabled moving and resizing at that point.
   Two windows can be fullscreen at once and return in either order without trading slots.
+  If a maximized or fullscreen window closes, the remaining windows keep their relative order.
   Switching to Floating restores the saved positions and respects subsequent manual moves.
 - **Reconnecting a secondary output (#395).** On an unchanged work area, the placement script
   resubmits the existing cells when KWin requests the saved floating positions or the

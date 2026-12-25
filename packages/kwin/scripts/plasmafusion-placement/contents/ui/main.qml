@@ -1835,6 +1835,7 @@ Item {
         // for it (invariant 7 again - the stack cell it died in is not the app's floating
         // place), so the managed verdict is taken before the removal erases it.
         const hadPendingRestore = tiler.hasPendingWorkspaceRestore(w);
+        tiler.closeStackSlot(key);
         const wasManaged = tiler.removeWorkspaceDwindleWindow(w, true) || hadPendingRestore
                 || entry.closedMaster || (tiler.session.active
                 && (w === tiler.session.master || tiler.manages(w)));
@@ -3524,13 +3525,31 @@ Item {
             return out;
         }
 
+        function stackSlotsFor(output: var, desktopId: string, activity: string): var {
+            return Object.values(workspaceFloatingBaselines)
+                .filter(entry => entry.stackSlot && entry.stackSlot.output === output
+                    && entry.desktopId === desktopId && entry.activity === activity)
+                .map(entry => entry.stackSlot);
+        }
+
+        // A closed window leaves a permanent gap. A returning window fills its own slot.
+        function closeStackSlot(id: string): void {
+            const entry = workspaceFloatingBaselines[id];
+            if (!entry?.stackSlot) {
+                return;
+            }
+            for (const slot of stackSlotsFor(entry.stackSlot.output, entry.desktopId, entry.activity)) {
+                if (slot.index > entry.stackSlot.index) {
+                    --slot.index;
+                }
+            }
+        }
+
         // Visible cells close ranks during fullscreen or maximize. Count earlier absences
         // when saving a slot, then discount those still absent when the window returns.
         function reservedStackSlots(view: var): var {
-            return Object.values(workspaceFloatingBaselines)
-                .filter(entry => entry.stackSlot?.output === view.output
-                    && entry.desktopId === String(view.desktop.id) && entry.activity === view.activity)
-                .map(entry => entry.stackSlot.index)
+            return stackSlotsFor(view.output, String(view.desktop.id), view.activity)
+                .map(slot => slot.index)
                 .sort((a, b) => a - b);
         }
 
