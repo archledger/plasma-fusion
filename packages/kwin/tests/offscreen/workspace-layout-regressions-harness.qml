@@ -1049,7 +1049,10 @@ Item {
                         Qt.rect(620, 350, 425, 331)];
         const cells = [Qt.rect(0, 34, 716, 866), Qt.rect(724, 471, 716, 429),
                        Qt.rect(724, 34, 716, 429)];
-        for (const scenario of ["fullscreen", "moved", "firstOut", "lastOut",
+        const rightColumn = Qt.rect(724, 34, 716, 866);
+        const maximizeCases = ["maximizeMaster", "maximizeBottom", "maximizeTop"];
+        for (const scenario of [...maximizeCases, "closeMaximized",
+                                "fullscreen", "moved", "firstOut", "lastOut",
                                 "settled", "delayed", "paused", "zoom", "sameSize"]) {
             const restore = floats.slice();
             if (scenario === "sameSize") {
@@ -1067,7 +1070,45 @@ Item {
             scUseMs.activated();
             checkFrames(cells, "initial");
             const overlapping = scenario === "firstOut" || scenario === "lastOut";
-            if (scenario === "fullscreen" || scenario === "moved" || overlapping) {
+            const maximized = scenario === "closeMaximized" ? 0 : maximizeCases.indexOf(scenario);
+            if (maximized >= 0) {
+                const w = clients[maximized];
+                focusWin(w);
+                // Wayland commits the new frame before announcing the mode change.
+                w.maximizedAboutToChange(3);
+                w.frameGeometry = ws.maximizeArea;
+                w.maximizeMode = 3;
+                w.maximizedChanged();
+                expect(sameRect((w === a ? c : a).frameGeometry, cells[0])
+                    && sameRect((w === b ? c : b).frameGeometry, rightColumn),
+                    scenario + " survivors reflow");
+                if (scenario === "closeMaximized") {
+                    // C is next in line when A closes, even if C is still fullscreen.
+                    c.moveable = c.resizeable = false;
+                    c.frameGeometry = out1.geometry;
+                    c.fullScreen = true;
+                    expect(sameRect(b.frameGeometry, ws.maximizeArea), "B fills the workspace");
+                    closeWin(a);
+                    clients.shift();
+                    restore.shift();
+                    c.frameGeometry = cells[0];
+                    c.moveable = c.resizeable = true;
+                    c.fullScreen = false;
+                    tilerObj.reconcilePreferred();
+                    checkFrames([rightColumn, cells[0]], "restore after close");
+                } else {
+                    w.maximizedAboutToChange(0);
+                    w.frameGeometry = cells[maximized];
+                    w.maximizeMode = 0;
+                    w.maximizedChanged();
+                    tilerObj.reconcilePreferred();
+                    checkFrames(cells, "restore");
+                }
+                focusWin(b);
+                scFocusMaster.activated();
+                expect(ws.activeWindow === (scenario === "closeMaximized" ? c : a),
+                    scenario + " focus master");
+            } else if (scenario === "fullscreen" || scenario === "moved" || overlapping) {
                 if (scenario === "fullscreen") {
                     // An all-activities master also belongs to a second, later-created view.
                     ws.currentActivity = "act-2";
@@ -1170,7 +1211,7 @@ Item {
                     checkFrames(cells, "zoom refused");
                 }
             }
-            focusWin(a);
+            focusWin(clients[0]);
             scTileWs.activated();
             checkFrames(restore, "return to Floating");
             clients.forEach(closeWin);
