@@ -100,7 +100,7 @@ functions. The Arch job checks the recipe and built packages with namcap before 
 
 ```
   installed KWin: 6.8.4
-  profile: full (the maintained KWin fork, pinned at 6.8.4-3.fc44.pf2, fork tag v6.8.4-pf2)
+  profile: full (the maintained KWin fork, pinned at 6.8.4-3.fc44.pf4, fork tag v6.8.4-pf4)
   the running KWin's capabilities:
     thumbnail source lifecycle: version 1
     offscreen opacity: version 1
@@ -112,9 +112,9 @@ functions. The Arch job checks the recipe and built packages with namcap before 
   `tag=` the fork tag it is built from; the Fedora spec writes both from `kwin_full_pin`, and
   `packaging/check-full-profile.sh` checks what it writes). Without the file the profile is
   `stock (the distribution's KWin)`. The display keeps the exact pin and tag. For comparison
-  with the installed KWin, Fedora's `6.8.4-3.fc44.pf2` and Arch's `6.8.4.pf2-113` both pin
+  with the installed KWin, Fedora's `6.8.4-3.fc44.pf4` and Arch's `6.8.4.pf4-119` both pin
   `6.8.4`. The Arch suffix is removed only for a full set's release (101 or higher) and a
-  matching tag (`v6.8.4-pf2` here). A fourth upstream component counts. If the versions differ,
+  matching tag (`v6.8.4-pf4` here). A fourth upstream component counts. If the versions differ,
   a note names both. On Arch, check that KWin and Plasma Fusion come from the same full profile
   set, or log out of Plasma and run `install.sh --full-restore` from a TTY or SSH (confirmed Arch
   sets advise checking the set or `--full-restore`; case 6a). A pin
@@ -187,7 +187,7 @@ packaging/build-rpm.sh [--topdir DIR] [--compiled] [--no-lint]   # default DIR: 
 * The `plasma-fusion-full` metapackage brings the Fedora 44 build to ten non-debug RPMs,
   including the optional notification applet. Only the full profile's Copr project builds
   the metapackage. It needs `--with full` and
-  `%global kwin_full_pin <the fork tag's exact EVR>` (for example `6.8.4-3.fc44.pf2`; the pin's
+  `%global kwin_full_pin <the fork tag's exact EVR>` (for example `6.8.4-3.fc44.pf4`; the pin's
   pf suffix carries any number of digits, so `pf10` is as valid as `pf2`). A full build with the
   pin unset, or with a pin carrying another Fedora release, is a hard error rather than a silent
   skip; `packaging/check-full-profile.sh` exercises those gates

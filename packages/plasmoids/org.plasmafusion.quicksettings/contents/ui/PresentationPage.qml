@@ -631,7 +631,7 @@ ColumnLayout {
         color: page.pal.overlay(0.08)
     }
 
-    // Honest capture scope note for stock KWin 6.8.4 vs full-profile KWin v6.8.4-pf2.
+    // The Full profile enforces exclusion for directly shared windows across fork updates.
     FText {
         objectName: "presentation-capture-note"
         Layout.fillWidth: true
@@ -640,7 +640,7 @@ ColumnLayout {
         metrics: page.metrics
         px: 11
         color: page.pal.secondary
-        text: i18nc("@info", "Check the shared view. On stock KWin 6.8.4, working exclusions cover full screens, regions and screenshots. Excluding a directly shared PipeWire window requires Full KWin v6.8.4-pf2.")
+        text: i18nc("@info", "Check the shared view. On stock KWin 6.8.4, working exclusions cover full screens, regions and screenshots. Excluding a directly shared PipeWire window requires the Full profile.")
         wrapMode: Text.WordWrap
         elide: Text.ElideNone
     }

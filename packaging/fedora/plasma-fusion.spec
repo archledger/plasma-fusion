@@ -30,7 +30,7 @@
 # pass the bcond, so enabling the stock repository never offers a KWin replacement (the stock
 # Copr project and the full project are separate). The pin moves only through a release.
 %bcond full 0
-%global kwin_full_pin 6.8.4-3.fc44.pf2
+%global kwin_full_pin 6.8.4-3.fc44.pf4
 %global build_full 0
 # The full profile's own project builds --with full; anything else never emits the metapackage.
 # Inside a full build the pin must be set and must target this Fedora release - a wrong-series
@@ -57,7 +57,7 @@
 %endif
 
 Name:           plasma-fusion
-Version:        0.13.0
+Version:        0.14.0
 Release:        1%{?dist}
 Summary:        Plasma Fusion desktop for KDE Plasma 6 (themes, widgets, icons, fonts)
 
@@ -819,6 +819,11 @@ grep -qx 'Exec=%{_libexecdir}/plasma-fusion/plasma-fusion-copytext-overlay' \
 %endif
 
 %changelog
+* Fri Dec 25 2026 Wisbendji Fimerlus <archledger236@gmail.com> - 0.14.0-1
+- Pin Full to KWin 6.8.4-3.fc44.pf4 for display, custom tile and title bar fixes.
+- Restore Master/Stack windows to their slots after maximizing.
+- Use the laptop work area when restoring windows opened in tablet mode.
+
 * Tue Dec 22 2026 Wisbendji Fimerlus <archledger236@gmail.com> - 0.13.0-1
 - Report partial Workspace Set opens and retry selected apps.
 - Retry incomplete Presentation changes and cover clipboard previews.
