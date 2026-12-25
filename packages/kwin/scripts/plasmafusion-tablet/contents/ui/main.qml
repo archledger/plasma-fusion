@@ -92,11 +92,13 @@ Item {
         }
         log("posture " + (tablet ? "tablet" : "laptop"));
         applyPanels();
+        debounce.retried = false;
         debounce.restart();
     }
 
     Timer {
         id: debounce
+        property bool retried: false
         interval: 300
         onTriggered: root.sync()
     }
@@ -199,11 +201,30 @@ Item {
         }
     }
 
+    // Plasma can shrink the top bar before KWin releases the space it used to reserve.
+    function topBarSpacePending(): bool {
+        return barWindows.some(w => {
+            if (!Snap.alive(w) || w.hidden || !TopBar.isTopBar(w, outputRect(w))) {
+                return false;
+            }
+            const area = Workspace.clientArea(Workspace.MaximizeArea, w);
+            return area.y > w.y + w.height + 1;
+        });
+    }
+
     function sync() {
         const want = tablet && policyAllowed();
         if (want && !applied) {
             enter();
         } else if (!want && applied) {
+            // Only new windows need a laptop rectangle. Retry once, since another panel
+            // may legitimately keep the extra space reserved.
+            if (!tablet && !debounce.retried && Object.keys(openedInTablet).length > 0
+                    && topBarSpacePending()) {
+                debounce.retried = true;
+                debounce.restart();
+                return;
+            }
             leave();
         }
     }
