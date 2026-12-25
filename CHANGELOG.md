@@ -21,7 +21,7 @@ Newest first. Each release lists the Plasma series it was tested with and the sy
 
 ### Installer and compatibility
 
-- The installer now counts all eight core packages (#402). Package selection is unchanged.
+- Installer messages now say “core packages” (#402). Both profiles still install all eight.
 - Stock keeps the distribution's KWin. The supported Plasma series remain 6.7 and 6.8.
   Stock targets Fedora 44 and 45, Arch Linux, Ubuntu 26.10, Debian testing and unstable,
   KDE neon and NixOS. Full targets Fedora 44 and Arch Linux. The installer refuses SteamOS,

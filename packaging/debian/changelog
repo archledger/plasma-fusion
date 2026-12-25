@@ -2,7 +2,7 @@ plasma-fusion (0.14.0-1) unstable; urgency=medium
 
   * Restore Master/Stack windows to their slots after maximizing.
   * Use the laptop work area when restoring windows opened in tablet mode.
-  * Correct the package count in the installer.
+  * Remove the outdated package count from installer messages.
 
  -- Wisbendji Fimerlus <archledger236@gmail.com>  Fri, 25 Dec 2026 18:39:26 -0500
 
