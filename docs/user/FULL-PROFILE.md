@@ -66,7 +66,7 @@ scrolling. The fork also releases hidden window thumbnail sources.
 
 On stock KWin 6.8.4, **Exclude sensitive apps** hides matching windows in
 full-screen captures, regions and screenshots. If you select a single window
-directly for PipeWire sharing, exclusion requires Full (`v6.8.4-pf2`). Check
+directly for PipeWire sharing, exclusion requires the Full profile. Check
 the [privacy limits](FAQ.md#what-do-the-privacy-tiles-cover) before sharing.
 
 ## Before switching

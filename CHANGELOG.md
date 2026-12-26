@@ -7,6 +7,29 @@ SPDX-License-Identifier: CC-BY-SA-4.0
 
 Newest first. Each release lists the Plasma series it was tested with and the systems it supports.
 
+## 0.14.0 (unreleased)
+
+### Window restoration
+
+- Restore a maximized Master/Stack window to its original slot. Closing it while maximized
+  preserves the order of the remaining windows (#403).
+- Use the laptop work area for windows opened in tablet mode, even when KWin reports the
+  smaller top bar late (#404).
+- Full uses KWin `v6.8.4-pf4`. Disconnecting a display after leaving automatic tiling keeps
+  the saved floating frame. Meta+Arrow releases a custom tile. Changing the title bar size
+  keeps automatically tiled windows inside their cells (archledger/kwin#67–69).
+
+### Installer and compatibility
+
+- Installer messages now say “core packages” (#402). On Fedora 44 and Arch Linux, both
+  profiles still install all eight. On supported Debian-family systems without a matching
+  build, Stock installs only the shared `.deb` package.
+- Stock keeps the distribution's KWin. The supported Plasma series remain 6.7 and 6.8.
+  Stock targets Fedora 44 and 45, Arch Linux, Ubuntu 26.10, Debian testing and unstable,
+  KDE neon and NixOS. Full targets Fedora 44 and Arch Linux. The installer refuses SteamOS,
+  RHEL and its derivatives, and unsupported Plasma series. See the
+  [system table](docs/user/SETUP.md#supported-vs-refused-systems).
+
 ## 0.13.0 (2026-12-22)
 
 ### Opening a workspace

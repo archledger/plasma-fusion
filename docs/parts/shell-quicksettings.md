@@ -2127,8 +2127,8 @@ by all the bars so its commands can finish after removal of the requesting bar.
      Reduced Motion (`kdeglobals [KDE] AnimationDurationFactor == 0`) is enabled.
 - **Honest capture-exclusion caveat:** on stock KWin 6.8.4, `excludeFromCapture` hides matching
   windows from full-screen, region, and screenshot captures; single-window screencasting of an
-  explicitly selected window still depends on compositor enforcement in the opt-in full profile's
-  `archledger/kwin` `v6.8.4-pf2`.
+  explicitly selected window still depends on the Full profile's KWin fork. The page names
+  the profile so the advice stays accurate when the fork pin changes.
 - **Hide clipboard previews** (`presentation-hide-clipboard-row`): on by default. It is a
   preference of this computer, not a setting of the session, and it changes only while
   Presentation is known to be off. The widgets keep it with QtCore Settings in

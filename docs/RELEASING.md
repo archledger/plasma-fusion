@@ -43,7 +43,7 @@ the installer's copy (`ARCH_KEY_ASC` and `ARCH_KEY_FP` in `scripts/install.sh`).
    each project needs the tag before a candidate or the release is built in it. In the live
    project the new KWin waits: the current metapackage requires the old pin exactly, and the
    version lock holds every full-profile machine at the old one. The spec's `%global kwin_full_pin`
-   is the builds' exact EVR (the same in both projects: `6.8.4-3.fc44.pf2`);
+   must match the exact EVR in both projects (`6.8.4-3.fc44.pf4` for 0.14.0).
    `packaging/check-version.sh` checks its shape and `packaging/check-full-profile.sh` the
    gates with it. Both need `rpmspec`: run them in a Fedora container.
 
