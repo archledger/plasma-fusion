@@ -164,11 +164,9 @@ sleep 1
 shot 40-capsule
 read -r cx cy <<<"$(chip capsule)"
 info "capsule at $cx $cy"
-# Hover: the panel as the capsule's tooltip (the board's "click or hover"). Step 3's click left
-# the pointer on the bar, where the capsule may have come up under it and opened the tooltip
-# before the mark (Qt 6.11 QQuickDeliveryAgent hovers at the last pointer position each frame
-# items change): the pointer leaves the bar first, so the hover counted is this one.
-pfinput "move $cx 450"
+# A tall interactive tooltip can stay open when the pointer moves down from the capsule.
+# Move sideways along the bar first so returning to the capsule logs a fresh hover.
+pfinput "move 720 $cy"
 sleep 1
 mark
 pfinput "move $cx $cy"

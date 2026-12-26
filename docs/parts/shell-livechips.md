@@ -188,8 +188,10 @@ reaches no journal.
   The hover check failed now and then (2026-10-17, one run in three) where the test was wrong:
   step 3's click left the pointer on the bar, the capsule came up under it, and Qt Quick opened
   the tooltip before the step's mark (Qt 6.11 `QQuickDeliveryAgent` hovers at the last pointer
-  position each frame items change), so the log after the mark had no new hover line. The pointer
-  now leaves the bar before the mark.
+  position each frame items change), so the log after the mark had no new hover line.
+  Moving straight down can keep a tall interactive tooltip open. The test moves sideways to the
+  middle of the bar before marking the log, then returns to the capsule and checks for a new
+  hover line.
 
 In a test container (`tools/vsession/cvsession.sh`, the depth suite's beta lane) there is no
 system bus and so no logind: the first check there is that the lane has no system bus and the
