@@ -30,7 +30,14 @@
 # pass the bcond, so enabling the stock repository never offers a KWin replacement (the stock
 # Copr project and the full project are separate). The pin moves only through a release.
 %bcond full 0
+# Keep the fork tag the same for both releases. Never infer support for a new Fedora.
+%if 0%{?fedora} == 44
 %global kwin_full_pin 6.8.4-3.fc44.pf4
+%elif 0%{?fedora} == 45
+%global kwin_full_pin 6.8.4-3.fc45.pf4
+%elif %{with full}
+%{error:the full profile build supports only Fedora 44 and 45}
+%endif
 %global build_full 0
 # The full profile's own project builds --with full; anything else never emits the metapackage.
 # Inside a full build the pin must be set and must target this Fedora release - a wrong-series

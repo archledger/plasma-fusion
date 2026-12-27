@@ -53,7 +53,7 @@ PF_FULL_FEDORA='@PF_FULL_FEDORA@'
 # The full profile's Copr project (OWNER/NAME): the live one in a release; the release tests stamp
 # a candidate's own project, so the live one never carries a candidate (issue #178).
 PF_FULL_REPO='@PF_FULL_REPO@'
-# The full profile's pinned KWin (the spec's %global kwin_full_pin, 6.8.2-3.fc44.pf5): --full's
+# Exact KWin EVRs, one per supported Fedora release (e.g. 6.8.4-3.fc45.pf4). The --full
 # plan names it against the stock KWin where the two upstream versions differ (a downgrade
 # included, #198). Empty when this release names no pin: the plan then says nothing of versions.
 PF_FULL_PIN='@PF_FULL_PIN@'
@@ -2577,7 +2577,11 @@ plan() {
         echo "  sudo dnf -y copr enable $FULL_REPO fedora-$FEDORA-x86_64"
         echo "  sudo dnf -y install plasma-fusion-full   (the core packages + the pinned kwin, kwin-common, kwin-libs; replaces the stock KWin)"
         echo "  sudo dnf -y versionlock add $FULL_KWIN_PKGS   (the pin: the set moves together or not at all)"
-        kwin_note "$PF_FULL_PIN" "$(pkg_evr kwin)" "the full profile's KWin" "Fedora's"
+        for pin in $PF_FULL_PIN; do
+          case $pin in
+            *.fc"$FEDORA".pf*) kwin_note "$pin" "$(pkg_evr kwin)" "the full profile's KWin" "Fedora's" ;;
+          esac
+        done
         echo "  note: the fork takes KWin security fixes on its weekly cadence, which can lag Fedora by days (ADR 0001)."
       elif [ "$MODE" = update ] && full_meta_installed; then
         echo "  sudo dnf -y versionlock delete $FULL_KWIN_PKGS   (the pin goes first: it would hold KWin at the old fork)"

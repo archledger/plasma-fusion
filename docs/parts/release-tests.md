@@ -37,6 +37,10 @@ over it hang: `PF_VM_IPV6=1` turns it on), no root and no libvirt. `PF_VM_HOME` 
 4 cores per VM; one VM at a time on a 16 GB machine. Keep a laptop on AC power: a critical battery
 suspends the machine and with it the VMs (2026-10-02).
 
+Fedora 45 uses [kmscon](https://fedoramagazine.org/modernizing-the-console-with-kmscon/).
+In the test VM, provisioning reserves tty1 for the automatic Plasma login with agetty.
+The installer leaves the machine's console configuration alone.
+
 ## Steps
 
 ```sh
@@ -60,6 +64,9 @@ tools/tests/release-vm/run-all.sh fedora44:copr:splash arch:aur:splash ubuntu261
 # the uninstall; then the switch from the published stock profile
 tools/tests/release-vm/fulltest.sh fedora44
 tools/tests/release-vm/fulltest.sh fedora44 switch
+# First Fedora 45 candidate, before a live Full build exists for that release
+PF_FULL_REPO=archledger/plasma-fusion-full-candidates tools/tests/release-vm/fulltest.sh fedora45 fresh
+PF_FULL_REPO=archledger/plasma-fusion-full-candidates tools/tests/release-vm/fulltest.sh fedora45 switch
 # and the update from the last release's full profile to a candidate's (ADR 0001's round)
 PF_FULL_REPO=archledger/plasma-fusion-full-candidates tools/tests/release-vm/fulltest.sh fedora44 update
 # the Arch full-profile lane (on-demand; read-only to GitHub unless --post-status is passed)
@@ -236,8 +243,9 @@ feature-probe, and cleanup helpers. It runs separately from `run-all.sh` against
 Copr project's builds (the fork tag's KWin and the metapackage). The Arch lane uses its own
 signed pacman repository.
 The installer is the tree's own, stamped by `packaging/stamp-installer.sh` with `--full-fedora`
-(`PF_FULL_FEDORA`, default `44`), `--full-pin` (the spec's `%global kwin_full_pin`, so the plan
-names the version change against the VM's KWin, #198) and `--full-repo` (`PF_FULL_REPO`, default
+(`PF_FULL_FEDORA`, default `44 45`). For fresh installs, switches and updates with this tree's
+installer, the test uses the guest's `VERSION_ID` to check the installed pin against the stamp.
+Use the guest's release number to limit a trial to one target. Supply `--full-repo` (`PF_FULL_REPO`, default
 the live `archledger/plasma-fusion-full`). A candidate runs with
 `PF_FULL_REPO=archledger/plasma-fusion-full-candidates`: the live project has users and never
 carries a candidate (RELEASING.md, step 2). `PF_PUBLIC=1` takes the published

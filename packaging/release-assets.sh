@@ -17,9 +17,8 @@
 #
 # The Copr, AUR and Nix builds come from the tag itself (.packit.yaml, packaging/arch/PKGBUILD,
 # flake.nix). Environment: PF_COPR_FEDORA (default "44 45"), PF_PPA_SERIES (default "stonking"),
-# PF_DEB_TARGETS (default "neon testing"), PF_FULL_FEDORA (default: the Fedora release of the
-# spec's full-profile pin, %global kwin_full_pin, e.g. 44 for 6.8.2-3.fc44.pf5; empty without a
-# pin: the release has no Fedora full profile): stamped into install.sh, with that pin (--full-pin),
+# PF_DEB_TARGETS (default "neon testing"), PF_FULL_FEDORA (default: the Fedora releases with
+# a full-profile pin in the spec, empty without one): stamped with the corresponding pins,
 # so --full's plan names the KWin version change (#198); PF_FULL_ARCH (default "1": pass --full-arch
 # to stamp-installer.sh so install.sh offers --full on Arch against the live repository; set to
 # empty or "0" to omit --full-arch).
@@ -28,9 +27,8 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 TAG=${1:?usage: release-assets.sh vX.Y.Z OUTDIR}
 OUT=$(mkdir -p "${2:?usage: release-assets.sh vX.Y.Z OUTDIR}" && realpath "$2")
 COPR=${PF_COPR_FEDORA:-44 45} PPA=${PF_PPA_SERIES:-stonking} DEBT=${PF_DEB_TARGETS:-neon testing}
-pin=$(sed -n 's/^%global kwin_full_pin *//p' "$ROOT/packaging/fedora/plasma-fusion.spec" | tr -d '[:space:]')
-pinned_fedora=
-[[ $pin =~ \.fc([0-9]+)\.pf[0-9]+$ ]] && pinned_fedora=${BASH_REMATCH[1]}
+pinned_fedora=$(sed -nE 's/^%global kwin_full_pin +[^ ]+\.fc([0-9]+)\.pf[0-9]+$/\1/p' \
+  "$ROOT/packaging/fedora/plasma-fusion.spec" | paste -sd ' ' -)
 FULLF=${PF_FULL_FEDORA:-$pinned_fedora}
 FULLA=${PF_FULL_ARCH-1}
 case $FULLA in
@@ -49,7 +47,7 @@ version=${TAG#v}
 rm -rf "$OUT/release" "$OUT/ppa" "$OUT/logs" "$OUT/work"
 mkdir -p "$OUT/release" "$OUT/ppa" "$OUT/logs" "$OUT/work"
 tarball=$("$ROOT/packaging/make-source.sh" --ref "$TAG" --output "$OUT/release")
-stamp_args=(--copr "$COPR" --ppa "$PPA" --deb "$DEBT" --full-fedora "$FULLF" --full-pin "$pin")
+stamp_args=(--copr "$COPR" --ppa "$PPA" --deb "$DEBT" --full-fedora "$FULLF")
 [ "$FULLA" != 1 ] || stamp_args+=(--full-arch)
 "$ROOT/packaging/stamp-installer.sh" "${stamp_args[@]}" "$OUT/release/install.sh"
 install -m 0644 "$ROOT/tools/system/arch-full-restore.c" "$OUT/release/arch-full-restore.c"

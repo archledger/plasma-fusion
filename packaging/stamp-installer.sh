@@ -5,10 +5,9 @@
 # Stamp scripts/install.sh for a release (docs/RELEASING.md): the version, the tested Plasma series
 # (packaging/tested-plasma.txt), the Fedora releases Copr builds, the Ubuntu series the PPA builds
 # and the .deb targets the release carries. An unstamped installer refuses to run. --full-fedora,
-# optional, stamps the Fedora releases the full profile builds (ADR 0001); empty (the default while
-# the full Copr project is not live) makes the installer refuse --full. --full-pin, optional,
-# stamps the full profile's pinned KWin EVR: the spec's %global kwin_full_pin unless given (empty
-# when the spec has none), and --full's plan names that version against the stock KWin (#198).
+# optional, selects the Full Fedora releases (ADR 0001). The default empty list refuses --full
+# on Fedora. Stamp one KWin EVR per target from the spec, or none for an unpinned spec.
+# --full-pin overrides the EVR for a single target. The plan compares it with stock KWin (#198).
 # --full-repo, optional, stamps the full profile's Copr project (OWNER/NAME, default
 # archledger/plasma-fusion-full); the release tests name a candidate's own project, so the live one
 # never carries a candidate. --full-arch, optional, offers --full on Arch; without it the installer
@@ -21,10 +20,10 @@
 #     [--full-arch] [--full-arch-repo SECTION=URL] OUTPUT
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-# The pin is the spec's, read as packaging/release-assets.sh reads it (empty when it has none).
 COPR='' PPA='' DEB='' FULLF='' FULLREPO=archledger/plasma-fusion-full OUT=''
 FULLARCH='' FULLARCHREPO=plasma-fusion-full=https://github.com/archledger/plasma-fusion-full-arch/releases/latest/download
-FULLPIN=$(sed -n 's/^%global kwin_full_pin *//p' "$ROOT/packaging/fedora/plasma-fusion.spec" | tr -d '[:space:]')
+# An explicit --full-pin overrides the spec for a single-release trial.
+unset FULLPIN
 while [ $# -gt 0 ]; do
   case $1 in
     --copr) COPR=$2; shift ;;
@@ -35,7 +34,7 @@ while [ $# -gt 0 ]; do
     --full-repo) FULLREPO=$2; shift ;;
     --full-arch) FULLARCH=1 ;;
     --full-arch-repo) FULLARCHREPO=$2; shift ;;
-    -h|--help) sed -n '5,21p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '5,/^[^#]/{ /^#/p; }' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     -*) echo "unknown option: $1" >&2; exit 2 ;;
     *) OUT=$1 ;;
   esac
@@ -47,10 +46,23 @@ series=$(grep -v '^[[:space:]]*#' "$ROOT/packaging/tested-plasma.txt" | tr -s '[
 for v in "$COPR" "$PPA" "$DEB" "$series"; do
   [[ $v =~ ^[a-z0-9.\ ]+$ ]] || { echo "invalid list: '$v'" >&2; exit 2; }
 done
-[[ $FULLF =~ ^[a-z0-9.\ ]*$ ]] || { echo "invalid list: '$FULLF'" >&2; exit 2; }
-# A version-release EVR (6.8.2-3.fc44.pf5), or nothing. Nothing else goes into the installer, where
-# it is echoed in the plan and compared as an upstream version.
-[[ $FULLPIN =~ ^([0-9][0-9A-Za-z.+~_]*-[0-9A-Za-z.+~_]+)?$ ]] || { echo "invalid pin: '$FULLPIN'" >&2; exit 2; }
+[[ $FULLF =~ ^(44|45|44\ 45|45\ 44)$ || -z $FULLF ]] || { echo "invalid Full Fedora list: '$FULLF'" >&2; exit 2; }
+# Stamp only the requested targets. A single-release trial still has one exact EVR,
+# which the update lane compares with the installed record.
+if [[ -v FULLPIN ]]; then
+  [[ -z $FULLPIN || ( $FULLPIN =~ ^[0-9][0-9A-Za-z.+~_]*-[0-9A-Za-z.+~_]+\.fc([0-9]+)\.pf[0-9]+$ &&
+    ${BASH_REMATCH[1]} == "$FULLF" ) ]] || { echo "invalid pin: '$FULLPIN'" >&2; exit 2; }
+elif ! grep -q '^%global kwin_full_pin ' "$ROOT/packaging/fedora/plasma-fusion.spec"; then
+  FULLPIN=
+else
+  FULLPIN=
+  for release in $FULLF; do
+    pin=$(sed -nE "s/^%global kwin_full_pin +([0-9.]+-[0-9A-Za-z.]+\\.fc$release\\.pf[0-9]+)$/\\1/p" \
+      "$ROOT/packaging/fedora/plasma-fusion.spec")
+    [[ -n $pin && $pin != *$'\n'* ]] || { echo "expected one pin for Fedora $release" >&2; exit 2; }
+    FULLPIN="${FULLPIN:+$FULLPIN }$pin"
+  done
+fi
 [[ $FULLREPO =~ ^[a-z0-9._-]+/[a-z0-9._-]+$ ]] || { echo "invalid Copr project (OWNER/NAME): '$FULLREPO'" >&2; exit 2; }
 # The same shape the installer checks: it goes into pacman.conf, and here into sed's replacement
 # (no '|', '&' or '\'), so a section name and an https:// or file:// URL of plain characters only.

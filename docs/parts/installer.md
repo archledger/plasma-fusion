@@ -57,7 +57,7 @@ sh "$work/install.sh" update         # upgrade packages, then run plasma-fusion 
 sh "$work/install.sh" uninstall      # restore account, greeter and boot splash, then remove packages
 sh "$work/install.sh" status         # report channel, profile and installed versions
 sh "$work/install.sh" --dry-run      # every check and the plan; nothing changes
-sh "$work/install.sh" --full         # Fedora 44 and Arch: opt into the full profile (ADR 0001)
+sh "$work/install.sh" --full         # on a release offering Full for your system (ADR 0001)
 sh "$work/install.sh" --full-restore # return to stock KWin and keep Plasma Fusion
 ```
 
@@ -99,11 +99,11 @@ listed the 0.11.0 packages. If `plasma-fusion status` shows `launcherentry: not 
 
 The release stamps the lists: `PF_COPR_FEDORA` (Fedora releases), `PF_PPA_SERIES`, `PF_DEB_TARGETS`
 (`neon testing`), `PF_PLASMA_SERIES` (`packaging/tested-plasma.txt`) and `PF_FULL_FEDORA` (the
-Fedora releases the full profile builds; empty until the full Copr project goes live, and then
-`--full` refuses), the full profile's Copr project, `PF_FULL_REPO` (OWNER/NAME: the live
+Fedora releases with Full builds, empty to refuse `--full`), the full profile's Copr project, `PF_FULL_REPO` (OWNER/NAME: the live
 `archledger/plasma-fusion-full` in a release; the release tests stamp a candidate's own project,
-docs/RELEASING.md), and its pinned KWin, `PF_FULL_PIN` (the spec's `%global kwin_full_pin`; empty
-when the spec has none, and then the plan says nothing of KWin's version), `PF_FULL_ARCH` (`1`
+docs/RELEASING.md), and `PF_FULL_PIN` (one exact KWin version per selected release, separated
+by spaces). The plan selects the version matching the machine's Fedora number. A single-target
+test can override it with `--full-pin`. The Arch settings are `PF_FULL_ARCH` (`1`
 where the release offers `--full` on Arch, else empty; `packaging/release-assets.sh` passes
 `--full-arch` by default via `PF_FULL_ARCH`, default `1`, omitted when set to empty or `0`) and the
 Arch repository, `PF_FULL_ARCH_REPO`

@@ -563,6 +563,7 @@ run() {
     ${DEV:+PLASMA_FUSION_DEV=1 PLASMA_FUSION_DEV_VERSION=$V PLASMA_FUSION_DEV_ROOT=$CASE/root} \
     ${DEV:+PLASMA_FUSION_DEV_KEY=${KEYFILE:-$BASE/test-key.asc} PLASMA_FUSION_DEV_KEY_FP=${KEYFP:-$TEST_FP}} \
     ${RELEASE:+PLASMA_FUSION_DEV_RELEASE_BASE=file://$RELEASE} ${EXTRA_ENV:-} \
+    ${TEST_PINS:+PLASMA_FUSION_DEV_FULL_PIN="$TEST_PINS"} \
     "$SETSID" --wait "$sh" "${SCRIPT:-$INSTALLER}" "$@" 2>&1 </dev/null)
   RC=$?
   LOG=$(cat "$CASE/log")
@@ -704,6 +705,16 @@ for SHNAME in "${shells[@]}"; do
   # so the plan names the version change the transaction makes - here a downgrade; the direction
   # comes from the two EVRs. The same upstream version on both sides is a rebuild swap, not a
   # version change, and the plan says nothing of versions then.
+  # A release installer covers both Fedora releases. Its downgrade note must use the
+  # guest's own KWin, even when it is the second pin in the stamp.
+  FEDORA=45 TEST_PINS="6.8.2-3.fc44.pf5 6.8.2-3.fc45.pf5" \
+    EXTRA_ENV="PLASMA_FUSION_DEV_COPR_FEDORA=45 PLASMA_FUSION_DEV_FULL_FEDORA=45 PLASMA_FUSION_DEV_SERIES=6.8" \
+    VERSIONS="plasma-workspace=6.8.3 kwin=+6.8.3-1.fc45" KWIN_RUNNING=6.8.3-1.fc45 run "$sh" $FED -- --full --dry-run
+  expect "Fedora 45 Full dry run succeeds" [ "$RC" = 0 ]
+  expect "  enables its own chroot" has_out "copr enable archledger/plasma-fusion-full fedora-45-x86_64"
+  expect "  names only the Fedora 45 pin" has_out "the full profile's KWin 6.8.2-3.fc45.pf5 replaces Fedora's"
+  expect "  never offers an fc44 build" hasnt_out "fc44"
+  expect "  changes nothing" no_change
   PINV=6.8.2-3.fc44.pf5
   P683="plasma-workspace=6.8.3 kwin=6.8.3"
   FULLPIN="PLASMA_FUSION_DEV_FULL_FEDORA=44 PLASMA_FUSION_DEV_FULL_PIN=$PINV PLASMA_FUSION_DEV_SERIES=6.8"
@@ -1238,7 +1249,7 @@ for SHNAME in "${shells[@]}"; do
   fi
   # The pin (#198): the stamp carries the spec's %global kwin_full_pin - the same read as
   # packaging/release-assets.sh - unless --full-pin names one, and the plan reads it from there.
-  SPECPIN=$(sed -n 's/^%global kwin_full_pin *//p' "$ROOT/packaging/fedora/plasma-fusion.spec" | tr -d '[:space:]')
+  SPECPIN=$(sed -n '/\.fc44\./s/^%global kwin_full_pin *//p' "$ROOT/packaging/fedora/plasma-fusion.spec" | tr -d '[:space:]')
   if [ -n "$SPECPIN" ]; then
     grep -qx "PF_FULL_PIN='$SPECPIN'" "$STAMPED_FULL" 2>/dev/null &&
       ok "$SHNAME: a stamp without --full-pin carries the spec's pin" ||
@@ -1247,6 +1258,25 @@ for SHNAME in "${shells[@]}"; do
     grep -qx "PF_FULL_PIN=''" "$STAMPED_FULL" 2>/dev/null &&
       ok "$SHNAME: a spec without a pin stamps none" ||
       bad "$SHNAME: a spec without a pin stamps none"
+  fi
+  if [ -n "$SPECPIN" ]; then
+    other=${SPECPIN/.fc44./.fc45.}
+    "$ROOT/packaging/stamp-installer.sh" --copr "44 45" --ppa stonking --deb "neon testing" \
+      --full-fedora "44 45" "$CASE/both.sh" >/dev/null &&
+      grep -Fxq "PF_FULL_PIN='$SPECPIN $other'" "$CASE/both.sh" &&
+      ok "$SHNAME: a two-release stamp carries both exact pins" ||
+      bad "$SHNAME: a two-release stamp must carry both exact pins"
+    "$ROOT/packaging/stamp-installer.sh" --copr "44 45" --ppa stonking --deb "neon testing" \
+      --full-fedora 45 "$CASE/45.sh" >/dev/null &&
+      grep -Fxq "PF_FULL_PIN='$other'" "$CASE/45.sh" &&
+      ok "$SHNAME: a 45-only stamp names the fc45 pin" ||
+      bad "$SHNAME: a 45-only stamp must name the fc45 pin"
+    if "$ROOT/packaging/stamp-installer.sh" --copr "44 45 46" --ppa stonking --deb "neon testing" \
+      --full-fedora 46 "$CASE/bad-release.sh" >/dev/null 2>&1; then
+      bad "$SHNAME: a stamp cannot enable Full on an unqualified release"
+    else
+      ok "$SHNAME: a stamp refuses Full on an unqualified release"
+    fi
   fi
   STAMPED_PIN=$CASE/install-stamped-pin.sh
   "$ROOT/packaging/stamp-installer.sh" --copr "44" --ppa stonking --deb "neon testing" --full-fedora 44 \
@@ -1260,7 +1290,7 @@ for SHNAME in "${shells[@]}"; do
   grep -qx "PF_FULL_PIN=''" "$STAMPED_NOPIN" 2>/dev/null &&
     ok "$SHNAME: --full-pin '' stamps no pin" ||
     bad "$SHNAME: --full-pin '' stamps no pin"
-  for badpin in '6.8.2-3.fc44.pf5;reboot' '6.8.2 3' '6.8.2' "6.8.2-3.fc44.pf5'"; do
+  for badpin in '6.8.2-3.fc45.pf5' '6.8.2-3.fc44.pf5;reboot' '6.8.2 3' '6.8.2' "6.8.2-3.fc44.pf5'"; do
     if "$ROOT/packaging/stamp-installer.sh" --copr "44" --ppa stonking --deb "neon testing" --full-fedora 44 \
       --full-pin "$badpin" "$CASE/install-stamped-badpin.sh" >/dev/null 2>&1; then
       bad "$SHNAME: --full-pin refuses '$badpin'"
@@ -2713,6 +2743,10 @@ rel_sums_ok() { (cd "$1" && sha256sum -c SHA256SUMS >/dev/null 2>&1); }
 REL_DEF=$BASE/rel-assets-default
 run_release_assets "$REL_DEF" -u PF_FULL_ARCH
 rel_check "default run exits 0" [ "$REL_RC" = 0 ]
+if [ -n "$SPECPIN" ]; then
+  rel_check "  offers both pinned Fedora targets" rel_has "PF_FULL_FEDORA='44 45'" "$REL_DEF/release/install.sh"
+  rel_check "  stamps both KWin versions" grep -Fxq "PF_FULL_PIN='$SPECPIN $other'" "$REL_DEF/release/install.sh"
+fi
 rel_check "  stamps PF_FULL_ARCH='1' by default" rel_has "PF_FULL_ARCH='1'" "$REL_DEF/release/install.sh"
 rel_check "  stamps the live Arch repository by default" rel_has "PF_FULL_ARCH_REPO='$REL_ARCH_LIVE'" "$REL_DEF/release/install.sh"
 rel_check "  leaves no @PF_ placeholder" rel_no_placeholder "$REL_DEF/release/install.sh"
