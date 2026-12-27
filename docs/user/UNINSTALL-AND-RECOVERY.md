@@ -68,7 +68,7 @@ notification applet is separate.
 
 ## Tier 3: Return from KWin fork to stock KWin (`--full-restore`)
 
-### Fedora 44 full profile
+### Fedora 44 and 45 full profile
 
 Run from a Plasma terminal, TTY, or SSH:
 

@@ -64,7 +64,7 @@
 %endif
 
 Name:           plasma-fusion
-Version:        0.14.0
+Version:        0.14.1
 Release:        1%{?dist}
 Summary:        Plasma Fusion desktop for KDE Plasma 6 (themes, widgets, icons, fonts)
 
@@ -826,6 +826,10 @@ grep -qx 'Exec=%{_libexecdir}/plasma-fusion/plasma-fusion-copytext-overlay' \
 %endif
 
 %changelog
+* Sun Dec 27 2026 Wisbendji Fimerlus <archledger236@gmail.com> - 0.14.1-1
+- Offer Full on Fedora 45 with the matching KWin 6.8.4-3.fc45.pf4 build.
+- Keep the Fedora 44 pin at 6.8.4-3.fc44.pf4.
+
 * Fri Dec 25 2026 Wisbendji Fimerlus <archledger236@gmail.com> - 0.14.0-1
 - Pin Full to KWin 6.8.4-3.fc44.pf4 for display, custom tile and title bar fixes.
 - Restore Master/Stack windows to their slots after maximizing.

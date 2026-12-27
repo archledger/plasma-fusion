@@ -11,7 +11,7 @@ Three pieces:
    selects Fedora Copr, Arch AUR, Ubuntu PPA, KDE neon or Debian testing release `.deb`s, or
    the NixOS flake or module. Fedora 44+ builds an optional ninth package,
    `plasma-fusion-notifications`. The [full profile](../full-profile.md) adds a separate
-   `plasma-fusion-full` metapackage and pins the KWin fork on Fedora 44 and Arch Linux.
+   `plasma-fusion-full` metapackage and pins the KWin fork on Fedora 44, Fedora 45 and Arch Linux.
 2. **Login greeter styling** (`tools/system/greeter-apply.sh`, `greeter-restore.sh`): Plasma Fusion
    Dark for the plasma-login-manager 6.7.5 greeter, the way System Settings' "Apply Plasma
    Settings…" would do it, plus the greeter wallpaper. On SDDM they choose the

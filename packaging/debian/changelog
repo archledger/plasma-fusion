@@ -1,3 +1,10 @@
+plasma-fusion (0.14.1-1) unstable; urgency=medium
+
+  * New upstream maintenance release for Fedora 45 Full support.
+    Debian stays on the Stock profile.
+
+ -- Wisbendji Fimerlus <archledger236@gmail.com>  Sun, 27 Dec 2026 08:37:34 -0500
+
 plasma-fusion (0.14.0-1) unstable; urgency=medium
 
   * Restore Master/Stack windows to their slots after maximizing.

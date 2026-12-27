@@ -11,10 +11,10 @@
 >   Presentation Privacy Curtain—full-screen, region, and screenshot capture exclusion on Stock;
 >   direct single-window PipeWire capture redaction requires Full—v2 profile export/import, and
 >   persistent Charge Limits) works on Stock KWin with zero compositor lag.
-> - **Opt into Full only if you are on Fedora 44 or Arch Linux and specifically want** compositor-
->   native dynamic tiling (`Master/Stack`, `Dwindle`, `Columns`), native tablet swipe gestures
->   (`plasma-fusion-navigation`, split-pair switcher cards, and `FusionPenFilter`), or bounded
->   `WindowThumbnail` source lifecycle cleanup.
+> - **Opt into Full only if you are on Fedora 44, Fedora 45 or Arch Linux and specifically want**
+>   compositor-native dynamic tiling (`Master/Stack`, `Dwindle`, `Columns`), tablet swipe
+>   gestures (`plasma-fusion-navigation`, split-pair switcher cards and `FusionPenFilter`),
+>   or bounded `WindowThumbnail` source lifecycle cleanup.
 > - **Honest trade-offs:** Full replaces your distribution's stock KWin with the pinned
 >   `archledger/kwin` fork whose security updates can lag distro packages by days; on Arch,
 >   `[plasma-fusion-full]` sits above `[core]`/`[extra]` in `/etc/pacman.conf` and requires
@@ -22,10 +22,10 @@
 > - **Reversible anytime:** Run `install.sh --full-restore` (from a TTY/SSH on Arch; see
 >   [`user/UNINSTALL-AND-RECOVERY.md`](user/UNINSTALL-AND-RECOVERY.md)).
 
-Status: shipped on Fedora 44 (since 0.8.0) and Arch Linux (since 0.10.0), per
-[ADR 0001](adr/0001-two-profile-distribution.md), after the verification below. The Debian-family
-and NixOS lanes remain packaging scaffolding and do not ship. The stock profile is unchanged by
-any of it.
+Full targets Fedora 44 (since 0.8.0), Arch Linux (since 0.10.0) and Fedora 45
+(starting with 0.14.1). See [ADR 0001](adr/0001-two-profile-distribution.md)
+and the verification steps below. The Debian-family and NixOS lanes remain packaging
+scaffolding and do not ship Full. The stock profile is unchanged.
 
 ## What the profile is
 
@@ -51,7 +51,8 @@ the fork's candidate pipeline: KDE's tag plus the fork's commits, archledger/kwi
 0.10.0 pinned `6.8.4-1.fc44.pf1` (fork tag `v6.8.4-pf1`: KDE's `v6.8.4` and the fork's commits,
 the window layout API of archledger/kwin#40-#52 included). Versions 0.11.0, 0.12.0 and 0.13.0
 shipped with `6.8.4-3.fc44.pf2` (fork tag `v6.8.4-pf2`). The 0.14.0 pin is
-`6.8.4-3.fc44.pf4` (fork tag `v6.8.4-pf4`). The metapackage builds only when three
+`6.8.4-3.fc44.pf4` (fork tag `v6.8.4-pf4`). Version 0.14.1 keeps the same fork tag
+and adds `6.8.4-3.fc45.pf4` for Fedora 45. The metapackage builds only when three
 conditions meet: the full profile's own project builds the spec `--with full`, the target is the
 Fedora release the pin carries, and the pin is set — so the stock repository's builds never emit it,
 even with the pin present in the spec.
@@ -60,12 +61,12 @@ even with the pin present in the spec.
 
 | Piece | State |
 |---|---|
-| `plasma-fusion-full` subpackage (spec) | built only `--with full`, on the pin's Fedora release, with the pin set; never in the stock repository's builds. A full build compiles the parts against the pinned fork (`kwin-devel = <pin>`, not the newest `kwin-devel`: Fedora's 6.8.3 would win over `6.8.2-3.fc44.pf5`, #191); the decoration's KDecoration3 headers stay Fedora's (`cmake(KDecoration3) >= 6.7`), so its record can name a KDecoration newer than the pin, and `plasma-fusion status` compares it with the installed KDecoration (#194); its `%check` refuses a navigation effect built against another KWin. Its packages' dist tag is `.fc44.full` (`X.Y.Z-1.fc44.full`): they sort above the stock project's builds of the same version, so a switch from the stock profile replaces the eight (#197) |
-| The fork's RPMs (from `archledger/kwin` tags, distag `.pfN`) | `packaging/fedora/kwin-fusion.spec` and `build-fork-rpm.sh` on the fork's main branch (archledger/kwin#29, #31: the source package carries the tag's number, as Copr rebuilds it from its spec alone); built in the full Copr project from the signed tags `v6.8.2-pf3`, `pf4` and `pf5`, `v6.8.3-pf1`, `v6.8.4-pf1`, and `v6.8.4-pf2` (each candidate's source package built in the candidates project first) |
+| `plasma-fusion-full` subpackage (spec) | built only `--with full`, on the pin's Fedora release, with the pin set; never in the stock repository's builds. A full build compiles the parts against the pinned fork (`kwin-devel = <pin>`, not the newest `kwin-devel`: Fedora's 6.8.3 would win over `6.8.2-3.fc44.pf5`, #191); the decoration's KDecoration3 headers stay Fedora's (`cmake(KDecoration3) >= 6.7`), so its record can name a KDecoration newer than the pin, and `plasma-fusion status` compares it with the installed KDecoration (#194); its `%check` refuses a navigation effect built against another KWin. Its packages' dist tag is `.fc44.full` or `.fc45.full`: they sort above the stock project's builds of the same version, so a switch from the stock profile replaces the eight (#197) |
+| The fork's RPMs (from `archledger/kwin` tags, distag `.pfN`) | `packaging/fedora/kwin-fusion.spec` and `build-fork-rpm.sh` on the fork's main branch (archledger/kwin#29, #31: the source package carries the tag's number, as Copr rebuilds it from its spec alone); built in the full Copr project from the signed tags `v6.8.2-pf3`, `pf4` and `pf5`, `v6.8.3-pf1`, `v6.8.4-pf1`, `v6.8.4-pf2` and `v6.8.4-pf4` (each candidate's source package built in the candidates project first) |
 | The full Copr project (`archledger/plasma-fusion-full`) | live: the fork's KWin builds and Plasma Fusion's packages built `--with full`; unlisted while the candidates were tested |
 | The candidates project (`archledger/plasma-fusion-full-candidates`) | a fork of the full project, unlisted, for test builds only: a new fork tag and each candidate of a full-profile release are built there and tested from there (`fulltest.sh` with `PF_FULL_REPO`, the installer stamped `--full-repo`), so the live project, which has users, never carries a candidate (issue #178; [RELEASING.md](RELEASING.md), steps 1 and 2) |
 | `plasma-fusion status`'s profile reporting | implemented (`tools/plasma-fusion`, [`parts/system.md`](parts/system.md)): the profile and the pin from the record the metapackage installs (`share/plasma-fusion/full-profile`), and what the running KWin advertises of the three capabilities; verified on stock, on full and after a restore with the lanes below |
-| Installer `--full` / `--full-restore` / `update` | live on Fedora 44 from 0.8.0 and on Arch Linux from 0.10.0 (`scripts/install.sh`): `packaging/release-assets.sh` stamps the pin's Fedora release (`--full-fedora 44`; `PF_FULL_FEDORA` overrides it), the pin (`--full-pin`), which lets `--full`'s plan name the KWin version change against Fedora's (a downgrade while Fedora's KWin is newer, #198), and `--full-arch` by default (`PF_FULL_ARCH`, default `1`; empty or `0` omits it) against the live Arch repository; without `--full`, a fresh install on Fedora 44 from a terminal asks which profile, stock by default (#179) |
+| Installer `--full` / `--full-restore` / `update` | `packaging/release-assets.sh` stamps the Fedora targets (`--full-fedora "44 45"`, overridable with `PF_FULL_FEDORA`) and their exact pins from the spec. The plan compares the matching pin with Fedora's KWin and flags downgrades (#198). On a fresh terminal install on these Fedora releases, Stock is the default (#179). Arch uses the live repository by default (`--full-arch`, disabled with an empty `PF_FULL_ARCH` or `0`). |
 | Arch: `kwin-fusion` PKGBUILD | the full repository's recipe, `packaging/arch/kwin-fusion.PKGBUILD`, built by archledger/plasma-fusion-full-arch, not the AUR; shipped since 0.10.0 ("Arch: the full profile's repository", below). Each build stamps it (`packaging/arch/full-repo/stamp.sh`, [`parts/system.md`](parts/system.md)): the fork's commit for a candidate or its signed tag for live, the set's `pkgrel`, every `qt6-*` dependency pinned to the exact Qt it is built with, and its Plasma depends held in the series (`>= X.Y.0`, `< X.Y.80`, read from Arch's sync databases by `pins.sh`). Its depends follow Arch's own `kwin`; it provides, conflicts with and replaces `kwin`; the pf sequence is part of `pkgver` (`6.8.4.pf1`), so a new tag of the same upstream version compares newer (verified with `vercmp`). Checked in a container by `tools/tests/packages/arch-full-stamp.sh` |
 | Arch: `plasma-fusion-full` PKGBUILD | the full repository's metapackage, `packaging/arch/plasma-fusion-full.PKGBUILD`, which each build stamps for its set (`stamp.sh full`, [`parts/system.md`](parts/system.md)); shipped since 0.10.0. The exact set, the series pins and the record replace `IgnorePkg` and the install scriptlet that advised it: it depends on the eight Plasma Fusion packages at exactly `pkgver-R` (a full build's `pkgrel` is above 100 and the AUR's stays at or below 99, so no stock build stands in) and on `kwin-fusion` at its exact version; it holds every member of Arch's `plasma` group in the series, by a dependency within `>= X.Y.0` and `< X.Y.80` on those the set depends on or the login check watches, and by a conflict with `>= X.Y.80` for the rest, each with the member's epoch; and it installs the record `share/plasma-fusion/full-profile` (`kwin=`, `tag=`, Fedora's path and keys). Full builds of the eight carry no AUR rebuild hook (`stamp.sh plasma-fusion` drops it): the repository rebuilds the parts. Checked in a container by `tools/tests/packages/arch-full-stamp.sh` |
 | Debian-family: `kwin-fusion` control | scaffolded in `packaging/debian/control-fusion` — kwin-fusion/kwin-common-fusion/kwin-libs-fusion (each provides/conflicts/replaces its stock counterpart, kwin included) + plasma-fusion-full (pinning the eight Plasma Fusion packages to a uniform `VERSION-<debian-revision>`, validated by `packaging/check-version.sh`); every Build-Depends name verified to exist in Debian testing |

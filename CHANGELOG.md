@@ -7,7 +7,21 @@ SPDX-License-Identifier: CC-BY-SA-4.0
 
 Newest first. Each release lists the Plasma series it was tested with and the systems it supports.
 
-## 0.14.0 (unreleased)
+## 0.14.1 (unreleased)
+
+### Fedora 45 Full
+
+- Fedora 45 users can opt into [Full](docs/user/FULL-PROFILE.md) on `x86_64` with the
+  verified v0.14.1 installer. Use `--full` for a fresh install or to switch from Stock.
+  The v0.14.0 installer offers only Stock on Fedora 45 (#407).
+- Full keeps KWin `v6.8.4-pf4` on Fedora 44, Fedora 45 and Arch Linux. Each Fedora
+  release uses its own build. Stock remains the default and keeps the distribution's KWin.
+- The tested Plasma series remain 6.7 and 6.8. Stock supports Fedora 44 and 45, Arch Linux,
+  Ubuntu 26.10, Debian testing and unstable, KDE neon and NixOS. The installer refuses
+  SteamOS, RHEL and its derivatives, and untested Plasma series. See the
+  [system table](docs/user/SETUP.md#supported-vs-refused-systems).
+
+## 0.14.0 (2026-12-27)
 
 ### Window restoration
 

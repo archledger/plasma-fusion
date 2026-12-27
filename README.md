@@ -89,11 +89,14 @@ light and dark themes, [tablet and pen controls](docs/user/CONVERTIBLE-AND-PEN.m
 and the tools in the [desktop tour](docs/user/FIRST-5-MINUTES.md). Apps that support
 LauncherEntry can show unread counts and download progress on the dock.
 
-Choose [Full](docs/user/FULL-PROFILE.md) on Fedora 44 or Arch Linux (`x86_64`)
-if you want automatic tiling. It replaces KWin with a pinned fork. Security updates
+Choose [Full](docs/user/FULL-PROFILE.md) on Fedora 44, Fedora 45 or Arch Linux
+(`x86_64`) for automatic tiling. It replaces KWin with a pinned fork. Security updates
 for the fork can arrive days after distribution updates.
 
-| Capability | Stock *(default)* | Full *(opt-in: Fedora 44 & Arch)* |
+**Fedora 45** requires a [published installer](https://github.com/archledger/plasma-fusion/releases)
+from v0.14.1 or later for Full. The v0.14.0 installer offers only Stock there.
+
+| Capability | Stock *(default)* | Full *(opt-in)* |
 |:--|:--|:--|
 | Snap Layouts, Workspace Sets, scratchpad and Drag Shelf | Yes | Yes |
 | Compositor & security updates | Stock distro KWin | Pinned [`archledger/kwin`](https://github.com/archledger/kwin) fork |
@@ -114,7 +117,7 @@ the installer refuses.
 | Distro | Channel | Stock | Full *(opt-in)* |
 |:--|:--|:--|:--|
 | **Fedora 44** | Copr `archledger/plasma-fusion` | 8 core RPMs | `archledger/plasma-fusion-full` |
-| **Fedora 45** | Copr `archledger/plasma-fusion` | 8 core RPMs | Stock only |
+| **Fedora 45** | Copr `archledger/plasma-fusion` | 8 core RPMs | `archledger/plasma-fusion-full` (v0.14.1+) |
 | **Arch & derivatives** | AUR `plasma-fusion` | 8 core packages | `[plasma-fusion-full]` (tested on Arch itself) |
 | **Ubuntu / Kubuntu 26.10** | PPA `ppa:archledger/plasma-fusion` | 8 core `.deb`s | Stock only |
 | **Debian testing & KDE neon** | Signed release `.deb`s | 8 core `.deb`s | Stock only |
@@ -183,12 +186,13 @@ the [flake](docs/parts/nixos.md).
 <details>
 <summary><strong>Verified one-step installer &amp; opt-in <code>--full</code> (inspect first)</strong></summary>
 
+Choose a [published tag](https://github.com/archledger/plasma-fusion/releases) for `v` below.
 Download the pinned script and signed checksums, verify in an isolated GPG keyring against [`.github/release-signing-key.asc`](.github/release-signing-key.asc), inspect, and preview before running:
 
 ```bash
 (
   set -euo pipefail
-  v=v0.12.0
+  v=v0.14.0  # For Fedora 45 Full, set this to v0.14.1 or later once published.
   fp=F35053398E3C80FE20891B82C10B8492BD7F30C6
   base="https://github.com/archledger/plasma-fusion/releases/download/$v"
   raw="https://raw.githubusercontent.com/archledger/plasma-fusion/$v"

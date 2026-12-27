@@ -429,7 +429,7 @@ Each boundary, what crosses it, and how it is guarded.
 Plasma Fusion ships two explicitly separate distribution profiles
 ([`full-profile.md`](full-profile.md), [ADR 0001](adr/0001-two-profile-distribution.md)):
 
-| Trust Dimension | Stock Profile (Default) | Full Profile (`--full`, Opt-in: Fedora 44 & Arch) |
+| Trust Dimension | Stock Profile (Default) | Full Profile (`--full`, opt-in on Fedora 44, Fedora 45 and Arch) |
 |---|---|---|
 | **Compositor binary** | Distribution's stock `kwin` | Maintained `archledger/kwin` fork (`kwin` `.pfN` on Fedora Copr; `kwin-fusion` on Arch) |
 | **KWin security update cadence** | Distribution's own zero-day cadence | Fork's tag-day / weekly integration cadence; can lag distro security fixes by days |
