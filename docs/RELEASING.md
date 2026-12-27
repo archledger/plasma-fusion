@@ -148,9 +148,20 @@ the installer from the draft's URL with `--dry-run` on one system.
 
 ## 5. Publish (owner), then the channels
 
-1. **First live Arch full-profile prerequisite, then publish the GitHub release:** for the first
-   live Arch full-profile launch (or whenever `archledger/plasma-fusion-full-arch` has no
-   `releases/latest` yet), promote the approved Arch candidate set **before** publishing a
+1. **Before publishing the GitHub release**, check the Full targets in the draft installer.
+
+   **New Fedora targets.** For the first release offering Full on a Fedora version, complete
+   item 3 below while the release is still a draft. Build the source RPM from the signed tag
+   with `packaging/build-rpm.sh`. Packit's release build starts only after publication.
+   In each new live Copr target, verify that DNF can resolve the release's
+   `plasma-fusion-full`, all eight matching core packages and the three KWin packages at
+   the exact pin for that Fedora version. If the set is unavailable, hold publication or
+   repeat step 4 with only the ready targets (for example, `PF_FULL_FEDORA=44`), including
+   signing and verifying the revised draft.
+
+   **Arch.** For the first live Arch full-profile launch (or whenever
+   `archledger/plasma-fusion-full-arch` has no `releases/latest` yet), promote the approved
+   Arch candidate set **before** publishing a
    `--full-arch`-stamped GitHub release — push the signed tag `vX.Y.Z` (step 3), enable `watch.yml`
    if paused, and run `promote_set=<N>` (item 6 below) so `releases/latest/download` on
    `archledger/plasma-fusion-full-arch` is already live and never returns 404 (`promote_set`
@@ -162,9 +173,9 @@ the installer from the draft's URL with `--dry-run` on one system.
    has started a few minutes after publishing, build the source package at the tag in a Fedora
    container (`packaging/build-rpm.sh --topdir DIR`) and submit it by hand:
    `copr-cli build archledger/plasma-fusion DIR/SRPMS/plasma-fusion-X.Y.Z-1.fc44.src.rpm`.
-3. **Copr, full profile** (with a pin): the release's source package is built in
-   `archledger/plasma-fusion-full` as well, which builds `--with full` and so adds the
-   metapackage: `copr-cli build archledger/plasma-fusion-full plasma-fusion-X.Y.Z-1.fc44.src.rpm`
+3. **Copr, full profile** (with a pin). Skip any builds already verified in item 1.
+   The `archledger/plasma-fusion-full` project builds with `--with full` to add the metapackage.
+   Run `copr-cli build archledger/plasma-fusion-full plasma-fusion-X.Y.Z-1.fc44.src.rpm`
    (the source package of Packit's build, or `packaging/build-rpm.sh` at the tag). Its packages'
    release carries `.full` (`X.Y.Z-1.fc44.full`, from either source package: the suffix is in the
    dist tag), so they sort above the stock project's builds of the same version and a machine
