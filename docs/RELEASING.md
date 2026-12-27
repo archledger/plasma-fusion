@@ -127,8 +127,9 @@ shared `.deb` (`X.Y.Z-1_all`), each installed and checked in its container, and 
 signed release files in `release/` once `SHA256SUMS.asc` is added); and the unsigned PPA source
 packages. The installer defaults to the Fedora releases with pins in the spec and lists their
 exact KWin versions. Only offer targets that passed qualification and have live repositories.
-Set `PF_FULL_FEDORA=44` when building assets for a release limited to Fedora 44. The installer
-selects the matching pin for the plan on each machine. It also passes `--full-arch` by default (`PF_FULL_ARCH`, default
+Use `PF_FULL_FEDORA=44` only for releases that document Fedora 44 as the sole Fedora Full target.
+For 0.14.1, keep both Fedora 44 and 45. The installer selects the matching pin on each machine.
+It also passes `--full-arch` by default (`PF_FULL_ARCH`, default
 `1`; set to empty or `0` to omit it), enabling `--full` on Arch against the live repository
 (`plasma-fusion-full`). Then (owner):
 
@@ -155,9 +156,10 @@ the installer from the draft's URL with `--dry-run` on one system.
    with `packaging/build-rpm.sh`. Packit's release build starts only after publication.
    In each new live Copr target, verify that DNF can resolve the release's
    `plasma-fusion-full`, all eight matching core packages and the three KWin packages at
-   the exact pin for that Fedora version. If the set is unavailable, hold publication or
-   repeat step 4 with only the ready targets (for example, `PF_FULL_FEDORA=44`), including
-   signing and verifying the revised draft.
+   the exact pin for that Fedora version. Hold publication if the set is unavailable or
+   the draft installer omits a Full target listed in the tagged documentation or release notes.
+   For 0.14.1, verify `PF_FULL_FEDORA='44 45'` in the draft and the complete Fedora 45 set
+   in the live repository before publishing.
 
    **Arch.** For the first live Arch full-profile launch (or whenever
    `archledger/plasma-fusion-full-arch` has no `releases/latest` yet), promote the approved
