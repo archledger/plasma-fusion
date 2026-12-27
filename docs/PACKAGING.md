@@ -23,7 +23,8 @@ pinned KWin mechanics, see [`full-profile.md`](full-profile.md) and
 
 Plasma Fusion splits into **8 core packages** on every channel — 1 shared package (`plasma-fusion`)
 plus 7 compiled C++ packages — plus an optional **9th package** (`plasma-fusion-notifications`) on
-Fedora 44+ and an opt-in **full-profile metapackage + KWin fork** on Fedora 44 and Arch Linux.
+Fedora 44+ and an opt-in **full-profile metapackage + KWin fork** on Fedora 44, Fedora 45
+(starting with 0.14.1) and Arch Linux.
 
 | Package | Arch | Fedora Copr (`plasma-fusion.spec`) | Arch AUR (`PKGBUILD`) / Full Repo | Ubuntu 26.10 PPA | Debian testing `.deb` | KDE neon `.deb` | NixOS (`flake.nix`) |
 |---|---|---|---|---|---|---|---|

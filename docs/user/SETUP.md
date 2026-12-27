@@ -35,7 +35,7 @@ plasmashell --version
 
 | System | Channel / behavior |
 |---|---|
-| Fedora 44, 45 | Copr `archledger/plasma-fusion` (full profile on Fedora 44) |
+| Fedora 44, 45 | Copr `archledger/plasma-fusion` (Full on Fedora 45 requires v0.14.1 or later) |
 | Fedora Atomic (Kinoite) | Prints `rpm-ostree` steps (never mutates `/etc`) |
 | Arch Linux & derivatives | Stock via the AUR (`yay`/`paru`). Full is qualified only on Arch Linux `x86_64`, not its derivatives. |
 | Ubuntu / Kubuntu 26.10 | PPA `ppa:archledger/plasma-fusion` |
@@ -51,7 +51,7 @@ plasmashell --version
 
 For a new Stock installation, follow the instructions for your distribution
 and run `plasma-fusion setup` inside your Plasma session. The complete
-`0.12.0` set has eight core packages: one shared package and seven compiled
+set has eight core packages: one shared package and seven compiled
 parts, including `plasma-fusion-launcherentry` for dock badges and progress.
 Fedora's `plasma-fusion-notifications` applet is optional.
 
@@ -142,9 +142,10 @@ Before installing or updating:
 - On KDE neon, update in Discover first.
 - On NixOS and Fedora Atomic, the script prints instructions.
 
-In a Bash terminal in your Plasma session, follow
-[step 1 of VERIFY.md](../security/VERIFY.md#1-verify-and-inspect-installsh-before-running-it)
-for `v0.12.0` through `less "$WORK/install.sh"`. Check the
+Choose a [published tag](https://github.com/archledger/plasma-fusion/releases).
+For Full on Fedora 45, choose `v0.14.1` or later. In a Bash terminal in your Plasma session,
+follow [step 1 of VERIFY.md](../security/VERIFY.md#1-verify-and-inspect-installsh-before-running-it)
+through `less "$WORK/install.sh"`, setting `VERSION` to your chosen tag. Check the
 [release key](../../.github/release-signing-key.asc)
 fingerprint `F350 5339 8E3C 80FE 2089 1B82 C10B 8492 BD7F 30C6`, the signed
 checksums and the script. Stop if any check fails.
@@ -154,14 +155,14 @@ action below. Run the preview first, review the plan, then run the second line
 if you agree. Run the installer as your normal user. It requests `sudo` when
 needed.
 
-**New Stock installation** (on Fedora 44 press Enter for Stock):
+**New Stock installation** (on Fedora 44 and 45 press Enter for Stock when prompted):
 
 ```sh
 sh "$WORK/install.sh" --dry-run
 sh "$WORK/install.sh"
 ```
 
-**Opt into [Full](FULL-PROFILE.md)** on Fedora 44 or Arch Linux `x86_64`:
+**Opt into [Full](FULL-PROFILE.md)** on Fedora 44, Fedora 45 or Arch Linux `x86_64`:
 
 ```sh
 sh "$WORK/install.sh" --full --dry-run
@@ -211,7 +212,7 @@ Stock is the default. Full replaces the system's KWin for every user.
 Read the [privacy limits](FAQ.md#what-do-the-privacy-tiles-cover) before
 relying on the microphone, camera or screen sharing controls.
 
-| Feature | Stock (default, recommended) | Full (opt-in: Fedora 44 & Arch) |
+| Feature | Stock (default, recommended) | Full (opt-in on Fedora 44, Fedora 45 and Arch) |
 |---|---|---|
 | Compositor | Your distribution's stock KWin | Pinned KWin fork (`archledger/kwin`) |
 | KWin security updates | Your distribution's schedule | Fork schedule (can lag by days) |

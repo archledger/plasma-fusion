@@ -19,7 +19,7 @@ checks, and Arch full-profile key verification live in
 ```bash
 (
   set -euo pipefail
-  v=v0.12.0
+  v=v0.14.0  # For Fedora 45 Full, set this to v0.14.1 or later once published.
   fp=F35053398E3C80FE20891B82C10B8492BD7F30C6
   work=$(mktemp -d)
   gpg_tmp="$work/gnupg"

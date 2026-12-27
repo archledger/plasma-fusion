@@ -54,8 +54,9 @@ capture exclusion for directly shared windows.
 
 Full replaces KWin system-wide. Security fixes can lag your distribution by
 days. On Arch it places `[plasma-fusion-full]` above `[core]` and `[extra]`.
-Full is tested on Fedora 44 and Arch Linux `x86_64`. Arch derivatives may
-ship different builds and are untested for Full.
+Full is tested on Fedora 44, Fedora 45 and Arch Linux `x86_64`. Fedora 45
+requires the [v0.14.1 installer or later](SETUP.md#verified-installer) for Full.
+Arch derivatives may ship different builds and are untested for Full.
 
 ## How do I arrange windows on Full?
 

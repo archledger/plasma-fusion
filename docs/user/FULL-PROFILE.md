@@ -72,10 +72,11 @@ the [privacy limits](FAQ.md#what-do-the-privacy-tiles-cover) before sharing.
 ## Before switching
 
 > [!WARNING]
-> - **Qualified systems:** Fedora 44 and Arch Linux `x86_64`. The installer
->   warns on Arch derivatives. Their builds have not been tested for Full.
->   Fedora 45 is Stock-only in v0.14.0. Use Full there only after a release explicitly
->   lists Fedora 45 support. Ubuntu, Debian, KDE neon and NixOS remain Stock-only.
+> - **Supported systems:** Fedora 44, Fedora 45 and Arch Linux on `x86_64`.
+>   On Fedora 45, use a [published installer](https://github.com/archledger/plasma-fusion/releases)
+>   from v0.14.1 or later. The v0.14.0 installer offers only Stock there.
+>   The installer warns on untested Arch derivatives. Ubuntu, Debian, KDE neon
+>   and NixOS remain Stock-only.
 > - **Security updates:** The pinned [`archledger/kwin`](https://github.com/archledger/kwin)
 >   fork can receive security fixes days after your distribution.
 > - **Arch repository priority:** On Arch Linux, `[plasma-fusion-full]` is
