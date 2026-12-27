@@ -43,7 +43,9 @@ the installer's copy (`ARCH_KEY_ASC` and `ARCH_KEY_FP` in `scripts/install.sh`).
    each project needs the tag before a candidate or the release is built in it. In the live
    project the new KWin waits: the current metapackage requires the old pin exactly, and the
    version lock holds every full-profile machine at the old one. The spec's `%global kwin_full_pin`
-   must match the exact EVR in both projects (`6.8.4-3.fc44.pf4` for 0.14.0).
+   must match the exact EVR in both projects for each target. Build the same source RPM on
+   Fedora 44 and 45. Check that each target has its own exact pin, for example
+   `6.8.4-3.fc44.pf4` and `6.8.4-3.fc45.pf4`.
    `packaging/check-version.sh` checks its shape and `packaging/check-full-profile.sh` the
    gates with it. Both need `rpmspec`: run them in a Fedora container.
 
@@ -74,7 +76,9 @@ users, and a candidate there would reach them: its version sorts above the last 
 - `PF_FULL_REPO=archledger/plasma-fusion-full-candidates tools/tests/release-vm/fulltest.sh
   fedora44lane fresh` and `... switch` run against it (docs/parts/release-tests.md): the
   installer they stamp enables that project, and the lane checks that it is the one enabled.
-- So does the update from the previous pin: a VM with the last release's full profile (the
+- Run fresh and switch on each enabled Fedora release. For the first Fedora 45 build, start
+  with Fedora 45 Stock. The v0.14.0 release has no Fedora 45 Full installation to update.
+- Where a previous Full release exists, also test an update. A VM with the last release's full profile (the
   published installer, from the live project) moves to the candidates project
   (`sudo dnf copr remove archledger/plasma-fusion-full`, then
   `sudo dnf copr enable archledger/plasma-fusion-full-candidates fedora-44-x86_64`) and updates
@@ -121,10 +125,10 @@ It checks the tag's signature, VERSION and a clean tree, then builds `plasma-fus
 the stamped `install.sh`, `arch-full-restore.c`, the neon and Debian testing `.deb` sets and the
 shared `.deb` (`X.Y.Z-1_all`), each installed and checked in its container, and `SHA256SUMS` (22
 signed release files in `release/` once `SHA256SUMS.asc` is added); and the unsigned PPA source
-packages. With a pin in the spec, `install.sh` is stamped with the pin's Fedora release
-(`--full-fedora`; `PF_FULL_FEDORA` overrides it), which turns on `--full` on Fedora, and with the
-pin itself (`--full-pin`, the spec's `%global kwin_full_pin`), so `--full`'s plan names the KWin
-version change against Fedora's. It also passes `--full-arch` by default (`PF_FULL_ARCH`, default
+packages. The installer defaults to the Fedora releases with pins in the spec and lists their
+exact KWin versions. Only offer targets that passed qualification and have live repositories.
+Set `PF_FULL_FEDORA=44` when building assets for a release limited to Fedora 44. The installer
+selects the matching pin for the plan on each machine. It also passes `--full-arch` by default (`PF_FULL_ARCH`, default
 `1`; set to empty or `0` to omit it), enabling `--full` on Arch against the live repository
 (`plasma-fusion-full`). Then (owner):
 
@@ -144,9 +148,20 @@ the installer from the draft's URL with `--dry-run` on one system.
 
 ## 5. Publish (owner), then the channels
 
-1. **First live Arch full-profile prerequisite, then publish the GitHub release:** for the first
-   live Arch full-profile launch (or whenever `archledger/plasma-fusion-full-arch` has no
-   `releases/latest` yet), promote the approved Arch candidate set **before** publishing a
+1. **Before publishing the GitHub release**, check the Full targets in the draft installer.
+
+   **New Fedora targets.** For the first release offering Full on a Fedora version, complete
+   item 3 below while the release is still a draft. Build the source RPM from the signed tag
+   with `packaging/build-rpm.sh`. Packit's release build starts only after publication.
+   In each new live Copr target, verify that DNF can resolve the release's
+   `plasma-fusion-full`, all eight matching core packages and the three KWin packages at
+   the exact pin for that Fedora version. If the set is unavailable, hold publication or
+   repeat step 4 with only the ready targets (for example, `PF_FULL_FEDORA=44`), including
+   signing and verifying the revised draft.
+
+   **Arch.** For the first live Arch full-profile launch (or whenever
+   `archledger/plasma-fusion-full-arch` has no `releases/latest` yet), promote the approved
+   Arch candidate set **before** publishing a
    `--full-arch`-stamped GitHub release — push the signed tag `vX.Y.Z` (step 3), enable `watch.yml`
    if paused, and run `promote_set=<N>` (item 6 below) so `releases/latest/download` on
    `archledger/plasma-fusion-full-arch` is already live and never returns 404 (`promote_set`
@@ -158,14 +173,14 @@ the installer from the draft's URL with `--dry-run` on one system.
    has started a few minutes after publishing, build the source package at the tag in a Fedora
    container (`packaging/build-rpm.sh --topdir DIR`) and submit it by hand:
    `copr-cli build archledger/plasma-fusion DIR/SRPMS/plasma-fusion-X.Y.Z-1.fc44.src.rpm`.
-3. **Copr, full profile** (with a pin): the release's source package is built in
-   `archledger/plasma-fusion-full` as well, which builds `--with full` and so adds the
-   metapackage: `copr-cli build archledger/plasma-fusion-full plasma-fusion-X.Y.Z-1.fc44.src.rpm`
+3. **Copr, full profile** (with a pin). Skip any builds already verified in item 1.
+   The `archledger/plasma-fusion-full` project builds with `--with full` to add the metapackage.
+   Run `copr-cli build archledger/plasma-fusion-full plasma-fusion-X.Y.Z-1.fc44.src.rpm`
    (the source package of Packit's build, or `packaging/build-rpm.sh` at the tag). Its packages'
    release carries `.full` (`X.Y.Z-1.fc44.full`, from either source package: the suffix is in the
    dist tag), so they sort above the stock project's builds of the same version and a machine
    that switches profiles takes them (#197). Read the result
-   back; fedora-44 must succeed. A full-profile machine then updates with `install.sh update`.
+   back for each enabled Fedora release. Each must succeed. A full-profile machine then updates with `install.sh update`.
 4. **The fork's release** (with a new fork tag; owner): a GitHub release of archledger/kwin for
    the tag (`Plasma Fusion KWin v<upstream>-pf<N>`), with notes and no files: the fork's only
    channel is the full project (ADR 0001). The notes name the KWin package's EVR and the Plasma

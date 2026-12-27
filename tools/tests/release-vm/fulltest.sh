@@ -280,15 +280,14 @@ published() { # TARGET in the VM's home
 log "start $name (full profile, $mode)"
 if [ "${PF_PUBLIC:-}" != 1 ]; then
   "$ROOT/packaging/stamp-installer.sh" --copr "${PF_COPR_FEDORA:-44 45}" --ppa "${PF_PPA_SERIES:-stonking}" \
-    --deb "${PF_DEB_TARGETS:-neon testing}" --full-fedora "${PF_FULL_FEDORA:-44}" --full-repo "$FULL_REPO" \
+    --deb "${PF_DEB_TARGETS:-neon testing}" --full-fedora "${PF_FULL_FEDORA:-44 45}" --full-repo "$FULL_REPO" \
     "$OUT/install.sh" >"$OUT/00-stamp.log" 2>&1 ||
     { log "FAIL: could not stamp the installer"; exit 1; }
-fi
-# update: the pin the update must end at, as the stamp has it (the spec's kwin_full_pin).
-NEW_PIN=$(sed -n "s/^PF_FULL_PIN='\([^']*\)'$/\1/p" "$OUT/install.sh" 2>/dev/null)
-if [ "$mode" = update ] && [ -z "$NEW_PIN" ]; then
-  log "FAIL: the stamped installer names no pin to update to"
-  exit 1
+  NEW_PIN=$(sed -n "s/^PF_FULL_PIN='\([^']*\)'$/\1/p" "$OUT/install.sh")
+  if [ "$mode" = update ] && [ -z "$NEW_PIN" ]; then
+    log "FAIL: the stamped installer names no pin to update to"
+    exit 1
+  fi
 fi
 vm start "$name" run >/dev/null || { log "FAIL: the VM did not start"; exit 1; }
 trap 'cleanup_vm $?' EXIT
@@ -313,6 +312,13 @@ done
 want "no full profile at the start" "$(fact 01-facts.txt pkg plasma-fusion-full) $(fact 01-facts.txt repo) $(fact 01-facts.txt recordfile)" "none no no"
 want "no Plasma Fusion at the start" "$(fact 01-facts.txt pkg plasma-fusion)" none
 phase "the VM's base is not a stock system without Plasma Fusion"
+# Select the expected pin from the guest release, independently of the fork's record.
+if [ "${PF_PUBLIC:-}" != 1 ]; then
+  fedora=$(sed -nE 's/^VERSION_ID="?([0-9]+)"?$/\1/p' "$OUT/01-system.txt")
+  [[ $fedora =~ ^[0-9]+$ ]] || { log "FAIL: could not identify the guest's Fedora release"; exit 1; }
+  NEW_PIN=$(tr ' ' '\n' <<<"$NEW_PIN" | grep -E "\.fc$fedora\.pf[0-9]+$")
+  [[ -n $NEW_PIN && $NEW_PIN != *$'\n'* ]] || { log "FAIL: expected one pin for Fedora $fedora"; exit 1; }
+fi
 before=01-facts.txt
 
 # ---------- switch: the stock profile first, as it is published ----------
@@ -410,6 +416,9 @@ if [ "$mode" != update ]; then
   [ "$rc" = 0 ] || { log "FAIL: install --full"; tail -n 30 "$OUT/11-install.log"; exit "$rc"; }
   facts 12-facts.txt
   check_full_packages 12-facts.txt
+  if [ "${PF_PUBLIC:-}" != 1 ]; then
+    want "the metapackage's record names this tree's pin" "$(fact 12-facts.txt pin)" "$NEW_PIN"
+  fi
   lock_holds 12-lock-holds.log
   if [ "$mode" = switch ]; then
     want "the record is where the user cannot read it, and read all the same" \

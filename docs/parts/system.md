@@ -184,7 +184,10 @@ packaging/build-rpm.sh [--topdir DIR] [--compiled] [--no-lint]   # default DIR: 
   KDecoration and KDE Frameworks headers (`dnf builddep packaging/fedora/plasma-fusion.spec`).
   Fedora 44+ also builds `plasma-fusion-notifications`, which neither profile pulls in (the
   `notifications` build option, off on Fedora 43: [notifications-cpp.md](notifications-cpp.md)).
-* The `plasma-fusion-full` metapackage brings the Fedora 44 build to ten non-debug RPMs,
+* The Fedora 44 and 45 Full builds use one KWin tag. The spec selects the exact EVR for
+  the build target, including the Fedora release in the dist tag. The release check rejects
+  mismatched versions or fork revisions. The `plasma-fusion-full` metapackage brings each
+  Full build to ten non-debug RPMs,
   including the optional notification applet. Only the full profile's Copr project builds
   the metapackage. It needs `--with full` and
   `%global kwin_full_pin <the fork tag's exact EVR>` (for example `6.8.4-3.fc44.pf4`; the pin's

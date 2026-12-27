@@ -103,19 +103,15 @@ tag=$(git -C "$ROOT" describe --exact-match --tags --match 'v[0-9]*' HEAD 2>/dev
 # The full profile's KWin pin (ADR 0001): unset is valid (the metapackage is not built); when a
 # release sets it, it must be an exact fork EVR (version-release dist pfN) with nothing after
 # the pf number - never a range and never a suffixed EVR the exact Requires cannot satisfy.
-pin=$(sed -n 's/^%global kwin_full_pin *//p' "$ROOT/packaging/fedora/plasma-fusion.spec" | tr -d '[:space:]')
-if [ -n "$pin" ]; then
-  if ! grep -qE '^[0-9]+\.[0-9]+\.[0-9]+-[0-9A-Za-z.]+\.fc[0-9]+\.pf[0-9]+$' <<<"$pin"; then
-    echo "FAIL kwin pin: '$pin' is not an exact fork EVR (numeric version-release, dist, pf number)"
-    rc=1
-  elif ! grep -qE "\.fc44\.pf[0-9]+$" <<<"$pin"; then
-    echo "FAIL kwin pin: '$pin' targets a Fedora release other than the current one (fc44)"
-    rc=1
-  else
-    echo "ok   kwin pin: $pin"
-  fi
-else
+mapfile -t pins < <(sed -n 's/^%global kwin_full_pin  *//p' "$ROOT/packaging/fedora/plasma-fusion.spec")
+if [ "${#pins[@]}" = 0 ]; then
   echo "ok   kwin pin: (not set; plasma-fusion-full is not built)"
+elif [[ ${#pins[@]} != 2 || ! ${pins[0]} =~ ^[0-9]+\.[0-9]+\.[0-9]+-[0-9A-Za-z.]+\.fc44\.pf[0-9]+$ ||
+        ${pins[1]} != "${pins[0]/.fc44./.fc45.}" ]]; then
+  echo "FAIL kwin pins: expected the same exact fork build for fc44 and fc45, got '${pins[*]}'"
+  rc=1
+else
+  echo "ok   kwin pins: ${pins[*]}"
 fi
 # The optional notification applet copy is used only on the exact Plasma it was copied from
 # (docs/parts/notifications-cpp.md): a copy of another version than the plasma-workspace this

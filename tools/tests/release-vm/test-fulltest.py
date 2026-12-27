@@ -231,6 +231,7 @@ case "$cmd" in
   stop|shot) exit 0 ;;
   ssh)
     case "$*" in
+      *'PRETTY_NAME'*'/etc/os-release'*) echo 'VERSION_ID="44"' ;;
       *'full-guest.sh facts'*) facts "$*" ;;
       *'full-guest.sh navigation')
         # Run the guest probe itself, with only these two commands available. Even a command
@@ -766,6 +767,20 @@ class FullLaneTest(unittest.TestCase):
         result = self.rejected("move-leaves-live", "FAIL: the move to the candidate's project", "update", self.CAND)
         self.assertIn("FAIL the release's project is gone: 'enabled', expected 'no'", result.stdout)
         self.assertNotIn("installer: update --dry-run", result.stdout)
+
+    def test_first_install_rejects_a_consistent_but_stale_fork(self):
+        for mode in ("fresh", "switch"):
+            with self.subTest(mode=mode):
+                env = {"FAKE_STAMP_PIN": "6.8.2-3.fc44.pf4 6.8.2-3.fc45.pf4"}
+                result, _ = self.run_lane("none", mode, env_extra=env)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("FAIL the metapackage's record names this tree's pin", result.stdout)
+
+    def test_update_uses_the_guests_pin_from_a_two_release_installer(self):
+        env = {**self.CAND, "FAKE_STAMP_PIN": "6.8.2-3.fc45.pf3 6.8.2-3.fc44.pf3"}
+        result, _ = self.run_lane("none", "update", env_extra=env)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("the metapackage's record names this tree's pin: 6.8.2-3.fc44.pf3", result.stdout)
 
     def test_update_to_another_pin_than_this_tree_s(self):
         # The project's builds pin another fork than the tree's spec: the update ends there.

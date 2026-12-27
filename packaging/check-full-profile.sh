@@ -24,7 +24,7 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 spec="$work/plasma-fusion.spec"
 sed '/^%global kwin_full_pin /d' "$real" >"$spec"
-own=$(sed -n 's/^%global kwin_full_pin *//p' "$real" | tr -d '[:space:]')
+own=$(sed -n '/\.fc44\./s/^%global kwin_full_pin *//p' "$real" | tr -d '[:space:]')
 rc=0
 query() { # DESC EXPECTED_COUNT ARGS...
   local desc=$1 expected=$2
@@ -128,7 +128,7 @@ else
     stock=$(rpmspec --define 'fedora 44' -q --qf '%{RELEASE}\n' "$out" 2>/dev/null | sort -u)
     full=$(rpmspec --define 'fedora 44' --with full --define 'kwin_full_pin 6.8.2-3.fc44.pf2' \
       -q --qf '%{RELEASE}\n' "$out" 2>/dev/null | sort -u)
-    if [ "$stock" = "$r$(rpm --eval '%{?dist}')" ] && [ "$full" = "$stock.full" ]; then
+    if [ "$stock" = "$r$(rpm --define 'fedora 44' --eval '%{?dist}')" ] && [ "$full" = "$stock.full" ]; then
       echo "ok   build-rpm.sh's spec (release $r): a stock build $stock, a full build $full"
     else
       echo "FAIL build-rpm.sh's spec (release $r): a stock build '$stock', a full build '$full'"
@@ -289,6 +289,39 @@ lintfilter "rpmlint still reports the GPL text of a package the filter does not 
 # the full build emits it once with exact requires on that pin, and the record names it.
 if [ -n "$own" ]; then
   spec=$real
+  # The same fork must resolve to native packages on both releases. Check the actual spec:
+  # testing only a substituted pin would miss a hard-coded fc44 dependency in the shipped RPM.
+  for target in 44 45; do
+    evr=${own/.fc44./.fc$target.}
+    args=(--define "fedora $target" --define "dist .fc$target")
+    query "Fedora $target Stock has no Full metapackage" 0 "${args[@]}"
+    query "Fedora $target Full has exactly one metapackage" 1 "${args[@]}" --with full
+    buildreq "Fedora $target uses its own fork headers" "kwin-devel = $evr" "${args[@]}" --with full
+    record "Fedora $target ships the matching KWin record" "kwin=$evr tag=v${evr%%-*}-${evr##*.} " "${args[@]}" --with full
+    if ! deps=$(rpmspec "${args[@]}" --with full -q --requires "$real" 2>/dev/null); then
+      echo "FAIL Fedora $target Full dependency query"
+      rc=1
+      continue
+    fi
+    for package in kwin kwin-common kwin-libs; do
+      if ! grep -Fxq "$package = $evr" <<<"$deps"; then
+        echo "FAIL Fedora $target requires $package = $evr"
+        rc=1
+      fi
+    done
+  done
+  if rpmspec --define 'fedora 46' --define 'kwin_full_pin 6.8.4-3.fc46.pf4' --with full -q "$real" >/dev/null 2>&1; then
+    echo "FAIL a caller-supplied pin enabled an unqualified Fedora release"
+    rc=1
+  else
+    echo "ok   a caller-supplied pin cannot enable another Fedora release"
+  fi
+  if rpmspec --define 'fedora 46' --with full -q "$real" >/dev/null 2>&1; then
+    echo "FAIL Full accepted an unqualified Fedora release"
+    rc=1
+  else
+    echo "ok   Full refuses an unqualified Fedora release"
+  fi
   query "the spec's own pin ($own): a stock build never emits the metapackage" 0
   query "the spec's own pin: a full build emits it once" 1 --with full
   suffix "$real" "$own" "the spec's own pin"
