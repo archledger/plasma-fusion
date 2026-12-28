@@ -486,6 +486,8 @@ def status_items(root, i18n):
     finally:
         qInstallMessageHandler(None)
         fake.stop()
+    check(until(lambda: harness.property("recording") == ""),
+          "losing the status watcher clears its last recording")
 
 
 def osd_notices(root):
@@ -567,6 +569,8 @@ def main():
         with open(os.path.join(root, "contents/ui/island_harness.qml"), "w") as f:
             f.write(ISLAND_HARNESS)
 
+        # Exercise the real SystemBus QML bindings against our private logind fixture only.
+        os.environ["DBUS_SYSTEM_BUS_ADDRESS"] = os.environ["DBUS_SESSION_BUS_ADDRESS"]
         app = QGuiApplication(sys.argv[:1])
         # The island's leading icon comes from the icon theme: offscreen, Qt looks only in :/icons,
         # so the system's themes are given (Breeze, which falls back to hicolor, as a session's).
@@ -2052,13 +2056,14 @@ import org.kde.plasma.private.volume
 import "contents/ui/sources"
 Item {
     readonly property string names: JSON.stringify(mic.apps.map(a => a.name))
+    readonly property bool muted: mic.apps.some(a => a.name === "Zoom" && a.muted)
     Microphone { id: mic }
     function seed() {
         VolProbe.sources.append({ Index: 53, Name: "alsa_input.pci-mic", ObjId: "101", ObjSerial: "53", DevClass: "sound", Default: false });
         VolProbe.sources.append({ Index: 36, Name: "fakemic", ObjId: "158", ObjSerial: "36", DevClass: "sound", Default: false });
         VolProbe.sources.append({ Index: 39, Name: "fakesink.monitor", ObjId: "36", ObjSerial: "39", DevClass: "monitor", Default: true });
         VolProbe.outputs.append({ Name: "Zoom", Client: null, VirtualStream: false, DeviceIndex: 53,
-                                  Properties: ({ "media.role": "Communication" }), Muted: false });
+                                  Properties: ({ "media.role": "Communication" }), Muted: false, Corked: false });
         VolProbe.outputs.append({ Name: "ZoomVirtual", Client: null, VirtualStream: false, DeviceIndex: 4294967295,
                                   Properties: ({ "target.object": "fakemic" }), Muted: false });
         VolProbe.outputs.append({ Name: "NodeIdMic", Client: null, VirtualStream: false, DeviceIndex: 4294967295,
@@ -2086,6 +2091,8 @@ Item {
         VolProbe.sources.setProperty(2, "Default", false);
         VolProbe.sources.setProperty(1, "Default", true);
     }
+    function mute() { VolProbe.outputs.setProperty(0, "Muted", true); }
+    function pause(value) { VolProbe.outputs.setProperty(0, "Corked", value); }
     function dropSources() { VolProbe.sources.clear(); }
 }
 """
@@ -2107,6 +2114,14 @@ Item {
         got_def = json.loads(h_mic.property("names"))
         check(got_def == ["Zoom", "ZoomVirtual", "NodeIdMic", "DefaultAlias"],
               "Microphone.qml accepts @DEFAULT_SOURCE@ once default source switches to a real mic (%s)" % got_def)
+        call(h_mic, "mute")
+        check(until(lambda: h_mic.property("muted")), "a muted open stream keeps its Unmute control")
+        call(h_mic, "pause", True)
+        check(until(lambda: json.loads(h_mic.property("names")) == got_def[1:]),
+              "pausing a stream removes only that microphone user")
+        call(h_mic, "pause", False)
+        check(until(lambda: json.loads(h_mic.property("names")) == got_def and h_mic.property("muted")),
+              "resuming restores the still-muted stream without reopening it")
         call(h_mic, "dropSources")
         wait(100)
         got2 = json.loads(h_mic.property("names"))
@@ -2210,6 +2225,11 @@ import org.kde.pipewire.monitor as Monitor
 import "contents/ui/sources"
 Item {
     RemoteLogins { id: rl }
+    readonly property string ids: rl.sessions.map(s => s.id).join(",")
+    readonly property string pending: rl.pendingDisconnectId
+    readonly property int serial: rl.serial
+    function confirm() { rl.requestDisconnect("41"); }
+    function reload() { rl.reload(); }
     function tryDisconnect(id) { return rl.disconnectSession(id); }
     function commands() { return JSON.stringify(Monitor.Probe.exec ? Monitor.Probe.exec.commands : []); }
 }
@@ -2228,6 +2248,32 @@ Item {
         cmds = json.loads(QMetaObject.invokeMethod(h_rl, "commands", Qt.DirectConnection, Q_RETURN_ARG("QVariant")))
         check(ok_valid is True and ok_bad is False and ok_empty is False and cmds == ["loginctl terminate-session -- 41"],
               "RemoteLogins.disconnectSession validates ID strictly and runs loginctl terminate-session -- <id> (%s)" % cmds)
+        fake = Fake()
+        try:
+            check(fake.expect("ready"), "private logind started")
+            fake.send("login 41 active")
+            fake.send("login 42 online")
+            check(until(lambda: h_rl.property("ids") == "41,42"),
+                  "two current sessions from one host remain distinct")
+            call(h_rl, "confirm")
+            check(h_rl.property("pending") == "41", "disconnect confirmation belongs to the live login")
+            fake.send("login 41 closing")
+            check(until(lambda: h_rl.property("ids") == "42" and not h_rl.property("pending"), ms=4000),
+                  "a silent close removes just that login and cancels its pending confirmation")
+            call(h_rl, "confirm")
+            check(not h_rl.property("pending"), "a stale click cannot rearm a closed session")
+            fake.send("fail-list")
+            check(fake.expect("failure armed"), "the next logind enumeration will fail")
+            call(h_rl, "reload")
+            check(until(lambda: not h_rl.property("ids")), "failed refresh retires unverified sessions")
+            check(until(lambda: h_rl.property("ids") == "42", ms=5000),
+                  "the source recovers after a transient failure without a new login")
+        finally:
+            fake.stop()
+        check(until(lambda: not h_rl.property("ids")), "logind disappearing clears its sessions")
+        retired = h_rl.property("serial")
+        call(h_rl, "reload")
+        check(h_rl.property("serial") == retired, "a late refresh waits for logind to return")
         h_rl.deleteLater()
 
     # 4. InUsePanel interactive Focus/Close, SSH rich detail/Disconnect, and PhoneBattery chip/panel plain text

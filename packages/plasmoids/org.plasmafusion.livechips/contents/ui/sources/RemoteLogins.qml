@@ -7,9 +7,9 @@ import org.kde.plasma.workspace.dbus as DBus
 import "../../code/chips.js" as Chips
 
 // Who is signed in to this computer from elsewhere: systemd-logind's sessions (any user) with
-// Remote=yes, sshd's and Tailscale SSH's among them, not those closing (Chips.remoteLogins). Read
-// again when logind adds or removes a session, and every minute while one is shown (logind does
-// not announce a session's move to "closing"). Offers Disconnect via `loginctl terminate-session`
+// Remote=yes, sshd's and Tailscale SSH's among them. SessionNew and SessionRemoved bracket a
+// session's lifetime, but opening and closing can change silently between those signals.
+// Offers Disconnect via `loginctl terminate-session`
 // only after strict session ID validation, letting Polkit prompt natively.
 Item {
     id: logins
@@ -50,9 +50,10 @@ Item {
     }
 
     function reload(): void {
-        if (!life.alive) {
+        if (!life.alive || !loginService.registered) {
             return;
         }
+        refresh.stop();
         const run = ++serial;
         const current = life;
         DBus.SystemBus.asyncCall({
@@ -62,15 +63,16 @@ Item {
             "member": "ListSessions",
             "signature": "()"
         }, reply => {
-            if (!current || !current.alive) {
+            if (!current || !current.alive || run !== logins.serial) {
                 return;
             }
             // a(susso): id, uid, user, seat, object path.
             const list = (reply && reply.value) ? reply.value : [];
             const found = [];
+            let incomplete = false;
             let left = list.length;
             if (left === 0) {
-                logins.publish(run, found);
+                logins.publish(run, found, false);
                 return;
             }
             for (const s of list) {
@@ -103,33 +105,42 @@ Item {
                         since: logins.num(p.Timestamp, 0)
                     });
                     if (--left === 0) {
-                        logins.publish(run, found);
+                        logins.publish(run, found, incomplete);
                     }
                 }, () => {
                     if (!current || !current.alive) {
                         return;
                     }
+                    incomplete = true;
                     if (--left === 0) {
-                        logins.publish(run, found);
+                        logins.publish(run, found, incomplete);
                     }
                 });
             }
         }, reply => {
-            if (!current || !current.alive) {
+            if (!current || !current.alive || run !== logins.serial) {
                 return;
             }
+            logins.publish(run, [], true);
             console.debug(log, "livechips: no systemd-logind (" + logins.str(reply && reply.error && reply.error.message) + ")");
         });
     }
 
-    function publish(run: int, found: var): void {
+    function publish(run: int, found: var, incomplete: bool): void {
         if (run !== serial) {
             return;
         }
         const next = Chips.remoteLogins(found);
+        if (pendingDisconnectId && !next.some(s => s.id === pendingDisconnectId)) {
+            cancelDisconnect();
+        }
         if (JSON.stringify(next) !== JSON.stringify(sessions)) {
             sessions = next;
             console.debug(log, "livechips: remote logins " + JSON.stringify(next));
+        }
+        // Schedule from completion so a slow read cannot be superseded by its own timer.
+        if (incomplete || found.some(s => s.remote && s.state !== "closing")) {
+            refresh.restart();
         }
     }
 
@@ -153,6 +164,10 @@ Item {
     function requestDisconnect(id: string): bool {
         if (!Chips.isValidSessionId(id)) {
             console.warn(log, "livechips: refusing to terminate invalid session id: " + JSON.stringify(str(id)));
+            cancelDisconnect();
+            return false;
+        }
+        if (!sessions.some(s => s.id === id)) {
             cancelDisconnect();
             return false;
         }
@@ -196,13 +211,24 @@ Item {
         function dbusSessionNew(id, path) { logins.reload(); }
         function dbusSessionRemoved(id, path) { logins.reload(); }
     }
+    DBus.DBusServiceWatcher {
+        id: loginService
+        busType: DBus.BusType.System
+        watchedService: "org.freedesktop.login1"
+        onRegisteredChanged: {
+            if (registered) {
+                logins.reload();
+            } else {
+                refresh.stop();
+                logins.publish(++logins.serial, [], false);
+            }
+        }
+    }
     Timer {
-        interval: 60000
-        repeat: true
-        running: logins.inUse
+        id: refresh
+        interval: 3000
         onTriggered: logins.reload()
     }
-    Component.onCompleted: reload()
     Component.onDestruction: {
         life.alive = false;
         ++serial;
