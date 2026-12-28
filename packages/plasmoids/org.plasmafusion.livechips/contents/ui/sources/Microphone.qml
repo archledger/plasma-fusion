@@ -143,7 +143,7 @@ Item {
         if (snap.indices.length > 0) {
             for (let i = 0; i < rows.count; ++i) {
                 const row = rows.objectAt(i);
-                if (row && Chips.isRealMicStream(row, snap.indices, snap.names, snap.monitorNames, opts)) {
+                if (row && !row.corked && Chips.isRealMicStream(row, snap.indices, snap.names, snap.monitorNames, opts)) {
                     list.push(row);
                 }
             }
@@ -168,6 +168,8 @@ Item {
         delegate: QtObject {
             required property var model
             readonly property bool virtualStream: model.VirtualStream === true
+            // A paused stream can stay in the model. Muting keeps the stream open and controllable.
+            readonly property bool corked: model.Corked === true
             readonly property real deviceIndex: model.DeviceIndex !== undefined && model.DeviceIndex !== null
                 ? Number(model.DeviceIndex) : -1
             readonly property var properties: model.Properties || ({})
@@ -184,6 +186,7 @@ Item {
                 model.Muted = value;
             }
             onVirtualStreamChanged: Qt.callLater(microphone.refresh)
+            onCorkedChanged: Qt.callLater(microphone.refresh)
             onDeviceIndexChanged: Qt.callLater(microphone.refresh)
             onPropertiesChanged: Qt.callLater(microphone.refresh)
             onNameChanged: Qt.callLater(microphone.refresh)

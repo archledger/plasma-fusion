@@ -12,6 +12,8 @@ of its own (org.kde.StatusNotifierItem-PID-N) at /ItemN. Commands, one per line 
   drop N                          N unregisters (its object stays: a held reply can still go)
   release N                       N sends the GetAll replies it holds
   tick N                          N's recording runs on a second (NewToolTip)
+  login N STATE                   logind creates a session or silently changes its state
+  fail-list                       fail the next ListSessions request
 
 It prints "ready", then "getall N" for each GetAll that reaches an item and "released N COUNT".
 """
@@ -28,6 +30,36 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import fake_status_items as fake  # noqa: E402
 
 WATCHER = "org.kde.StatusNotifierWatcher"
+LOGIN = "org.freedesktop.login1"
+
+
+class Session(dbus.service.Object):
+    def __init__(self, bus, number):
+        self.path = "/org/freedesktop/login1/session/_" + str(number)
+        super().__init__(bus, self.path)
+        self.state = "opening"
+
+    @dbus.service.method(fake.PROPS, in_signature="s", out_signature="a{sv}")
+    def GetAll(self, interface):
+        return {"Remote": True, "Service": "sshd", "RemoteHost": "192.0.2.1", "State": self.state}
+
+
+class Logind(dbus.service.Object):
+    def __init__(self, bus):
+        super().__init__(bus, "/org/freedesktop/login1")
+        self.sessions = {}
+        self.fail = False
+
+    @dbus.service.method(LOGIN + ".Manager", in_signature="", out_signature="a(susso)")
+    def ListSessions(self):
+        if self.fail:
+            self.fail = False
+            raise dbus.DBusException("temporary error")
+        return [(str(n), 1000, "alice", "", s.path) for n, s in self.sessions.items()]
+
+    @dbus.service.signal(LOGIN + ".Manager", signature="so")
+    def SessionNew(self, name, path):
+        pass
 
 
 class Watcher(dbus.service.Object):
@@ -78,6 +110,8 @@ def main():
         raise SystemExit("this bus has a status notifier watcher already: run on a private bus (dbus-run-session)")
     names = [dbus.service.BusName(WATCHER, bus)]
     watcher = Watcher(bus)
+    logind = Logind(bus)
+    names.append(dbus.service.BusName(LOGIN, bus))
     items = {}
     seconds = {}
     sounds = {}
@@ -87,7 +121,20 @@ def main():
         words = line.split()
         if not words:
             return
+        if words[0] == "fail-list":
+            logind.fail = True
+            print("failure armed", flush=True)
+            return
         number = int(words[1])
+        if words[0] == "login":
+            new = number not in logind.sessions
+            if new:
+                logind.sessions[number] = Session(bus, number)
+            session = logind.sessions[number]
+            session.state = words[2]
+            if new:
+                logind.SessionNew(str(number), session.path)
+            return
         key = "org.kde.StatusNotifierItem-%d-%d/Item%d" % (os.getpid(), number, number)
         if words[0] == "add":
             names.append(dbus.service.BusName(key.split("/")[0], bus))

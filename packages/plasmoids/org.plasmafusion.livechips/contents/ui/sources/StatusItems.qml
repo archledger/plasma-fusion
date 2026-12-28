@@ -62,7 +62,20 @@ Item {
     }
 
     // ---- the watcher: every registered item, and each one that comes or goes
+    property int generation: 0
+
+    function clearItems(): void {
+        // The watcher can disappear without unregistering items. Retire outstanding reads too.
+        ++generation;
+        reads.live = {};
+        known = {};
+        ignored = {};
+        watched.clear();
+        update();
+    }
+
     function reload(): void {
+        const run = ++generation;
         DBus.SessionBus.asyncCall({
             "service": "org.kde.StatusNotifierWatcher",
             "path": "/StatusNotifierWatcher",
@@ -71,6 +84,9 @@ Item {
             "arguments": [new DBus.string("org.kde.StatusNotifierWatcher"), new DBus.string("RegisteredStatusNotifierItems")],
             "signature": "(ss)"
         }, reply => {
+            if (run !== statusItems.generation) {
+                return;
+            }
             const list = (reply.value || []).map(v => statusItems.str(v));
             // Those followed, and those still being read.
             for (const key of Object.keys(statusItems.known).concat(Object.keys(statusItems.reads.live))) {
@@ -98,7 +114,13 @@ Item {
     DBus.DBusServiceWatcher {
         busType: DBus.BusType.Session
         watchedService: "org.kde.StatusNotifierWatcher"
-        onRegisteredChanged: if (registered) statusItems.reload()
+        onRegisteredChanged: {
+            if (registered) {
+                statusItems.reload();
+            } else {
+                statusItems.clearItems();
+            }
+        }
     }
     Component.onCompleted: reload()
 
