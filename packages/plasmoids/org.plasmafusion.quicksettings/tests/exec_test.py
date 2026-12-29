@@ -119,10 +119,13 @@ check(not any("pf-exec-test-other" in m for m in messages), "another command's s
 with tempfile.TemporaryDirectory() as work, patch.dict(os.environ, {"XDG_CONFIG_HOME": work}):
     # A sheet reopen must refresh both the shared runner and the battery service. Read a
     # private preference through the real charge code without requesting a battery change.
+    config = Path(work) / "plasmafusionrc"
+    config.write_text("[Battery]\nChargeLimit=69\n")
     charge_component = QQmlComponent(engine, QUrl.fromLocalFile(str(services / "ChargeLimit.qml")))
     charge = charge_component.create()
     if charge is None:
         raise AssertionError("; ".join(e.toString() for e in charge_component.errors()))
+    wait_for(lambda: charge.property("preferred") == 69, "initial charge read did not finish")
     state = Path(work) / "state"
     path = shlex.quote(str(state))
     command = f"cat {path} && printf changed > {path}"
@@ -131,7 +134,7 @@ with tempfile.TemporaryDirectory() as work, patch.dict(os.environ, {"XDG_CONFIG_
         state.write_text(str(i))
         item.once(command)
         wait_for(lambda: len(js_list(item, "done")) == start + i + 1, "status probe did not finish")
-        (Path(work) / "plasmafusionrc").write_text(f"[Battery]\nChargeLimit={70 + i}\n")
+        config.write_text(f"[Battery]\nChargeLimit={70 + i}\n")
         charge.refresh()
         wait_for(lambda: charge.property("preferred") == 70 + i, "charge preference did not refresh")
     check(js_list(item, "done")[start:] == [f"{command}|0|{i}" for i in range(8)],

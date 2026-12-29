@@ -129,7 +129,7 @@ Item {
         wait_for(lambda: item.property("removed") == i + 1, "workspace read did not finish")
     check(item.property("replies").toVariant() == [f"0:{i}" for i in range(8)],
           "repeated workspace reads see fresh output")
-    check(item.retained() <= 2, "repeated workspace reads reuse retired source names")
+    check(0 < item.retained() <= 2, "repeated workspace reads reuse retired source names")
     state.write_text("new")
     item.read(True)
     wait_for(lambda: item.property("removed") == 10, "callback retry did not finish")
