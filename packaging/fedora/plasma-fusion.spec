@@ -64,7 +64,7 @@
 %endif
 
 Name:           plasma-fusion
-Version:        0.14.1
+Version:        0.14.2
 Release:        1%{?dist}
 Summary:        Plasma Fusion desktop for KDE Plasma 6 (themes, widgets, icons, fonts)
 
@@ -826,6 +826,11 @@ grep -qx 'Exec=%{_libexecdir}/plasma-fusion/plasma-fusion-copytext-overlay' \
 %endif
 
 %changelog
+* Mon Dec 28 2026 Wisbendji Fimerlus <archledger236@gmail.com> - 0.14.2-1
+- Keep Live Chips in sync with remote logins and capture streams.
+- Reuse command names for camera checks and repeated openings of the
+  launcher and Quick Settings to limit memory and CPU use in long sessions.
+
 * Sun Dec 27 2026 Wisbendji Fimerlus <archledger236@gmail.com> - 0.14.1-1
 - Offer Full on Fedora 45 with the matching KWin 6.8.4-3.fc45.pf4 build.
 - Keep the Fedora 44 pin at 6.8.4-3.fc44.pf4.
