@@ -21,6 +21,7 @@ property, which main.qml now declares.
 import json
 import os
 import re
+import shlex
 from pathlib import Path
 import shutil
 import subprocess
@@ -77,6 +78,66 @@ def wait_for(predicate, message, seconds=10):
         if predicate():
             return
     raise AssertionError(message)
+
+
+def check_command_runner():
+    # Exercise the same inline runner as main.qml, without starting the rest of the applet.
+    source = (package / "contents/ui/main.qml").read_text()
+    runner = source[source.index("    readonly property string copyTextFallbackCommand:"):
+                    source.index("    function detectDiscreteGpu(")]
+    harness = """
+import QtQuick
+import org.kde.plasma.plasma5support as P5Support
+Item {
+    id: root
+    property var replies: []
+    property string command
+    property int removed: 0
+    P5Support.DataSource {
+        id: observer
+        engine: "executable"
+        connectedSources: []
+        onSourceRemoved: name => { if (name.startsWith(root.command)) root.removed++; }
+    }
+    function retained(): int {
+        return observer.data.keys().filter(k => k.startsWith(command)).length;
+    }
+    function read(again: bool): void {
+        runExec(command, (code, out) => {
+            replies.push(code + ":" + out.trim());
+            if (again) read(false);
+        });
+    }
+    function overlap(): void {
+        runExec(command, null);
+        read(false);
+    }
+""" + runner + "}"
+    engine = QQmlEngine()
+    component = QQmlComponent(engine)
+    component.setData(harness.encode(), QUrl())
+    item = component.create()
+    if item is None:
+        raise AssertionError("; ".join(e.toString() for e in component.errors()))
+
+    state = home / "workspace-list"
+    path = shlex.quote(str(state))
+    item.setProperty("command", f"cat {path} && printf changed > {path}")
+    for i in range(8):
+        state.write_text(str(i))
+        item.read(False)
+        wait_for(lambda: item.property("removed") == i + 1, "workspace read did not finish")
+    check(item.property("replies").toVariant() == [f"0:{i}" for i in range(8)],
+          "repeated workspace reads see fresh output")
+    check(item.retained() <= 2, "repeated workspace reads reuse retired source names")
+    state.write_text("new")
+    item.read(True)
+    wait_for(lambda: item.property("removed") == 10, "callback retry did not finish")
+    check(item.property("replies").toVariant()[8:] == ["0:new", "0:changed"],
+          "a retry from the callback cannot replay the previous result")
+    item.overlap()
+    wait_for(lambda: item.property("removed") == 12, "a pending call without a handler was lost")
+    check(len(item.property("replies").toVariant()) == 11, "overlap delivers exactly one callback")
 
 
 def subst(text, args):
@@ -2165,6 +2226,7 @@ subprocess.run(["bash", str(root / "tools/build-lib/shared-qml.sh"), "install", 
 
 # QApplication: the card's menus are QMenus (PlasmaExtras.Menu).
 app = QApplication(sys.argv[:1])
+check_command_runner()
 bus = QDBusConnection.sessionBus()
 if not bus.isConnected():
     raise SystemExit("no session bus; run under dbus-run-session")

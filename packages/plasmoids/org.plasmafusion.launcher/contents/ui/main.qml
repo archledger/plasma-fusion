@@ -923,13 +923,19 @@ PlasmoidItem {
         + "if [ -x \"$d/plasma-fusion-copytext\" ]; then exec \"$d/plasma-fusion-copytext\"; fi; done; "
         + "exec spectacle --region' >/dev/null 2>&1 &"
 
-    property int execSerial: 0
     property var execPending: ({})
     function runExec(command: string, handler): void {
         if (!command || command.length === 0) {
             return;
         }
-        const name = command + " #" + (++execSerial);
+        // Plasma keeps retired names as QML keys. Avoid both pending calls (even those
+        // without a handler) and sources that can still replay their previous result.
+        const prefix = command + " #";
+        let slot = 1;
+        while ((prefix + slot) in execPending || execSource.sources.indexOf(prefix + slot) >= 0) {
+            ++slot;
+        }
+        const name = prefix + slot;
         execPending[name] = handler || null;
         execSource.connectSource(name);
     }
