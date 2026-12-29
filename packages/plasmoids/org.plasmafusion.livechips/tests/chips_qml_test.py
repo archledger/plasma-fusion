@@ -29,6 +29,7 @@
 import json
 import os
 from pathlib import Path
+import shlex
 import shutil
 import subprocess
 import sys
@@ -424,6 +425,65 @@ def until(test, ms=3000):
     return test()
 
 
+def camera_polling(package, work):
+    # Other camera tests stub Exec. Use the staged runner here so Plasma actually retires each
+    # source and a second consumer sees the keys that survive removal.
+    engine = QQmlEngine()
+    component = QQmlComponent(engine)
+    component.setData(b"""import QtQuick
+import org.kde.plasma.plasma5support as P5Support
+Item {
+    id: host
+    property int removed: 0
+    property var replies: []
+    Exec { id: runner }
+    P5Support.DataSource {
+        id: observer
+        engine: "executable"
+        connectedSources: []
+        onSourceRemoved: name => host.removed++
+    }
+    function poll(command, tag) {
+        runner.run(command, (code, out) => {
+            replies.push(tag + ":" + code + ":" + out.trim());
+            if (tag === "first") poll(command, "again");
+        });
+    }
+    function retained() { return observer.data.keys().length; }
+}
+""", QUrl.fromLocalFile(str(Path(package) / "contents/ui/sources/PollHarness.qml")))
+    item = component.create()
+    if item is None:
+        raise SystemExit("camera polling harness: " + "; ".join(e.toString() for e in component.errors()))
+
+    readers = Path(work) / "readers"
+    command = "cat " + shlex.quote(str(readers))
+    expected = []
+    for index in range(8):
+        readers.write_text(str(index), encoding="utf-8")
+        call(item, "poll", command, "reader")
+        expected.append(f"reader:0:{index}")
+        if not until(lambda: item.property("removed") == len(expected)):
+            check(False, "each camera poll finishes and releases its source")
+            return
+    check(item.property("replies").toVariant() == expected, "repeated camera polls read fresh results")
+    retained = item.retained()
+    check(retained <= 2, f"eight sequential camera polls leave at most two source keys ({retained})")
+
+    readers.write_text("new", encoding="utf-8")
+    call(item, "poll", command, "one")
+    call(item, "poll", command, "two")
+    check(until(lambda: item.property("removed") == 10)
+          and sorted(item.property("replies").toVariant()[8:]) == ["one:0:new", "two:0:new"],
+          "overlapping identical camera polls each get one fresh answer")
+
+    # The first source can still hold its result when its callback starts another poll.
+    call(item, "poll", command + " && printf changed > " + shlex.quote(str(readers)), "first")
+    check(until(lambda: item.property("removed") == 12)
+          and item.property("replies").toVariant()[10:] == ["first:0:new", "again:0:changed"],
+          "a poll started from the previous callback cannot replay its cached result")
+
+
 def status_items(root, i18n):
     if not os.environ.get("DBUS_SESSION_BUS_ADDRESS"):
         raise SystemExit("the status items part needs a private session bus (dbus-run-session)")
@@ -579,6 +639,7 @@ def main():
         i18n = I18n()
 
         # ---- the camera's readers
+        camera_polling(package, work)
         engine = QQmlEngine()
         engine.addImportPath(stubs)
         engine.rootContext().setContextObject(i18n)

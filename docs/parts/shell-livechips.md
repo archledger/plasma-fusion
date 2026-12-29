@@ -37,7 +37,7 @@ Status: new in the release after 0.5.0. Last edited 2026-10-16.
 | `.../contents/ui/sources/StatusItems.qml` | the portal's and Spectacle's status items over D-Bus, their End and Activate |
 | `.../contents/ui/sources/RemoteLogins.qml` | systemd-logind's remote sessions (system bus) with session metadata and Disconnect |
 | `.../contents/ui/sources/KeepAwake.qml` | Keep awake and Quiet Session, read from Quick Settings in the same bar |
-| `.../contents/ui/sources/Exec.qml` | runs `pw-dump`, `plasma-fusion-v4l2-readers`, and confirmed camera/SSH actions (the executable engine; quick settings' Exec) |
+| `.../contents/ui/sources/Exec.qml` | runs camera checks and confirmed SSH disconnects with Plasma's executable engine |
 | `packages/livechips-v4l2/plasma-fusion-v4l2-readers` | pure-Python `/proc/<pid>/fd/*` `readlink`-only V4L2 camera reader scanner (never opens `/dev/video*`; tests in `packages/livechips-v4l2/tests/v4l2_readers_test.py`) |
 | `tools/build.d/68-livechips-v4l2.sh` | compiles, unit-tests, and stages `plasma-fusion-v4l2-readers` (`0755`) into `.local/libexec/plasma-fusion/` |
 | `.../contents/code/chips.js` | what the chips show from what the sources report (no QML; node tests) |
@@ -104,6 +104,16 @@ hiding most of the application name and resource. Long names and resource descri
 keep their 48 px minimum but grow for the text. The two views still use the same live sources and
 actions, including changes while the tooltip is open.
 
+### Camera polling
+
+Live Chips checks direct camera readers every four seconds. Plasma keeps each source name in
+its QML property maps even after it clears the result. Giving every poll a new name made Plasma
+Shell spend more and more time updating those maps during long sessions.
+
+`Exec.qml` reuses names for repeated checks. It avoids names with pending callbacks and names
+the engine still lists, so overlapping requests finish independently and a new poll cannot
+pick up a previous result while Plasma retires its source.
+
 ## In the bar
 
 The layout script puts the widget right before the tray in every top bar it makes, and the tray
@@ -145,6 +155,9 @@ reaches no journal.
   - the camera source with a stand-in camera monitor and `Exec`: no `pw-dump` without a running
     camera; its reader; an app that starts or stops reading the running camera seen at the next
     look; none once it stops;
+  - the staged `Exec` with Plasma's executable engine and a changing test file. Repeated polls
+    keep a bounded set of keys, overlapping calls each finish and an immediate follow-up reads
+    fresh data.
   - the chips from the keyboard: Tab and Space or Return on the Keep awake chip, the stop button
     and the capsule;
   - names with markup in the panel (an app, a login) and in Spectacle's time, shown as plain text;
