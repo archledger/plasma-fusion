@@ -76,14 +76,14 @@ users, and a candidate there would reach them: its version sorts above the last 
 - `PF_FULL_REPO=archledger/plasma-fusion-full-candidates tools/tests/release-vm/fulltest.sh
   fedora44lane fresh` and `... switch` run against it (docs/parts/release-tests.md): the
   installer they stamp enables that project, and the lane checks that it is the one enabled.
-- Run fresh and switch on each enabled Fedora release. For the first Fedora 45 build, start
-  with Fedora 45 Stock. The v0.14.0 release has no Fedora 45 Full installation to update.
-- Where a previous Full release exists, also test an update. A VM with the last release's full profile (the
-  published installer, from the live project) moves to the candidates project
-  (`sudo dnf copr remove archledger/plasma-fusion-full`, then
-  `sudo dnf copr enable archledger/plasma-fusion-full-candidates fedora-44-x86_64`) and updates
-  with the candidate's `install.sh update`. That must be one dnf transaction (the KWin packages,
-  the metapackage and the eight packages together), ending with the version lock at the new pin:
+- Run fresh and switch on each enabled Fedora release.
+- Where a previous Full release exists, also test an update. For 0.14.2, test updates
+  from 0.14.1 on both Fedora 44 and 45. In each VM, install the previous release's Full
+  profile from the live project with its published installer. The update test switches
+  to the candidates project for that VM's Fedora release (`fedora-44-x86_64` or
+  `fedora-45-x86_64`) and runs the candidate's `install.sh update`. DNF must upgrade
+  the metapackage, the eight core packages and any changed KWin packages in one
+  transaction, then restore the version lock at the candidate's pin. This is
   ADR 0001's security-cadence round. `PF_FULL_REPO=archledger/plasma-fusion-full-candidates
   tools/tests/release-vm/fulltest.sh fedora44lane update` runs it, with these steps and checks
   (docs/parts/release-tests.md).
@@ -128,7 +128,7 @@ signed release files in `release/` once `SHA256SUMS.asc` is added); and the unsi
 packages. The installer defaults to the Fedora releases with pins in the spec and lists their
 exact KWin versions. Only offer targets that passed qualification and have live repositories.
 Use `PF_FULL_FEDORA=44` only for releases that document Fedora 44 as the sole Fedora Full target.
-For 0.14.1, keep both Fedora 44 and 45. The installer selects the matching pin on each machine.
+For 0.14.2, keep both Fedora 44 and 45. The installer selects the matching pin on each machine.
 It also passes `--full-arch` by default (`PF_FULL_ARCH`, default
 `1`; set to empty or `0` to omit it), enabling `--full` on Arch against the live repository
 (`plasma-fusion-full`). Then (owner):

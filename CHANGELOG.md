@@ -7,7 +7,23 @@ SPDX-License-Identifier: CC-BY-SA-4.0
 
 Newest first. Each release lists the Plasma series it was tested with and the systems it supports.
 
-## 0.14.1 (unreleased)
+## 0.14.2 (unreleased)
+
+### Live Chips, launcher and Quick Settings
+
+- Live Chips removes closed SSH sessions and clears recording and sharing indicators
+  when their status service disappears. Paused microphone streams disappear until
+  they resume. Open muted streams still show their mute control (#411).
+- Camera checks, the launcher and Quick Settings reuse command names so Plasma Shell
+  no longer accumulates a new name on each poll or repeated opening. This limits
+  CPU and memory growth during long sessions while keeping the results fresh (#412, #413).
+- Plasma 6.7 and 6.8 remain the tested series. Stock supports Fedora 44 and 45, Arch Linux,
+  Ubuntu 26.10, Debian testing and unstable, KDE neon and NixOS. Full keeps KWin
+  `v6.8.4-pf4` on Fedora 44 and 45 and Arch Linux. The installer refuses SteamOS, RHEL
+  and its derivatives, and untested Plasma series. See the
+  [system table](docs/user/SETUP.md#supported-vs-refused-systems).
+
+## 0.14.1 (2026-12-28)
 
 ### Fedora 45 Full
 
