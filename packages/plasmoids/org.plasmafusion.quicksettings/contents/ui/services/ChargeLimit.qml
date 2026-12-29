@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 import QtQuick
-import org.kde.plasma.plasma5support as P5Support
 
 // Battery charge limit (research D-desktop "Add": a charge limit with a one-tap full charge in the
 // quick settings; docs/parts/charge-limit.md). The value is the battery's stop threshold in sysfs,
@@ -41,29 +40,10 @@ Item {
         + "echo pref=$(kreadconfig6 --file plasmafusionrc --group Battery --key ChargeLimit --default 80); "
         + "echo restore=$(kreadconfig6 --file plasmafusionrc --group Battery --key RestoreChargeLimit --default 0)"
 
-    property var handlers: ({})
-    function run(command: string, handler): void {
-        if (handler) {
-            handlers[command] = handler;
-        }
-        source.connectSource(command);
-    }
-    P5Support.DataSource {
-        id: source
-        engine: "executable"
-        connectedSources: []
-        onNewData: (sourceName, data) => {
-            const handler = charge.handlers[sourceName];
-            delete charge.handlers[sourceName];
-            disconnectSource(sourceName);
-            if (handler) {
-                handler(Number(data["exit code"]), String(data["stdout"] || ""));
-            }
-        }
-    }
+    Exec { id: commands }
 
     function refresh(): void {
-        run(readCommand + " # " + Date.now(), (code, out) => {
+        commands.run(readCommand, (code, out) => {
             let found = false;
             let manager = "";
             for (const line of out.split("\n")) {
@@ -100,7 +80,7 @@ Item {
             command += "kwriteconfig6 --file plasmafusionrc --group Battery --key ChargeLimit " + value + "; ";
         }
         console.info("quicksettings: charge limit " + (value < 100 ? value + " %" : "off"));
-        run(command + "true # " + Date.now(), (code, out) => {
+        commands.run(command + "true", (code, out) => {
             // read back: a declined or failed pkexec leaves the old value
             charge.refresh();
         });
@@ -118,13 +98,13 @@ Item {
             return;
         }
         restoreLimit = limit;
-        run("kwriteconfig6 --file plasmafusionrc --group Battery --key RestoreChargeLimit " + limit);
+        commands.run("kwriteconfig6 --file plasmafusionrc --group Battery --key RestoreChargeLimit " + limit);
         setLimit(100);
     }
     function clearRestore(): void {
         if (restoreLimit > 0) {
             restoreLimit = 0;
-            run("kwriteconfig6 --file plasmafusionrc --group Battery --key RestoreChargeLimit --delete");
+            commands.run("kwriteconfig6 --file plasmafusionrc --group Battery --key RestoreChargeLimit --delete");
         }
     }
     function checkRestore(unplugged: bool): void {

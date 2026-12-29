@@ -555,8 +555,11 @@ packages or background daemons:
   Saved Named Workspace Sets ([`apppairs.md`](apppairs.md#named-workspace-sets-3-apps)) also match
   in `All` and `Actions` search scopes and open via the canonical `HELPER_DIRS` lookup for
   `plasma-fusion-workspace-set open <id> --json` through the existing `runExec`. The launcher
-  checks the selected helper's `open --help` first. An older helper gets one plain `open`;
-  without a result the launcher cannot confirm the layout. A normal
+  reuses retired command names when refreshing the list on each open. Plasma keeps old names
+  in its QML property map. The runner reserves a separate name for each overlapping request
+  and waits for Plasma to remove a source before reusing its name (`tests/views_test.py`).
+  Before launching a set it checks the helper's `open --help`. An older helper gets one plain
+  `open`. Without a result the launcher cannot confirm the layout. A normal
   acknowledgement stays quiet. One on-screen message combines the number of failed
   launch requests with an unconfirmed layout or a missing saved display. It never names
   the apps: Plasma broadcasts on-screen text on the session bus and shared screens show

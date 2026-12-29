@@ -37,7 +37,7 @@ critical-path walkthrough of the privileged and boundary code, see
 | **Tier 3** | `packages/dragshelf/plasma-fusion-dragshelf` (1,876 L) | User helper (`org.plasmafusion.dragshelf` staging shelf) | Local-only `file://` allowlist (`MAX_BATCH_ITEMS=64`); `O_NOFOLLOW` bounded XDG `kio/servicemenus/*.desktop` parsing (256 KiB cap, raw `Exec=` never returned, shell-free `run-action`); `dir_fd` symlink-refusing private `0600` no-clobber ZIPs (`4,096` entries / `512 MiB`); `NameHasOwner` query without activating `kdeconnectd`; strictly user-initiated local-network KDE Connect / `localsend-cli` sends | [§1](#1-what-users-can-and-cannot-expect), [§6](#6-input-validation-at-each-boundary) |
 | **Tier 3** | `packages/livechips-v4l2/plasma-fusion-v4l2-readers` (385 L), `packages/privacy-killswitch/plasma-fusion-camera-kill` (608 L), `packages/presentation/plasma-fusion-presentation` (1,489 L) | User helpers (V4L2 camera reader detection; zero-root WirePlumber camera kill switch; Presentation Privacy Curtain orchestrator) | Readlink-only `/proc` scan (never opens `/dev/video*`); `O_NOFOLLOW` atomic `0600` drop-in/state writes with marker-checked unlink; strict `--excluded-apps` token regex; bounded `shell=False` subprocesses | [§3.7](#37-shell-widgets-running-commands), [§6](#6-input-validation-at-each-boundary) |
 | **Tier 3** | `packages/appicons/`, `packages/powerfx/` | User systemd services (`NoNewPrivileges=yes`, `LockPersonality=yes`, `RestrictNamespaces=yes`, `SystemCallFilter=@system-service`, `RestrictAddressFamilies=AF_UNIX`, `UMask=0077`, memory/CPU/IO limits) | Path-traversal & symlink refusal in `app-icons`; child-process timeout; private `0700` state-dir lock fallback in `powerfx`; ClusterFuzzLite on `app-icons` parser | [§3.6](#36-user-services-data-from-other-packages) |
-| **Tier 3** | `plasma5support` `executable` callers (13 QML files) | User inside `plasmashell` and KWin scripts | Typed params, regex allowlists, and explicit single-quoting before shell invocation | [§3.7](#37-shell-widgets-running-commands), [§5](#5-common-weaknesses-countered) |
+| **Tier 3** | `plasma5support` `executable` callers (12 QML files) | User inside `plasmashell` and KWin scripts | Typed params, regex allowlists, and explicit single-quoting before shell invocation | [§3.7](#37-shell-widgets-running-commands), [§5](#5-common-weaknesses-countered) |
 
 ## 1. What users can and cannot expect
 
@@ -264,7 +264,7 @@ Each boundary, what crosses it, and how it is guarded.
 
 ### 3.7 Shell widgets running commands
 
-- Thirteen QML files across widgets (including `org.plasmafusion.launcher` and
+- Twelve QML files across widgets (including `org.plasmafusion.launcher` and
   `org.plasmafusion.dragshelf`) and the snap script run
   KDE tools or bundled helpers through Plasma's `plasma5support` `executable` data engine, which
   passes a command line to a shell. Values that come from outside the widget are typed, allowlisted,
@@ -577,7 +577,7 @@ Widget files named here without a path are under
 - **Coverage-guided C++ fuzzing:** C++ tests run under ASan/UBSan with generation-based random
   inputs (`pfdeco-fuzz`, `kcmctl-fuzz`, `quicklook-fuzz`), not coverage-guided libFuzzer/AFL++
   harnesses.
-- **Widget shell execution:** Thirteen QML files pass command strings through Plasma's `executable`
+- **Widget shell execution:** Twelve QML files pass command strings through Plasma's `executable`
   data engine; safety relies on the typing, allowlists, and quoting in section 6 rather than an
   argument-list API.
 - **CI artifacts, container tags, and key lifecycle:** CI artifact RPMs (kept 14 days) are unsigned;
