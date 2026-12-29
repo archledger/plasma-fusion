@@ -122,7 +122,8 @@ Item {
 
     state = home / "workspace-list"
     path = shlex.quote(str(state))
-    item.setProperty("command", f"cat {path} && printf changed > {path}")
+    command = f"cat {path}"
+    item.setProperty("command", command)
     for i in range(8):
         state.write_text(str(i))
         item.read(False)
@@ -131,13 +132,19 @@ Item {
           "repeated workspace reads see fresh output")
     check(0 < item.retained() <= 2, "repeated workspace reads reuse retired source names")
     state.write_text("new")
+    item.setProperty("command", f"{command} && printf changed > {path}")
     item.read(True)
     wait_for(lambda: item.property("removed") == 10, "callback retry did not finish")
     check(item.property("replies").toVariant()[8:] == ["0:new", "0:changed"],
           "a retry from the callback cannot replay the previous result")
+    # Both concurrent reads must see the same file without racing a write to it.
+    state.write_text("overlap")
+    item.setProperty("command", command)
     item.overlap()
     wait_for(lambda: item.property("removed") == 12, "a pending call without a handler was lost")
     check(len(item.property("replies").toVariant()) == 11, "overlap delivers exactly one callback")
+    check(item.property("replies").toVariant()[10] == "0:overlap",
+          "the overlapping read returns the current workspace list")
 
 
 def subst(text, args):

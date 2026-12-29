@@ -46,7 +46,7 @@ sources, excluding `tests/`). For the full threat model and known gaps, see
 applet tracked in `packages/notifications-cpp/UPSTREAM-FILES`; the Plasma Fusion delta is the
 banner keyboard triage, version gate, and `gate/` wrapper.)*
 
-### Tier 3 — Network, login gate, user services, parsers, and shell callers (19,202 lines + 13 QML files)
+### Tier 3 — Network, login gate, user services, parsers, and shell callers (19,202 lines + 12 QML files)
 
 | Component | Path | Lines | Exposure |
 |---|---|---|---|
@@ -63,7 +63,7 @@ banner keyboard triage, version gate, and `gate/` wrapper.)*
 | Familiar app icons daemon | `packages/appicons/plasma-fusion-app-icons` | 744 | Reads third-party `.desktop` files and renders untrusted SVGs |
 | Power tiers daemon | `packages/powerfx/plasma-fusion-powerfx` | 606 | Listens to UPower / power-profiles-daemon D-Bus signals |
 | Weather card | `packages/plasmoids/org.plasmafusion.weathercard/` | — | Opt-in Plasma `weather` data engine (`>= 10 min` polling, `isSafeSource`) |
-| `plasma5support` `executable` callers | 13 QML files (`dock`, `launcher`, `quicksettings`, `pen`, `meters`, `systemcard`, `livechips`, `dragshelf`, `desktop`, `plasmafusion-snap`) | — | Shell command lines built from widget state |
+| `plasma5support` `executable` callers | 12 QML files (`dock`, `launcher`, `quicksettings`, `pen`, `meters`, `systemcard`, `livechips`, `dragshelf`, `desktop`, `plasmafusion-snap`) | — | Shell command lines built from widget state |
 
 ---
 
@@ -191,7 +191,7 @@ Start with the code that actually runs as `root` on a user's machine.
     ```bash
     grep -rn 'engine: "executable"' packages/ | grep -v '/tests/'
     ```
-    For each of the 13 files (including `packages/plasmoids/org.plasmafusion.launcher/contents/ui/main.qml`
+    For each of the 12 files (including `packages/plasmoids/org.plasmafusion.launcher/contents/ui/main.qml`
     and `packages/plasmoids/org.plasmafusion.dragshelf/contents/ui/Exec.qml`),
     verify every non-constant argument is integer-typed, regex-allowlisted, or passed through a
     single-quoting helper (`shellQuote`, `quote`, `q`, or `ContextActions.dedicatedGpuCommand`).
