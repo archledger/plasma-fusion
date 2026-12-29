@@ -115,6 +115,10 @@ line.
 
 ## Tests
 
+Quick Settings uses its `Exec.qml` runner for charge commands. Its `tests/exec_test.py`
+changes the preferred limit in a temporary configuration and checks that repeated refreshes
+read it back without accumulating command names. This test never sets a battery threshold.
+
 Offline: `packages/power/charge-limit/tests/args_test.sh` (also run by `tools/build.d/87-charge-limit.sh`)
 checks invalid `END` and extra-argument rejection (exit 64), non-root refusal (exit 77), refusal of
 `PF_CHARGE_LIMIT_ROOT` as root, immunity to a poisoned caller `PATH`, `set` (`50..99` atomic

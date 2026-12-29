@@ -15,13 +15,19 @@ Item {
     // The command as given to run(), its exit code and output.
     signal finished(string command, int exitCode, string stdout)
 
-    property int serial: 0
     // source -> {command, handler}
     property var pending: ({})
 
     // handler(exitCode, stdout), optional, is called once when this run has finished.
     function run(command: string, handler): void {
-        const name = command + " #" + (++serial);
+        // Retired names remain QML keys. Reuse one only after the request has finished
+        // and Plasma has removed the source, including its cached result.
+        const prefix = command + " #";
+        let slot = 1;
+        while (pending[prefix + slot] || source.sources.indexOf(prefix + slot) >= 0) {
+            ++slot;
+        }
+        const name = prefix + slot;
         pending[name] = { "command": command, "handler": handler || null };
         source.connectSource(name);
     }

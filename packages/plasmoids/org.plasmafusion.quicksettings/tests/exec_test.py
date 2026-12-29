@@ -4,7 +4,7 @@
 """Run quick settings' command runner (contents/ui/services/Exec.qml) on Plasma's executable engine.
 
 QT_QPA_PLATFORM=offscreen dbus-run-session -- python3 tests/exec_test.py
-Requires PySide6 and Plasma's plasma5support QML module.
+Requires PySide6, Plasma's plasma5support QML module and kreadconfig6.
 
 The same command started twice before the first run has finished must run twice and answer each
 caller (the start-up of the tablet policy reads the same keys twice); the finished signal names the
@@ -12,9 +12,13 @@ command as given. What a settings write (a command naming plasma-fusion-config-w
 FusionConfigWrite.js) prints on standard error is logged as a warning; another command's is not.
 """
 
+import os
 from pathlib import Path
+import shlex
 import sys
+import tempfile
 import time
+from unittest.mock import patch
 
 from PySide6.QtCore import Q_ARG, QMetaObject, QUrl, qInstallMessageHandler
 from PySide6.QtGui import QGuiApplication
@@ -31,9 +35,22 @@ checks = 0
 
 HARNESS = b"""
 import QtQuick
+import org.kde.plasma.plasma5support as P5Support
 Item {
+    id: root
     property var done: []
     property var answers: []
+    P5Support.DataSource {
+        id: observer
+        engine: "executable"
+        connectedSources: []
+    }
+    function retained(command: string): int {
+        return observer.data.keys().filter(name => name.startsWith(command)).length;
+    }
+    function retry(command: string): void {
+        exec.run(command, () => exec.run(command));
+    }
     Exec {
         id: exec
         onFinished: (command, code, out) => done.push(command + "|" + code + "|" + out.trim())
@@ -98,4 +115,35 @@ wait_for(lambda: len(js_list(item, "done")) >= 5, "the two commands writing to s
 check(any("quicksettings: plasma-fusion-config-write is not installed" in m for m in messages),
       "a settings write's standard error is logged as a warning (%s)" % messages)
 check(not any("pf-exec-test-other" in m for m in messages), "another command's standard error is not logged")
+
+with tempfile.TemporaryDirectory() as work, patch.dict(os.environ, {"XDG_CONFIG_HOME": work}):
+    # A sheet reopen must refresh both the shared runner and the battery service. Read a
+    # private preference through the real charge code without requesting a battery change.
+    charge_component = QQmlComponent(engine, QUrl.fromLocalFile(str(services / "ChargeLimit.qml")))
+    charge = charge_component.create()
+    if charge is None:
+        raise AssertionError("; ".join(e.toString() for e in charge_component.errors()))
+    state = Path(work) / "state"
+    path = shlex.quote(str(state))
+    command = f"cat {path} && printf changed > {path}"
+    start = len(js_list(item, "done"))
+    for i in range(8):
+        state.write_text(str(i))
+        item.once(command)
+        wait_for(lambda: len(js_list(item, "done")) == start + i + 1, "status probe did not finish")
+        (Path(work) / "plasmafusionrc").write_text(f"[Battery]\nChargeLimit={70 + i}\n")
+        charge.refresh()
+        wait_for(lambda: charge.property("preferred") == 70 + i, "charge preference did not refresh")
+    check(js_list(item, "done")[start:] == [f"{command}|0|{i}" for i in range(8)],
+          "reopening reads the current status")
+    state.write_text("before")
+    item.retry(command)
+    wait_for(lambda: len(js_list(item, "done")) == start + 10, "the immediate retry did not finish")
+    check(js_list(item, "done")[-2:] == [f"{command}|0|before", f"{command}|0|changed"],
+          "a retry from the callback reads a fresh result")
+    status_keys = item.retained(command)
+    charge_keys = item.retained(charge.property("readCommand"))
+    check(0 < status_keys <= 2 and 0 < charge_keys <= 2,
+          f"reopening reuses retired source names (status {status_keys}, charge {charge_keys})")
+
 print(f"exec: {checks} checks passed")

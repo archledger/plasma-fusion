@@ -394,6 +394,11 @@ library the build copies there, packages/common/): the same file contents as `kw
 runs the policy's writes through Plasma's executable engine and checks each value and its
 notification, and one write without the helper.
 
+Each opening reads current settings, including the charge limit. `services/Exec.qml` reuses
+retired command names because Plasma keeps the names in a QML property map. Overlapping calls
+use separate names. A callback can immediately request another read without receiving the
+last cached result. `tests/exec_test.py` checks these cases on Plasma's executable engine.
+
 ## Build, install, apply
 
 ```
