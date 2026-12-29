@@ -37,7 +37,7 @@ Status: new in the release after 0.5.0. Last edited 2026-10-16.
 | `.../contents/ui/sources/StatusItems.qml` | the portal's and Spectacle's status items over D-Bus, their End and Activate |
 | `.../contents/ui/sources/RemoteLogins.qml` | systemd-logind's remote sessions (system bus) with session metadata and Disconnect |
 | `.../contents/ui/sources/KeepAwake.qml` | Keep awake and Quiet Session, read from Quick Settings in the same bar |
-| `.../contents/ui/sources/Exec.qml` | runs `pw-dump`, `plasma-fusion-v4l2-readers`, and confirmed camera/SSH actions (the executable engine; quick settings' Exec) |
+| `.../contents/ui/sources/Exec.qml` | runs camera checks and confirmed SSH disconnects with Plasma's executable engine |
 | `packages/livechips-v4l2/plasma-fusion-v4l2-readers` | pure-Python `/proc/<pid>/fd/*` `readlink`-only V4L2 camera reader scanner (never opens `/dev/video*`; tests in `packages/livechips-v4l2/tests/v4l2_readers_test.py`) |
 | `tools/build.d/68-livechips-v4l2.sh` | compiles, unit-tests, and stages `plasma-fusion-v4l2-readers` (`0755`) into `.local/libexec/plasma-fusion/` |
 | `.../contents/code/chips.js` | what the chips show from what the sources report (no QML; node tests) |
@@ -52,18 +52,26 @@ Status: new in the release after 0.5.0. Last edited 2026-10-16.
 
 | Chip | Source | Glyph colour | Action |
 |---|---|---|---|
-| Microphone | plasma-pa's `SourceOutputModel`: every stream that is not virtual, while a microphone exists (plasma-pa's MicrophoneIndicator rule); the app is the stream's client name, else its name | ForegroundNeutral | the panel's **Mute** / **Unmute**: the app's own stream (other apps keep the microphone) |
+| Microphone | plasma-pa's `SourceOutputModel` streams on real microphone sources. Paused (`Corked`) streams disappear until they resume. Open muted streams retain their muted label. | ForegroundNeutral | **Mute** / **Unmute** for that stream |
 | Camera | kpipewire's `MediaMonitor` (role Camera; the same as Plasma's camera indicator) for "in use" and the camera's name; `pw-dump` gives the video streams linked from a camera and their apps, when a camera starts, 1.5 s later and every 10 s while one runs (an app that starts or stops reading a running camera changes no node's state) | ForegroundPositive | none |
 | Screen sharing | xdg-desktop-portal-kde's "Screen casting" status item (icon `media-record`, id `xdg-desktop-portal-kde`); the app from its tooltip, a window or the screen from its overlay icon | ForegroundVisited | **Stop sharing**: the item's menu action End (`Session::close`) |
 | Remote control | the portal's "Remote Control" item (icon `krfb`); the app from the tooltip's first line, the pointer and keys or the screen from its lines | ForegroundNegative | **End**, as above |
-| SSH | systemd-logind: sessions with `Remote=yes` (any user) that are not closing; `sshd` and `tailscaled` read as SSH, others as a remote login | ForegroundLink | none |
+| SSH | systemd-logind sessions with `Remote=yes` and state `active` or `online` (any user). The widget identifies `sshd` and `tailscaled` as SSH. | ForegroundLink | **Disconnect** after confirmation |
 | Recording | Spectacle's recording item, known by its tooltip title ("Spectacle is Recording", or "Spectacle is Recording with Sound" when Spectacle 6.8 records sound; its id is Spectacle's translated name); the time is Spectacle's own (`KFormat`, `0:42`); while it renders, no chip | ForegroundNegative on its tint | the round button: Activate (Spectacle's `finishRecording`) |
 | Keep awake | quick settings in the same bar: its widget's `keepAwakeUntil` (a timed Keep awake's end, else 0); "until turned off" has no chip (the status pill shows its cup) | text colour | a click opens quick settings on its Keep awake page (`openRequest` `keepawake`, with that widget's output) |
 | Quiet Session | the same widget's `quietSession`: time left, paused status or **Quiet** for an untimed session | text colour | opens **Pause**, **Resume** and **End** in Quick Settings (`openRequest` `quiet-session`, on this screen) |
 
 A status item is read again on each of its signals (Spectacle's tooltip changes every second). A
 reply that comes after its item unregistered is dropped (`chips.js` `readStarted()`: a token per
-registration), so an item gone while it was read leaves no chip.
+registration), so an item gone while it was read leaves no chip. Losing the status watcher
+clears its items and pending reads. A returning watcher supplies a new list.
+
+Each remote row represents one open login. The time shows when that session began. A connection
+can remain open without keyboard input, and several sessions can share a user and host. Live Chips
+refreshes on login and logout signals and rechecks every three seconds while remote sessions are
+open or starting. This catches a session moving to `closing` before logind removes it. A failed
+read drops unverified entries and triggers a retry. If logind disappears, the widget clears the
+list and waits for the service to return. A disappearing login loses any pending confirmation.
 
 Names that come from other apps and from logins (an app's name, a user, a host) and Spectacle's
 time are shown as plain text, never read as markup.
@@ -95,6 +103,16 @@ clicked representation. Using a bare ColumnLayout let the tooltip shrink to its 
 hiding most of the application name and resource. Long names and resource descriptions wrap; rows
 keep their 48 px minimum but grow for the text. The two views still use the same live sources and
 actions, including changes while the tooltip is open.
+
+### Camera polling
+
+Live Chips checks direct camera readers every four seconds. Plasma keeps each source name in
+its QML property maps even after it clears the result. Giving every poll a new name made Plasma
+Shell spend more and more time updating those maps during long sessions.
+
+`Exec.qml` reuses names for repeated checks. It avoids names with pending callbacks and names
+the engine still lists, so overlapping requests finish independently and a new poll cannot
+pick up a previous result while Plasma retires its source.
 
 ## In the bar
 
@@ -128,12 +146,18 @@ reaches no journal.
 - `tests/chips.test.js` (node, CI `build`): the capsule's order and tint, the board's glyphs and
   tints, the argument of a translated message (Spectacle's two lines, a pattern with text after
   the argument, a message of another shape), the portal's two kinds, logind's sessions (remote,
-  not closing, oldest first; Tailscale SSH is SSH), the apps reading a camera from a `pw-dump`
+  active or online, oldest first, including Tailscale SSH), the apps reading a camera from a `pw-dump`
   graph (a screen-cast source and an audio stream are not the camera), Keep awake's time left.
-- `tests/chips_qml_test.py` (offscreen Qt on a private bus, CI `build`, 66 checks):
+- `tests/chips_qml_test.py` (offscreen Qt on a private bus, CI `build`):
+  - microphone pause, resume and mute changes on an existing stream
+  - simultaneous logins, silent closure, confirmation expiry on removal, failed reads, recovery
+    and loss of logind or the status watcher
   - the camera source with a stand-in camera monitor and `Exec`: no `pw-dump` without a running
     camera; its reader; an app that starts or stops reading the running camera seen at the next
     look; none once it stops;
+  - the staged `Exec` with Plasma's executable engine and a changing test file. Repeated polls
+    keep a bounded set of keys, overlapping calls each finish and an immediate follow-up reads
+    fresh data.
   - the chips from the keyboard: Tab and Space or Return on the Keep awake chip, the stop button
     and the capsule;
   - names with markup in the panel (an app, a login) and in Spectacle's time, shown as plain text;

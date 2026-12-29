@@ -74,6 +74,8 @@ check(() => assert.strictEqual(remoteLoginDetail({ service: "sshd", tty: "", typ
 check(() => assert.strictEqual(logins[0].ssh, true, "Tailscale SSH is SSH"));
 check(() => assert.strictEqual(logins[2].ssh, false, "another remote login is not SSH"));
 check(() => assert.deepStrictEqual(remoteLogins([]), [], "no sessions"));
+check(() => assert.deepStrictEqual(remoteLogins(["opening", "", "closing", "unknown"].map(
+    state => ({ ...sessions[1], state }))), [], "only confirmed active or online sessions count"));
 // Session ID validation before passing to loginctl terminate-session -- <id>.
 check(() => assert.deepStrictEqual(
     ["41", "c2", "session_1-a", "", "41;rm -rf /", "../41", "41\n42", "41 42", null, 41].map(isValidSessionId),

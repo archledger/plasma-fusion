@@ -110,13 +110,13 @@ function isValidSessionId(id) {
 }
 
 // systemd-logind sessions (Manager.ListSessions and each Session's properties) to the ones the
-// chip shows: remote ones (sshd, Tailscale SSH) that are not closing, oldest first. Each entry:
+// chip shows: established remote sessions, including background logins (online), oldest first.
 // { id, uid, user, remote, remoteHost, service, state, tty, type, leader, since (microseconds) }.
 function remoteLogins(sessions) {
     var out = [];
     for (var i = 0; i < sessions.length; ++i) {
         var s = sessions[i];
-        if (!s || !s.remote || s.state === "closing") {
+        if (!s || !s.remote || (s.state !== "active" && s.state !== "online")) {
             continue;
         }
         var id = String(s.id || "");
