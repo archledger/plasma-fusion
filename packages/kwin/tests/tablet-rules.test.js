@@ -236,7 +236,7 @@ assert.strictEqual(rules68.length, 2);
 assert.ok(keepsNoTitleBar(rules68, "google-chrome", "google-chrome", jsMatch));
 assert.ok(keepsNoTitleBar(rules68, "steam", "steam", jsMatch));
 assert.ok(!keepsNoTitleBar(rules68, "org.kde.dolphin", "dolphin", jsMatch));
-// Single UUID in [General] Order=, immutable Order[$i], Order precedence over rules=, and empty Order=.
+// Single UUID, immutable Order[$i], migration of a legacy list, and empty Order=.
 const single68 = readRules(reader("[50467368-6164-4f77-8002-737465616d63]\ndecorationpolicy=shadow\ndecorationpolicyrule=2\nwmclass=steam\nwmclassmatch=1\n[General]\nOrder=50467368-6164-4f77-8002-737465616d63"));
 assert.strictEqual(single68.length, 1);
 assert.ok(keepsNoTitleBar(single68, "steam", "steam"));
@@ -245,7 +245,7 @@ assert.ok(keepsNoTitleBar(locked68, "steam", "steam"));
 const bothOrderAndRules = reader("[6]\nnoborder=false\nnoborderrule=3\nwmclass=filelight\nwmclassmatch=2\n"
     + "[7]\nnoborder=true\nnoborderrule=3\nwmclass=filelight\nwmclassmatch=2\n[General]\nOrder=6,7\nrules=7,6");
 assert.ok(!keepsFl(readRules(bothOrderAndRules)));
-const filelight = (order, extra = "") => reader(`[6]
+const filelight = (order, extra = "", legacy = "") => reader(`[6]
 decorationpolicy=server
 decorationpolicyrule=3
 noborder=false
@@ -264,9 +264,15 @@ wmclass=filelight
 wmclassmatch=2
 [General]
 Order=${order}
-rules=6,8`);
+rules=${legacy}`);
 const hides = (version, read) =>
     filesKeepNoTitleBar([read], "org.kde.filelight", "filelight", jsMatch, version);
+assert.strictEqual(hides("6.8.4", bothOrderAndRules), true, "KWin migrates rules over Order");
+assert.strictEqual(hides("6.8.4", filelight("6,7", "", "7,6")), true, "legacy none wins");
+assert.strictEqual(hides("6.8.4", filelight("7,6", "", "6,7")), false, "legacy server wins");
+assert.strictEqual(hides("6.7.90", filelight("6,7", "", "7")), true, "single legacy ID");
+assert.strictEqual(hides("6.8.4", filelight("6,7", "", "6,8")), false, "migrated server stops noborder");
+assert.strictEqual(hides("6.8.4", filelight("7,6", "", "6,8")), false, "migration replaces stale Order");
 assert.strictEqual(hides("6.8.4", filelight("6,7")), false, "server stops the later none");
 assert.strictEqual(hides(undefined, filelight("6,7")), false, "Order identifies migrated rules");
 assert.strictEqual(hides("6.8.4", filelight("6,7", "decorationpolicyrule=1")), false);
@@ -274,7 +280,7 @@ assert.strictEqual(hides("6.7.90", filelight("6,7")), false);
 assert.strictEqual(hides("6.8.4", filelight("7,6")), true);
 assert.strictEqual(hides("6.8.4", filelight("6,7", "titlematch=1")), true);
 assert.strictEqual(hides("6.8.4", filelight("6,7", "Enabled=false")), true);
-assert.strictEqual(hides("6.7.5", filelight("6,7")), true, "legacy list and noborderrule");
+assert.strictEqual(hides("6.7.5", filelight("6,7", "", "6,8")), true, "legacy list and noborderrule");
 assert.strictEqual(hides("6.7.5", reader("[7]\ndecorationpolicy=none\ndecorationpolicyrule=3\n"
     + "[General]\nrules=7")), false, "6.7 ignores policy-only hide rules too");
 assert.deepStrictEqual(readRules(reader("[General]\nOrder=")), []);

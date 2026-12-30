@@ -492,10 +492,11 @@ them keeps without a title bar stays the user's (`Rules.js`):
   patterns and conditions beyond the class (types, role, title, machine, tag, having a parent),
   a rule counts only if it removes the bar.
 - **Version:** `Qt.application.version` identifies the running KWin. [6.7.5](https://invent.kde.org/plasma/kwin/-/blob/v6.7.5/src/rules.cpp)
-  reads the `rules` list and ignores policy-only rules in either direction. Starting with
-  6.7.90 (6.8 beta), the script reads `Order` first and accepts the legacy list as a fallback.
-  For a definite class match, `server` stops a later `none`, so Filelight gets its bar back.
-  If the version is unavailable, a populated `Order` identifies the new format. Without either
+  reads the `rules` list and ignores policy-only rules in either direction. In 6.8, including
+  the 6.7.90 beta, KWin migrates a nonempty `rules` list over `Order`. The script follows that
+  list until migration clears it, then uses `Order`. For a definite class match, `server` stops
+  a later `none`, so Filelight gets its bar back. If the version is unavailable, the script
+  prefers a populated `Order` and uses it to identify the new format. Without either
   signal, a policy-only rule can preserve a missing bar but cannot override a later hide rule.
 - **Which windows:** the class matched as KWin's `Rules::matchWMClass` does (6.7.5 and 6.8.0:
   exact and substring matching too are case-sensitive). A regular expression is matched by
@@ -580,8 +581,10 @@ use. The files were stable through the posture changes. [RuleBookSettings](https
 can save a migration while loading; the locked system group still contained only `noborder`
 keys. The scenario now seeds each version's native format, checks that KConfig reads the locked
 rule over the user's override, and saves both files at setup, reconfigure, laptop, tablet and
-leave. The checksum check still starts before script reload. The new scenario needs a fresh
-private session on each series; the offscreen test exercises the script with stand-in windows.
+leave. The checksum check still starts before script reload. In a private KWin 6.8.4 session
+on the ThinkPad, all 20 checks passed. Filelight regained its title bar, KCalc kept its locked
+rule and both files matched the originals at every snapshot. The revised 6.7 fixture still
+needs a session run. The offscreen test exercises the script with stand-in windows.
 
 ## Split at a third, a half, two thirds (2026-10-19)
 

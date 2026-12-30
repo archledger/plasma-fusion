@@ -63,8 +63,13 @@ function readRules(read, version) {
         return v === undefined || v === null ? read(k + "[$i]") : v;
     };
     const order = value("Order");
-    const supportsPolicy = usesDecorationPolicy(version) ?? (order ? true : undefined);
-    let groups = (supportsPolicy && order) || value("rules");
+    const policyVersion = usesDecorationPolicy(version);
+    const supportsPolicy = policyVersion ?? (order ? true : undefined);
+    // RuleBookSettings::usrRead migrates a nonempty rules list over Order in 6.8.
+    let groups = value("rules");
+    if (policyVersion === undefined || (policyVersion && !String(groups ?? "").trim())) {
+        groups = order || groups;
+    }
     if (groups === undefined || groups === null || groups === "") {
         groups = [];
     } else if (!Array.isArray(groups) && typeof groups !== "object") {
