@@ -91,4 +91,31 @@ assert.deepStrictEqual(pinIndexes([pin(D), pin(D)]), [0, 1], "two launchers are 
 assert.deepStrictEqual(pinIndexes([win(""), win("")]), [0, 1], "rows without a URL are not merged");
 assert.deepStrictEqual(pinIndexes([]), []);
 
+// Run the dock's scan with a counting task model. A role pin duplicates Kate, one launcher
+// is missing, and only the first of two unpinned windows fits the tablet recents limit.
+const main = fs.readFileSync(path.join(__dirname, "..", "contents", "ui", "main.qml"), "utf8");
+const scan = main.match(/^    function (?:role|isMissingLauncher|rescan|sameList)\(.*?^    }/gms)
+    .join("\n").replace(/: (?:int|var|bool|void)\b/g, "");
+const apps = ["kate", "kate", "", null, null];
+let reads = 0;
+const context = {
+    Pins: { pinIndexes, hiddenDuplicates, isRolePin },
+    TaskManager: { AbstractTasksModel: { IsLauncher: 0, LauncherUrlWithoutIcon: 1, AppId: 2 } },
+    tasksModel: {
+        count: apps.length, launcherList: ["preferred://browser", "applications:kate.desktop"],
+        makeModelIndex: i => i, launcherPosition: () => -1,
+        data(i, role) {
+            ++reads;
+            return [apps[i] !== null, `applications:${i}.desktop`, apps[i]][role];
+        },
+    },
+    tablet: true, Plasmoid: { configuration: { tabletRecents: 1 } },
+    taskVisible: [], taskPinned: [], fallbacksApplied: true,
+    setTaskHover() {}, relayout() {}, publishTimer: { restart() {} },
+};
+vm.runInNewContext(scan + "\nrescan();", context);
+assert.deepStrictEqual([...context.taskVisible], [false, true, false, true, false]);
+assert.deepStrictEqual([...context.taskPinned], [true, true, true, false, false]);
+assert.ok(reads <= 13, `two roles per row plus AppId for three launchers, got ${reads} reads`);
+
 console.log("pins: all checks passed");

@@ -196,6 +196,15 @@ Item {
             notificationCount: 0
         }
     }
+    property real growth: 0
+    onGrowthChanged: tile.grow = growth
+    function zoomState() {
+        return JSON.stringify([tile, countTile].map(t => {
+            const loader = t.iconItem.children.find(c => c instanceof Loader);
+            return !loader.active ? "idle" : !loader.item ? "loading"
+                : loader.item.visible ? "visible" : "cached";
+        }));
+    }
     // The upright tile: its box, its icon's box, and its marks' boxes in the tile.
     function edgeState() {
         const row = find(edgeTile, "indicator");
@@ -313,6 +322,19 @@ try:
     item = component.create()
     if item is None:
         raise AssertionError("harness did not load: " + "; ".join(e.toString() for e in component.errors()))
+
+    def zoom_state():
+        return json.loads(QMetaObject.invokeMethod(item, "zoomState", Q_RETURN_ARG("QVariant")))
+
+    check(zoom_state() == ["idle", "idle"], "no large tiles at rest")
+    item.setProperty("growth", 14)
+    check(zoom_state()[0] != "idle", "growth starts loading the large tile")
+    wait_for(lambda: zoom_state() == ["visible", "idle"], "only the growing tile should load")
+    item.setProperty("growth", 0)
+    check(zoom_state() == ["cached", "idle"], "only the previously grown tile stays cached")
+    item.setProperty("growth", 6)
+    check(zoom_state() == ["visible", "idle"], "a second hover reuses the large tile immediately")
+    item.setProperty("growth", 0)
 
     def progress():
         return json.loads(QMetaObject.invokeMethod(item, "progress", Q_RETURN_ARG("QVariant")))

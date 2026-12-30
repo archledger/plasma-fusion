@@ -45,9 +45,14 @@ Item {
     // Magnification of this frame, set by the dock.
     property real grow: 0
     property real shift: 0
-    // Size of the crisp magnified icon; it is loaded once the dock was first hovered.
+    // Start loading at the first hint of growth and keep the tile for later sweeps.
     property int zoomSize: 62
     property bool zoomReady: false
+    onGrowChanged: {
+        if (!zoomReady && grow > 0) {
+            zoomReady = true;
+        }
+    }
     // Start-up pulse cycles (3, or fewer on battery: the dock's powerTier).
     property int pulseCycles: 3
     // The dock's gap between icons (12 in tablet posture, 8 on the laptop).
