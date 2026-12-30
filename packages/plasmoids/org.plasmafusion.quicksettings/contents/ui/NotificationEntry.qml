@@ -41,9 +41,12 @@ ColumnLayout {
     readonly property var entry: model || ({})
     readonly property bool isGroup: !!entry?.isGroup
     readonly property Item card: cardLoader.item
-    readonly property var footer: Notes.groupFooter(entry?.isInGroup, notif.lastInGroup(index, notif.revision),
-                                                    entry?.groupChildrenCount || 0, entry?.expandedGroupChildrenCount || 0,
-                                                    !!entry?.isGroupExpanded)
+    // Only the last card needs the group's counts as new messages arrive.
+    readonly property bool endsGroup: !!entry?.isInGroup && notif.lastInGroup(index, notif.revision)
+    readonly property var footer: endsGroup
+        ? Notes.groupFooter(true, true, entry?.groupChildrenCount || 0,
+                            entry?.expandedGroupChildrenCount || 0, !!entry?.isGroupExpanded)
+        : { shown: false, more: 0 }
     // Keyboard focus is on one of this row's controls (the sheet scrolls it into view).
     readonly property bool focusInside: {
         for (let item = Window.activeFocusItem; item; item = item.parent) {

@@ -189,11 +189,10 @@ Item {
     function isGroupRow(row: int): bool {
         return row >= 0 && row < history.count && !!history.data(indexFor(row), NotificationManager.Notifications.IsGroupRole);
     }
-    // The notifications listed from `row` on, group headers left out (the sheet's "Show N More
-    // Notifications"). Bind with `revision`.
-    function notificationsFrom(row: int, revision: int): int {
+    // "Show N More Notifications" needs only the next page, even during a long burst.
+    function notificationsFrom(row: int, limit: int): int {
         let count = 0;
-        for (let r = Math.max(0, row); r < history.count; ++r) {
+        for (let r = Math.max(0, row); count < limit && r < history.count; ++r) {
             if (!history.data(indexFor(r), NotificationManager.Notifications.IsGroupRole)) {
                 ++count;
             }

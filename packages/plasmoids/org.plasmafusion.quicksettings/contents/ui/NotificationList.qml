@@ -42,7 +42,7 @@ Column {
     // The history's rows, made or not.
     readonly property int count: rowModel.items.count
     readonly property int rowLimit: 25
-    // The notifications not listed, group headers left out (updateShown()).
+    // Unlisted notifications on the next page, excluding group headers.
     property int notListed: 0
 
     signal done()
@@ -75,7 +75,7 @@ Column {
         if (made < all) {
             rowModel.items.removeGroups(made, all - made, ["shown"]);
         }
-        list.notListed = list.notif.notificationsFrom(made, list.notif.revision);
+        list.notListed = list.notif.notificationsFrom(made, list.rowLimit);
     }
 
     // Up to rowLimit more notifications, the button's N (group headers come with them, uncounted).
@@ -153,7 +153,7 @@ Column {
         fontSize: 12.5
         text: i18ncp("@action:button the sheet lists the history's newest notifications first",
                      "Show %1 More Notification", "Show %1 More Notifications",
-                     Math.min(list.rowLimit, list.notListed))
+                     list.notListed)
         // The sheet scrolls it into view as it does a row (the last control of the sheet).
         onActiveFocusChanged: {
             if (activeFocus) {

@@ -40,9 +40,10 @@ for entry, name in (("org.plasmafusion.notifytest", "Notify test"), ("org.plasma
 os.environ["XDG_DATA_HOME"] = str(data_home)
 import dbus  # noqa: E402
 from PySide6.QtCore import Q_ARG, Q_RETURN_ARG, QMetaObject, QObject, QPoint, Qt, QUrl, Slot  # noqa: E402
-from PySide6.QtGui import QColor, QDesktopServices, QGuiApplication, QImage  # noqa: E402
+from PySide6.QtGui import QColor, QDesktopServices, QImage  # noqa: E402
 from PySide6.QtQuick import QQuickView  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
+from PySide6.QtWidgets import QApplication  # noqa: E402
 
 here = Path(__file__).resolve().parent
 bus = dbus.SessionBus()
@@ -107,6 +108,39 @@ Item {
     property int menuRequests: 0
     UI.Backend { id: backend; objectName: "backend" }
     C.FusionMetrics { id: fusionMetrics }
+    Component {
+        id: editable
+        UI.NotificationCard {
+            property bool canReply: true
+            model: ({ hasReplyAction: canReply, actionNames: ["later"], actionLabels: ["Later"] })
+            width: 350
+            index: 0
+            pal: backend.pal
+            metrics: fusionMetrics
+        }
+    }
+    property var changingCard
+    property bool sentDraft: false
+    function withdrawReply() {
+        changingCard = editable.createObject(root);
+        changingCard.replied.connect(() => root.sentDraft = true);
+        changingCard.beginReply();
+        const field = findIn(changingCard, "replyField");
+        field.text = "Draft";
+        const focused = field.activeFocus;
+        changingCard.canReply = false;
+        return JSON.stringify([focused, changingCard.replying, changingCard.replyShown,
+                               field.activeFocus, field.enabled]);
+    }
+    function offerReply() {
+        changingCard.canReply = true;
+        const stayedClosed = !changingCard.replyShown;
+        changingCard.beginReply();
+        const field = findIn(changingCard, "replyField");
+        const result = [stayedClosed, field.text, field.activeFocus];
+        changingCard.destroy();
+        return JSON.stringify(result);
+    }
     // The sheet's list (PopupContent.qml and the tablet Notification Centre use the same component):
     // the same rows, transitions and calls.
     UI.NotificationList {
@@ -197,6 +231,16 @@ Item {
     }
     // The card item of a notification, kept to see whether it is made again.
     property var markedCard: null
+    property int footerChanges: 0
+    function watchFooter() {
+        for (const item of listRows()) {
+            if (item.card === markedCard) {
+                item.footerChanged.connect(() => ++root.footerChanges);
+                return true;
+            }
+        }
+        return false;
+    }
     function markCard(summary) {
         markedCard = cardOf(summary);
         return markedCard !== null;
@@ -331,7 +375,8 @@ Item {
 }
 """ % {"ui": stage}
 
-app = QGuiApplication(sys.argv[:1])
+# File jobs can construct KJobWidgets dialogs, which require a QApplication.
+app = QApplication(sys.argv[:1])
 opened = Opened()
 QDesktopServices.setUrlHandler("file", opened, "open")
 view = QQuickView()
@@ -399,9 +444,9 @@ def focus(summary, name=""):
     QMetaObject.invokeMethod(root, "focusOn", Q_ARG("QVariant", summary), Q_ARG("QVariant", name))
     # The keys that follow reach the view's focus item only while the view is the focus window
     # (view.isActive() is no test of that: it is also true while its tooltip has the focus).
-    if QGuiApplication.focusWindow() is not view:
+    if QApplication.focusWindow() is not view:
         raise AssertionError("keys for %s of %r would not reach the view: the focus window is %r"
-                             % (name or "the card", summary, QGuiApplication.focusWindow()))
+                             % (name or "the card", summary, QApplication.focusWindow()))
 
 
 def click(summary, name=""):
@@ -459,6 +504,11 @@ def png(name, width, height, colour):
 backend = root.findChild(QObject, "backend")
 wait_for(lambda: bus.name_has_owner("org.freedesktop.Notifications"), "Plasma's notification server did not register")
 try:
+    check(js("withdrawReply") == [True, False, False, False, False],
+          "withdrawing Reply closes the editor and releases focus")
+    QTest.keyClick(view, Qt.Key_Return)
+    check(not root.property("sentDraft") and js("offerReply") == [True, "Draft", True],
+          "Return cannot send a withdrawn reply and reopening restores the focused draft")
     # ---- Images: the notification's own, in the body, and a linked file.
     side = png("side.png", 96, 64, "#e05a2b")
     wide = png("wide.png", 1200, 300, "#2b7de0")
@@ -579,7 +629,7 @@ try:
 
     # Several files: the destination folder itself.
     many = job("Copying 3 files", "--files", "3", "--source", str(src), "--dest", str(dst))
-    wait_for(lambda: "finished" in many.lines and info("Copying 3 files", "jobFolder")["visible"],
+    wait_for(lambda: "finished" in many.lines and (info("Copying 3 files", "jobFolder") or {}).get("visible"),
              "the folder button of a finished multi-file copy is missing")
     check(not info("Copying 3 files", "jobOpen")["visible"], "several files: no Open, only the folder")
     opened.urls.clear()
@@ -855,11 +905,23 @@ try:
     # A notification arriving under the app's header: the rows already made stay (not made again),
     # the last one goes.
     mark_card("Long history 50")
+    view.hide()
+    check(root.watchFooter(), "watch the footer of a card in the middle of the group")
     sender = burst("Notify test", "org.plasmafusion.notifytest", 61, 61)
     wait_for(lambda: info("Long history 61") is not None and info("Long history 37") is None,
              "the new notification was not made, or the last row stayed (%r)" % js("rows")[:3])
+    changes = root.property("footerChanges")
+    offered = lst.property("notListed")
+    check((changes, offered) == (0, 25),
+          f"closed sheet: unchanged middle footer ({changes} changes), count only the next page ({offered})")
+    view.show()
+    view.requestActivate()
+    QTest.qWaitForWindowActive(view)
     check(root.sheetRowCount() == 25 and rows_settle(lambda r: r[1:2], ["Long history 61"]), "still 25 rows, the new one first")
     check(same_card("Long history 50"), "the rows already made are not made again when one arrives")
+    unnecessary = [name for name in ("notificationThumbnail", "jobPause", "jobOpen", "replyField")
+                   if info("Long history 50", name) is not None]
+    check(not unnecessary, f"plain messages have no preview, transfer or reply controls: {unnecessary}")
     # A row's calls go to its own notification (its index is its row in the history).
     click("Long history 61", "closeButton")
     wait_for(lambda: info("Long history 61") is None, "Close on a row of the limited list did not close it")

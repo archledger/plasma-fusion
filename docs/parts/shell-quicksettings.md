@@ -1607,6 +1607,15 @@ row (the button may go). After the change, the same measurement: 215 ms and 22-2
 notifications, 251 ms and 23-27 ms with 300. The tablet Notification Centre is unchanged (its
 ListView makes only the rows it shows).
 
+The sheet keeps its first page ready while closed. Plain messages create no preview strip,
+transfer controls, action row or reply editor. If an update withdraws Reply, the card closes
+the editor and keeps the draft in case the action returns. On each arrival, the **Show N More
+Notifications** count stops at 25 notifications, skipping group headers. Only the last card
+of a group tracks the counts for **Show N More** and **Show Fewer**. The long-history test
+hides the window for the 61st arrival, checks that a middle card's footer stays unchanged
+and the next page counts 25 of the 37 remaining notifications, then reopens the window and
+checks the order and card identity.
+
 In a Plasma session (container, Fedora 44, Plasma 6.8.4, 1920x1200), 150 Konsole notifications sent
 under Do Not Disturb so that they go to the history without popups, a probe read a property of
 plasmashell's `/PlasmaShell` every 50 ms (Qt D-Bus answers that on the main thread). Toggling Dark
