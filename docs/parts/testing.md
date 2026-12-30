@@ -1048,6 +1048,14 @@ of each arm in turn (stock, Fusion, stock, ...) under `vslot.sh --exclusive`, th
 `tools/tests/perf/analyze_ab.py RUN_DIR...` prints the per-arm table. After the measured steps the
 scenario opens quick settings once more for a screenshot (`qs-check.png`) of the target.
 
+Both arms give the private `ksystemstats` daemon an unavailable system bus. With Plasma 6.8.4,
+two daemons can repeatedly set NetworkManager's global statistics interval to 500 ms. On the
+ThinkPad this produced over 3,100 writes per 29 seconds of idle measurement. The private daemon
+can use Linux's rtnetlink network backend instead. Sensors that require the system bus may be
+unavailable to that daemon. The shell, Quick Settings and the logged-in session keep their usual
+bus connections. Compare runs with the same sensor setup and retain the noise flags. Use a
+separate session to qualify NetworkManager sensors.
+
 Each run is one session (the perf-measure method): `fusion-config.sh --install`, a fresh
 plasmashell, KWin reconfigure, 30 s settle; idle 30 s with the pointer mid-screen; a 10 s dock
 hover sweep across the dock's middle line (paced at 8 ms, but every motion also waits up to 10 ms

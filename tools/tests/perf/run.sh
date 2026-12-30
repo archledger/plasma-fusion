@@ -84,6 +84,15 @@ WORK=$(cd "$WORK" && pwd)
 RES=$WORK/results
 rm -rf "$RES" "$WORK/vsession-out"; mkdir -p "$RES/runs"
 make_seed "$STAGE" "$ROOT/tools" "$WORK/seed" || { echo "seed failed" >&2; exit 2; }
+# Two ksystemstats instances can keep writing NetworkManager's global refresh rate.
+# Let only the test daemon use its Linux network fallback, on both benchmark arms.
+services=$WORK/seed/.local/share/dbus-1/services
+mkdir -p "$services" || exit 2
+cat >"$services/org.kde.ksystemstats1.service" <<'SERVICE' || exit 2
+[D-BUS Service]
+Name=org.kde.ksystemstats1
+Exec=/usr/bin/env DBUS_SYSTEM_BUS_ADDRESS=unix:path=/dev/null /usr/bin/ksystemstats
+SERVICE
 # KWin's per-frame CSV (render start/end, presentation) and the window log of winmon.js.
 mkdir -p "$WORK/seed/.config"
 printf 'KWIN_LOG_PERFORMANCE_DATA=1\nQT_LOGGING_RULES=kwin_scripting.debug=true\n' >"$WORK/seed/.config/pfv-env"
