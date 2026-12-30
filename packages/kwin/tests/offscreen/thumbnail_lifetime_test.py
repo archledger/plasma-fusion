@@ -36,7 +36,7 @@ CAPABILITIES = {
 }
 
 
-def preview_items(switcher):
+def preview_items(switcher, expected=5):
     # Visual parenting and QObject ownership differ for dynamically created delegates.
     items = []
     pending = [window.contentItem() for window in switcher.findChildren(QQuickWindow)]
@@ -45,7 +45,7 @@ def preview_items(switcher):
         items.append(item)
         pending.extend(item.childItems())
     previews = [obj for obj in items if obj.metaObject().indexOfProperty("wId") >= 0]
-    assert len(previews) == 5, f"expected five retained preview objects, got {len(previews)}"
+    assert len(previews) == expected, f"expected {expected} preview objects, got {len(previews)}"
     return previews
 
 
@@ -96,7 +96,40 @@ def exercise_case(stubs, releases_hidden):
     QCoreApplication.processEvents()
     assert active_previews(switcher) == expected_visible, "reopening did not restore expected previews"
     assert preview_identity(switcher) == retained_previews, "reopening recreated preview objects"
-    print(f"PASS: {sys.argv[2]} capability; assignments, filtering, reopen and object identity")
+
+    switcher.setProperty("visible", False)
+    engine.rootObjects()[0].churnWindows()
+    QCoreApplication.processEvents()
+    preview_items(switcher, 0)
+    switcher.setProperty("currentIndex", 0)
+    QMetaObject.invokeMethod(switcher, "aboutToShow", Qt.DirectConnection)
+    switcher.setProperty("visible", True)
+    assert switcher.property("currentIndex") == 2, "reopen did not select the only local window"
+    assert switcher.findChild(QQuickWindow) is card, "model changes destroyed the card window"
+    previews = preview_items(switcher, 3)
+    clients = [item.property("win") for item in previews]
+    clients = [w.toVariant() if hasattr(w, "toVariant") else w for w in clients]
+    assert sorted(w["resourceClass"] for w in clients if w) == (
+        ["files"] if releases_hidden else ["code", "files", "terminal"]
+    ), "reopen used stale thumbnail clients"
+
+    model = switcher.property("model")
+    model.beginResetModel()
+    model.endResetModel()
+    QCoreApplication.processEvents()
+    preview_items(switcher, 3)
+    assert switcher.property("currentIndex") == 2, "visible reset lost selection"
+    engine.rootObjects()[0].moveLastFirst()
+    model.beginResetModel()
+    model.endResetModel()
+    QCoreApplication.processEvents()
+    assert switcher.property("currentIndex") == 0, "visible reset did not follow the reordered local window"
+    switcher.setProperty("visible", False)
+    model.beginResetModel()
+    model.endResetModel()
+    QCoreApplication.processEvents()
+    preview_items(switcher, 0)
+    print(f"PASS: {sys.argv[2]} capability; assignments, filtering, reuse, churn and resets")
     app.quit()
 
 

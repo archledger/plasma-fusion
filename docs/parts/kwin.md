@@ -1689,7 +1689,11 @@ When KWin advertises integer `plasmaFusionThumbnailSourceLifecycleVersion` 1 or 
 `WindowThumbnail`, the switcher clears its client assignment while the card is filtered out
 or the switcher is closed. Missing, zero, negative, non-integer and non-numeric values keep
 the baseline client assignment, including while hidden. The switcher remains usable.
-The card and thumbnail objects remain reusable; reopening restores the visible assignments.
+The dialog and dim window stay available across opens. If the list is unchanged, the switcher
+also reuses the cards and thumbnails. Before the first reset, insertion, removal or move while
+hidden, it detaches both the row data and the grid from KWin's model. Closing a group of windows
+therefore drops the old cards once. The next `aboutToShow` reconnects the current list before
+workspace filtering and selection, and reopening restores the visible assignments.
 Version 1 promises bounded cache-cleanup connections per live view/client pair, removal of
 the pair's entry and remaining callback when either endpoint is destroyed, and weak ownership
 that does not extend either endpoint's lifetime.
@@ -1701,7 +1705,8 @@ KWin may retain its texture provider and previous paint node.
 `packages/kwin/tests/offscreen/thumbnail_lifetime_test.py` checks assignment and object identity
 with the staged switcher on a private bus. It runs in the build workflow after the KWin stage
 is created; eleven capability cases cover supported/future versions and malformed or absent
-values. The test's KWin stub checks assignment and object lifecycle, not real compositor
+values. It also checks visible and hidden model resets, hidden removals and insertion, and
+selection and preview clients on reopen. The stub checks object lifecycle, not real compositor
 GPU memory usage. No memory saving is claimed without a native measurement.
 
 The native lifecycle regression lives in `packages/kwin/tests/native-thumbnail`. Build its

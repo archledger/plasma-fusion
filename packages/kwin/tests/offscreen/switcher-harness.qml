@@ -55,6 +55,17 @@ Window {
 
     property var switcher: null
 
+    function churnWindows() {
+        fakeModel.remove(0, 3);
+        const b = boardWindows[2];
+        fakeModel.append({ windowId: KWin.Workspace.windows[2].internalId, caption: b.caption,
+                           desktopName: "Work", closeable: true, minimized: false, icon: b.icon });
+    }
+
+    function moveLastFirst() {
+        fakeModel.move(fakeModel.count - 1, 0, 1);
+    }
+
     Component.onCompleted: {
         const wins = [];
         for (let i = 0; i < windowCount; ++i) {
