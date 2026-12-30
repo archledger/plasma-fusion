@@ -161,56 +161,62 @@ Item {
         const next = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 0, 0, 5);
         return Math.max(1000, Math.min(next.getTime() - now.getTime(), 600000));
     }
-    Timer {
-        running: tile.calendarTile && tile.visible
-        repeat: true
-        triggeredOnStart: true
-        interval: 600000
-        onTriggered: {
-            const now = new Date();
-            if (now.toDateString() !== tile.today.toDateString()) {
-                tile.today = now;
-            }
-            interval = tile.nextDateCheck(now);
-        }
-    }
-    Item {
-        id: calOverlay
+    Loader {
         anchors.fill: parent
-        visible: tile.calendarTile && tile.dayText !== ""
-        readonly property real u: width / 64
+        active: tile.calendarTile
+        sourceComponent: Item {
+            id: calOverlay
+            visible: tile.dayText !== ""
+            readonly property real u: width / 64
 
-        Rectangle {
-            x: 14 * calOverlay.u
-            y: 3 * calOverlay.u
-            width: 36 * calOverlay.u
-            height: 16 * calOverlay.u
-            color: "#e5484d"
-            Text {
-                anchors.centerIn: parent
-                text: tile.monthText
-                color: "#ffffff"
-                font.pixelSize: 9 * calOverlay.u
-                font.weight: Font.ExtraBold
-                textFormat: Text.PlainText
-                Accessible.ignored: true
+            Timer {
+                running: tile.visible
+                repeat: true
+                interval: 600000
+                // A reused tile needs the new date before its first frame.
+                onRunningChanged: if (running) refreshDate()
+                onTriggered: refreshDate()
+                function refreshDate(): void {
+                    const now = new Date();
+                    if (now.toDateString() !== tile.today.toDateString()) {
+                        tile.today = now;
+                    }
+                    interval = tile.nextDateCheck(now);
+                }
             }
-        }
-        Rectangle {
-            x: 10 * calOverlay.u
-            y: 23 * calOverlay.u
-            width: 44 * calOverlay.u
-            height: 35 * calOverlay.u
-            color: "#f6f4ef"
-            Text {
-                anchors.centerIn: parent
-                text: tile.dayText
-                color: "#1b2031"
-                font.pixelSize: 26 * calOverlay.u
-                font.weight: Font.ExtraBold
-                font.features: { "tnum": 1 }
-                textFormat: Text.PlainText
-                Accessible.ignored: true
+
+            Rectangle {
+                x: 14 * calOverlay.u
+                y: 3 * calOverlay.u
+                width: 36 * calOverlay.u
+                height: 16 * calOverlay.u
+                color: "#e5484d"
+                Text {
+                    anchors.centerIn: parent
+                    text: tile.monthText
+                    color: "#ffffff"
+                    font.pixelSize: 9 * calOverlay.u
+                    font.weight: Font.ExtraBold
+                    textFormat: Text.PlainText
+                    Accessible.ignored: true
+                }
+            }
+            Rectangle {
+                x: 10 * calOverlay.u
+                y: 23 * calOverlay.u
+                width: 44 * calOverlay.u
+                height: 35 * calOverlay.u
+                color: "#f6f4ef"
+                Text {
+                    anchors.centerIn: parent
+                    text: tile.dayText
+                    color: "#1b2031"
+                    font.pixelSize: 26 * calOverlay.u
+                    font.weight: Font.ExtraBold
+                    font.features: { "tnum": 1 }
+                    textFormat: Text.PlainText
+                    Accessible.ignored: true
+                }
             }
         }
     }

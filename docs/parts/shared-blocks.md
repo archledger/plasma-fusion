@@ -217,7 +217,9 @@ board decides whether the dark variant wants a darker neutral. No shadow (the do
 their shared `RectangularShadow` under it), no layer, no effect: four rectangles, drawn only when
 `foreign`.
 
-`calendarDate: true` paints today's month and day over a calendar app's designed tile (the art's
+Only a tile that draws the date creates the two labels, their backgrounds and the timer.
+Reusing it for a different app releases the overlay. `calendarDate: true` paints today's month
+and day over a calendar app's designed tile (the art's
 fixed "SEP" / "28"; the app names and colours of the launcher's AppTile and the dock's TaskItem,
 which paint their own and leave it off), rechecked at midnight and whenever the tile is shown
 again (a resume from suspend). Every other tile of an app turns it on (the tablet launcher sheet,
