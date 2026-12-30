@@ -46,8 +46,9 @@ file manager's places, the removable drives and the recent folders. Plasma 6 app
 - The dim layer and tablet sheet fill the area panels leave free. KWin can place normal dialogs
   below the top panel, so requesting the entire output height put the bottom edge off screen.
   Both bind to `freeScreenArea()` as the output or panels change. The sheet uses the applet's
-  screen; the dim layer follows the card's selected output. On a different screen it reserves
-  just the top bar, so a dock on the primary screen leaves no gap in the dim layer elsewhere.
+  screen; the dim layer follows the card's selected output. On a different screen the launcher
+  matches the output geometry to Plasma's screen ID and uses that screen's own work area. If
+  Plasma has no matching screen yet, the dim layer reserves only the primary top bar's height.
   The search pill starts 24 px below the sheet's top edge. The grid and search results count
   the bottom panel inset toward the dock's 128 px reserve. Rotation refilters each retained
   page even when the new grid capacity leaves the number of pages unchanged.
@@ -699,9 +700,10 @@ packages or background daemons:
   fit together, the whole page scrolls to keep the focused control visible. The free area
   (`main.qml`, `freeScreenArea()`) follows the live position and size of the selected
   output. It uses the part of the screen that panels leave free: the applet's
-  `availableScreenRect` on its own screen. Plasma gives an applet only its own screen's panels, so
-  another screen the card opened on is taken to keep the same edges free; if that screen is gone,
-  the applet's own screen is used. Screen and panel changes move a shown review back into it. This
+  `availableScreenRect` on its own screen and the shell's global work area on another.
+  If Plasma has no matching rectangle yet, the review keeps the same insets as the applet.
+  If that screen is gone, the review returns to the applet's own screen. Screen and panel changes
+  move a shown review back into the available area. This
   places the review window only, never a set's apps. The main item's size and the limits the
   Dialog reads (`Layout.minimum*`/`maximum*`) come from `wantedWidth`/`wantedHeight`, which are
   computed from the content and never read back from the size the Dialog writes into the item

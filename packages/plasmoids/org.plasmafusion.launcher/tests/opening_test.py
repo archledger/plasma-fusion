@@ -48,6 +48,21 @@ Item {
     readonly property bool menuOpen: launcherWindow.visible || sheetWindow.visible
     property var config: ({dimBackground: true, glass: "full", bottomOffset: 108})
     property var containment: ({screen: 0})
+    QtObject {
+        id: shell
+        property int numScreens: 2
+        signal availableScreenRectChanged(int id)
+        signal screenAdded(int id)
+        signal screenRemoved(int id)
+        property var workAreas: ({})
+        // Plasma's screen IDs need not follow the order in Qt.application.screens.
+        function screenGeometry(id) {
+            return id === 0 ? Qt.rect(-1920, 25, 1920, 1080) : root.screenGeometry;
+        }
+        function availableScreenRect(id) {
+            return id === 0 ? shell.workAreas.other : Qt.rect(76, 34, 1364, 790);
+        }
+    }
     property rect screenGeometry: Qt.rect(0, 0, 1440, 900)
     property rect availableScreenRect: Qt.rect(0, 34, 1440, 866)
     property var screens: [{}]
@@ -82,6 +97,22 @@ Item {
         availableScreenRect = Qt.rect(76, 34, 1364, 790);
         openOn("home", "", "B");
         const other = bounds(backdrop.area);
+        shell.workAreas.other = Qt.rect(-1920, 87, 1920, 1018);
+        containment = {screen: 1, corona: shell};
+        openOn("home", "", "B");
+        const taller = bounds(backdrop.area);
+        shell.workAreas.other = Qt.rect(-1920, 25, 1920, 1080);
+        shell.availableScreenRectChanged(0);
+        const panelFree = bounds(backdrop.area);
+        shell.numScreens = 0;
+        shell.screenRemoved(0);
+        const detached = bounds(backdrop.area);
+        shell.numScreens = 2;
+        shell.screenAdded(0);
+        const reattached = bounds(backdrop.area);
+        shell.workAreas.other = Qt.rect(0, 34, 1440, 866);
+        shell.availableScreenRectChanged(0);
+        const stale = bounds(backdrop.area);
         backdrop.clicked();
         const dismissed = !launcherWindow.visible;
         tablet = true;
@@ -91,7 +122,8 @@ Item {
         const landscape = bounds(sheetWindow.area);
         screenGeometry = Qt.rect(100, -900, 900, 1440);
         availableScreenRect = Qt.rect(0, 45, 900, 1395);
-        return JSON.stringify({own, cardRect, other, dismissed, landscape, portrait: bounds(sheetWindow.area)});
+        return JSON.stringify({own, cardRect, other, taller, panelFree, detached, reattached, stale, dismissed, landscape,
+                               portrait: bounds(sheetWindow.area)});
     }
     function refreshWorkspaceSets() { wsRefreshes += 1; }
     property var completion
@@ -302,6 +334,9 @@ Item {
     assert bounds == {
         "own": [0, 34, 1440, 866], "cardRect": [380, 92, 680, 700],
         "other": [-1920, 59, 1920, 1046], "dismissed": True,
+        "taller": [-1920, 87, 1920, 1018], "panelFree": [-1920, 25, 1920, 1080],
+        "detached": [-1920, 59, 1920, 1046], "reattached": [-1920, 25, 1920, 1080],
+        "stale": [-1920, 59, 1920, 1046],
         "landscape": [0, 45, 1440, 855], "portrait": [100, -855, 900, 1395],
     }, bounds
     root.deleteLater()

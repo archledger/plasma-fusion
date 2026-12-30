@@ -440,7 +440,8 @@ PlasmoidItem {
     function placeWindows(area) {
         const s = area || screenArea();
         const m = launcherWindow.metrics;
-        let bottom = area ? s.y + s.height - 24 : Math.min(s.y + s.height - Plasmoid.configuration.bottomOffset, s.availBottom - 4);
+        const offset = area ? 24 : Plasmoid.configuration.bottomOffset;
+        let bottom = Math.min(s.y + s.height - offset, s.availBottom - 4);
         // qmllint disable missing-property
         const keyboard = Qt.inputMethod.keyboardRectangle;
         let keyboardBottom = Infinity;
@@ -557,12 +558,12 @@ PlasmoidItem {
         // qmllint disable missing-property
         for (const screen of Qt.application.screens) {
             if (output !== "" && screen.name === output && (screen.virtualX !== own.x || screen.virtualY !== own.y)) {
-                // Another screen than the applet's: its top bar is as tall as this one's.
-                const topBar = root.availableScreenRect.y;
+                workAreas.readScreenCount();
+                const work = root.freeScreenArea({output: screen.name}, true);
                 area = {
                     output: screen.name, x: screen.virtualX, y: screen.virtualY, width: screen.width, height: screen.height,
-                    availTop: screen.virtualY + topBar, availBottom: screen.virtualY + screen.height,
-                    availLeft: screen.virtualX, availWidth: screen.width, availHeight: screen.height - topBar
+                    availTop: work.y, availBottom: work.y + work.height,
+                    availLeft: work.x, availWidth: work.width, availHeight: work.height
                 };
             }
         }
@@ -1156,9 +1157,40 @@ PlasmoidItem {
     // The other screen the shown review opened on (lastOpenArea then), or null for the applet's.
     property var workspaceReviewOn: null
 
+    // ShellCorona's work areas are global rectangles returned by methods, not properties.
+    Connections {
+        id: workAreas
+        target: Plasmoid.containment?.corona ?? null
+        property int revision: 0
+        property int screenCount: 0
+        // numScreens has no notify signal. Read it outside the backdrop's binding.
+        function readScreenCount() { screenCount = target?.numScreens ?? 0; }
+        function onScreenAdded() { readScreenCount(); }
+        function onScreenRemoved() { readScreenCount(); }
+        function onAvailableScreenRectChanged() { ++revision; }
+    }
+
+    // Plasma's screen IDs need not follow Qt's screen order.
+    function otherWorkArea(s: rect): var {
+        const shell = workAreas.target;
+        if (!shell || typeof shell.screenGeometry !== "function" || typeof shell.availableScreenRect !== "function") {
+            return null;
+        }
+        const revision = workAreas.revision;
+        for (let id = 0; id < workAreas.screenCount; ++id) {
+            const g = shell.screenGeometry(id);
+            if (g.x === s.x && g.y === s.y && g.width === s.width && g.height === s.height) {
+                const area = shell.availableScreenRect(id);
+                if (area && area.width > 0 && area.height > 0 && area.x >= s.x && area.y >= s.y
+                        && area.x + area.width <= s.x + s.width && area.y + area.height <= s.y + s.height) {
+                    return area;
+                }
+            }
+        }
+        return null;
+    }
+
     // KWin places normal dialogs below the panel even if they request the full output height.
-    // Size the sheet, dim layer and review to the area panels leave free. Plasma gives an
-    // applet the panels of its own screen only (availableScreenRect, relative to that screen).
     function freeScreenArea(on: var, dimmer: bool): rect {
         const own = root.screenGeometry;
         const avail = root.availableScreenRect;
@@ -1168,8 +1200,11 @@ PlasmoidItem {
             for (const screen of Qt.application.screens) {
                 if (screen.name === on.output) {
                     s = Qt.rect(screen.virtualX, screen.virtualY, screen.width, screen.height);
-                    // Like openOn(), assume only the top bar on another screen. Copying our
-                    // dock inset would leave a strip where clicks miss the dim layer.
+                    const work = root.otherWorkArea(s);
+                    if (work) {
+                        return work;
+                    }
+                    // While outputs are changing, avoid copying the primary dock to the dimmer.
                     if (dimmer) {
                         const bar = Math.max(0, avail.y);
                         return Qt.rect(s.x, s.y + bar, s.width, Math.max(0, s.height - bar));
