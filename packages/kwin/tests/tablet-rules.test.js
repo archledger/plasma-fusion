@@ -245,5 +245,37 @@ assert.ok(keepsNoTitleBar(locked68, "steam", "steam"));
 const bothOrderAndRules = reader("[6]\nnoborder=false\nnoborderrule=3\nwmclass=filelight\nwmclassmatch=2\n"
     + "[7]\nnoborder=true\nnoborderrule=3\nwmclass=filelight\nwmclassmatch=2\n[General]\nOrder=6,7\nrules=7,6");
 assert.ok(!keepsFl(readRules(bothOrderAndRules)));
+const filelight = (order, extra = "") => reader(`[6]
+decorationpolicy=server
+decorationpolicyrule=3
+noborder=false
+wmclass=filelight
+wmclassmatch=2
+${extra}
+[7]
+decorationpolicy=none
+decorationpolicyrule=3
+wmclass=filelight
+wmclassmatch=2
+[8]
+noborder=true
+noborderrule=3
+wmclass=filelight
+wmclassmatch=2
+[General]
+Order=${order}
+rules=6,8`);
+const hides = (version, read) =>
+    filesKeepNoTitleBar([read], "org.kde.filelight", "filelight", jsMatch, version);
+assert.strictEqual(hides("6.8.4", filelight("6,7")), false, "server stops the later none");
+assert.strictEqual(hides(undefined, filelight("6,7")), false, "Order identifies migrated rules");
+assert.strictEqual(hides("6.8.4", filelight("6,7", "decorationpolicyrule=1")), false);
+assert.strictEqual(hides("6.7.90", filelight("6,7")), false);
+assert.strictEqual(hides("6.8.4", filelight("7,6")), true);
+assert.strictEqual(hides("6.8.4", filelight("6,7", "titlematch=1")), true);
+assert.strictEqual(hides("6.8.4", filelight("6,7", "Enabled=false")), true);
+assert.strictEqual(hides("6.7.5", filelight("6,7")), true, "legacy list and noborderrule");
+assert.strictEqual(hides("6.7.5", reader("[7]\ndecorationpolicy=none\ndecorationpolicyrule=3\n"
+    + "[General]\nrules=7")), false, "6.7 ignores policy-only hide rules too");
 assert.deepStrictEqual(readRules(reader("[General]\nOrder=")), []);
 console.log("tablet-rules.test.js: ok");

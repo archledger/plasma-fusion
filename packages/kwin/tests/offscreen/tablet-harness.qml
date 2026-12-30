@@ -574,6 +574,22 @@ Item {
         expect(csdFsToFloat.noBorder === true, "s9: CSD exiting fullscreen to floating then maximized keeps noBorder === true on leave()");
         expect(ssdStaysFs.noBorder === true, "s9: window still fullscreen at leave() keeps noBorder === true");
 
+        resetWorkspace(false);
+        script.enter();
+        const filelight = mkWin({
+            internalId: "rules-filelight", resourceClass: "org.kde.filelight",
+            maximizeMode: 3, noBorder: true
+        });
+        const kcalc = mkWin({
+            internalId: "rules-kcalc", resourceClass: "org.kde.kcalc",
+            maximizeMode: 3, noBorder: true
+        });
+        addWindow(filelight);
+        addWindow(kcalc);
+        script.leave();
+        expect(!filelight.noBorder && filelight.maximizeMode === 0, "Filelight: server wins over none");
+        expect(kcalc.noBorder && kcalc.maximizeMode === 0, "KCalc: apply initially keeps no bar");
+
         // The panel is already 34 px high but KWin still reserves its tablet height of 44 px.
         resetWorkspace(false);
         KWinStubs.Workspace.maximizeArea = Qt.rect(0, 44, 1440, 856);

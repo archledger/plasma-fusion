@@ -42,17 +42,29 @@ function cascade(readers) {
     };
 }
 
+// KWin 6.8 (including the beta) introduced Order and decoration policies. A downgrade
+// can leave both lists in one file, so prefer the running compositor's version.
+function usesDecorationPolicy(version) {
+    const release = /^(\d+)\.(\d+)\.(\d+)/.exec(version);
+    if (!release) {
+        return undefined;
+    }
+    const major = Number(release[1]), minor = Number(release[2]), patch = Number(release[3]);
+    return major > 6 || (major === 6 && (minor > 7 || (minor === 7 && patch >= 90)));
+}
+
 // The rules as plain objects from a reader of kwinrulesrc's keys (QtCore Settings' value(): the
 // [General] group's keys at the top level, a rule's as "<group>/<key>"; a comma list may come as a
 // list or as one string). A key KConfig marks immutable ("key[$i]=") keeps the mark in its name
 // there, and is read too.
-function readRules(read) {
+function readRules(read, version) {
     const value = k => {
         const v = read(k);
         return v === undefined || v === null ? read(k + "[$i]") : v;
     };
-    // KWin 6.8 migrates [General] rules= to [General] Order=; read Order first and fall back to rules.
-    let groups = value("Order") || value("rules");
+    const order = value("Order");
+    const supportsPolicy = usesDecorationPolicy(version) ?? (order ? true : undefined);
+    let groups = (supportsPolicy && order) || value("rules");
     if (groups === undefined || groups === null || groups === "") {
         groups = [];
     } else if (!Array.isArray(groups) && typeof groups !== "object") {
@@ -68,7 +80,9 @@ function readRules(read) {
         list.push({
             enabled: key("Enabled"),
             noborder: key("noborder"), noborderrule: key("noborderrule"),
-            decorationpolicy: key("decorationpolicy"), decorationpolicyrule: key("decorationpolicyrule"),
+            decorationpolicy: key("decorationpolicy"),
+            decorationpolicyrule: supportsPolicy === false ? undefined : key("decorationpolicyrule"),
+            supportsPolicy,
             wmclass: key("wmclass"), wmclassmatch: key("wmclassmatch"), wmclasscomplete: key("wmclasscomplete"),
             types: key("types"), windowrolematch: key("windowrolematch"),
             titlematch: key("titlematch"), clientmachinematch: key("clientmachinematch"),
@@ -169,8 +183,8 @@ function isEnabled(rule) {
 // (WindowRules::checkNoBorder and checkDecorationPolicy, CHECK_RULE in 6.7.5 and 6.8.0): of the
 // rules that match the window, in their order, the first that names the title bar decides, also
 // one that leaves it alone ("don't affect": Rules::checkSetStop). A rule this cannot be sure of
-// (conditions other than the class, a pattern the matcher cannot read, or only 6.8's decoration
-// policy, which 6.7.5 does not read) decides only when it removes the bar; one that keeps the bar
+// (conditions other than the class or a pattern the matcher cannot read)
+// decides only when it removes the bar; one that keeps the bar
 // is passed over in case it does not apply, so the user's bar is never claimed by mistake.
 function keepsNoTitleBar(rules, resourceClass, resourceName, regexMatch) {
     const cls = String(resourceClass || ""), name = String(resourceName || "");
@@ -185,7 +199,7 @@ function keepsNoTitleBar(rules, resourceClass, resourceName, regexMatch) {
         if (removesTitleBar(r)) {
             return true;
         }
-        if (m === true && onlyByClass(r) && namesNoBorder(r)) {
+        if (m === true && onlyByClass(r) && (namesNoBorder(r) || r.supportsPolicy)) {
             return false;
         }
     }
@@ -197,8 +211,8 @@ function keepsNoTitleBar(rules, resourceClass, resourceName, regexMatch) {
 // own. QtCore Settings drops KConfig's marks of an immutable file or group ([$i]), with which an
 // administrator's rule wins over the user's file; so a locked rule is never missed, and a user's
 // own change to a system rule may be (the window then stays as the policy left it).
-function filesKeepNoTitleBar(readers, resourceClass, resourceName, regexMatch) {
+function filesKeepNoTitleBar(readers, resourceClass, resourceName, regexMatch, version) {
     const views = [cascade(readers)].concat(readers.slice(1));
-    return views.some(read => keepsNoTitleBar(readRules(read), resourceClass, resourceName,
+    return views.some(read => keepsNoTitleBar(readRules(read, version), resourceClass, resourceName,
                                               regexMatch));
 }
