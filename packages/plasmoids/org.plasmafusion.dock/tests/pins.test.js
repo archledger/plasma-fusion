@@ -96,26 +96,48 @@ assert.deepStrictEqual(pinIndexes([]), []);
 const main = fs.readFileSync(path.join(__dirname, "..", "contents", "ui", "main.qml"), "utf8");
 const scan = main.match(/^    function (?:role|isMissingLauncher|rescan|sameList)\(.*?^    }/gms)
     .join("\n").replace(/: (?:int|var|bool|void)\b/g, "");
-const apps = ["kate", "kate", "", null, null];
-let reads = 0;
+const apps = ["", "kate", "kate", null, null];
+const urls = ["applications:missing.desktop", "applications:kate.desktop", "applications:kate.desktop", D, K];
+const launcherList = [urls[0], "preferred://browser", urls[2]];
+let reads = 0, visibleWrites = 0, pinnedWrites = 0;
+let visible = [], pinned = [];
 const context = {
     Pins: { pinIndexes, hiddenDuplicates, isRolePin },
     TaskManager: { AbstractTasksModel: { IsLauncher: 0, LauncherUrlWithoutIcon: 1, AppId: 2 } },
     tasksModel: {
-        count: apps.length, launcherList: ["preferred://browser", "applications:kate.desktop"],
-        makeModelIndex: i => i, launcherPosition: () => -1,
+        count: apps.length, launcherList,
+        makeModelIndex: i => i, launcherPosition: url => launcherList.indexOf(url),
         data(i, role) {
             ++reads;
-            return [apps[i] !== null, `applications:${i}.desktop`, apps[i]][role];
+            return [apps[i] !== null, urls[i], apps[i]][role];
         },
     },
     tablet: true, Plasmoid: { configuration: { tabletRecents: 1 } },
-    taskVisible: [], taskPinned: [], fallbacksApplied: true,
+    get taskVisible() { return visible; },
+    set taskVisible(value) { visible = value; ++visibleWrites; },
+    get taskPinned() { return pinned; },
+    set taskPinned(value) { pinned = value; ++pinnedWrites; },
+    fallbacksApplied: true,
     setTaskHover() {}, relayout() {}, publishTimer: { restart() {} },
 };
-vm.runInNewContext(scan + "\nrescan();", context);
-assert.deepStrictEqual([...context.taskVisible], [false, true, false, true, false]);
-assert.deepStrictEqual([...context.taskPinned], [true, true, true, false, false]);
-assert.ok(reads <= 13, `two roles per row plus AppId for three launchers, got ${reads} reads`);
+vm.runInNewContext(scan, context);
+function checkScan(expectedVisible, expectedPinned, writes) {
+    reads = 0;
+    context.rescan();
+    assert.deepStrictEqual([...visible], expectedVisible);
+    assert.deepStrictEqual([...pinned], expectedPinned);
+    assert.deepStrictEqual([visibleWrites, pinnedWrites], writes);
+    assert.ok(reads <= 13, `two roles per row plus AppId for three launchers, got ${reads} reads`);
+}
+
+const launchersOnly = [true, true, true, false, false];
+const bothWindows = [false, false, true, true, true];
+const withDolphin = [true, true, true, true, false];
+checkScan([false, false, true, true, false], launchersOnly, [1, 1]);
+context.Plasmoid.configuration.tabletRecents = 2;
+checkScan(bothWindows, launchersOnly, [2, 1]);
+launcherList.push(D);
+checkScan(bothWindows, withDolphin, [2, 2]);
+checkScan(bothWindows, withDolphin, [2, 2]);
 
 console.log("pins: all checks passed");
