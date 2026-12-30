@@ -87,6 +87,19 @@ Item {
     property var addedTiles: []
     property int writes: 0
     property string opened: ""
+    property int statusReads: 0
+    property Component statusProbe: Component {
+        QtObject {
+            property var execService
+            property bool active: false
+            property bool cameraBusy: false
+            property bool statusLoaded: true
+            property bool killSwitchActive: false
+            property bool cameraKilled: false
+            property string killSwitchMode: ""
+            function refreshCameraStatus() { ++root.statusReads; }
+        }
+    }
     // Tablet posture's sizes, as main.qml sets them on the palette.
     property bool tablet: false
     // Kirigami's transient touch input in laptop posture.
@@ -735,6 +748,33 @@ check(find("editDone").height() >= 44 and find("editReset").height() >= 44, "Don
 check(find("tile-wifi").height() > laptop_height, "the tiles keep their tablet height (64 px on the board, 60 on the laptop)")
 drag(find("edit-power"), centre(find("tile-wifi")), touch=True)
 check(shown()[0] == "power", "a touch drag with the tablet metrics moves Power mode first (%s)" % shown())
+
+# Count requests through the actual page and backend without invoking a camera helper.
+click(find("editDone"))
+loader = backend.findChild(QObject, "precallLoader")
+loader.setProperty("asynchronous", False)
+assert loader.setProperty("sourceComponent", root.property("statusProbe"))
+page.setProperty("tileConditions", dict(NO_COND, precall=True))
+root.setProperty("addedTiles", [])
+root.setProperty("hiddenTiles", [])
+backend.setProperty("page", "main")
+backend.setProperty("popupOpen", True)
+check(root.property("statusReads") == 0, "a hidden Pre-call tile makes no status request on opening")
+root.setProperty("addedTiles", ["precall"])
+check(root.property("statusReads") == 1, "adding Pre-call while open refreshes its status")
+backend.setProperty("popupOpen", False)
+backend.setProperty("popupOpen", True)
+check(root.property("statusReads") == 2, "a visible Pre-call tile refreshes on each opening")
+root.setProperty("hiddenTiles", ["precall"])
+backend.setProperty("popupOpen", False)
+backend.setProperty("popupOpen", True)
+check(root.property("statusReads") == 2, "explicitly hiding Pre-call suppresses the next tile check")
+backend.setProperty("popupOpen", False)
+backend.setProperty("page", "precall")
+backend.setProperty("popupOpen", True)
+check(root.property("statusReads") == 3, "a direct Pre-call opening checks status even with the tile hidden")
+backend.setProperty("popupOpen", False)
+QTest.qWait(200)
 
 view.close()
 print(f"Quick settings tile editing: {checks} checks, 0 failures")

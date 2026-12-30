@@ -2043,7 +2043,10 @@ by all the bars so its commands can finish after removal of the requesting bar.
   `plasma-pa`'s `VolumeMonitor` strictly while `PreCallPage` is visible) and detected PipeWire
   cameras (`kpipewire`). The camera preview **never auto-starts** on page open or hover: it sits
   inside an opt-in `Loader` gated by an explicit **Test camera** button and immediately resets and
-  unloads when the page closes or whenever the camera kill switch activates.
+  unloads when the page closes or whenever the camera kill switch activates. The main page asks
+  for camera status when the Pre-call tile is shown, including when added while the sheet is open.
+  A hidden tile adds no status command to ordinary openings. The initial service check, direct
+  Pre-call page and refresh before a shortcut toggle remain independent of tile visibility.
 - **Zero-root kill switch (`packages/privacy-killswitch/plasma-fusion-camera-kill`):** muting
   microphones remembers which sources were previously unmuted so disabling the switch restores only
   those microphones; disabling cameras writes an atomic `0600` WirePlumber 0.5 user drop-in at

@@ -1364,7 +1364,7 @@ Item {
         if (popupOpen) {
             keepAwake.refresh();
             presentation.refresh();
-            if (precallLoader.item) {
+            if (page === "precall" && precallLoader.item) {
                 precallLoader.item.refreshCameraStatus();
             }
         }

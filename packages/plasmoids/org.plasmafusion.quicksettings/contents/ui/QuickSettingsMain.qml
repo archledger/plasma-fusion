@@ -655,6 +655,13 @@ ColumnLayout {
     readonly property var hiddenTiles: Tiles.known(page.backend.hiddenTiles)
     readonly property var addedTiles: Tiles.known(page.backend.addedTiles)
     readonly property var shownTiles: Tiles.shown(tileOrder, hiddenTiles, tileConditions, addedTiles, defaultHiddenTiles)
+    // Opening an unrelated sheet should not launch the hidden tile's status helper.
+    readonly property bool precallShown: backend.popupOpen && backend.page === "main" && shownTiles.includes("precall")
+    onPrecallShownChanged: {
+        if (precallShown && backend.precall) {
+            backend.precall.refreshCameraStatus();
+        }
+    }
     // The edit mode's tray: hidden and default-hidden tiles that could show now.
     readonly property var trayTiles: Tiles.addable(tileOrder, hiddenTiles, tileConditions, addedTiles, defaultHiddenTiles)
 
