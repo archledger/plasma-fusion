@@ -130,6 +130,7 @@ function keys(w, names) {
 }
 var ps = panels();
 for (var i = 0; i < ps.length; ++i) {
+    if (!(ps[i].screen >= 0 && ps[i].screen < screenCount)) continue;
     out.push("panel " + ps[i].id + " screen " + ps[i].screen + " " + ps[i].location + " opacity=" + ps[i].opacity);
     var ws = ps[i].widgets();
     for (var j = 0; j < ws.length; ++j) {
@@ -247,6 +248,7 @@ popacity() {
   evaljs - <<JS
 var ps = panels(), v = "<none>";
 for (var i = 0; i < ps.length; ++i) {
+    if (!(ps[i].screen >= 0 && ps[i].screen < screenCount)) continue;
     var hit = "$1" === "top" ? ps[i].widgets("org.plasmafusion.appname").length > 0 : ps[i].widgets("org.plasmafusion.dock").length > 0;
     if (hit) { v = String(ps[i].opacity); break; }
 }

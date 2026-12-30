@@ -1421,6 +1421,12 @@ Suites:
   screen and clear of panels and each other, panel applets inside their panel, pop-ups on the
   right screen, the configuration's settings, core dumps. Touch-target dumps need a
   `debugDumpTargets` hook in the widgets (the owning lanes; M11 reports them as NOT RUN).
+  Plasma can retain a panel after unplug and crash when a script reads its view settings.
+  Matrix snapshots list detached panels under `plasma.disconnected` by ID and screen. M10L
+  still checks the remaining panel windows. M23 measures the second bar when its screen returns.
+  The icon upgrade check keeps detached widget and pin inventories without reading view settings.
+  Run `node --test tools/tests/matrix/panels.test.js` offline to exercise the matrix, KWin,
+  icon and settings readers with throwing getters for detached panels.
   Results on the HEAD 3e950d4 stage: M03 PASS (61 checks), M10L PASS, M11 PASS (targets not run);
   M09 and M14 FAIL (quick settings pushed off the top bar in portrait with a global menu, ADAPTIVE
   fix 4), M10 and M18 FAIL (no top bar on the second output, decision 8), M18 also opens the

@@ -29,7 +29,10 @@ PLOG=$OUT/plasmashell2.log
 dock_height() {
   evaljs - <<'JS'
 var ps = panels(), v = "<none>";
-for (var i = 0; i < ps.length; ++i) if (ps[i].widgets("org.plasmafusion.dock").length > 0) { v = String(ps[i].height); break; }
+for (var i = 0; i < ps.length; ++i) {
+    if (!(ps[i].screen >= 0 && ps[i].screen < screenCount)) continue;
+    if (ps[i].widgets("org.plasmafusion.dock").length > 0) { v = String(ps[i].height); break; }
+}
 print(v);
 JS
 }

@@ -27,7 +27,7 @@ import pfkwin  # noqa: E402
 OUT = os.environ.get("OUT") or ""
 
 LAYOUT_JS = r"""
-var out = {screens: [], panels: [], desktops: []};
+var out = {screens: [], panels: [], disconnected: [], desktops: []};
 for (var i = 0; i < screenCount; ++i) {
     var g = screenGeometry(i);
     out.screens.push({id: i, x: g.x, y: g.y, w: g.width, h: g.height});
@@ -39,6 +39,11 @@ function widgets(c) {
     });
 }
 panels().forEach(function (p) {
+    // Plasma can crash reading a detached panel's view configuration.
+    if (!(p.screen >= 0 && p.screen < screenCount)) {
+        out.disconnected.push({id: p.id, screen: p.screen});
+        return;
+    }
     out.panels.push({id: p.id, location: p.location, screen: p.screen, height: p.height, length: p.length,
                      offset: p.offset, floating: p.floating, hiding: p.hiding, lengthMode: p.lengthMode,
                      alignment: p.alignment, widgets: widgets(p)});
