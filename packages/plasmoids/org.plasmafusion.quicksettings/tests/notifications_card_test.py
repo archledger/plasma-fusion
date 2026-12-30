@@ -196,6 +196,21 @@ Item {
     function sheetRowCount() {
         return Array.from(listRows()).filter(item => item.isGroup !== undefined && item.visible && item.entry).length;
     }
+    function groupControls() {
+        const entries = Array.from(listRows()).filter(item => item.isGroup !== undefined && item.entry);
+        return JSON.stringify(["groupHeader", "groupFooter"].map(name =>
+            entries.filter(item => findIn(item, name) !== null).length));
+    }
+    function edges(which, summary) {
+        for (const entry of which === "centre" ? centreRows() : listRows()) {
+            if (entry.card && entry.card.entry.summary === summary) {
+                const stack = findIn(entry, "stackEdges");
+                const edges = stack.children.filter(item => item instanceof Rectangle);
+                return JSON.stringify([edges.length, edges.filter(item => item.visible).length]);
+            }
+        }
+        return "";
+    }
     // The row at the top of the Centre's view (what someone reading it sees first).
     function centreTopRow() {
         const view = centreView();
@@ -332,7 +347,7 @@ Item {
         }
         const at = button.mapToItem(null, 0, 0);
         return JSON.stringify({ visible: button.visible, x: at.x, y: at.y, width: button.width, height: button.height,
-                                text: String(button.text) });
+                                text: String(button.text), focused: button.activeFocus });
     }
     function findIn(item, name) {
         if (!item) {
@@ -377,9 +392,14 @@ Item {
 
 # File jobs can construct KJobWidgets dialogs, which require a QApplication.
 app = QApplication(sys.argv[:1])
+# KIO includes the application name in its length-limited Unix socket paths.
+app.setApplicationName("pf-cards")
 opened = Opened()
 QDesktopServices.setUrlHandler("file", opened, "open")
 view = QQuickView()
+centre_warnings = []
+view.engine().warnings.connect(lambda warnings: centre_warnings.extend(
+    e.toString() for e in warnings if e.url().fileName() == "NotificationCentreContent.qml"))
 context = Context()
 view.rootContext().setContextObject(context)
 tmp = Path(tempfile.mkdtemp(prefix="pf-notify-"))
@@ -697,6 +717,26 @@ try:
     click_at(footer)
     wait_for(lambda: len([r for r in js("rows") if r.startswith("Mail ")]) == 2, "Show Fewer did not collapse the group")
     check(True, "Show Fewer collapses it again")
+    check(js("edges", "sheet", "Mail 3") == [0, 0], "the sheet creates no tablet stack edges")
+    root.setProperty("centreOn", True)
+    wait_for(lambda: root.centreLoaded() and js("edges", "centre", "Mail 3") == [2, 2],
+             "the collapsed group in the Centre needs two visible stack edges")
+    check(not centre_warnings, f"opening the Centre on creation has no QML warnings: {centre_warnings}")
+    root.setProperty("centreOn", False)
+    focus("Mail 4")
+    QTest.keyClick(view, Qt.Key_Backtab, Qt.ShiftModifier)
+    check(QMetaObject.invokeMethod(root, "groupFocused", Q_RETURN_ARG("QVariant"), Q_ARG("QVariant", "Other test"),
+                                   Q_ARG("QVariant", "groupClose")), "Backtab from the first card reaches Close Group")
+    for summary, expected in (("Mail 3", "Show Fewer"), ("Mail 1", "Show 2 More")):
+        focus(summary)
+        for _ in range(5):
+            QTest.keyClick(view, Qt.Key_Tab)
+            if js("footerOf", "Other test")["focused"]:
+                break
+        check(js("footerOf", "Other test")["focused"], f"Tab from {summary} reaches the group footer")
+        QTest.keyClick(view, Qt.Key_Return)
+        wait_for(lambda: (js("footerOf", "Other test") or {}).get("text") == expected,
+                 f"keyboard toggle did not reach {expected}")
     click_at(js("groupInfo", "Other test", "groupClose"))
     wait_for(lambda: not any(r.startswith("Mail ") or r == "group:Other test" for r in js("rows")),
              "Close Group left notifications")
@@ -898,6 +938,8 @@ try:
     QTest.qWait(300)
     check(root.sheetRowCount() == 25, "of 61 rows (a header and 60 unread notifications) the sheet makes 25 (%d)"
           % root.sheetRowCount())
+    controls = js("groupControls")
+    check(controls == [1, 0], f"only one group header and no hidden footer on the first page ({controls})")
     check(lst.property("rowLimit") == 25 and rows_settle(lambda r: r[:2], ["group:Notify test", "Long history 60"])
           and info("Long history 37") is not None and info("Long history 36") is None,
           "the rows made are the history's first ones (%r)" % js("rows")[:3])

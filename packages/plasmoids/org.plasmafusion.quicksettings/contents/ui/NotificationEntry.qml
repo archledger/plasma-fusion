@@ -60,55 +60,58 @@ ColumnLayout {
     spacing: metrics.px(8)
 
     // ---- An app's group header.
-    RowLayout {
-        objectName: "groupHeader"
-        Layout.fillWidth: true
-        Layout.leftMargin: row.metrics.px(6)
-        Layout.preferredHeight: row.pal.touch ? 44 : row.metrics.px(26)
-        visible: row.isGroup
-        spacing: row.metrics.px(8)
-
-        Kirigami.Icon {
-            Layout.preferredWidth: row.metrics.px(20)
-            Layout.preferredHeight: row.metrics.px(20)
-            source: row.entry?.applicationIconName || "preferences-desktop-notification-bell"
-        }
-        FText {
-            objectName: "groupName"
+    // Keep the layout as a direct child: a Loader rounds up its fractional height.
+    Repeater {
+        model: row.isGroup ? 1 : 0
+        delegate: RowLayout {
+            objectName: "groupHeader"
             Layout.fillWidth: true
-            pal: row.pal
-            metrics: row.metrics
-            text: (row.entry?.applicationName || "") + (row.entry?.originName ? " · " + row.entry.originName : "")
-            px: 12.5
-            font.weight: Font.ExtraBold
-            Accessible.role: Accessible.Heading
-        }
-        IconButton {
-            objectName: "groupConfigure"
-            visible: !!row.entry?.configurable
-            pal: row.pal
-            size: row.pal.touch ? 32 : 22
-            iconSize: row.pal.touch ? 14 : 12
-            fill: "transparent"
-            iconPath: Icons.settingsSmall
-            text: row.entry?.configureActionLabel || i18nc("@action:button notification settings of an app", "Configure")
-            Accessible.description: row.entry?.applicationName || ""
-            onClicked: {
-                row.notif.configure(row.index);
-                row.done();
+            Layout.leftMargin: row.metrics.px(6)
+            Layout.preferredHeight: row.pal.touch ? 44 : row.metrics.px(26)
+            spacing: row.metrics.px(8)
+
+            Kirigami.Icon {
+                Layout.preferredWidth: row.metrics.px(20)
+                Layout.preferredHeight: row.metrics.px(20)
+                source: row.entry?.applicationIconName || "preferences-desktop-notification-bell"
             }
-        }
-        IconButton {
-            objectName: "groupClose"
-            visible: row.entry?.closable !== false
-            pal: row.pal
-            size: row.pal.touch ? 32 : 22
-            iconSize: row.pal.touch ? 14 : 12
-            fill: "transparent"
-            iconPath: Icons.close
-            text: i18nc("@action:button close all notifications of an app", "Close Group")
-            Accessible.description: row.entry?.applicationName || ""
-            onClicked: row.notif.close(row.index)
+            FText {
+                objectName: "groupName"
+                Layout.fillWidth: true
+                pal: row.pal
+                metrics: row.metrics
+                text: (row.entry?.applicationName || "") + (row.entry?.originName ? " · " + row.entry.originName : "")
+                px: 12.5
+                font.weight: Font.ExtraBold
+                Accessible.role: Accessible.Heading
+            }
+            IconButton {
+                objectName: "groupConfigure"
+                visible: !!row.entry?.configurable
+                pal: row.pal
+                size: row.pal.touch ? 32 : 22
+                iconSize: row.pal.touch ? 14 : 12
+                fill: "transparent"
+                iconPath: Icons.settingsSmall
+                text: row.entry?.configureActionLabel || i18nc("@action:button notification settings of an app", "Configure")
+                Accessible.description: row.entry?.applicationName || ""
+                onClicked: {
+                    row.notif.configure(row.index);
+                    row.done();
+                }
+            }
+            IconButton {
+                objectName: "groupClose"
+                visible: row.entry?.closable !== false
+                pal: row.pal
+                size: row.pal.touch ? 32 : 22
+                iconSize: row.pal.touch ? 14 : 12
+                fill: "transparent"
+                iconPath: Icons.close
+                text: i18nc("@action:button close all notifications of an app", "Close Group")
+                Accessible.description: row.entry?.applicationName || ""
+                onClicked: row.notif.close(row.index)
+            }
         }
     }
 
@@ -173,7 +176,7 @@ ColumnLayout {
         Layout.topMargin: -row.spacing - 12
         visible: row.stackEdges && row.footer.shown && row.footer.more > 0
         Repeater {
-            model: 2
+            model: row.stackEdges ? 2 : 0
             delegate: Rectangle {
                 required property int index
                 x: 12 * (index + 1)
@@ -190,17 +193,20 @@ ColumnLayout {
         }
     }
 
-    TextButton {
-        objectName: "groupFooter"
+    Loader {
         Layout.alignment: Qt.AlignHCenter
-        visible: row.footer.shown
-        pal: row.pal
-        metrics: row.metrics
-        implicitHeight: row.pal.touch ? 44 : row.metrics.px(28)
-        radius: height / 2
-        fontSize: 12.5
-        text: row.footer.more > 0 ? i18nc("Expand to show n more notifications", "Show %1 More", row.footer.more)
-                                  : i18nc("@action:button collapse an app's notifications", "Show Fewer")
-        onClicked: row.notif.setGroupExpanded(row.index, !row.entry?.isGroupExpanded)
+        active: row.footer.shown
+        visible: active
+        sourceComponent: TextButton {
+            objectName: "groupFooter"
+            pal: row.pal
+            metrics: row.metrics
+            implicitHeight: row.pal.touch ? 44 : row.metrics.px(28)
+            radius: height / 2
+            fontSize: 12.5
+            text: row.footer.more > 0 ? i18nc("Expand to show n more notifications", "Show %1 More", row.footer.more)
+                                      : i18nc("@action:button collapse an app's notifications", "Show Fewer")
+            onClicked: row.notif.setGroupExpanded(row.index, !row.entry?.isGroupExpanded)
+        }
     }
 }

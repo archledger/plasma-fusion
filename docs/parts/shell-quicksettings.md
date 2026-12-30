@@ -1607,7 +1607,10 @@ row (the button may go). After the change, the same measurement: 215 ms and 22-2
 notifications, 251 ms and 23-27 ms with 300. The tablet Notification Centre is unchanged (its
 ListView makes only the rows it shows).
 
-The sheet keeps its first page ready while closed. Plain messages create no preview strip,
+When the tablet Centre is created already open, it starts its reveal once the motion settings
+are available. The sheet keeps its first page ready while closed. Only group headers create the app heading,
+Configure and Close Group controls. The expand or collapse button is built only on a row
+that shows it, and only the tablet Centre creates stack edges. Plain messages create no preview strip,
 transfer controls, action row or reply editor. If an update withdraws Reply, the card closes
 the editor and keeps the draft in case the action returns. On each arrival, the **Show N More
 Notifications** count stops at 25 notifications, skipping group headers. Only the last card

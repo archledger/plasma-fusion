@@ -81,7 +81,12 @@ FocusScope {
         interval: 5000
         onTriggered: centre.commitClear()
     }
+    // The loader can set shown before it supplies the motion tokens.
+    property bool initialized: false
     onShownChanged: {
+        if (!initialized) {
+            return;
+        }
         if (!shown) {
             commitClear();
             collapsed();
@@ -91,6 +96,7 @@ FocusScope {
         animateTo(shown ? 1 : 0);
     }
     Component.onCompleted: {
+        initialized = true;
         if (shown) {
             animateTo(1);
         }
