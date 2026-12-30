@@ -15,10 +15,14 @@ pass() { echo "PASS $*" >>"$CHK"; }
 fail() { echo "FAIL $*" >>"$CHK"; }
 info() { echo "INFO $*" >>"$CHK"; }
 outputs() { kscreen-doctor -o 2>/dev/null | sed 's/\x1b\[[0-9;]*m//g' | awk '/^Output:/{print $3, $4, $5, $6}'; }
-bars() { # prints "screen:location:height ..." for every panel
+bars() { # prints "screen:location:height:widgets" for every attached panel
   evaljs - <<'JS' | tr '\n' ' '
 var ps = panels(), out = [];
-for (var i = 0; i < ps.length; ++i) { out.push(ps[i].screen + ":" + ps[i].location + ":" + ps[i].height + ":" + ps[i].widgetIds.length); }
+for (var i = 0; i < ps.length; ++i) {
+    var p = ps[i];
+    if (!(p.screen >= 0 && p.screen < screenCount)) continue;
+    out.push(p.screen + ":" + p.location + ":" + p.height + ":" + p.widgetIds.length);
+}
 print("screens " + screenCount + " panels " + out.join(" "));
 JS
 }
@@ -45,7 +49,7 @@ info "after enabling $O2: $(tr '\n' ';' <"$OUT/outputs-2.txt")"
 B1=$(bars); info "two outputs: $B1"
 shot m23-1-two-outputs
 grep -a 'plasmafusion-snap:' "$KLOG" | tail -4 >>"$CHK"
-python3 - "$B0" "$B1" >>"$CHK" <<'PY'
+python3 - "$B0" "$B1" >>"$CHK" <<'PY' || fail "M23: unreadable initial panel snapshots"
 import sys
 def tops(s):
     return sorted(p.split(":")[0] for p in s.split("panels", 1)[1].split() if p.split(":")[1] == "top")
@@ -60,10 +64,13 @@ B2=$(bars); info "second output off again: $B2"
 kscreen-doctor "output.$O2.enable" >>"$OUT/kscreen-doctor.log" 2>&1
 sleep 8
 B3=$(bars); info "second output on again: $B3"
-python3 - "$B3" >>"$CHK" <<'PY'
+python3 - "$B2" "$B3" >>"$CHK" <<'PY' || fail "M23: unreadable repeat panel snapshots"
 import sys
-t = [p for p in sys.argv[1].split("panels", 1)[1].split() if p.split(":")[1] == "top"]
-print(("PASS" if len(t) == 2 else "FAIL") + f" M23: still one top bar per screen after a second hot-plug: {t}")
+def tops(s):
+    return sorted(p.split(":")[0] for p in s.split("panels", 1)[1].split() if p.split(":")[1] == "top")
+a, b = tops(sys.argv[1]), tops(sys.argv[2])
+print(("PASS" if a == ["0"] else "FAIL") + f" M23: one top bar after unplug: {a}")
+print(("PASS" if b == ["0", "1"] else "FAIL") + f" M23: still one top bar per screen after a second hot-plug: {b}")
 PY
 shot m23-2-again
 grep -a 'plasmafusion-snap:' "$KLOG" | tail -3 >>"$CHK"

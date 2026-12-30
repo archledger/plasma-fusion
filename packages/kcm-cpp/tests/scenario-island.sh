@@ -41,7 +41,10 @@ FAKES=()
 top_hiding() {
   evaljs - <<'JS'
 var ps = panels(), v = "<none>";
-for (var i = 0; i < ps.length; ++i) if (ps[i].widgets("org.plasmafusion.appname").length > 0) { v = String(ps[i].hiding); break; }
+for (var i = 0; i < ps.length; ++i) {
+    if (!(ps[i].screen >= 0 && ps[i].screen < screenCount)) continue;
+    if (ps[i].widgets("org.plasmafusion.appname").length > 0) { v = String(ps[i].hiding); break; }
+}
 print(v);
 JS
 }

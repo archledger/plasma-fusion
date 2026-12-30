@@ -76,8 +76,10 @@ for (var p = 0; p < ps.length; ++p) {
             pins = String(pw[q].readConfig("launchers", ""));
         }
     }
-    out.panels.push({id: ps[p].id, location: ps[p].location, hiding: ps[p].hiding, height: ps[p].height,
-                     screen: ps[p].screen, floating: ps[p].floating, widgets: types, pins: pins});
+    var on = ps[p].screen >= 0 && ps[p].screen < screenCount;
+    out.panels.push({id: ps[p].id, location: ps[p].location, screen: ps[p].screen,
+                     hiding: on ? ps[p].hiding : null, height: on ? ps[p].height : null,
+                     floating: on ? ps[p].floating : null, widgets: types, pins: pins});
 }
 print(JSON.stringify(out));
 """
