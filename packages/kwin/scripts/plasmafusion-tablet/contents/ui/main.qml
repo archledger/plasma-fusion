@@ -512,7 +512,7 @@ Item {
             }
         }
         return Rules.filesKeepNoTitleBar(readers, w.resourceClass, w.resourceName,
-                                         (p, t) => ruleRegex.matches(p, t));
+                                         (p, t) => ruleRegex.matches(p, t), Qt.application.version);
     }
     // A rule's regular expression matched as KWin does (RuleRegex.qml: by QRegularExpression).
     RuleRegex {

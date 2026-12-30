@@ -56,7 +56,17 @@ def main():
         cfg_dir = os.path.join(tmp, "config")
         os.makedirs(cfg_dir, exist_ok=True)
         os.environ["XDG_CONFIG_HOME"] = cfg_dir
-        os.environ["XDG_CONFIG_DIRS"] = cfg_dir
+        defaults = os.path.join(cfg_dir, "kdedefaults")
+        os.makedirs(defaults)
+        os.environ["XDG_CONFIG_DIRS"] = defaults
+        with open(os.path.join(defaults, "kwinrulesrc"), "w") as rules:
+            rules.write("[General]\nOrder=8\n[8][$i]\nwmclass=kcalc\nwmclassmatch=2\n"
+                        "decorationpolicy=none\ndecorationpolicyrule=3\n")
+        with open(os.path.join(cfg_dir, "kwinrulesrc"), "w") as rules:
+            rules.write("[General]\nOrder=6,7,8\n[8]\ndecorationpolicyrule=1\n")
+            for group, policy in [(6, "server"), (7, "none")]:
+                rules.write(f"[{group}]\nwmclass=filelight\nwmclassmatch=2\n"
+                            f"decorationpolicy={policy}\ndecorationpolicyrule=3\n")
 
         if len(sys.argv) > 1:
             script_dir = os.path.abspath(sys.argv[1])
@@ -71,6 +81,7 @@ def main():
 
         qInstallMessageHandler(keep_message)
         app = QGuiApplication(sys.argv[:1])
+        app.setApplicationVersion("6.8.4")
         engine = QQmlEngine()
         engine.addImportPath(os.path.join(here, "stubs"))
         i18n = I18n()

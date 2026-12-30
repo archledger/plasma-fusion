@@ -50,7 +50,7 @@ kwriteconfig6 --file plasmafusionrc --group Tablet --key GestureCardShown true
 kwriteconfig6 --file plasmafusionrc --group Tablet --key GestureCardVersion 99
 # The no-title-bar rules, the user's whatever the posture does:
 # - KCalc "apply initially" (Rules::Apply, substring), from the system's configuration, its group
-#   locked ([$i]): the user's file turning it off (noborderrule 1) does not count for KWin;
+#   locked ([$i]): the user's "don't affect" (type 1) does not count for KWin;
 # - KCharSelect forced (Rules::Force, exact), the user's own;
 # - Konsole "apply initially", but off (Enabled=false): KWin skips it;
 # - Ark "apply initially", a regular expression with PCRE's \A and \z;
@@ -60,7 +60,22 @@ kwriteconfig6 --file plasmafusionrc --group Tablet --key GestureCardVersion 99
 # The user's file lists them all, as the KCM writes it when rules are added beside a system-wide
 # one (KConfig saves only the keys that differ from the system's).
 mkdir -p "$HOME/.config/kdedefaults"
-cat >"$HOME/.config/kdedefaults/kwinrulesrc" <<'RULES'
+# KWin cannot migrate the locked group in place. Seed both files in its native format.
+version=$(kwin_wayland --version)
+[[ $version =~ ([0-9]+)\.([0-9]+)\.([0-9]+) ]] || { fail "unknown KWin: $version"; exit 1; }
+rule_key=noborderrule
+if (( BASH_REMATCH[1] > 6 || BASH_REMATCH[2] > 7 || (BASH_REMATCH[2] == 7 && BASH_REMATCH[3] >= 90) )); then
+  rule_key=decorationpolicyrule
+fi
+fixture() {
+  if [ "$rule_key" = decorationpolicyrule ]; then
+    sed -e '/^count=/d' -e 's/^rules=/Order=/' -e 's/^noborderrule=/decorationpolicyrule=/' \
+        -e 's/^noborder=true$/decorationpolicy=none/' -e 's/^noborder=false$/decorationpolicy=server/'
+  else
+    cat
+  fi
+}
+fixture >"$HOME/.config/kdedefaults/kwinrulesrc" <<'RULES'
 [1][$i]
 Description=Test: no title bar for kcalc (system-wide, locked)
 noborder=true
@@ -74,7 +89,7 @@ rules=1
 RULES
 # The user's file by hand: KConfig refuses to write into the locked group (kwriteconfig6 rc 2), and
 # reads the locked values whatever the user's file says. Backslashes as KConfig writes them.
-cat >"$HOME/.config/kwinrulesrc" <<'RULES'
+fixture >"$HOME/.config/kwinrulesrc" <<'RULES'
 [1]
 noborderrule=1
 
@@ -125,13 +140,24 @@ wmclassmatch=2
 count=7
 rules=1,2,3,4,5,6,7
 RULES
+if [ "$(kreadconfig6 --file kwinrulesrc --group 1 --key "$rule_key")" = 3 ]; then
+  pass "KConfig reads the locked KCalc $rule_key over the user override"
+else
+  fail "KConfig did not read the locked KCalc $rule_key"
+fi
+RULE_FILES=("$HOME/.config/kwinrulesrc" "$HOME/.config/kdedefaults/kwinrulesrc")
+rules_sum() { sha256sum "${RULE_FILES[@]}" | cut -d' ' -f1 | tr '\n' ' '; }
+snapshot() {
+  cp "${RULE_FILES[0]}" "$OUT/rules-$1"
+  cp "${RULE_FILES[1]}" "$OUT/system-$1"
+}
+snapshot fixture
 pfv_restart_shell 12
 qdbus org.kde.KWin /KWin reconfigure; sleep 3
+snapshot reconfigure
 # The script only reads the rules: neither file changes from here to the end, and none gains a key
 # (a Settings object writes the properties declared on it into its file). It is loaded again now
 # that the files exist (it opens them as it starts), as the setup's snap_script_reload does.
-RULE_FILES=("$HOME/.config/kwinrulesrc" "$HOME/.config/kdedefaults/kwinrulesrc")
-rules_sum() { sha256sum "${RULE_FILES[@]}" | cut -d' ' -f1 | tr '\n' ' '; }
 RULES_SUM=$(rules_sum)
 qdbus org.kde.KWin /Scripting org.kde.kwin.Scripting.unloadScript plasmafusion-tablet >/dev/null
 for _ in $(seq 1 20); do
@@ -167,7 +193,9 @@ sleep 4
 on okular "w.noBorder = true;"
 sleep 0.5
 info "okular on the laptop, borderless by the user: $(state okular)"
+snapshot laptop
 pfv_tablet on; sleep 8
+snapshot tablet
 
 # Every window opened in tablet posture.
 for app in dolphin kwrite konsole kcalc kcharselect ark gwenview filelight; do
@@ -198,6 +226,7 @@ for app in kcalc kcharselect ark; do
 done
 
 pfv_tablet off; sleep 6
+snapshot leave
 shot tb-laptop
 grep -a 'plasmafusion-tablet: leave' "$KLOG" | tail -n 1 >>"$CHK" || true
 for app in dolphin kwrite konsole; do

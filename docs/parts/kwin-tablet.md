@@ -488,11 +488,16 @@ them keeps without a title bar stays the user's (`Rules.js`):
   the window without a title bar when it sets `noborder` with a rule type that sets it, 2 to 6 (a
   KConfig Bool: anything but false, no, off or 0), or, without `noborder`, one of 6.8's decoration
   policies without a title bar, `none` and `shadow` ("Only shadow"; KConfig's enum takes the value
-  in any case or the number, 0 and 3; 6.8 migrates `noborder` over the policy). A rule this
-  cannot be sure of decides only when it removes the bar, and one that keeps the bar is passed
-  over in case it does not apply: a rule with conditions other than the class (window types, role,
-  title, machine, tag, having a parent), a pattern the matcher cannot read, or only 6.8's policy
-  (which 6.7.5 does not read).
+  in any case or the number, 0 and 3; 6.8 migrates `noborder` over the policy). For unreadable
+  patterns and conditions beyond the class (types, role, title, machine, tag, having a parent),
+  a rule counts only if it removes the bar.
+- **Version:** `Qt.application.version` identifies the running KWin. [6.7.5](https://invent.kde.org/plasma/kwin/-/blob/v6.7.5/src/rules.cpp)
+  reads the `rules` list and ignores policy-only rules in either direction. In 6.8, including
+  the 6.7.90 beta, KWin migrates a nonempty `rules` list over `Order`. The script follows that
+  list until migration clears it, then uses `Order`. For a definite class match, `server` stops
+  a later `none`, so Filelight gets its bar back. If the version is unavailable, the script
+  prefers a populated `Order` and uses it to identify the new format. Without either
+  signal, a policy-only rule can preserve a missing bar but cannot override a later hide rule.
 - **Which windows:** the class matched as KWin's `Rules::matchWMClass` does (6.7.5 and 6.8.0:
   exact and substring matching too are case-sensitive). A regular expression is matched by
   QRegularExpression, as KWin matches it (`RuleRegex.qml`). Qt 6.11's JavaScript reads some PCRE
@@ -523,8 +528,8 @@ Tests:
   - the rule types that set the property and those that do not; rules that are off; KConfig's
     Bool; 6.8's decoration policies by value and by number;
   - KWin's precedence: the first matching rule that names the title bar decides (also "don't
-    affect"), in the list's order; a rule with other conditions, an unread pattern or only the
-    policy passed over when it keeps the bar;
+    affect"), in the list's order; Filelight in both orders, a disabled or conditional first
+    rule, mixed lists and a 6.7 downgrade;
   - class matching: unimportant, exact and substring (case-sensitive), the complete class; a
     regular expression handed to the matcher with the class, its true and false kept, undefined
     and no matcher taken as applying; leading `(?i)` and `(?m)` as flags.
@@ -537,7 +542,8 @@ Tests:
   test stubs and verifies `enter()` -> `leave()` preserves `noBorder === true` on CSD windows
   (maximized, re-maximized, un-minimized, opened floating or maximized, tiled, and CSD dialogs)
   while restoring `noBorder = false` on SSD windows and SSD maximized transient/modal/skip-taskbar
-  dialogs whose title bar `borderlessMaximizedWindows` hid. Scenario 10 also checks placement when
+  dialogs whose title bar `borderlessMaximizedWindows` hid. Temporary 6.8 user and system files
+  cover Filelight and locked KCalc through `leave()`. Scenario 10 also checks placement when
   the laptop work area updates after the top bar shrinks.
 - `tests/vsession/scenario-tablet-titlebars.sh` (private session on the ThinkPad, 1440 x 900, KWin
   6.7.5; 2026-10-19, tb-9: all 19 checks pass, scenario rc 0):
@@ -570,7 +576,15 @@ Tests:
 - **Regression:** `scenario-kwin2-a.sh` passes all 31 checks (k2a-4, and k2a-11 with this version)
   and `scenario-fullscreen-off.sh` all 13 (fo-7, fo-10).
 
-Not tested in a session: 6.8's decoration policies (the ThinkPad runs 6.7.5; node only).
+The 6.8.4 ThinkPad run with the legacy fixture lost KCalc's group from `Order` during laptop
+use. The files were stable through the posture changes. [RuleBookSettings](https://invent.kde.org/plasma/kwin/-/blob/v6.8.4/src/rulebooksettings.cpp#L75-133)
+can save a migration while loading; the locked system group still contained only `noborder`
+keys. The scenario now seeds each version's native format, checks that KConfig reads the locked
+rule over the user's override, and saves both files at setup, reconfigure, laptop, tablet and
+leave. The checksum check still starts before script reload. In a private KWin 6.8.4 session
+on the ThinkPad, all 20 checks passed. Filelight regained its title bar, KCalc kept its locked
+rule and both files matched the originals at every snapshot. The revised 6.7 fixture still
+needs a session run. The offscreen test exercises the script with stand-in windows.
 
 ## Split at a third, a half, two thirds (2026-10-19)
 
