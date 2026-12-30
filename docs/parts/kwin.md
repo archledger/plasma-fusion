@@ -843,6 +843,11 @@ Left/Right/Up/Down` require `applyWorkspaceLayout`:
 
 ### Stabilization invariants
 
+- **Native quick tiles:** Switching the workspace to Floating leaves a manually snapped
+  window on its native tile. KWin refuses a whole restore batch if any target is still
+  tiled. Exclude the snapped window from the batch, including from saved floating frames.
+  Keep its old position available if it rejoins before the switch. After the switch succeeds,
+  KWin owns the snapped window's restore and a later layout starts from its new position.
 - **Minimize & exclude reflow:** Minimizing a tiled window (`minimizedChanged`) immediately detaches
   it from the active workspace view while preserving its original floating baseline in
   `workspaceFloatingBaselines`, reflowing peers to 100% coverage and keeping minimized windows out

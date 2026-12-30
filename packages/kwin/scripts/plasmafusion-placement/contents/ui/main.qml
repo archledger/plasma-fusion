@@ -5396,7 +5396,7 @@ Item {
                 if (view?.windows) {
                     for (const id in view.windows) {
                         const member = view.windows[id];
-                        if (!Tiling.alive(member.window)) {
+                        if (!Tiling.alive(member.window) || member.window.tile) {
                             continue;
                         }
                         restoreWindows[id] = { window: member.window, floating: cloneRect(member.floating) };
@@ -5405,8 +5405,9 @@ Item {
                 }
                 for (const id of Object.keys(workspaceFloatingBaselines)) {
                     const baseline = workspaceFloatingBaselines[id];
+                    // KWin rejects the entire restore if a target has a native tile.
                     if (!workspaceBaselineMatches(baseline, desktopId, activity)
-                            || baseline.window.output !== output || restoreWindows[id]) {
+                            || baseline.window.output !== output || baseline.window.tile || restoreWindows[id]) {
                         continue;
                     }
                     savedBaselines[id] = {
@@ -5855,6 +5856,15 @@ Item {
                     }
                 }
                 if (request.mode === "floating") {
+                    // Retain the old float if the user unsnaps before leaving the layout, or
+                    // another output refuses the switch. After success KWin owns that restore.
+                    for (const id of Object.keys(workspaceFloatingBaselines)) {
+                        const saved = workspaceFloatingBaselines[id];
+                        if (workspaceBaselineMatches(saved, desktopId, request.activity)
+                                && saved.window.tile) {
+                            delete workspaceFloatingBaselines[id];
+                        }
+                    }
                     for (const key in manualTiles) {
                         if (manualTiles[key] === desktopId) {
                             delete manualTiles[key];
