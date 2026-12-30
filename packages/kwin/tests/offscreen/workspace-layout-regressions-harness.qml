@@ -323,6 +323,10 @@ Item {
                 return 3; // Busy
             }
             const ws = KWinStubs.Workspace;
+            // The native controller rejects the entire batch if one target has a tile.
+            if (cells.some(cell => ws.windows.find(w => w.internalId === cell.id)?.tile)) {
+                return 7;
+            }
             if (!restoring) {
                 for (let i = 0; i < cells.length; ++i) {
                     const cell = cells[i];
@@ -1217,6 +1221,33 @@ Item {
             clients.forEach(closeWin);
             ws.screens = [out1];
         }
+
+        // A native quick tile stays under KWin's control across workspace layout changes.
+        const originals = [...floats, Qt.rect(520, 370, 420, 350)];
+        const snappedGroup = originals.map((rect, i) =>
+            addWin("snap-" + i, "org.example.snap" + i, rect, d1, out1));
+        const snapped = snappedGroup[2];
+        focusWin(snappedGroup[0]);
+        scUseDw.activated();
+        focusWin(snapped);
+        snapped.tile = { quick: true };
+        const half = Qt.rect(0, 34, 720, 866);
+        snapped.frameGeometry = half;
+        scUseMs.activated();
+        expect(script.desktopLayout("desk-1") === "master-stack", "Switch layout beside a native tile");
+        scTileWs.activated();
+        expect(script.desktopLayout("desk-1") === "floating", "A quick tile cannot block Floating");
+        snappedGroup.forEach((w, i) => {
+            expect(sameRect(w.frameGeometry, w === snapped ? half : originals[i]),
+                "Floating beside a quick tile: client " + i + " got " + w.frameGeometry);
+        });
+        snapped.tile = null;
+        const moved = Qt.rect(210, 80, 470, 420);
+        snapped.frameGeometry = moved;
+        scUseMs.activated();
+        scTileWs.activated();
+        expect(sameRect(snapped.frameGeometry, moved), "Retiling honors the new manual position");
+        snappedGroup.forEach(closeWin);
 
         // =====================================================================
         // BE-16: Third-snap external frameGeometry write detaches from workspaceDwindleViews cleanly
