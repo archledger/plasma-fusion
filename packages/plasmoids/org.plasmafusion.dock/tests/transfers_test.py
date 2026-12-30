@@ -200,10 +200,33 @@ Item {
     onGrowthChanged: tile.grow = growth
     function zoomState() {
         return JSON.stringify([tile, countTile].map(t => {
-            const loader = t.iconItem.children.find(c => c instanceof Loader);
+            const loader = t.iconItem.children.find(c => c instanceof Loader && c.asynchronous);
             return !loader.active ? "idle" : !loader.item ? "loading"
                 : loader.item.visible ? "visible" : "cached";
         }));
+    }
+    function hasSingleIcon() {
+        return tile.iconItem.children.some(c => c instanceof FusionIconTile && c.visible
+            || c instanceof Loader && c.item instanceof FusionIconTile && c.item.visible);
+    }
+    property string partner: ""
+    onPartnerChanged: tile.pair = !partner ? null : {
+        label: "Files and " + partner,
+        left: { source: "system-file-manager", iconName: "dolphin", missing: false },
+        right: { source: "utilities-terminal", iconName: partner, missing: partner === "gone" }
+    }
+    function pairState() {
+        function findPair(item) {
+            if (item instanceof FusionPairTile) return item;
+            for (const child of item.children) {
+                const result = findPair(child);
+                if (result) return result;
+            }
+            return null;
+        }
+        const pair = findPair(tile.iconItem);
+        return JSON.stringify(pair ? [pair.visible, pair.leftIconName, pair.rightIconName,
+                                     pair.rightMissing, pair.width === tile.iconItem.width] : []);
     }
     // The upright tile: its box, its icon's box, and its marks' boxes in the tile.
     function edgeState() {
@@ -326,6 +349,17 @@ try:
     def zoom_state():
         return json.loads(QMetaObject.invokeMethod(item, "zoomState", Q_RETURN_ARG("QVariant")))
 
+    def pair_state():
+        return json.loads(QMetaObject.invokeMethod(item, "pairState", Q_RETURN_ARG("QVariant")))
+
+    check(pair_state() == [], "a single task has no hidden pair of app icons")
+    item.setProperty("partner", "konsole")
+    check(pair_state() == [True, "dolphin", "konsole", False, True], "a pair is ready at the task size immediately")
+    item.setProperty("partner", "gone")
+    check(pair_state() == [True, "dolphin", "gone", True, True], "a reused pair follows the missing partner")
+    item.setProperty("partner", "")
+    check(pair_state() == [], "reusing the row for a single task releases the pair")
+
     check(zoom_state() == ["idle", "idle"], "no large tiles at rest")
     item.setProperty("growth", 14)
     check(zoom_state()[0] != "idle", "growth starts loading the large tile")
@@ -334,6 +368,12 @@ try:
     check(zoom_state() == ["cached", "idle"], "only the previously grown tile stays cached")
     item.setProperty("growth", 6)
     check(zoom_state() == ["visible", "idle"], "a second hover reuses the large tile immediately")
+    item.setProperty("partner", "konsole")
+    check(pair_state()[0] and zoom_state()[0] == "idle", "a pair replaces the magnified icon")
+    item.setProperty("partner", "")
+    check(QMetaObject.invokeMethod(item, "hasSingleIcon", Q_RETURN_ARG("QVariant")),
+          "the single icon is visible while its large tile reloads")
+    wait_for(lambda: zoom_state() == ["visible", "idle"], "the magnified icon returns after a pair")
     item.setProperty("growth", 0)
 
     def progress():

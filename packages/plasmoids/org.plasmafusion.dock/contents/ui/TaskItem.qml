@@ -261,18 +261,6 @@ Item {
             iconName: task.iconName
             visible: !task.pair && (!zoomLoader.item || task.grow <= 0.5)
         }
-        FusionPairTile {
-            visible: !!task.pair
-            anchors.fill: parent
-            size: iconBox.width
-            leftSource: task.pair ? task.pair.left.source : ""
-            leftIconName: task.pair ? task.pair.left.iconName : ""
-            leftMissing: !!task.pair && task.pair.left.missing
-            rightSource: task.pair ? task.pair.right.source : ""
-            rightIconName: task.pair ? task.pair.right.iconName : ""
-            rightMissing: !!task.pair && task.pair.right.missing
-        }
-
         Loader {
             id: zoomLoader
             active: task.zoomReady && task.zoomSize > task.iconSize && !task.pair
@@ -286,6 +274,21 @@ Item {
                 source: task.model.decoration
                 iconName: task.iconName
                 visible: task.grow > 0.5
+            }
+        }
+
+        // A pair has two more icon tiles, each with its own theme lookups.
+        Loader {
+            active: !!task.pair
+            anchors.fill: parent
+            sourceComponent: FusionPairTile {
+                size: iconBox.width
+                leftSource: task.pair ? task.pair.left.source : ""
+                leftIconName: task.pair ? task.pair.left.iconName : ""
+                leftMissing: !!task.pair && task.pair.left.missing
+                rightSource: task.pair ? task.pair.right.source : ""
+                rightIconName: task.pair ? task.pair.right.iconName : ""
+                rightMissing: !!task.pair && task.pair.right.missing
             }
         }
 

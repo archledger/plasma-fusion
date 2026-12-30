@@ -313,8 +313,9 @@ BACKLOG M4.
 - **Icons stay crisp and are rasterised once.** A task shows a plain icon at rest size, and while magnified a
   second icon rendered at the magnified size. Each task starts loading its own large tile when it
   first grows and keeps it for later sweeps. Tasks outside the falloff stay at rest without loading
-  a second tile (`tests/transfers_test.py`). The drop shadow (MultiEffect)
-  keeps its size, so it is rendered once and only transformed afterwards.
+  a second tile (`tests/transfers_test.py`). Only saved pairs build the two smaller app tiles.
+  Reusing that row for a single app releases both. The drop shadow keeps its logical size and
+  follows the icon's transform.
 - **One hover source.** The dock's HoverHandler knows the pointer position; the item under it (task or
   button, in the magnified geometry, from 10 px above the icon) is computed with the magnification. Items no
   longer track hover themselves: their state could stay behind when the pointer jumped off the panel, and
