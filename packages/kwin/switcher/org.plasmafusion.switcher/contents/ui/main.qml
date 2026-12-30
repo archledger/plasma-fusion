@@ -105,10 +105,20 @@ KWin.TabBoxSwitcher {
         }
         readonly property FusionPalette pal: fusionPalette
 
-        // Row data of KWin's list, independent of the card window's lifetime.
+        // Reuse unchanged cards across opens. Detach both views before the first hidden
+        // list change so a batch of window closes cannot rebuild the grid on every reset.
+        property bool keepRows: false
+        Connections {
+            target: root.keepRows && !root.open ? tabBox.model : null
+            function onModelAboutToBeReset() { root.keepRows = false; }
+            function onRowsAboutToBeRemoved() { root.keepRows = false; }
+            function onRowsAboutToBeInserted() { root.keepRows = false; }
+            function onRowsAboutToBeMoved() { root.keepRows = false; }
+        }
+
         Instantiator {
             id: rows
-            model: tabBox.model
+            model: root.keepRows ? tabBox.model : null
             delegate: QtObject {
                 required property var windowId
                 required property var caption
@@ -452,6 +462,7 @@ KWin.TabBoxSwitcher {
                 root.open = true;
                 root.updateScreen();
                 root.rebuildWindowMap();
+                root.keepRows = true;
                 root.showAll = false;
                 root.lastIndex = -1;
                 root.refresh();
@@ -690,7 +701,7 @@ KWin.TabBoxSwitcher {
                                 columnSpacing: root.gap
 
                                 Repeater {
-                                    model: tabBox.model
+                                    model: rows.model
                                     delegate: WindowCard {
                                         required property int index
                                         required property var model
