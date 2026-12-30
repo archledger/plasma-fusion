@@ -32,20 +32,9 @@ PlasmaCore.Dialog {
     signal cardReady()
 
     onVisibleChanged: {
-        if (visible) {
-            if (colors.motion.animate) {
-                opacity = 0;
-                revealOpacityAnim.restart();
-            } else {
-                revealOpacityAnim.stop();
-                opacity = 1;
-            }
-            if (card) {
-                card.playReveal();
-            }
-        } else {
-            revealOpacityAnim.stop();
-            opacity = 1;
+        // Wayland does not support fading the top-level window.
+        if (visible && card) {
+            card.playReveal();
         }
     }
 
@@ -88,17 +77,6 @@ PlasmaCore.Dialog {
 
         Kirigami.Theme.colorSet: Kirigami.Theme.Window
         Kirigami.Theme.inherit: false
-
-        NumberAnimation {
-            id: revealOpacityAnim
-            target: window
-            property: "opacity"
-            from: 0
-            to: 1
-            duration: colors.motion.toggle
-            easing.type: colors.motion.bezierEasing
-            easing.bezierCurve: colors.motion.emphasizedCurve
-        }
 
         FusionMetrics {
             id: fusionMetrics

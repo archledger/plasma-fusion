@@ -8,7 +8,7 @@ import QtQuick.Layouts
 import org.kde.plasma.core as PlasmaCore
 import org.kde.kirigami as Kirigami
 
-// The tablet launcher's window (TABLET 4.5): a full-screen, frameless normal-layer dialog without
+// The tablet launcher's window (TABLET 4.5): a frameless normal-layer dialog without
 // the style's background (no KWin blur; the panels stay above it). Unlike the dim layer it takes
 // the focus, so the search pill can get the keyboard; it does not hide by itself, the launcher
 // closes it when another window becomes active. The sheet is built in the background the first
@@ -18,7 +18,6 @@ PlasmaCore.Dialog {
 
     property var launcher
     property rect area: Qt.rect(0, 0, 1, 1)
-    property real topBar: 44
     property int screenNumber: 0
     // The widget's glass key (full, reduced, solid) for the sheet's backdrop.
     property string glass: "full"
@@ -78,7 +77,6 @@ PlasmaCore.Dialog {
                 pal: colors
                 metrics: fusionMetrics
                 motion: motionTokens
-                topBar: window.topBar
                 screenNumber: window.screenNumber
                 glass: window.glass
                 shown: window.visible

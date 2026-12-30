@@ -353,6 +353,7 @@ Window {
             standardBg: launcherWin.backgroundHints === PlasmaCore.Dialog.StandardBackground,
             hideOnDeactivate: launcherWin.hideOnWindowDeactivate === true,
             opacity: launcherWin.opacity,
+            cardOpacity: launcherWin.card ? launcherWin.card.opacity : null,
             visible: launcherWin.visible,
             hasMotion: launcherWin.motion !== undefined && launcherWin.motion !== null,
             hasCard: launcherWin.card !== null
@@ -568,8 +569,8 @@ def run_luxury_factor(factor, stage_dir):
             doc_src = (package / "contents/ui/DocItem.qml").read_text(encoding="utf-8")
             check("launcherWindow.visible = false;" in main_src,
                   "main.qml close() sets launcherWindow.visible = false synchronously")
-            check("emphasizedCurve" in win_src and "motion.toggle" in win_src,
-                  "LauncherWindow.qml animates reveal using emphasizedCurve within motion.toggle")
+            check("card.playReveal()" in win_src and "activeMotion.toggle" in card_src,
+                  "LauncherWindow uses the card's motion.toggle reveal")
             check("emphasizedCurve" in card_src and "standardCurve" in card_src,
                   "LauncherCard.qml binds emphasizedCurve for reveal and standardCurve for view slide")
             check("tactileCurve" in tile_src and "0.95" in tile_src,
@@ -604,15 +605,15 @@ def run_luxury_factor(factor, stage_dir):
         if factor == 1:
             QTest.qWait(30)
             w_mid = jcall("windowContract")
-            check(w_mid["visible"] and w_mid["opacity"] < 0.99,
-                  f"factor 1: LauncherWindow animates opacity open (mid={w_mid['opacity']})")
+            check(w_mid["visible"] and w_mid["opacity"] == 1 and w_mid["cardOpacity"] < 0.99,
+                  f"factor 1: only the card fades on open ({w_mid})")
             QTest.qWait(220)
             w_done = jcall("windowContract")
-            check(w_done["opacity"] > 0.99,
+            check(w_done["opacity"] == 1 and w_done["cardOpacity"] > 0.99,
                   f"factor 1: LauncherWindow settles inside 300 ms launcher_settled_ms ({w_done})")
         else:
             w_red = jcall("windowContract")
-            check(w_red["visible"] and abs(w_red["opacity"] - 1.0) < 0.01,
+            check(w_red["visible"] and w_red["opacity"] == 1 and w_red["cardOpacity"] == 1,
                   f"factor 0: LauncherWindow snaps to opacity 1.0 synchronously ({w_red})")
         closed_sync = QMetaObject.invokeMethod(host, "closeWindowNow", Qt.DirectConnection, Q_RETURN_ARG("QVariant"))
         check(bool(closed_sync.toVariant() if hasattr(closed_sync, "toVariant") else closed_sync) is True,
@@ -2554,6 +2555,7 @@ Window {
     height: 760
     visible: true
 
+    ListModel { id: apps }
     ListModel {
         id: empty
         function trigger(i, a, b) { return false }
@@ -2562,6 +2564,9 @@ Window {
     QtObject {
         id: mock
         property var favoritesModel: empty
+        property real bottomInset: 0
+        readonly property rect availableScreenRect: Qt.rect(0, 45, win.width, win.height)
+        readonly property rect screenGeometry: Qt.rect(0, 0, win.width, win.height + 45 + bottomInset)
         property string searchScope: "all"
         property string searchText: ""
         property var parsedQuickKeys: []
@@ -2573,7 +2578,7 @@ Window {
             property bool querying: false
             function modelForRow(i) { return null }
         }
-        function allAppsModel() { return null }
+        function allAppsModel() { return apps }
         function runCommand(cmd) { lastCommand = cmd; close(); }
         function close() { closed++ }
         function noteResults(n) {}
@@ -2618,6 +2623,27 @@ Window {
     function setWorkspaceSets(json) { mock.workspaceSets = JSON.parse(json); }
     function clearLastCommand() { mock.lastCommand = null; }
     function focusSearch() { sheet.focusSearch(""); }
+    function sheetFits() {
+        return sheet.pillY === 24 && sheet.gridY + sheet.gridHeight + 36 <= sheet.height - 128;
+    }
+    function populateApps() {
+        for (let i = 0; i < 50; ++i) {
+            apps.append({display: "Application " + i});
+        }
+        metrics.area = Qt.binding(() => Qt.rect(0, 0, win.width, win.height));
+    }
+    function reserveDock() {
+        mock.bottomInset = 113;
+        win.height = 742;
+    }
+    function pageRows(pages) {
+        const proxy = pages.currentItem.model;
+        const rows = [];
+        for (let i = 0; i < proxy.rowCount(); ++i) {
+            rows.push(proxy.mapToSource(proxy.index(i, 0)).row);
+        }
+        return JSON.stringify(rows);
+    }
     function touchTarget() { return metrics.touch; }
     // @COMMAND_ROWS@
 }
@@ -3100,6 +3126,7 @@ try:
     sheet_win.requestActivate()
     QTest.qWait(200)
     check(call(sheet_win, "touchTarget"), "sheet: tablet posture uses touch sizes")
+    check(call(sheet_win, "sheetFits"), "sheet: one top inset, grid and dots above the dock")
 
     def sheet_crowded():
         call(sheet_win, "setWorkspaceSets", json.dumps(SIX_SETS))
@@ -3109,6 +3136,24 @@ try:
         QTest.qWait(150)
 
     check_crowded_results("sheet", sheet_win, sheet_crowded, touch=True)
+    # Both sizes have two app pages. Rotation must refilter a retained page.
+    call(sheet_win, "focusSearch")
+    sheet_win.resize(1440, 855)
+    call(sheet_win, "populateApps")
+    pages = sheet_win.findChild(QObject, "sheetPages")
+    wait_for(lambda: pages.property("count") == 3, "expected pins and two app pages")
+    pages.setProperty("currentIndex", 2)
+    QTest.qWait(400)
+    check(json.loads(call(sheet_win, "pageRows", pages)) == list(range(28, 50)),
+          "landscape: the last page lists apps 28 through 49")
+    call(sheet_win, "reserveDock")
+    QTest.qWait(400)
+    check(pages.property("count") == 3 and json.loads(call(sheet_win, "pageRows", pages)) == list(range(28, 50)),
+          "an inset already reserved for the dock does not cost a row of apps")
+    sheet_win.resize(900, 1282)
+    QTest.qWait(400)
+    check(json.loads(call(sheet_win, "pageRows", pages)) == list(range(35, 50)),
+          "rotation: the same page now lists apps 35 through 49")
     sheet_win.close()
     sheet_win.deleteLater()
     QTest.qWait(50)

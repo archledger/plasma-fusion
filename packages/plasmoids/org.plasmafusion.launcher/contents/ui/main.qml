@@ -472,14 +472,12 @@ PlasmoidItem {
             launcherWindow.x = beside.x;
             launcherWindow.y = beside.y;
         }
-        // The dim layer covers the whole screen; panels stay above it (they are in a higher layer).
-        backdrop.area = Qt.rect(s.x, s.y, s.width, s.height);
     }
     Connections {
         target: Qt.inputMethod
         function onKeyboardRectangleChanged() {
             if (launcherWindow.visible) {
-                root.placeWindows();
+                root.placeWindows(root.lastOpenArea);
             }
         }
     }
@@ -625,9 +623,6 @@ PlasmoidItem {
             return;
         }
         refreshWorkspaceSets();
-        const s = screenArea();
-        sheetWindow.area = Qt.rect(s.x, s.y, s.width, s.height);
-        sheetWindow.topBar = Math.max(0, root.availableScreenRect.y);
         sheetWindow.screenNumber = Plasmoid.containment ? Plasmoid.containment.screen : 0;
         const sheet = sheetWindow.sheet;
         sheetAnimation.stop();
@@ -717,6 +712,7 @@ PlasmoidItem {
     SheetWindow {
         id: sheetWindow
         launcher: root
+        area: root.freeScreenArea(null, false)
         glass: Plasmoid.configuration.glass
         visible: false
         property bool wasActive: false
@@ -1153,27 +1149,31 @@ PlasmoidItem {
         }
         // Track panel changes and the selected output's live geometry, even when
         // no screen is added or removed and the applet is on a different screen.
-        review.area = Qt.binding(() => root.workspaceReviewArea());
+        review.area = Qt.binding(() => root.freeScreenArea(root.workspaceReviewOn, false));
         review.start(id, name);
     }
 
     // The other screen the shown review opened on (lastOpenArea then), or null for the applet's.
     property var workspaceReviewOn: null
 
-    // Where the review window fits: the part of its screen that panels leave free. Plasma gives an
-    // applet the panels of its own screen only (availableScreenRect, relative to that screen), so
-    // another screen is taken to keep the same edges free. If that screen is gone, the applet's
-    // own screen. This places the review window only, never a set's apps.
-    function workspaceReviewArea(): rect {
+    // KWin places normal dialogs below the panel even if they request the full output height.
+    // Size the sheet, dim layer and review to the area panels leave free. Plasma gives an
+    // applet the panels of its own screen only (availableScreenRect, relative to that screen).
+    function freeScreenArea(on: var, dimmer: bool): rect {
         const own = root.screenGeometry;
         const avail = root.availableScreenRect;
         let s = Qt.rect(own.x, own.y, own.width, own.height);
-        const on = workspaceReviewOn;
         if (on) {
             // qmllint disable missing-property
             for (const screen of Qt.application.screens) {
                 if (screen.name === on.output) {
                     s = Qt.rect(screen.virtualX, screen.virtualY, screen.width, screen.height);
+                    // Like openOn(), assume only the top bar on another screen. Copying our
+                    // dock inset would leave a strip where clicks miss the dim layer.
+                    if (dimmer) {
+                        const bar = Math.max(0, avail.y);
+                        return Qt.rect(s.x, s.y + bar, s.width, Math.max(0, s.height - bar));
+                    }
                     break;
                 }
             }
@@ -1214,6 +1214,7 @@ PlasmoidItem {
 
     BackdropWindow {
         id: backdrop
+        area: root.freeScreenArea(root.lastOpenArea, true)
         visible: false
         onClicked: root.close()
     }
