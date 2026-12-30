@@ -46,6 +46,7 @@ WallpaperItem {
         motion: String(root.configuration.Motion || "always")
         onBattery: root.onBattery
         covered: coverWatch.item ? coverWatch.item.covered : false
+        videoRate: coverWatch.item ? coverWatch.item.videoRate : 1
         packageDir: String(Qt.resolvedUrl("../.."))
     }
 
@@ -58,6 +59,18 @@ WallpaperItem {
         id: coverWatch
         objectName: "coverWatch"
         source: "CoverWatch.qml"
+        onLoaded: {
+            item.trackTiles = Qt.binding(() => scene.videoAllowed);
+            // Plasma parents the wallpaper to the containment. Its available rect is local.
+            item.workArea = Qt.binding(() => {
+                const area = root.parent?.availableScreenRect;
+                if (!area || !root.Window.window) {
+                    return Qt.rect(0, 0, 0, 0);
+                }
+                return Qt.rect(root.Screen.virtualX + area.x, root.Screen.virtualY + area.y,
+                               area.width, area.height);
+            });
+        }
     }
 
     Component.onCompleted: {

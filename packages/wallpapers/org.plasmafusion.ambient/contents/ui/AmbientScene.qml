@@ -32,6 +32,7 @@ Item {
     property url picture
     // A silent looping video; when set and allowed it plays over the scene, under the picture.
     property url video
+    property real videoRate: 1
     // Set by main.qml: the session is locked (the video must not decode behind the lock screen).
     property bool locked: false
     // Set by main.qml: a maximized or full-screen window covers this screen's desktop, so nobody
@@ -306,6 +307,7 @@ Item {
             }
             onLoaded: {
                 item.source = Qt.binding(() => scene.video);
+                item.playbackRate = Qt.binding(() => scene.videoRate);
                 item.running = Qt.binding(() => scene.videoAllowed);
                 item.failed.connect(() => {
                     scene.videoFailed = true;

@@ -466,15 +466,21 @@ harness.write_text("""import QtQuick
 CoverWatch {
     windows: ListModel {
         id: fake
-        ListElement { IsMaximized: false; IsFullScreen: false }
-        ListElement { IsMaximized: false; IsFullScreen: false }
+        dynamicRoles: true
+    }
+    Component.onCompleted: {
+        addWindow(false);
+        addWindow(false);
     }
     function setWindow(i, maximized, fullScreen) {
         fake.setProperty(i, "IsMaximized", maximized);
         fake.setProperty(i, "IsFullScreen", fullScreen);
     }
-    function addWindow(maximized) { fake.append({ IsMaximized: maximized, IsFullScreen: false }); }
+    function addWindow(maximized) {
+        fake.append({ IsMaximized: maximized, IsFullScreen: false, Geometry: Qt.rect(0, 0, 0, 0) });
+    }
     function removeLast() { fake.remove(fake.count - 1); }
+    function place(i, x, y, w, h) { fake.setProperty(i, "Geometry", Qt.rect(x, y, w, h)); }
 }
 """)
 cover_view = QQuickView()
@@ -504,6 +510,66 @@ if cw is not None:
     cw.removeLast()
     QTest.qWait(50)
     check(cw.property("covered") is False, "closing it uncovers it")
+
+    # The filtered model reports global frame coordinates. This output is left of the primary.
+    cw.setProperty("workArea", QtCore.QRectF(-1440, 34, 1440, 866))
+    cw.setProperty("trackTiles", True)
+
+    def rate(expected, message):
+        QTest.qWait(220)
+        check(cw.property("videoRate") == expected and cw.property("covered") is False, message)
+
+    cw.place(0, -1440, 34, 716, 866)
+    cw.place(1, -716, 34, 716, 866)
+    rate(0.25, "two tiles with the default gap keep video moving at quarter speed")
+    cw.place(1, -800, 34, 716, 866)
+    rate(1, "overlap and an exposed edge restore normal playback")
+    cw.place(1, -700, 34, 700, 866)
+    rate(1, "a wide gap stays at normal speed")
+    cw.place(1, 724, 34, 716, 866)
+    rate(1, "another output cannot complete this layout")
+    cw.place(1, -716, 34, 716, 429)
+    cw.addWindow(False)
+    cw.place(2, -716, 471, 716, 429)
+    rate(0.25, "a second Dwindle split still fills the work area")
+    cw.setProperty("showingDesktop", True)
+    rate(1, "Show Desktop restores normal playback")
+    cw.setProperty("showingDesktop", False)
+    rate(0.25, "leaving Show Desktop restores the tiled rate")
+    cw.removeLast()
+    rate(1, "losing one filtered row exposes the desktop")
+    cw.place(0, -1440, 34, 720, 866)
+    cw.place(1, -720, 34, 720, 866)
+    rate(0.25, "gapless halves keep motion for potentially transparent windows")
+    cw.place(1, -721, 34, 720, 866)
+    rate(1, "equal total area cannot hide a one-pixel hole and overlap")
+    cw.place(1, -720, 34, 720, 866)
+    rate(0.25, "restoring the tile restores the reduced rate")
+    cw.setProperty("workArea", QtCore.QRectF(-1440, 0, 1440, 900))
+    rate(1, "a panel disappearing exposes the desktop")
+    # Fedora 45 at 4/3 scale: Plasma subtracts the dodging dock, KWin tiles behind it.
+    cw.setProperty("workArea", QtCore.QRectF(0, 34, 1440, 762))
+    cw.place(0, 0, 34, 715, 866)
+    cw.place(1, 724, 34, 715, 866)
+    rate(0.25, "rounded tile edges cover the work area through the auto-hiding dock")
+    cw.place(0, 0, 34, 715, 762)
+    rate(1, "a shorter tile exposes the wallpaper behind the dodging dock")
+    cw.place(0, 0, 34, 715, 866)
+    cw.place(1, 724, 34, 710, 866)
+    rate(1, "a visible strip at the outer edge keeps normal speed")
+    cw.place(1, 724, 34, 715, 429)
+    cw.addWindow(False)
+    cw.place(2, 724, 471, 715, 428)
+    rate(0.25, "rounded horizontal and exact vertical gaps can coexist")
+    cw.place(0, 0, 34, 715, 429)
+    cw.place(2, 723, 471, 717, 429)
+    cw.addWindow(False)
+    cw.place(3, 0, 471, 715, 429)
+    rate(0.25, "parallel rows with different rounded gaps match their own neighbors")
+    cw.removeLast()
+    cw.removeLast()
+    cw.place(0, -1440, 34, 720, 866)
+    cw.place(1, -720, 34, 720, 866)
 
 # 5c: the settings page. Plasma 6.8's ConfigurationContainmentAppearance.qml gives the page the
 # RUNNING wallpaper's configuration as wallpaperConfiguration and, on Apply, copies the page's cfg_*
@@ -632,6 +698,17 @@ if child is not None:
           "and neither the video nor the drift may run behind the lock screen")
     active_changed(False)
     check(wait_for(lambda: child.property("locked") is False, 2000), "unlocking reaches it")
+    if watch_item is not None and cw is not None:
+        child.setProperty("videoLayerAllowed", False)
+        watch_item.setProperty("windows", cw.property("windows"))
+        watch_item.setProperty("workArea", QtCore.QRectF(-1440, 34, 1440, 866))
+        check(watch_item.property("trackTiles") is False, "static scenes ignore tile geometry")
+        child.setProperty("video", QUrl.fromLocalFile(str(clip)))
+        check(wait_for(lambda: child.property("videoRate") == 0.25, 1000)
+              and child.property("videoAllowed") is True, "the tiled scene keeps video running")
+        child.setProperty("video", QUrl())
+        check(child.property("videoRate") == 1 and watch_item.property("trackTiles") is False,
+              "removing the video clears the tiled rate and stops tracking")
     active_changed(True)
     check(wait_for(lambda: child.property("locked") is True, 2000), "and locking again")
     active_changed(False)

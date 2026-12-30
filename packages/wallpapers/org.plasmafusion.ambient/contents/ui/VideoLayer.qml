@@ -26,6 +26,7 @@ Item {
 
     property url source
     property bool running: false
+    property alias playbackRate: player.playbackRate
 
     readonly property bool playing: player.playbackState === MediaPlayer.PlayingState
     readonly property bool usable: player.hasVideo

@@ -30,7 +30,16 @@ Item {
     property var windows: screenWindows
     property int coveringWindows: 0
     // "Show desktop" hides every window without minimizing it.
-    readonly property bool covered: coveringWindows > 0 && !KWindowSystem.showingDesktop
+    property bool showingDesktop: KWindowSystem.showingDesktop
+    readonly property bool covered: coveringWindows > 0 && !showingDesktop
+
+    // TasksModel has no opacity role. Keep motion through translucent tiles and narrow gaps.
+    property bool trackTiles: false
+    property rect workArea
+    property bool tiled: false
+    readonly property real videoRate: tiled && !showingDesktop ? 0.25 : 1
+    onWorkAreaChanged: scheduleTiles()
+    onTrackTilesChanged: scheduleTiles()
 
     TaskManager.ActivityInfo {
         id: activityInfo
@@ -52,6 +61,8 @@ Item {
     component WindowState: QtObject {
         required property var model
         readonly property bool covers: model.IsMaximized === true || model.IsFullScreen === true
+        readonly property var frame: watch.trackTiles ? model.Geometry : null
+        onFrameChanged: watch.scheduleTiles()
         onCoversChanged: Qt.callLater(watch.countCovering)
     }
     Instantiator {
@@ -70,5 +81,94 @@ Item {
             }
         }
         coveringWindows = n;
+        scheduleTiles();
+    }
+
+    // Resume immediately during a drag. Only inspect the layout once geometry settles.
+    function scheduleTiles(): void {
+        tiled = false;
+        if (trackTiles && !coveringWindows && windowStates.count >= 2) {
+            settle.restart();
+        } else {
+            settle.stop();
+        }
+    }
+    Timer {
+        id: settle
+        interval: 150
+        onTriggered: watch.tiled = watch.fillsArea()
+    }
+
+    // Include any area tiled behind a dodging panel. A shorter neighbor can
+    // leave that part of the desktop visible when the panel gets out of the way.
+    function fillsArea(): bool {
+        const area = workArea;
+        if (!(area.width > 0 && area.height > 0)) {
+            return false;
+        }
+        const frames = [];
+        let x1 = area.x, y1 = area.y;
+        let x2 = area.x + area.width, y2 = area.y + area.height;
+        const lefts = new Map();
+        const tops = new Map();
+        function indexEdge(edges, at, start, end) {
+            if (!edges.has(at)) {
+                edges.set(at, []);
+            }
+            edges.get(at).push({ start, end });
+        }
+        for (let i = 0; i < windowStates.count; ++i) {
+            const w = windowStates.objectAt(i) as WindowState;
+            const r = w?.frame;
+            if (!r || !(r.width > 0 && r.height > 0)) {
+                return false;
+            }
+            frames.push(r);
+            x1 = Math.min(x1, r.x);
+            y1 = Math.min(y1, r.y);
+            x2 = Math.max(x2, r.x + r.width);
+            y2 = Math.max(y2, r.y + r.height);
+            indexEdge(lefts, r.x, r.y, r.y + r.height);
+            indexEdge(tops, r.y, r.x, r.x + r.width);
+        }
+        function end(edge, limit, starts, low, high) {
+            if (edge >= limit - 1) {
+                return limit;
+            }
+            // Only bridge to a neighbor along this edge. The task model rounds
+            // fractional coordinates, so a flush seam or an 8 px gap can vary by 1.
+            for (const gap of [0, 1, 8, 7, 9]) {
+                const spans = starts.get(edge + gap);
+                if (spans?.some(span => span.start < high && span.end > low)) {
+                    return edge + gap;
+                }
+            }
+            return edge;
+        }
+        // Signed corners cancel at shared boundaries. A hole or overlap leaves
+        // a nonzero count, even if the total area happens to match.
+        const corners = {};
+        function add(x, y, amount) {
+            const key = x + "," + y;
+            corners[key] = (corners[key] || 0) + amount;
+        }
+        function mark(left, top, right, bottom, sign) {
+            add(left, top, sign);
+            add(right, top, -sign);
+            add(left, bottom, -sign);
+            add(right, bottom, sign);
+        }
+        mark(x1, y1, x2, y2, -1);
+        for (const r of frames) {
+            const left = r.x <= x1 + 1 ? x1 : r.x;
+            const top = r.y <= y1 + 1 ? y1 : r.y;
+            const right = end(r.x + r.width, x2, lefts, r.y, r.y + r.height);
+            const bottom = end(r.y + r.height, y2, tops, r.x, r.x + r.width);
+            if (right <= left || bottom <= top) {
+                return false;
+            }
+            mark(left, top, right, bottom, 1);
+        }
+        return Object.values(corners).every(value => value === 0);
     }
 }
