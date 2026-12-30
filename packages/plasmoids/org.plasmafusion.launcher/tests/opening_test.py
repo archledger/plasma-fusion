@@ -57,7 +57,8 @@ Item {
         property var workAreas: ({})
         // Plasma's screen IDs need not follow the order in Qt.application.screens.
         function screenGeometry(id) {
-            return id === 0 ? Qt.rect(-1920, 25, 1920, 1080) : root.screenGeometry;
+            return id === 0 ? Qt.rect(otherScreen.virtualX, otherScreen.virtualY, otherScreen.width, otherScreen.height)
+                            : root.screenGeometry;
         }
         function availableScreenRect(id) {
             return id === 0 ? shell.workAreas.other : Qt.rect(76, 34, 1364, 790);
@@ -113,6 +114,14 @@ Item {
         shell.workAreas.other = Qt.rect(0, 34, 1440, 866);
         shell.availableScreenRectChanged(0);
         const stale = bounds(backdrop.area);
+        const cardBounds = () => [launcherWindow.x, launcherWindow.y, launcherWindow.cardWidth, launcherWindow.cardHeight];
+        otherScreen.width = 800;
+        shell.workAreas.other = Qt.rect(-1820, 25, 700, 1080);
+        openOn("home", "", "B");
+        const left = cardBounds();
+        shell.workAreas.other = Qt.rect(-1920, 25, 700, 880);
+        shell.availableScreenRectChanged(0);
+        const rightAndBottom = cardBounds();
         backdrop.clicked();
         const dismissed = !launcherWindow.visible;
         tablet = true;
@@ -122,7 +131,8 @@ Item {
         const landscape = bounds(sheetWindow.area);
         screenGeometry = Qt.rect(100, -900, 900, 1440);
         availableScreenRect = Qt.rect(0, 45, 900, 1395);
-        return JSON.stringify({own, cardRect, other, taller, panelFree, detached, reattached, stale, dismissed, landscape,
+        return JSON.stringify({own, cardRect, other, taller, panelFree, detached, reattached, stale,
+                               left, rightAndBottom, dismissed, landscape,
                                portrait: bounds(sheetWindow.area)});
     }
     function refreshWorkspaceSets() { wsRefreshes += 1; }
@@ -337,6 +347,7 @@ Item {
         "taller": [-1920, 87, 1920, 1018], "panelFree": [-1920, 25, 1920, 1080],
         "detached": [-1920, 59, 1920, 1046], "reattached": [-1920, 25, 1920, 1080],
         "stale": [-1920, 59, 1920, 1046],
+        "left": [-1804, 121, 668, 960], "rightAndBottom": [-1904, 33, 668, 868],
         "landscape": [0, 45, 1440, 855], "portrait": [100, -855, 900, 1395],
     }, bounds
     root.deleteLater()

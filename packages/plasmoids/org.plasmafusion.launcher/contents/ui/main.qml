@@ -456,9 +456,11 @@ PlasmoidItem {
         const portrait = s.height > s.width;
         const wanted = portrait ? m.px(960) : Math.max(m.px(420), Math.min(m.px(700), 0.78 * s.height));
         const height = Math.max(Math.min(m.px(420), bottom - top), Math.min(wanted, bottom - top));
-        launcherWindow.cardWidth = m.windowSize(Math.min(m.px(680), s.width - 32));
+        const left = area ? s.availLeft : s.x;
+        const width = area ? s.availWidth : s.width;
+        launcherWindow.cardWidth = m.windowSize(Math.max(1, Math.min(m.px(680), width - 32)));
         launcherWindow.cardHeight = m.windowSize(height);
-        launcherWindow.x = Math.round(s.x + (s.width - launcherWindow.cardWidth) / 2);
+        launcherWindow.x = Math.round(left + (width - launcherWindow.cardWidth) / 2);
         launcherWindow.y = Math.round(Math.max(top, bottom - height));
         // Beside a dock on the left or right (on its own screen): centred on the dock, kept under
         // the top bar, above an on-screen keyboard and 8 px from the screen's edges, narrower when
@@ -486,7 +488,13 @@ PlasmoidItem {
     // The card is built on idle; an open request before that waits for it.
     property var pendingOpen: null
     // The screen the card last opened on (null: the applet's own), where a review opens.
-    property var lastOpenArea: null
+    property string lastOpenOutput: ""
+    readonly property var lastOpenArea: otherScreenArea(lastOpenOutput)
+    onLastOpenAreaChanged: {
+        if (launcherWindow.visible) {
+            placeWindows(lastOpenArea);
+        }
+    }
     property int openingSerial: 0
     property real openStarted: 0
     property bool firstShown: false
@@ -551,16 +559,16 @@ PlasmoidItem {
         }
         openOn(mode, argument, "");
     }
-    function openOn(mode, argument, output) {
-        refreshWorkspaceSets();
-        let area = null;
+    function otherScreenArea(output: string): var {
+        if (!output) {
+            return null;
+        }
         const own = root.screenGeometry;
         // qmllint disable missing-property
         for (const screen of Qt.application.screens) {
-            if (output !== "" && screen.name === output && (screen.virtualX !== own.x || screen.virtualY !== own.y)) {
-                workAreas.readScreenCount();
+            if (screen.name === output && (screen.virtualX !== own.x || screen.virtualY !== own.y)) {
                 const work = root.freeScreenArea({output: screen.name}, true);
-                area = {
+                return {
                     output: screen.name, x: screen.virtualX, y: screen.virtualY, width: screen.width, height: screen.height,
                     availTop: work.y, availBottom: work.y + work.height,
                     availLeft: work.x, availWidth: work.width, availHeight: work.height
@@ -568,8 +576,15 @@ PlasmoidItem {
             }
         }
         // qmllint enable missing-property
-        lastOpenArea = area;
-        placeWindows(area);
+        return null;
+    }
+    function openOn(mode, argument, output) {
+        refreshWorkspaceSets();
+        if (output) {
+            workAreas.refresh();
+        }
+        lastOpenOutput = output || "";
+        placeWindows(lastOpenArea);
         launcherWindow.card.openMode(mode || "home", argument || "");
         if (Plasmoid.configuration.dimBackground) {
             const light = !launcherWindow.card.pal.dark;
@@ -1164,9 +1179,12 @@ PlasmoidItem {
         property int revision: 0
         property int screenCount: 0
         // numScreens has no notify signal. Read it outside the backdrop's binding.
-        function readScreenCount() { screenCount = target?.numScreens ?? 0; }
-        function onScreenAdded() { readScreenCount(); }
-        function onScreenRemoved() { readScreenCount(); }
+        function refresh() {
+            screenCount = target?.numScreens ?? 0;
+            ++revision;
+        }
+        function onScreenAdded() { refresh(); }
+        function onScreenRemoved() { refresh(); }
         function onAvailableScreenRectChanged() { ++revision; }
     }
 

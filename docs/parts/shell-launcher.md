@@ -47,8 +47,9 @@ file manager's places, the removable drives and the recent folders. Plasma 6 app
   below the top panel, so requesting the entire output height put the bottom edge off screen.
   Both bind to `freeScreenArea()` as the output or panels change. The sheet uses the applet's
   screen; the dim layer follows the card's selected output. On a different screen the launcher
-  matches the output geometry to Plasma's screen ID and uses that screen's own work area. If
-  Plasma has no matching screen yet, the dim layer reserves only the primary top bar's height.
+  matches the output geometry to Plasma's screen ID and uses that screen's own work area. The
+  card stays centred between side panels and follows changes to the available area while open.
+  If Plasma has no matching screen yet, the dim layer reserves only the primary top bar's height.
   The search pill starts 24 px below the sheet's top edge. The grid and search results count
   the bottom panel inset toward the dock's 128 px reserve. Rotation refilters each retained
   page even when the new grid capacity leaves the number of pages unchanged.
