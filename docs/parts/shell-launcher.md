@@ -45,7 +45,9 @@ file manager's places, the removable drives and the recent folders. Plasma 6 app
   this gives the board's 92..792 at 1440 x 900 (verified).
 - The dim layer and tablet sheet fill the area panels leave free. KWin can place normal dialogs
   below the top panel, so requesting the entire output height put the bottom edge off screen.
-  Both bind to `freeScreenArea()` as the output or panels change. The sheet uses the applet's
+  Both bind their size limits to `freeScreenArea()` as the output or panels change. If a late
+  Wayland configure restores the old size, `WorkAreaWindow.qml` brings the window back within
+  those limits after Plasma finishes resizing its main item. The sheet uses the applet's
   screen; the dim layer follows the card's selected output. On a different screen the launcher
   matches the output geometry to Plasma's screen ID and uses that screen's own work area. The
   card stays centred between side panels and follows changes to the available area while open.
@@ -200,6 +202,9 @@ file manager's places, the removable drives and the recent folders. Plasma 6 app
 - `tests/opening_test.py` checks the card and dim layer on opening, dismissal by the dim layer,
   a second output with a negative origin and rotation of an open tablet sheet. `tests/views_test.py`
   checks the grid clearance and the card and window opacity with motion enabled and reduced.
+  It also moves a simulated panel around all four edges with each real Plasma dialog open,
+  replays the previous size after a resize, checks the focus flags and presses the far corner
+  of the resized dim layer.
   The opening suite runs the production opening, readiness and posture handlers on controlled
   window, loader and output-reply objects under offscreen Qt. It covers close and request replacement
   during deferred opening, both output-reply paths, posture changes, expanded-state cancellation,

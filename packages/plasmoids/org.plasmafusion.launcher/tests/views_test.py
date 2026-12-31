@@ -1040,6 +1040,40 @@ def stale_configure(window, height, width=None):
     QTest.qWait(80)
 
 
+def check_work_area_windows(engine):
+    from PySide6.QtCore import QPoint
+    from PySide6.QtTest import QSignalSpy
+
+    # Fit the offscreen output while changing the panel's edge and thickness in one open.
+    screen = app.primaryScreen().availableGeometry()
+    areas = [screen.adjusted(0, 34, 0, 0), screen.adjusted(0, 0, 0, -62),
+             screen.adjusted(62, 0, 0, 0), screen.adjusted(0, 0, -62, 0)]
+    for name in ("BackdropWindow", "SheetWindow"):
+        component = QQmlComponent(engine, QUrl.fromLocalFile(str(stage / f"contents/ui/{name}.qml")))
+        window = component.create()
+        assert window is not None, component.errorString()
+        check(bool(window.flags() & Qt.WindowDoesNotAcceptFocus) == (name == "BackdropWindow"),
+              f"{name}: only the dim layer refuses focus")
+        for index, area in enumerate(areas):
+            window.setProperty("area", area.toRectF())
+            if index == 0:
+                window.show()
+            QTest.qWait(80)
+            check(window.geometry() == area, f"{name}: expected {area}, got {window.geometry()}")
+            if index and areas[index - 1].size() != area.size():
+                previous = areas[index - 1]
+                stale_configure(window, previous.height(), previous.width())
+                check(window.geometry() == area and window.property("mainItem").size() == area.size(),
+                      f"{name}: after stale configure expected {area}, got {window.geometry()}")
+        if name == "BackdropWindow":
+            clicks = QSignalSpy(window.clicked)
+            QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier,
+                             QPoint(window.width() - 1, window.height() - 1))
+            check(clicks.count() == 1, "the resized dim layer accepts a press at its far corner")
+        window.hide()
+        window.deleteLater()
+
+
 def run_review_checks(launcher_window):
     """WorkspaceReview.qml: a read-only review, explicit choices, consent, retry and recheck."""
     from PySide6.QtCore import QPoint, QRectF, qInstallMessageHandler
@@ -2806,6 +2840,7 @@ try:
 
     engine = QQmlEngine()
     engine.rootContext().setContextObject(I18n(engine))
+    check_work_area_windows(engine)
     component = QQmlComponent(engine)
     component.setData(HARNESS, QUrl.fromLocalFile(str(stage / "contents/ui/ViewsHarness.qml")))
     win = component.create()
