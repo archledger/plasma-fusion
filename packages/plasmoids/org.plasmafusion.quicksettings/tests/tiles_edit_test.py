@@ -562,10 +562,12 @@ opened = page.property("dndChoicesNow")
 check(abs(opened - time.time() * 1000) < 5000, "opened again, they are read at the time they open")
 # A Saturday evening on their clock: no "this evening", "Until Monday" offered.
 page.setProperty("dndChoicesNow", float(QDateTime(QDate(2026, 10, 17), QTime(21, 0)).toMSecsSinceEpoch()))
-QTest.qWait(50)
-check(find("dnd-monday") is not None and find("dnd-evening") is None and find("dnd-hour") is not None,
+hour = find("dnd-hour")
+check(find("dnd-monday") is not None and find("dnd-evening") is None and hour is not None,
       "they follow their clock (a Saturday at 21:00: Monday, no evening)")
-click(find("dnd-hour"))
+# Lay out the buttons without letting a real minute tick replace the simulated Saturday.
+hour.parentItem().ensurePolished()
+click(hour)
 until = dnd.property("s").property("inhibitedUntil")
 until = until.toMSecsSinceEpoch() if isinstance(until, QDateTime) else -1
 check(abs(until - (time.time() + 3600) * 1000) < 120 * 1000 and not page.property("dndChoicesOpen"),
