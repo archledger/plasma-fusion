@@ -763,6 +763,104 @@ with ini.open("a") as f:
         self.assertNotEqual(res_open.returncode, 0)
         self.assertIn("symbolic link", res_open.stderr)
 
+    def test_inferred_id_cannot_replace_a_different_name(self) -> None:
+        helper = load_helper()
+        make_executable(self.bin_dir / "kbuildsycoca6", "#!/bin/sh\nexit 0\n")
+        for first, second in (("東京", "大阪"), ("Work!", "Work?"), ("a" * 64 + "1", "a" * 64 + "2")):
+            with self.subTest(first=first):
+                slug = helper.slugify_name(first)
+                entry = helper.desktop_entry_path(slug, self.env)
+                args = ["--app", "editor.desktop@left"]
+                self.assertEqual(self.run_cli("save", first, *args, "--desktop-entry").returncode, 0)
+                before = self.store_path.read_bytes(), entry.read_bytes()
+                result = self.run_cli("save", second, *args)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("--id", result.stderr)
+                self.assertEqual((self.store_path.read_bytes(), entry.read_bytes()), before)
+                self.assertEqual(self.run_cli("save", first, *args).returncode, 0)
+                self.assertFalse(entry.exists())
+                self.assertEqual(self.run_cli("save", second, "--id", slug, *args).returncode, 0)
+                self.assertEqual(helper.load_store(self.env)["sets"][-1]["name"], second)
+
+    def test_store_failure_restores_launcher_and_mode(self) -> None:
+        helper = load_helper()
+        entry = helper.desktop_entry_path("work", self.env)
+        entry.parent.mkdir()
+        save = ["save", "Work", "--app", "editor.desktop@left"]
+        replace = os.replace
+
+        def fail_store_replace(src, dest):
+            if Path(dest) == self.store_path:
+                raise OSError("disk full")
+            replace(src, dest)
+
+        with (mock.patch.dict(os.environ, self.env, clear=True),
+              mock.patch.object(helper, "refresh_sycoca") as refresh,
+              mock.patch("sys.stdout", io.StringIO())):
+            self.assertEqual(helper.main(save), 0)
+            before = self.store_path.read_bytes()
+            for args, existing in (([*save, "--desktop-entry"], False), ([*save, "--desktop-entry"], True),
+                                   (save, True), (["remove", "work"], True)):
+                with self.subTest(args=args, existing=existing):
+                    if existing:
+                        entry.write_bytes(b"custom launcher\n")
+                        entry.chmod(0o640)
+                    with (mock.patch.object(os, "replace", side_effect=fail_store_replace),
+                          mock.patch("sys.stderr", io.StringIO()) as errors):
+                        self.assertEqual(helper.main(args), 1)
+                    self.assertIn("disk full", errors.getvalue())
+                    self.assertEqual(self.store_path.read_bytes(), before)
+                    self.assertEqual(list(entry.parent.iterdir()), [entry] if existing else [])
+                    if existing:
+                        self.assertEqual(entry.read_bytes(), b"custom launcher\n")
+                        self.assertEqual(stat.S_IMODE(entry.stat().st_mode), 0o640)
+            refresh.assert_not_called()
+
+    def test_launcher_rollback_failure_reports_both_errors(self) -> None:
+        helper = load_helper()
+        with (mock.patch.dict(os.environ, self.env, clear=True),
+              mock.patch.object(helper, "refresh_sycoca"),
+              mock.patch.object(helper, "save_store", side_effect=OSError("disk full")),
+              mock.patch.object(helper, "remove_desktop_entry", side_effect=OSError("unlink failed")),
+              mock.patch("sys.stderr", io.StringIO()) as errors):
+            self.assertEqual(helper.main(["save", "Work", "--app", "editor.desktop@left", "--desktop-entry"]), 1)
+        self.assertIn("disk full", errors.getvalue())
+        self.assertIn("unlink failed", errors.getvalue())
+
+    def test_failed_restore_keeps_the_original_for_recovery(self) -> None:
+        helper = load_helper()
+        entry = helper.desktop_entry_path("work", self.env)
+        with (mock.patch.dict(os.environ, self.env, clear=True),
+              mock.patch.object(helper, "refresh_sycoca"), mock.patch("sys.stdout", io.StringIO())):
+            self.assertEqual(helper.main(["save", "Work", "--app", "editor.desktop@left", "--desktop-entry"]), 0)
+            original = entry.read_bytes()
+            with (mock.patch.object(helper, "save_store", side_effect=OSError("disk full")),
+                  mock.patch.object(os, "replace", side_effect=OSError("restore failed")),
+                  mock.patch("sys.stderr", io.StringIO()) as errors):
+                self.assertEqual(helper.main(["remove", "work"]), 1)
+        remaining = list(entry.parent.iterdir())
+        self.assertEqual(len(remaining), 1)
+        backup = remaining[0]
+        self.assertEqual(backup.read_bytes(), original)
+        self.assertIn(str(backup), errors.getvalue())
+        self.assertIn("restore failed", errors.getvalue())
+        self.assertIn("disk full", errors.getvalue())
+
+    def test_cache_refresh_runs_after_store_unlock(self) -> None:
+        helper = load_helper()
+        observed = []
+
+        def refresh(*args):
+            with helper._ipc_lock(helper.store_lock_path(), blocking=False) as acquired:
+                observed.append((acquired, len(helper.load_store()["sets"])))
+
+        with (mock.patch.dict(os.environ, self.env, clear=True),
+              mock.patch.object(helper, "refresh_sycoca", side_effect=refresh),
+              mock.patch("sys.stdout", io.StringIO())):
+            self.assertEqual(helper.main(["save", "Work", "--app", "editor.desktop@left", "--desktop-entry"]), 0)
+            self.assertEqual(helper.main(["remove", "work"]), 0)
+        self.assertEqual(observed, [(True, 1), (True, 0)])
+
     def test_desktop_entry_name_escaping_override_bin_and_recoverable_failures(self) -> None:
         apps_dir = self.data_home / "applications"
         apps_dir.mkdir(parents=True, exist_ok=True)
