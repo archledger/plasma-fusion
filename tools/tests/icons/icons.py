@@ -20,6 +20,7 @@
 # Environment: OUT, XDG_RUNTIME_DIR (the session), ICONS_BASE (default ~/pf-icons-base.json),
 # ICONS_RES (the original resolution key, default taken from the baseline), PFV_T0 (session start,
 # epoch seconds; core dumps are counted from there).
+from collections import Counter
 import json, os, subprocess, sys, time
 from gi.repository import Gio, GLib
 
@@ -370,27 +371,79 @@ def check(step):
     return r["pass"]
 
 
+def panel_inventory(state):
+    panels = state["plasma"].get("panels", [])
+    counts = Counter(p["location"] for p in panels)
+    inventory = {}
+    for i, panel in enumerate(panels):
+        label = panel["location"]
+        if counts[label] > 1:
+            label += f" (screen {panel.get('screen', '?')}, id {panel.get('id', '?')}, record {i + 1})"
+        inventory[label] = panel
+    return inventory
+
+
+def panel_problems(before, after):
+    stable = {p.get("id") for p in before.values()} & {p.get("id") for p in after.values()}
+    stable.discard(None)
+    candidates = {}
+    problems = []
+    for label, old in before.items():
+        candidates[label] = []
+        changes = []
+        for key, new in after.items():
+            if old.get("id") in stable or new.get("id") in stable:
+                if old.get("id") != new.get("id"):
+                    continue
+            if old["location"] != new["location"]:
+                continue
+            if old.get("screen") is not None and new.get("screen") not in (None, old["screen"]):
+                continue
+            lost = Counter(old.get("widgets", [])) - Counter(new.get("widgets", []))
+            pins_changed = old.get("pins") is not None and old["pins"] != new.get("pins")
+            if lost:
+                changes.append(f"the {label} panel lost {', '.join(lost.elements())}")
+            if pins_changed:
+                changes.append(f"{label} dock pins changed: {old['pins']} -> {new.get('pins')}")
+            if not lost and not pins_changed:
+                candidates[label].append(key)
+        if not candidates[label]:
+            problems.extend(changes or [f"the {label} panel is gone"])
+
+    # A legacy record without a screen may fit several panels. Let a later, more specific
+    # record reclaim its only match if the earlier record can use another panel.
+    matched = {}
+
+    def assign(label, seen):
+        for key in candidates[label]:
+            if key in seen:
+                continue
+            seen.add(key)
+            if key not in matched or assign(matched[key], seen):
+                matched[key] = label
+                return True
+        return False
+
+    for label, choices in candidates.items():
+        if choices and not assign(label, set()):
+            problems.append(f"the {label} panel is gone")
+    return problems
+
+
 def upgrade(before, after):
-    """An upgrade keeps every panel (location) with the widgets it had, the dock's pinned apps and
+    """An upgrade keeps every panel with the widgets it had, the dock's pinned apps and
     the desktop cards (type and geometry); new widgets are allowed."""
     a = json.load(open(os.path.join(OUT, "state-%s.json" % before)))
     b = json.load(open(os.path.join(OUT, "state-%s.json" % after)))
-    bad = []
-    pa = {p["location"]: p for p in a["plasma"].get("panels", [])}
-    pb = {p["location"]: p for p in b["plasma"].get("panels", [])}
-    for loc, p in sorted(pa.items()):
-        if loc not in pb:
-            bad.append("the %s panel is gone" % loc)
-            continue
-        lost = [w for w in p.get("widgets", []) if w not in pb[loc].get("widgets", [])]
-        if lost:
-            bad.append("the %s panel lost %s" % (loc, ", ".join(lost)))
-        if p.get("pins") is not None and p.get("pins") != pb[loc].get("pins"):
-            bad.append("dock pins changed: %s -> %s" % (p.get("pins"), pb[loc].get("pins")))
-    cards = lambda st: sorted((w["type"], round(w["x"]), round(w["y"]), round(w["w"]), round(w["h"]))
-                              for d in st["plasma"].get("desktops", []) for w in d["widgets"])
-    if cards(a) != cards(b):
-        bad.append("desktop cards changed: %s -> %s" % (cards(a), cards(b)))
+    pa, pb = panel_inventory(a), panel_inventory(b)
+    bad = [f"Plasma capture failed {side} upgrade" for side, state in (("before", a), ("after", b))
+           if "error" in state["plasma"]]
+    if not bad:
+        bad = panel_problems(pa, pb)
+        cards = lambda st: sorted((w["type"], round(w["x"]), round(w["y"]), round(w["w"]), round(w["h"]))
+                                  for d in st["plasma"].get("desktops", []) for w in d["widgets"])
+        if cards(a) != cards(b):
+            bad.append("desktop cards changed: %s -> %s" % (cards(a), cards(b)))
     plug = lambda st: sorted((d["screen"], d["type"]) for d in st["plasma"].get("desktops", []))
     r = {"step": "00-upgrade", "result": "FAIL" if bad else "PASS", "pass": not bad, "problems": bad,
          "desktop_before": plug(a), "desktop_after": plug(b),
