@@ -122,6 +122,7 @@ Rectangle {
     // action); "none".
     readonly property string replyMode: Notes.replyMode(!!entry?.hasReplyAction, actionNames.length)
     property bool replying: false
+    readonly property bool hasDraft: replyLoader.item?.hasDraft ?? false
     readonly property bool replyShown: replyMode === "field" || (replyMode === "button" && replying)
     onReplyModeChanged: {
         if (replyMode === "none") {
@@ -530,8 +531,8 @@ Rectangle {
         Loader {
             Layout.fillWidth: true
             Layout.topMargin: card.metrics.px(6)
-            active: !card.isJob && (card.actionNames.length > 0 || card.replyMode !== "none")
-            visible: active && card.actionNames.length > 0 && !card.replyShown
+            active: !card.isJob && card.actionNames.length > 0
+            visible: active && !card.replyShown
             sourceComponent: actionControls
         }
         Loader {
@@ -672,6 +673,7 @@ Rectangle {
         id: replyControls
         RowLayout {
             id: reply
+            readonly property bool hasDraft: replyField.length > 0
             spacing: card.metrics.px(8)
 
             function focusField(): void {

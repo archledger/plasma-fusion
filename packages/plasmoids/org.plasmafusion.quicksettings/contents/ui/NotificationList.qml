@@ -61,7 +61,7 @@ Column {
         // in it, or a reply being written.
         for (let i = 0; i < rows.count; ++i) {
             const row = rows.itemAt(i);
-            if (row && row.index >= made && (row.focusInside || row.card?.replying)) {
+            if (row && row.index >= made && row.inUse) {
                 made = row.index + 1;
             }
         }
@@ -103,6 +103,13 @@ Column {
         filterOnGroup: "shown"
         delegate: NotificationEntry {
             id: entryRow
+            readonly property bool inUse: focusInside || !!card?.hasDraft
+            onInUseChanged: {
+                // Finish the key or send handler before dropping a displaced row.
+                if (!inUse && rows.count > list.rowLimit + list.notif.moreRows) {
+                    Qt.callLater(list.updateShown);
+                }
+            }
             width: list.width
             pal: list.pal
             metrics: list.metrics

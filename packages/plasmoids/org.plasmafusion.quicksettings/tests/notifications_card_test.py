@@ -260,6 +260,16 @@ Item {
     }
     // The card item of a notification, kept to see whether it is made again.
     property var markedCard: null
+    property var originalMessage
+    function toggleReply(available) {
+        if (!available) {
+            originalMessage = markedCard.model;
+            markedCard.model = { summary: originalMessage.summary, actionNames: ["later"], actionLabels: ["Later"] };
+        } else {
+            markedCard.model = originalMessage;
+        }
+        return JSON.stringify([markedCard.replyMode, markedCard.replyShown]);
+    }
     property int footerChanges: 0
     function watchFooter() {
         for (const item of listRows()) {
@@ -602,7 +612,7 @@ try:
     # ---- Inline reply: the field at once when replying is all the notification offers.
     chat = notify("Message from Ana", "Are you coming?", "--reply", "Reply")
     row = info("Message from Ana", "replyRow")
-    check(row["visible"] and not info("Message from Ana", "replyButton")["visible"],
+    check(row["visible"] and info("Message from Ana", "replyButton") is None,
           "reply as the only action: the field is shown at once, no Reply button")
     check(info("Message from Ana", "replyField", "placeholderText")["placeholderText"] == "Reply to the test…",
           "the app's placeholder text")
@@ -944,6 +954,47 @@ try:
     def mark_card(summary):
         check(QMetaObject.invokeMethod(root, "markCard", Q_RETURN_ARG("QVariant"), Q_ARG("QVariant", summary)),
               "a card to follow: %s" % summary)
+
+    empty_history()
+    notify("Withdrawn", "First", "--reply", "Answer", "--action", "later=Later")
+    notify("Clear", "Second", "--reply", "Reply")
+    resident = notify("Send", "Third", "--reply", "Reply", "--resident")
+    sender = burst("Notify test", "org.plasmafusion.notifytest", 1, 21)
+    wait_for(lambda: sender.poll() is not None and root.sheetRowCount() == 25, "draft page did not fill")
+    check(rows_settle(lambda r: r[-3:], ["Send", "Clear", "Withdrawn"]), "drafts end the first page")
+    for summary in ("Send", "Clear", "Withdrawn"):
+        if summary == "Withdrawn":
+            focus(summary, "replyButton")
+            QTest.keyClick(view, Qt.Key_Return)
+        focus(summary, "replyField")
+        type_text("Yes")
+    mark_card("Withdrawn")
+    check(js("toggleReply", False) == ["none", False], "withdrawal hides the editor")
+    QMetaObject.invokeMethod(root, "forceActiveFocus")
+    sender = burst("Notify test", "org.plasmafusion.notifytest", 22, 24)
+    wait_for(lambda: sender.poll() is not None and lst.property("count") == 28, "three arrivals missing")
+    QTest.qWait(300)
+    check(root.sheetRowCount() == 28 and same_card("Withdrawn"), "the withdrawn draft survives displacement")
+    check(js("toggleReply", True) == ["button", False], "restoring Reply leaves the editor closed")
+    focus("Withdrawn", "replyButton")
+    QTest.keyClick(view, Qt.Key_Return)
+    field = info("Withdrawn", "replyField", "text", "activeFocus")
+    check(field["activeFocus"] and field["text"] == "Yes", "reopening restores the displaced draft")
+    QTest.keyClick(view, Qt.Key_Escape)
+    QMetaObject.invokeMethod(root, "forceActiveFocus")
+    wait_for(lambda: root.sheetRowCount() == 27, "Escape did not release the withdrawn draft")
+    check(info("Clear", "replyField", "text")["text"] == "Yes", "an unfocused reply-only draft stays")
+    focus("Clear", "replyField")
+    QTest.keyClick(view, Qt.Key_A, Qt.ControlModifier)
+    QTest.keyClick(view, Qt.Key_Backspace)
+    QMetaObject.invokeMethod(root, "forceActiveFocus")
+    wait_for(lambda: root.sheetRowCount() == 26, "clearing the second draft did not release its row")
+    focus("Send", "replyField")
+    QTest.keyClick(view, Qt.Key_Return)
+    QMetaObject.invokeMethod(root, "forceActiveFocus")
+    wait_for(lambda: "reply Yes" in resident.lines and root.sheetRowCount() == 25,
+             "sending the resident draft did not restore the page limit")
+    check(lst.property("count") == 28, "releasing draft rows leaves all notifications in history")
 
     empty_history()
     sender = burst("Notify test", "org.plasmafusion.notifytest", 1, 60)

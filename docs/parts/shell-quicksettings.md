@@ -1491,7 +1491,7 @@ Return.
 A notification that offers an inline reply (`inline-reply` action, `x-kde-reply-*` hints: chat
 apps, KDE Connect's SMS) can be answered from the history, as from the stock applet
 (`ActionContainer.qml`, `NotificationReplyField.qml`): when replying is all it offers, the field is
-shown at once; otherwise a **Reply** button (the app's label) comes first among the actions and
+shown at once without an action row. Otherwise **Reply** (the app's label) comes first and
 opens the field with the focus. The field uses the app's placeholder and button text ("Type a
 reply…", **Send**), Send waits for text, Return sends and Escape goes back to the actions. The reply
 goes through `Notifications.reply()`; a notification that is not resident closes then.
@@ -1597,10 +1597,10 @@ whole history at once; the page reset after the sheet closes limits it again (`m
 `notif.moreRows` to 0). The rows made are a DelegateModel group kept as the history's first rows; a
 row's index is still its row in the history (the DelegateModel's), which the rows' Close, actions
 and group calls use. The rows already made stay when a notification arrives or goes, and a row in
-use stays when rows arriving above it push it past the limit: keyboard focus in it, or a reply being
-written; a kept group header comes with its first notification. When an app's group moves to the top
-(a new notification of an app further down), the history model remakes every row - with the list as
-it was too, then all of them. The list does not end on an app's group header: its notifications
+use stays when rows arriving above it push it past the limit: keyboard focus in it, or a nonempty
+reply draft, even if the app withdraws Reply. A kept group header comes with its first notification.
+When a new notification moves an app's group to the top, the history model remakes every row,
+as it did before paging. The list does not end on an app's group header: its notifications
 would be after the limit, so it waits with them. With keyboard focus the button asks the sheet to
 scroll it into view, as a row does, and after a click from the keyboard focus goes to the first new
 row (the button may go). After the change, the same measurement: 215 ms and 22-27 ms with 150
@@ -1617,7 +1617,9 @@ Notifications** count stops at 25 notifications, skipping group headers. Only th
 of a group tracks the counts for **Show N More** and **Show Fewer**. The long-history test
 hides the window for the 61st arrival, checks that a middle card's footer stays unchanged
 and the next page counts 25 of the 37 remaining notifications, then reopens the window and
-checks the order and card identity.
+checks the order and card identity. Another test pushes three drafts past the first page, restores
+the withdrawn Reply action and reopens the editor with its text intact. Once focus leaves, Escape,
+clearing a reply-only field and sending a resident reply each release one row, back to 25.
 
 In a Plasma session (container, Fedora 44, Plasma 6.8.4, 1920x1200), 150 Konsole notifications sent
 under Do Not Disturb so that they go to the history without popups, a probe read a property of
