@@ -605,10 +605,13 @@ an exclusive lock on `$XDG_STATE_HOME/plasma-fusion/setup-restore.lock` (default
 and dry runs leave the lock alone.
 
 Each replacement is copied beside its destination first, including directories and symbolic
-links. A failed copy leaves that destination in place. Earlier changes can remain; correct the
-error and retry the restore. If the restore stopped plasmashell, it tries to start it again on
-error. `tests/notifications-restore-unit.sh` runs `tests/restore-safety-unit.sh` with session
-stand-ins to check selection, contention, missing sources and failed copies.
+links. A failed copy leaves that destination in place. If replacing or removing `kwinrc` fails
+after the keyboard notification, restore tries to notify KWin of the prior `InputMethod` value
+or remove the key if it was absent. It reports a failed rollback and returns the original error.
+Earlier changes can remain; correct the error and retry the restore. If the restore stopped
+plasmashell, it tries to start it again on error. `tests/notifications-restore-unit.sh` runs
+`tests/restore-safety-unit.sh` with session stand-ins to check selection, contention, missing
+sources, failed copies, keyboard rollback and shell recovery.
 
 In addition to what `gate.md` describes, for the chosen backup and every later run, newest first:
 

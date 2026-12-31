@@ -61,10 +61,9 @@ require_source() {
 # Stage beside the destination so the final rename stays on one filesystem. Non-empty
 # directories need a separate rename; keep the original if rolling it back also fails.
 restore_copy() (
-  local src=$1 dst=$2 parent stage rc
+  local src=$1 dst=$2 publish=${3:-run} parent stage rc
   if [[ $DRY == 1 || $DRY == --dry-run ]]; then
-    if [[ -n ${3:-} ]]; then "$3"; fi
-    run cp -a "$src" "$dst"
+    "$publish" cp -a "$src" "$dst"
     return
   fi
   parent=$(dirname -- "$dst") || exit
@@ -72,8 +71,10 @@ restore_copy() (
   stage=$(mktemp -d "$parent/.fusion-restore.XXXXXXXX") || exit
   trap 'if [[ ! -e $stage/old && ! -L $stage/old ]]; then rm -rf -- "$stage"; fi' EXIT
   cp -a -- "$src" "$stage/new" || exit
-  # config-write only notifies on a change. Keep the live value until staging succeeds.
-  if [[ -n ${3:-} ]]; then "$3" || exit; fi
+  if [[ $publish != run ]]; then
+    "$publish" mv -T -- "$stage/new" "$dst"
+    return
+  fi
   if [[ -d $dst && ! -L $dst || -d $stage/new && ! -L $stage/new ]]; then
     if [[ -e $dst || -L $dst ]]; then
       mv -T -- "$dst" "$stage/old" || exit
@@ -338,21 +339,34 @@ for unit in "${UNITS[@]}"; do
   fi
 done
 
-# KWin follows [Wayland] InputMethod only on a notified change, before replacing kwinrc.
+write_input_method() {
+  if [ "$1" = __plasma_fusion_unset__ ]; then
+    note "kwinrc [Wayland] InputMethod: removed (the system's default keyboard)"
+    run config_write --file kwinrc --group Wayland --key InputMethod --delete
+  else
+    note "kwinrc [Wayland] InputMethod: ${1:-<empty>}"
+    run config_write --file kwinrc --group Wayland --key InputMethod -- "$1"
+  fi
+}
+
+# config-write only notifies KWin when the live value changes. Undo that change through
+# the same writer if the staged kwinrc cannot be published or the old one cannot be removed.
 restore_input_method() {
-  local old_im cur_im
+  local old_im cur_im rc
   old_im=$(kreadconfig6 --file "$BACKUP/config/kwinrc" --group Wayland --key InputMethod --default __plasma_fusion_unset__ 2>/dev/null ||
     echo __plasma_fusion_unset__)
   cur_im=$(kreadconfig6 --file "$CONFIG/kwinrc" --group Wayland --key InputMethod --default __plasma_fusion_unset__ 2>/dev/null ||
     echo __plasma_fusion_unset__)
-  [[ $old_im != "$cur_im" ]] || return 0
-  if [ "$old_im" = __plasma_fusion_unset__ ]; then
-    note "kwinrc [Wayland] InputMethod: removed (the system's default keyboard)"
-    run config_write --file kwinrc --group Wayland --key InputMethod --delete
-  else
-    note "kwinrc [Wayland] InputMethod: ${old_im:-<empty>}"
-    run config_write --file kwinrc --group Wayland --key InputMethod -- "$old_im"
+  if [[ $old_im == "$cur_im" ]]; then
+    run "$@"
+    return
   fi
+  write_input_method "$old_im" || return
+  run "$@" || {
+    rc=$?
+    write_input_method "$cur_im" || echo "fusion-restore: kwinrc InputMethod rollback failed" >&2
+    return "$rc"
+  }
 }
 
 # 1e. The on-screen keyboard's terminal keys: Plasma Fusion's layouts out of the data directory, so
@@ -427,11 +441,14 @@ while read -r state path || [[ -n $state || -n $path ]]; do
       ;;
     absent)
       [ "$path" = kglobalshortcutsrc ] && continue
-      if [[ $path == kwinrc ]]; then restore_input_method; fi
       # -L too: a wants link whose unit was removed a line earlier no longer "exists".
       if [ -e "$CONFIG/$path" ] || [ -L "$CONFIG/$path" ]; then
         note "remove ~/.config/$path (it did not exist before)"
-        run rm -rf "${CONFIG:?}/$path"
+        if [[ $path == kwinrc ]]; then
+          restore_input_method rm -f "${CONFIG:?}/$path"
+        else
+          run rm -rf "${CONFIG:?}/$path"
+        fi
       fi
       ;;
     present-home)

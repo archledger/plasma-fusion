@@ -135,14 +135,21 @@ mkdir -p "${helper%/*}"
 cat >"$home/bin/kreadconfig6" <<'EOF'
 #!/bin/bash
 if [[ $* == *InputMethod* ]]; then
-  if [[ -f $2 ]]; then sed -n 's/^InputMethod=//p' "$2"; else echo __plasma_fusion_unset__; fi
+  if grep -q '^InputMethod=' "$2" 2>/dev/null; then
+    sed -n 's/^InputMethod=//p' "$2"
+  else
+    echo __plasma_fusion_unset__
+  fi
 fi
 EOF
 cat >"$helper" <<'EOF'
 #!/bin/bash
-grep -qx 'InputMethod=current' "$HOME/.config/kwinrc" || exit 42
+file=$HOME/.config/kwinrc
+if [[ ${!#} == saved ]] && grep -qx 'InputMethod=saved' "$file"; then exit 42; fi
 echo "$*" >>"$TRACE"
-echo "InputMethod=${!#}" >"$HOME/.config/kwinrc"
+if [[ -e $HOME/fail-rollback && ${!#} == current ]]; then exit 42; fi
+sed -i '/^InputMethod=/d' "$file"
+if [[ ${!#} != --delete ]]; then echo "InputMethod=${!#}" >>"$file"; fi
 EOF
 printf '#!/bin/bash\necho "quit $*" >>"$TRACE"\n' >"$home/bin/kquitapp6"
 printf '#!/bin/bash\necho "start $*" >>"$TRACE"\n' >"$home/bin/setsid"
@@ -155,6 +162,39 @@ manager=foreign invoke "$restore" "$backup"
    $(cat "$home/trace") == $'quit plasmashell\nstart -f plasmashell' ]] ||
   bad "failed kwinrc copy changed the keyboard or left the detached shell down"
 rm "$home/bin/cp"
+cat >"$home/bin/mv" <<'EOF'
+#!/bin/bash
+if [[ ${!#} == "$HOME/.config/kwinrc" ]]; then exit 39; fi
+exec /usr/bin/mv "$@"
+EOF
+chmod +x "$home/bin/mv"
+for prior in current empty missing; do
+  printf '[Wayland]\nOther=keep\n' >"$home/original"
+  undo=--delete
+  if [[ $prior == current ]]; then
+    echo InputMethod=current >>"$home/original"
+    undo='-- current'
+  elif [[ $prior == empty ]]; then
+    echo InputMethod= >>"$home/original"
+    undo='-- '
+  fi
+  cp "$home/original" "$home/.config/kwinrc"
+  invoke "$restore" "$backup" --dry-run
+  [[ $rc == 0 && ! -s $home/trace ]] && cmp -s "$home/original" "$home/.config/kwinrc" ||
+    bad "keyboard dry run changed $prior"
+  invoke "$restore" "$backup"
+  [[ $rc == 39 && $(tail -1 "$home/trace") == start ]] &&
+    cmp -s "$home/original" "$home/.config/kwinrc" &&
+    grep -Fxq -- "--file kwinrc --group Wayland --key InputMethod $undo" "$home/trace" ||
+    bad "failed rename did not restore $prior and restart the shell"
+done
+echo InputMethod=current >"$home/.config/kwinrc"
+touch "$home/fail-rollback"
+invoke "$restore" "$backup"
+[[ $rc == 39 && $(tail -1 "$home/trace") == start ]] &&
+  grep -Fq 'InputMethod rollback failed' "$home/out" || bad "failed rollback was not reported"
+rm "$home/bin/mv" "$home/fail-rollback"
+printf '[Wayland]\nInputMethod=current\n' >"$home/.config/kwinrc"
 invoke "$restore" "$backup"
 [[ $rc == 0 ]] && cmp -s "$home/.config/kwinrc" "$backup/config/kwinrc" &&
   grep -Fxq -- '--file kwinrc --group Wayland --key InputMethod -- saved' "$home/trace" ||
@@ -164,6 +204,17 @@ invoke "$restore" "$backup"
   bad "unchanged keyboard setting triggered a write"
 rm "$backup/config/kwinrc"
 echo 'absent kwinrc' >"$backup/manifest"
+echo 'InputMethod=current' >"$home/.config/kwinrc"
+cat >"$home/bin/rm" <<'EOF'
+#!/bin/bash
+if [[ ${!#} == "$HOME/.config/kwinrc" ]]; then exit 41; fi
+exec /usr/bin/rm "$@"
+EOF
+chmod +x "$home/bin/rm"
+invoke "$restore" "$backup"
+[[ $rc == 41 && $(cat "$home/.config/kwinrc") == InputMethod=current &&
+   $(tail -1 "$home/trace") == start ]] || bad "failed removal lost the current keyboard setting"
+rm "$home/bin/rm"
 echo 'InputMethod=current' >"$home/.config/kwinrc"
 invoke "$restore" "$backup"
 [[ $rc == 0 && ! -e $home/.config/kwinrc ]] &&
