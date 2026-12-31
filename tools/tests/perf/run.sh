@@ -163,6 +163,9 @@ for i in $(seq 1 "$RUNS"); do
        [[ $status != $'scenario rc=0\nsession rc=0' ]]; then
     echo "$cur: incomplete or failed session (see $run/scenario.log)" >&2
     failed=1
+  elif ! read -r recorded _ <"$run/arm.txt" || [[ $recorded != "arm=$ARM" ]]; then
+    echo "$cur: expected arm=$ARM (see $run/arm.txt)" >&2
+    failed=1
   fi
   # remote.sh removes the host directory; also after a failed run
   host_cleanup "$NAME-$i"; cur=
@@ -175,6 +178,11 @@ echo "core dumps of these sessions: $(cat "$RES/coredumps.json")"
 echo
 [[ $failed = 0 && ${#runs[@]} = "$RUNS" ]] || exit 3
 if [ "$ARM" = stock ]; then
+  # The A/B analyzer checks the inputs and all launcher openings without applying Fusion budgets.
+  (cd "$RES" && python3 "$HERE/analyze_ab.py" "${runs[@]}" >stock.md) || {
+    echo "unusable stock measurements; see $RES/stock.md and $RES/runs" >&2
+    exit 3
+  }
   echo "stock arm: no gate; runs in $RES/runs (tools/tests/perf/analyze_ab.py RUN_DIR... compares the arms)"
   exit 0
 fi
@@ -201,6 +209,10 @@ if (result["runs"] != len(expected) or result["clean_runs"] != len(expected)
         or [r["run"] for r in result["per_run"]] != expected
         or not any(result["metrics"].values())):
     sys.exit("incomplete or noisy result; baseline unchanged")
+for run in result["per_run"]:
+    for name, value in run["metrics"].items():
+        if value is not None and not math.isfinite(value):
+            sys.exit(f"nonfinite {name} in {run['run']}; baseline unchanged")
 for name, row in result["metrics"].items():
     # Some drivers expose no memory or engine counters. Keep these unavailable on every run.
     if row is None and (name.startswith("gem_") or name.endswith("_gpu_plasmashell")

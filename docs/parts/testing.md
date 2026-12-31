@@ -1056,14 +1056,17 @@ unavailable to that daemon. The shell, Quick Settings and the logged-in session 
 bus connections. Compare runs with the same sensor setup and retain the noise flags. Use a
 separate session to qualify NetworkManager sensors.
 
-Both arms require every requested session to return successfully, produce its output directory
-and record `scenario rc=0` followed by `session rc=0` in `scenario.log`. A failed or missing
-session fails the batch (exit 3). The driver keeps the remote logs and available output under
+Both arms require every requested session to return successfully, identify the requested arm
+in `arm.txt` and record `scenario rc=0` followed by `session rc=0` in `scenario.log`. Stock runs
+must pass the A/B analyzer's input and launcher checks (`results/stock.md` and `ab-runs.jsonl`);
+Fusion budgets do not apply to stock. A failed or missing session fails the batch (exit 3).
+The driver keeps the remote logs and available output under
 `--work` and finishes collecting the other runs. Fusion passes only the requested paths to the gate.
 
 Relative baseline paths start in the caller's directory. Keep the file outside the driver's
 `results`, `vsession-out` and `seed` trees. `--save-baseline` requires a successful Fusion gate
-and all requested runs quiet and complete. Unavailable DRM counters may stay absent throughout;
+and all requested runs quiet and complete. Each reported measurement must be finite, even when
+the aggregate looks valid. Unavailable DRM counters may stay absent throughout;
 `--kwin-gpu` requires the requested KWin counter. A failed gate leaves its diagnostics in place.
 The driver replaces the baseline by renaming a temporary file in the same directory. A rejected
 result or failed publication leaves the old baseline intact and returns a nonzero status.

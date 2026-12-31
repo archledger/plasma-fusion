@@ -99,6 +99,15 @@ run_remote() {
     mkdir -p vsession-out
     [[ $2 == perf-2 && $FAULT == absent ]] && return 0
     cp -R "$HOME/run" "$out" || return 1
+    local recorded=fusion
+    if grep -qsx 'PF_ARM=stock' seed/pf-perf.env; then recorded=stock; fi
+    if [[ $2 == perf-2 && $FAULT == wrong-arm ]]; then
+        if [[ $recorded == stock ]]; then recorded=fusion; else recorded=stock; fi
+    fi
+    echo "arm=$recorded kwin=2" >"$out/arm.txt"
+    if [[ $2 == perf-3 && $FAULT == nonfinite ]]; then
+        sed -i '1s/"Pss": 1024/"Pss": NaN/' "$out/stats.jsonl"
+    fi
     printf 'scenario rc=0\nsession rc=0\n' >"$out/scenario.log"
     if [[ $2 == perf-2 ]]; then
         case $FAULT in
@@ -107,6 +116,9 @@ run_remote() {
             timeout) printf 'scenario rc=0\nsession rc=124\n' >"$out/scenario.log" ;;
             partial) echo 'scenario rc=0' >"$out/scenario.log" ;;
             unusable) : >"$out/marks.jsonl" ;;
+            truncated) sed -i '/"label": "end"/,$d' "$out/stats.jsonl" ;;
+            frames) : >"$out/kwin perf statistics Virtual-0.csv" ;;
+            windows) : >"$out/dbusmon.log" ;;
             noisy) sed -i 's/^{/{"others": ["busy"], /' "$out/stats.jsonl" ;;
             extra) mkdir -p results/runs/unrequested ;;
         esac
@@ -123,7 +135,8 @@ run_remote() {
     def test_driver_requires_every_session_on_both_arms(self):
         baseline = self.root / 'reference.json'
         for arm in ('fusion', 'stock'):
-            for fault in ('absent', 'remote', 'scenario', 'timeout', 'partial'):
+            for fault in ('absent', 'remote', 'scenario', 'timeout', 'partial', 'wrong-arm',
+                          'unusable', 'truncated', 'frames', 'windows'):
                 with self.subTest(arm=arm, fault=fault):
                     baseline.write_text('previous')
                     result = self.driver(fault, '--save-baseline', arm=arm, target=baseline)
@@ -154,8 +167,49 @@ run_remote() {
         self.assertEqual(json.loads(baseline.read_text())['runs'], 3)
         result = self.driver('none')
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        result = self.driver('none', arm='stock')
+        result = self.driver('none', '--strict-budget', arm='stock')
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        evidence = self.root / 'work dir/results'
+        self.assertFalse((evidence / 'result.json').exists())
+        self.assertEqual([json.loads(line)['arm'] for line in (evidence / 'ab-runs.jsonl').read_text().splitlines()],
+                         ['stock'] * 3)
+
+    def production_budget(self):
+        self.budget = PERF / 'budget.json'
+        with (self.run / 'dbusmon.log').open('a') as log:
+            log.write('PFPERF winmon loaded 1000000 geometry\n')
+        stats = self.run / 'stats.jsonl'
+        last = json.loads(stats.read_text().splitlines()[-1])
+        with stats.open('a') as snapshots:
+            for i in range(2):
+                snapshots.write(json.dumps(dict(last, label=f'idlec{i}', mono=61 + i)) + '\n')
+
+    def test_driver_rejects_nonfinite_third_sample_despite_finite_summary(self):
+        self.production_budget()
+        baseline = self.root / 'reference.json'
+        baseline.write_text('previous')
+        result = self.driver('nonfinite', '--save-baseline')
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('nonfinite pss_plasmashell_settled in perf-3', result.stderr)
+        self.assertEqual(baseline.read_text(), 'previous')
+
+    def test_production_budget_allows_unavailable_drm_unless_requested(self):
+        self.production_budget()
+        baseline = self.root / 'reference.json'
+        result = self.driver('none', '--save-baseline')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        previous = baseline.read_bytes()
+        metrics = json.loads(previous)['metrics']
+        for key in ('idle_gpu_plasmashell', 'gem_plasmashell_settled', 'kwin_gpu_launcher_ms_per_frame'):
+            self.assertIsNone(metrics[key])
+        result = self.driver('none', '--save-baseline', '--kwin-gpu')
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(baseline.read_bytes(), previous)
+        stats = self.run / 'stats.jsonl'
+        stats.write_text(stats.read_text().replace('"pid": 2', '"pid": 2, "gpu_ns": 0'))
+        result = self.driver('none', '--save-baseline', '--kwin-gpu')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(json.loads(baseline.read_text())['metrics']['kwin_gpu_launcher_ms_per_frame']['median'], 0)
 
     def test_driver_reports_publication_failure(self):
         directory = self.root / 'destination'
