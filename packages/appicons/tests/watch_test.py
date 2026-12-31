@@ -8,6 +8,36 @@
 # Standard library only.
 # Usage: python3 watch_test.py <path to plasma-fusion-app-icons>
 import importlib.machinery, importlib.util, io, os, pathlib, select, sys, tempfile
+from unittest.mock import patch
+
+
+def check_retry(tool, failure, fails):
+    elapsed = 0
+    attempts = []
+
+    def sleep(seconds):
+        nonlocal elapsed
+        elapsed += seconds
+
+    def refresh(cmd, timeout):
+        attempts.append(elapsed)
+        if len(attempts) > 2:
+            raise AssertionError("refresh repeated after successful recovery")
+        if len(attempts) == 1:
+            if isinstance(failure, Exception):
+                raise failure
+            return tool.subprocess.CompletedProcess(cmd, failure)
+        return tool.subprocess.CompletedProcess(cmd, 0)
+
+    with (patch.object(tool, "Inotify") as notify, patch.object(tool.signal, "signal"),
+          patch.object(tool.time, "sleep", sleep), patch.object(tool.subprocess, "run", refresh)):
+        notify.return_value.wait.side_effect = [None, None, StopIteration]
+        try:
+            tool.watch()
+        except StopIteration:
+            pass
+    if attempts != [0, 30]:
+        fails.append(f"expected one delayed retry then idle after {failure}, got {attempts}")
 
 
 def run():
@@ -182,6 +212,8 @@ def run():
         if "would build 2," not in buf.getvalue():
             fails.append(f"refresh(dry=True) did not rebuild subsecond/legacy mtime records: {buf.getvalue()!r}")
 
+        check_retry(tool, 1, fails)
+        check_retry(tool, tool.subprocess.TimeoutExpired("refresh", 600), fails)
         for f in fails:
             print("app-icons watch test:", f, file=sys.stderr)
         if fails:

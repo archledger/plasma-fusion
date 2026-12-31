@@ -70,7 +70,10 @@ A per-user icon file the tool would replace is kept in `~/.local/state/plasma-fu
 and put back by `remove`. Only files carrying the tool's marker comment are ever deleted. The backup
 is always the newest file a familiar icon hides, and when something else (a redeployed per-user copy
 of the theme) has replaced a familiar icon since, that file stays and the out-of-date backup is
-discarded; such a name is built again at the next refresh.
+discarded; such a name is built again at the next refresh. A refresh checks both themes and
+repairs missing tiles and markers. If a redraw fails, the last successful record and backup stay
+in place and the next refresh retries that name. Switching to `designs` also restores files left
+by older failed redraws and removes the familiar markers even when no tiles remain.
 
 `plasma-fusion-app-icons.service` (user unit, enabled by fusion-config.sh) runs `watch`: a refresh
 at login, then it sleeps on inotify watches of the application directories, the user `hicolor`
@@ -84,7 +87,8 @@ per-file mtimes into the directory stamp so in-place icon overwrites (which do n
 directory's own mtime) also trigger regeneration. When a watched directory, user `hicolor` app icon,
 or `plasmafusionrc` changes (an rpm transaction, a Flatpak install, a browser PWA icon write, a mode
 change) it waits 3 s for the burst to settle and runs `refresh` in a child process, so the watcher
-itself stays small (8.3 MiB on the ThinkPad) and wakes only on changes.
+itself stays small (8.3 MiB on the ThinkPad). If the child exits unsuccessfully or exceeds its
+10-minute limit, the watcher waits 30 seconds and retries even when the inputs have not changed.
 `systemctl --user reload plasma-fusion-app-icons.service` refreshes at once.
 
 Running programs keep the icons they already drew: neither KIconLoader's `iconChanged` (any group)
@@ -121,7 +125,8 @@ removes the familiar icons. fusion-restore.sh stops the service and runs `remove
 (a designed name gets no familiar icon; a file-path icon, a generic Breeze name and a name the theme
 hands back get a per-app tile only; dropping a familiar icon puts the theme's link back, keeps a link
 that replaced it since, the backup is the newest file, and user `hicolor` PWA icon additions change
-`signature()` while `PlasmaFusion` output writes do not; standard library only),
+`signature()` while `PlasmaFusion` output writes do not; one-sided repairs, failed redraws and
+the return to `designs` with or without tracked tiles; standard library only),
 `packages/appicons/tests/parse_test.py` (what the tool reads from other programs' files: a desktop
 entry's first value of a key wins, other groups and hidden entries are left out; plasmafusionrc and
 `designed-apps.txt` with bytes that are not UTF-8 are read, not a crash; a desktop id too long for
@@ -131,7 +136,8 @@ a file name gets no per-app tile and stops nothing; standard library only),
 three-colour logo the neutral tile; a wide shape a plate), and `packages/appicons/tests/watch_test.py`
 (user `hicolor` root and `*/apps` watches, exclusion of `PlasmaFusion`/`PlasmaFusion-Dark` output
 directories, detection of PWA icon creation, in-place overwrite, atomic rename, deletion and new
-size subdirectories, and real `Inotify` wake without self-trigger loops; standard library only).
+size subdirectories, real `Inotify` wake without self-trigger loops, and timed retries and recovery
+with a simulated child and clock; standard library only).
 
 Measured: laptop (Fedora 44, 87 visible apps) a full build in 4.9 s with QtSvg, 2.5 MiB per theme,
 16 originals became the tile, 71 sit on a tinted tile, none failed; ThinkPad (90 apps) 2.3 s, 20

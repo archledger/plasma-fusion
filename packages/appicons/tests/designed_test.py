@@ -107,6 +107,65 @@ with tempfile.TemporaryDirectory() as d:
     if tool.signature() == sig_before:
         fails.append("new PWA PNG under hicolor/256x256/apps did not change signature()")
 
+    tool.icons_changed = lambda: None
+    tool.Painter = object
+    tool.wanted = lambda: {"foo": want["foo"]}
+    tool.compose = lambda painter, src: (familiar, {"kind": "tile"})
+    tool.refresh(False, False)
+    original = tool.load_record()["icons"]
+    for name in ("foo", tool.MARKER):
+        for t in tool.THEMES:
+            output = tool.theme_file(t, name)
+            output.unlink()
+            tool.refresh(False, False)
+            if not tool.ours(output):
+                fails.append(f"refresh did not repair {t}/{name}")
+                tool.write_icon(t, name, tool.MARKER_SVG if name == tool.MARKER else familiar)
+
+    tool.compose = lambda painter, src: (None, None)
+    tool.refresh(True, False)
+    rec = tool.load_record()
+    if rec["icons"] != original or rec["failed"] != ["foo"]:
+        fails.append("failed redraw lost the previous record")
+    if not all(tool.ours(tool.theme_file(t, "foo")) for t in tool.THEMES) or not saved.is_symlink():
+        fails.append("failed redraw lost a familiar icon or its backup")
+    tool.compose = lambda painter, src: (familiar, {"kind": "tile"})
+    tool.refresh(False, False)
+    if tool.load_record()["failed"]:
+        fails.append("ordinary refresh did not retry a failed forced redraw")
+
+    # Older versions recorded failed redraws only in 'failed'.
+    tool.save_record(dict(rec, icons={}))
+    tool.CONFIG.mkdir()
+    (tool.CONFIG / "plasmafusionrc").write_text("[Icons]\nAppIcons=designs\n")
+    unrelated = tool.theme_file(theme, "unrelated")
+    unrelated.write_text("mine")
+    tool.refresh(False, True)
+    if not tool.ours(path) or not saved.is_symlink():
+        fails.append("dry run changed the icon or backup")
+    tool.refresh(False, False)
+    if not path.is_symlink() or os.readlink(path) != "../../art/tile-old.svg" or os.path.lexists(saved):
+        fails.append("designs did not restore the original link after a failed redraw")
+    if tool.theme_file(tool.THEMES[1], "foo").exists() or unrelated.read_text() != "mine":
+        fails.append("designs left a familiar icon or changed an unrelated file")
+    for t in tool.THEMES:
+        tool.write_icon(t, tool.MARKER, tool.MARKER_SVG)
+    tool.save_record({"version": tool.VERSION, "mode": "familiar", "icons": {}})
+    tool.refresh(False, False)
+    if any(tool.theme_file(t, tool.MARKER).exists() for t in tool.THEMES):
+        fails.append("designs left markers with no familiar icons")
+
+    (tool.CONFIG / "plasmafusionrc").write_text("[Icons]\nAppIcons=familiar\n")
+    tool.refresh(False, False)
+    tool.compose = lambda painter, src: (None, None)
+    tool.refresh(True, False)
+    replacement = tool.theme_file(tool.THEMES[1], "foo")
+    replacement.write_text("new design")
+    (tool.CONFIG / "plasmafusionrc").write_text("[Icons]\nAppIcons=designs\n")
+    tool.refresh(False, False)
+    if not path.is_symlink() or replacement.read_text() != "new design" or tool.load_record()["icons"]:
+        fails.append("designs did not restore the link and keep the newer design")
+
     for f in fails:
         print("app-icons designed test:", f, file=sys.stderr)
     if fails:
