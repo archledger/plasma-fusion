@@ -816,6 +816,58 @@ with ini.open("a") as f:
                         self.assertEqual(stat.S_IMODE(entry.stat().st_mode), 0o640)
             refresh.assert_not_called()
 
+    def test_interrupted_store_replace_retains_original_launcher(self) -> None:
+        helper = load_helper()
+        replace = os.replace
+        with (mock.patch.dict(os.environ, self.env, clear=True),
+              mock.patch.object(helper, "refresh_sycoca"), mock.patch("sys.stdout", io.StringIO())):
+            for committed in (False, True):
+                with self.subTest(committed=committed):
+                    slug = "after" if committed else "before"
+                    args = ["--id", slug, "--app", "editor.desktop@left", "--desktop-entry"]
+                    self.assertEqual(helper.main(["save", "Original", *args]), 0)
+                    entry = helper.desktop_entry_path(slug)
+                    entry.chmod(0o640)
+                    original = entry.read_bytes()
+                    previous = set(entry.parent.iterdir())
+
+                    def interrupt(src, dest):
+                        if Path(dest) != self.store_path:
+                            return replace(src, dest)
+                        if committed:
+                            replace(src, dest)
+                        raise KeyboardInterrupt
+
+                    with (mock.patch.object(os, "replace", side_effect=interrupt),
+                          mock.patch("sys.stderr", io.StringIO()) as errors,
+                          self.assertRaises(KeyboardInterrupt)):
+                        helper.main(["save", "Updated", *args])
+                    saved = helper.load_store()["sets"][-1]
+                    self.assertEqual(saved["name"], "Updated" if committed else "Original")
+                    self.assertIn(b"Name=Updated\n", entry.read_bytes())
+                    backups = set(entry.parent.iterdir()) - previous
+                    self.assertEqual(len(backups), 1)
+                    backup = backups.pop()
+                    self.assertIn(str(backup), errors.getvalue())
+                    self.assertEqual(backup.read_bytes(), original)
+                    self.assertEqual(stat.S_IMODE(backup.stat().st_mode), 0o640)
+                    self.assertEqual(list(self.config_home.glob(".plasmafusion-ws.*")), [])
+
+    def test_early_launcher_failure_discards_redundant_backup(self) -> None:
+        helper = load_helper()
+        with (mock.patch.dict(os.environ, self.env, clear=True),
+              mock.patch.object(helper, "refresh_sycoca"), mock.patch("sys.stdout", io.StringIO())):
+            args = ["save", "Work", "--app", "editor.desktop@left", "--desktop-entry"]
+            self.assertEqual(helper.main(args), 0)
+            entry = helper.desktop_entry_path("work")
+            original = entry.read_bytes()
+            with (mock.patch.object(os, "replace", side_effect=OSError("launcher write failed")),
+                  mock.patch("sys.stderr", io.StringIO()) as errors):
+                self.assertEqual(helper.main(args), 1)
+            self.assertIn("launcher write failed", errors.getvalue())
+            self.assertEqual(list(entry.parent.iterdir()), [entry])
+            self.assertEqual(entry.read_bytes(), original)
+
     def test_launcher_rollback_failure_reports_both_errors(self) -> None:
         helper = load_helper()
         with (mock.patch.dict(os.environ, self.env, clear=True),

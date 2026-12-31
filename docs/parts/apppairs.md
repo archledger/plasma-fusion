@@ -333,8 +333,10 @@ dock-pinned pairs stay completely untouched and continue to run through `plasma-
 
   Both `save` and `remove` keep a temporary hard link to an existing launcher until the store
   write succeeds. If the write fails, the helper restores the old launcher and permissions or
-  removes a newly created launcher. It reports any rollback failure. After a successful launcher
-  change it releases the store lock before refreshing KSycoca.
+  removes a newly created launcher. It reports any rollback failure. If an interruption leaves
+  the store write uncertain, the helper keeps the original launcher and prints its backup path.
+  Check the saved set before restoring that file: the new store may already be in place.
+  After a successful launcher change it releases the store lock before refreshing KSycoca.
 
 ### KWin coordination and non-Qt Wayland app behavior
 
@@ -409,7 +411,8 @@ dock-pinned pairs stay completely untouched and continue to run through `plasma-
 
 - `packages/workspacesets/tests/workspace_sets_test.py` (build `83-workspacesets.sh` & CI `build`):
   Tests cover slug/name/`desktopId` validation, inferred ID collisions, explicit updates,
-  launcher rollback on failed store replacement, cache refresh after unlocking,
+  launcher rollback on failed store replacement, interruptions before and after replacement,
+  cache refresh after unlocking,
   all 14 slot presets + explicit fractions,
   QSettings INI roundtrip, `save`/`list`/`show`/`remove` + optional `.desktop` entry while leaving
   `org.plasmafusion.pair-*` untouched, symlink/size/count limits, KWin capture IPC, `--reuse` vs

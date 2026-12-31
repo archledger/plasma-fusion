@@ -462,7 +462,7 @@ def atomic_write_bytes(path: Path, data: bytes, mode: int = 0o600) -> None:
         fd = -1
         check_target_not_symlink_or_special(path)
         os.replace(tmp_name, str(path))
-    except Exception:
+    except BaseException:
         if fd >= 0:
             try:
                 os.close(fd)
@@ -742,12 +742,17 @@ def commit_workspace_sets(sets: list[dict[str, object]], set_id: str, launcher: 
         os.link(dest, backup, follow_symlinks=False)
     except FileNotFoundError:
         backup = None
+    discard_backup = False
     try:
-        if launcher is not None:
-            write_desktop_entry(launcher)
-            changed = True
-        else:
-            changed = remove_desktop_entry(set_id)
+        try:
+            if launcher is not None:
+                write_desktop_entry(launcher)
+                changed = True
+            else:
+                changed = remove_desktop_entry(set_id)
+        except (OSError, ValueError):
+            discard_backup = True
+            raise
         try:
             save_store({"version": STORE_VERSION, "sets": sets})
         except (OSError, ValueError) as exc:
@@ -762,9 +767,13 @@ def commit_workspace_sets(sets: list[dict[str, object]], set_id: str, launcher: 
                 backup = None
                 raise ValueError(f"{exc}; launcher rollback failed for {dest}: {rollback}{recovery}") from exc
             raise
+        discard_backup = True
         return changed
     finally:
-        if backup is not None:
+        # An interruption can arrive on either side of the store rename.
+        if backup is not None and not discard_backup:
+            sys.stderr.write(f"plasma-fusion-workspace-set: commit interrupted; original launcher retained at {backup}\n")
+        elif backup is not None:
             try:
                 backup.unlink()
             except OSError as exc:
