@@ -142,6 +142,20 @@ printf 'not the live override\n' >"$D/$dropin"
 mkdir -p "$D/${wants%/*}"
 ln -s ../other.service "$D/${wants%/*}/other.service"
 ln -s ../plasma-fusion-notifications-notify.service "$D/$wants"
+mkdir -p "$BASE/rewrite" "$D/.config/kdedefaults"
+echo saved >"$D/.config/kdeglobals"
+echo escaped >"$D/.config/kdedefaults/"$'name\\with\nescapes'
+cat >"$BASE/rewrite/tar" <<'EOF'
+#!/bin/bash
+echo changed >"$HOME/.config/kdeglobals"
+exec /usr/bin/tar "$@"
+EOF
+chmod +x "$BASE/rewrite/tar"
+race=$(in_home "$D" env PATH="$BASE/rewrite:$PATH" XDG_CONFIG_HOME="$xdg" \
+  bash "$BACKUP" "$BASE/snap-race")
+check "d: live config changed during backup" grep -qx changed "$D/.config/kdeglobals"
+check "d: concurrent rewrite leaves a restorable archive" \
+  in_home "$D" env XDG_CONFIG_HOME="$xdg" bash "$RESTORE" "$race" --dry-run
 snap_d=$(in_home "$D" env XDG_CONFIG_HOME="$xdg" bash "$BACKUP" "$BASE/snap-d" 2>"$BASE/backup-d.err")
 check "d: snapshot captures live XDG override at the compatible archive path" bash -c '
   actual=$(tar -xzOf "$1" "$2"); [[ $actual == "custom $2" ]]' _ "$snap_d" "$dropin"
@@ -199,12 +213,16 @@ check "d: a restore that cannot keep that link leaves its directory as it was" b
 cam_pol="$xdg/wireplumber/wireplumber.conf.d/99-plasmafusion-camera-kill.conf"
 mkdir -p "${cam_pol%/*}"
 printf '# Managed by plasma-fusion-camera-kill\nmonitor.v4l2.rules = []\n' >"$cam_pol"
+mkdir -p "$D/.local/libexec/plasma-fusion"
+ln -s /usr/bin/true "$D/.local/libexec/plasma-fusion/plasma-fusion-camera-kill"
 in_home "$D" env XDG_CONFIG_HOME="$xdg" bash "$RESTORE" "$snap_b" --dry-run >"$BASE/restore-cam-dry.txt" 2>&1
 check "d: dry-run schedules camera kill-switch unwind when policy exists" \
   grep -Fq "would: disable camera kill switch and remove $cam_pol" "$BASE/restore-cam-dry.txt"
 restore_custom "$snap_b" >"$BASE/restore-cam-live.txt" 2>&1
 check "d: real restore removes managed camera kill-switch policy" test ! -e "$cam_pol"
 printf '# user custom rule\n' >"$cam_pol"
+mkdir -p "$D/.local/libexec/plasma-fusion"
+ln -sf /usr/bin/true "$D/.local/libexec/plasma-fusion/plasma-fusion-camera-kill"
 restore_custom "$snap_b" >"$BASE/restore-cam-unmanaged.txt" 2>&1
 check "d: real restore preserves unmanaged wireplumber file" grep -Fxq '# user custom rule' "$cam_pol"
 rm -f -- "$cam_pol"

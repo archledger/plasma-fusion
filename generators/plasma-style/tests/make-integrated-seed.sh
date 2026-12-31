@@ -20,7 +20,7 @@ rm -rf "$S"
 mkdir -p "$S"
 cp -a "$STAGE"/. "$S"/
 mkdir -p "$S/pf-tools" "$S/pkg"
-cp "$ROOT"/tools/device/fusion-config.sh "$ROOT"/tools/device/fusion-restore.sh "$S/pf-tools/"
+cp "$ROOT"/tools/device/{fusion-config,fusion-restore,restore-common}.sh "$S/pf-tools/"
 # KWin reads the Global Theme's kdedefaults only in a real login; the look-and-feel part's test
 # helper copies those keys (optional: the scenario skips it when absent)
 LNF_TESTS="$ROOT/generators/look-and-feel/tests"

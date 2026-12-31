@@ -21,7 +21,7 @@ rm -rf "$SEED"
 mkdir -p "$SEED"
 cp -a "$STAGE"/. "$SEED"/
 mkdir -p "$SEED/pf-tools" "$SEED/pf-deco"
-cp "$ROOT"/tools/device/fusion-config.sh "$ROOT"/tools/device/fusion-restore.sh "$SEED/pf-tools/"
+cp "$ROOT"/tools/device/{fusion-config,fusion-restore,restore-common}.sh "$SEED/pf-tools/"
 # A virtual session is not started by startplasma, so KWin never reads ~/.config/kdedefaults
 # (where the Global Theme writes); the look-and-feel part's helper copies those keys over.
 LNF_TESTS="$ROOT/generators/look-and-feel/tests"

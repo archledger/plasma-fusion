@@ -44,6 +44,7 @@ ln -s "$CLI" "$PKG/bin/plasma-fusion"
 ln -s "$WORKSPACE_SET_HELPER" "$PKG/libexec/plasma-fusion/plasma-fusion-workspace-set"
 ln -s "$CONFIG_SH" "$PKG/share/plasma-fusion/tools/device/fusion-config.sh"
 ln -s "$RESTORE_SH" "$PKG/share/plasma-fusion/tools/device/fusion-restore.sh"
+ln -s "$TOP/tools/device/restore-common.sh" "$PKG/share/plasma-fusion/tools/device/restore-common.sh"
 ln -s "$WALLPAPER_SH" "$PKG/share/plasma-fusion/tools/device/wallpaper-video.sh"
 ln -s "$PROFILE_IO_PY" "$PKG/share/plasma-fusion/tools/device/profile-io.py"
 ln -s "$GATE_SH" "$PKG/share/plasma-fusion/tools/device/gate/plasma-fusion-gate.sh"
@@ -198,6 +199,8 @@ check "setup --bogus exits 2 outside session" test "$RC" = 2
 run_cli restore --help
 check "restore --help exits 0 outside session" test "$RC" = 0
 check "restore --help has empty stderr" test ! -s "$STDERR"
+run_cli restore --list
+check "restore --list works through the packaged symlink outside a session" test "$RC" = 0
 run_cli restore --latest --help
 check "restore --latest --help exits 0 outside session" test "$RC" = 0
 run_cli restore --bogus
