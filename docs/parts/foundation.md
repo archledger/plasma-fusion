@@ -190,6 +190,7 @@ frames. It checks gaps across rows first and then down columns, and repeats in r
 Each region can match either order, so staggered splits can meet at the same seam and a tall
 tile can face two neighbors with different rounded gaps. When both splits are offset at one
 crossing, the check uses the four facing frame gaps and requires the seams to intersect.
+This includes the short ends of a crossing where the splits shift in opposite directions.
 It only tracks geometry while video is allowed. `ambient_test.py` exercises
 the layout changes and playback policy offscreen; decoder cost needs a session measurement.
 
