@@ -597,7 +597,9 @@ script reject conflicting choices before checking the session. `restore-profile.
 only a snapshot path followed optionally by `--dry-run`. Keep it beside `fusion-restore.sh`
 for the shared restore functions.
 
-Both restores check the saved paths and their sources before changing the desktop. They take
+Both restores check the saved paths and their sources before changing the desktop. When a
+profile contains `sha256sums.txt`, restore also checks the files inside saved directories
+against that inventory. A missing or changed file stops the restore. Both commands take
 an exclusive lock on `$XDG_STATE_HOME/plasma-fusion/setup-restore.lock` (default state home:
 `~/.local/state`). If setup or another restore holds the lock, retry when it finishes. Listing
 and dry runs leave the lock alone.
@@ -618,7 +620,8 @@ In addition to what `gate.md` describes, for the chosen backup and every later r
 3. user services: stopped in this session's own manager (`plasma-fusion-powerfx` gives the
    power-tier values back in `ExecStopPost=... --apply full`); without a manager its program runs
    `--apply full` itself;
-4. the backup's `[Wayland] InputMethod` told to KWin with `plasma-fusion-config-write`
+4. the backup's `[Wayland] InputMethod` told to KWin with `plasma-fusion-config-write` after
+   the replacement `kwinrc` has been copied successfully and before it replaces the live file
    (docs/parts/config-write.md; `kwriteconfig6 --notify`, whose notification can be lost, where it
    is not installed; a restored file alone does not start or stop the keyboard);
 5. files: `~/.config` as listed in the manifest (layout, plasmashellrc, kwinrc, fonts.conf, the

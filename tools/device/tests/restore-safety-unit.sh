@@ -41,7 +41,7 @@ invoke() {
   : >"$home/trace"
   rc=0
   env -i HOME="$home" XDG_STATE_HOME="$home/state" TMPDIR="$home/tmp" XDG_DATA_DIRS="$home" \
-    PATH="$home/bin:$base/bin:/usr/bin:/bin" TEST_MANAGER=owned TRACE="$home/trace" \
+    PATH="$home/bin:$base/bin:/usr/bin:/bin" TEST_MANAGER="${manager:-owned}" TRACE="$home/trace" \
     bash "$@" >"$home/out" 2>&1 || rc=$?
 }
 invalid() {
@@ -106,5 +106,68 @@ for item in kdeglobals kdedefaults/key profile; do
   [[ $rc == 37 && $(cat "$home/.config/$item") == current &&
      $(cat "$home/trace") == $'stop shell\nstart' ]] || bad "copy failure: $item ($rc)"
 done
+snapshot=$home/snapshot
+mkdir -p "$snapshot/.config/kdedefaults"
+echo .config/kdedefaults >"$snapshot/paths.txt"
+child=$'.config/kdedefaults/name\\with\nescapes'
+for variant in empty complete altered missing; do
+  case $variant in
+    empty) : >"$snapshot/sha256sums.txt" ;;
+    complete)
+      echo saved >"$snapshot/$child"
+      (cd "$snapshot" && sha256sum "$child" >sha256sums.txt) ;;
+    altered) echo changed >"$snapshot/$child" ;;
+    missing) rm -- "$snapshot/$child" ;;
+  esac
+  tar -czf "$home/check.tar.gz" -C "$snapshot" paths.txt sha256sums.txt .config
+  if [[ $variant == empty || $variant == complete ]]; then
+    invoke "$profile" "$home/check.tar.gz" --dry-run
+    [[ $rc == 0 ]] || bad "valid inventory: $variant"
+  else
+    invoke "$profile" "$home/check.tar.gz"
+    [[ $rc != 0 && ! -s $home/trace && $(cat "$home/.config/kdedefaults/key") == current ]] ||
+      bad "profile inventory: $variant"
+  fi
+done
+
+helper=$home/.local/libexec/plasma-fusion/plasma-fusion-config-write
+mkdir -p "${helper%/*}"
+cat >"$home/bin/kreadconfig6" <<'EOF'
+#!/bin/bash
+if [[ $* == *InputMethod* ]]; then
+  if [[ -f $2 ]]; then sed -n 's/^InputMethod=//p' "$2"; else echo __plasma_fusion_unset__; fi
+fi
+EOF
+cat >"$helper" <<'EOF'
+#!/bin/bash
+grep -qx 'InputMethod=current' "$HOME/.config/kwinrc" || exit 42
+echo "$*" >>"$TRACE"
+echo "InputMethod=${!#}" >"$HOME/.config/kwinrc"
+EOF
+printf '#!/bin/bash\necho "quit $*" >>"$TRACE"\n' >"$home/bin/kquitapp6"
+printf '#!/bin/bash\necho "start $*" >>"$TRACE"\n' >"$home/bin/setsid"
+chmod +x "$helper" "$home/bin/"{kreadconfig6,kquitapp6,setsid}
+echo 'present kwinrc' >"$backup/manifest"
+printf '[Wayland]\nInputMethod=saved\n' >"$backup/config/kwinrc"
+printf '[Wayland]\nInputMethod=current\n' >"$home/.config/kwinrc"
+manager=foreign invoke "$restore" "$backup"
+[[ $rc == 37 && $(cat "$home/.config/kwinrc") == $'[Wayland]\nInputMethod=current' &&
+   $(cat "$home/trace") == $'quit plasmashell\nstart -f plasmashell' ]] ||
+  bad "failed kwinrc copy changed the keyboard or left the detached shell down"
+rm "$home/bin/cp"
+invoke "$restore" "$backup"
+[[ $rc == 0 ]] && cmp -s "$home/.config/kwinrc" "$backup/config/kwinrc" &&
+  grep -Fxq -- '--file kwinrc --group Wayland --key InputMethod -- saved' "$home/trace" ||
+  bad "successful kwinrc restore did not notify the live keyboard change"
+invoke "$restore" "$backup"
+[[ $rc == 0 && $(cat "$home/trace") == $'stop shell\nstart' ]] ||
+  bad "unchanged keyboard setting triggered a write"
+rm "$backup/config/kwinrc"
+echo 'absent kwinrc' >"$backup/manifest"
+echo 'InputMethod=current' >"$home/.config/kwinrc"
+invoke "$restore" "$backup"
+[[ $rc == 0 && ! -e $home/.config/kwinrc ]] &&
+  grep -Fxq -- '--file kwinrc --group Wayland --key InputMethod --delete' "$home/trace" ||
+  bad "absent kwinrc did not notify the keyboard reset"
 [[ $failures == 0 ]]
 echo "PASS restore selection, preflight, lock and copy failures"

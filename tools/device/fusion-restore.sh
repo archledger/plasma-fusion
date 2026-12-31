@@ -63,6 +63,7 @@ require_source() {
 restore_copy() (
   local src=$1 dst=$2 parent stage rc
   if [[ $DRY == 1 || $DRY == --dry-run ]]; then
+    if [[ -n ${3:-} ]]; then "$3"; fi
     run cp -a "$src" "$dst"
     return
   fi
@@ -71,6 +72,8 @@ restore_copy() (
   stage=$(mktemp -d "$parent/.fusion-restore.XXXXXXXX") || exit
   trap 'if [[ ! -e $stage/old && ! -L $stage/old ]]; then rm -rf -- "$stage"; fi' EXIT
   cp -a -- "$src" "$stage/new" || exit
+  # config-write only notifies on a change. Keep the live value until staging succeeds.
+  if [[ -n ${3:-} ]]; then "$3" || exit; fi
   if [[ -d $dst && ! -L $dst || -d $stage/new && ! -L $stage/new ]]; then
     if [[ -e $dst || -L $dst ]]; then
       mv -T -- "$dst" "$stage/old" || exit
@@ -335,13 +338,14 @@ for unit in "${UNITS[@]}"; do
   fi
 done
 
-# 1d. The on-screen keyboard setting as the backup had it, told to KWin (it follows kwinrc
-#     [Wayland] InputMethod only on a notified change; a restored file alone changes nothing).
-old_im=$(kreadconfig6 --file "$BACKUP/config/kwinrc" --group Wayland --key InputMethod --default __plasma_fusion_unset__ 2>/dev/null ||
-  echo __plasma_fusion_unset__)
-cur_im=$(kreadconfig6 --file "$CONFIG/kwinrc" --group Wayland --key InputMethod --default __plasma_fusion_unset__ 2>/dev/null ||
-  echo __plasma_fusion_unset__)
-if [ "$old_im" != "$cur_im" ]; then
+# KWin follows [Wayland] InputMethod only on a notified change, before replacing kwinrc.
+restore_input_method() {
+  local old_im cur_im
+  old_im=$(kreadconfig6 --file "$BACKUP/config/kwinrc" --group Wayland --key InputMethod --default __plasma_fusion_unset__ 2>/dev/null ||
+    echo __plasma_fusion_unset__)
+  cur_im=$(kreadconfig6 --file "$CONFIG/kwinrc" --group Wayland --key InputMethod --default __plasma_fusion_unset__ 2>/dev/null ||
+    echo __plasma_fusion_unset__)
+  [[ $old_im != "$cur_im" ]] || return 0
   if [ "$old_im" = __plasma_fusion_unset__ ]; then
     note "kwinrc [Wayland] InputMethod: removed (the system's default keyboard)"
     run config_write --file kwinrc --group Wayland --key InputMethod --delete
@@ -349,7 +353,7 @@ if [ "$old_im" != "$cur_im" ]; then
     note "kwinrc [Wayland] InputMethod: ${old_im:-<empty>}"
     run config_write --file kwinrc --group Wayland --key InputMethod -- "$old_im"
   fi
-fi
+}
 
 # 1e. The on-screen keyboard's terminal keys: Plasma Fusion's layouts out of the data directory, so
 #     plasma-keyboard reads its own again (only a directory the tool built; docs/parts/keyboard.md).
@@ -415,10 +419,15 @@ while read -r state path || [[ -n $state || -n $path ]]; do
       # kglobalshortcutsrc is restored through kglobalaccel above.
       [ "$path" = kglobalshortcutsrc ] && continue
       note "restore ~/.config/$path"
-      restore_copy "$BACKUP/config/$path" "$CONFIG/$path"
+      if [[ $path == kwinrc ]]; then
+        restore_copy "$BACKUP/config/$path" "$CONFIG/$path" restore_input_method
+      else
+        restore_copy "$BACKUP/config/$path" "$CONFIG/$path"
+      fi
       ;;
     absent)
       [ "$path" = kglobalshortcutsrc ] && continue
+      if [[ $path == kwinrc ]]; then restore_input_method; fi
       # -L too: a wants link whose unit was removed a line earlier no longer "exists".
       if [ -e "$CONFIG/$path" ] || [ -L "$CONFIG/$path" ]; then
         note "remove ~/.config/$path (it did not exist before)"

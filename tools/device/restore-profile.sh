@@ -27,9 +27,26 @@ declare -A saved=()
 while IFS= read -r p || [[ -n $p ]]; do
   [[ -n $p ]] || continue
   restore_path "$p"
+  case $p in -*|'!'|'('|')') echo "Invalid profile path: $p" >&2; exit 1 ;; esac
   require_source "$WORK/$p"
   saved[$p]=1
 done <"$WORK/paths.txt"
+
+# Rebuild the writer's inventory from regular files only. This preserves sha256sum's
+# filename escaping and never follows a replacement link to verify a missing member.
+if [[ -e $WORK/sha256sums.txt || -L $WORK/sha256sums.txt ]]; then
+  [[ -f $WORK/sha256sums.txt && ! -L $WORK/sha256sums.txt ]] ||
+    { echo "Invalid profile inventory" >&2; exit 1; }
+  expected=$(LC_ALL=C sort -u "$WORK/sha256sums.txt")
+  actual=
+  if ((${#saved[@]})); then
+    actual=$(
+      cd "$WORK" || exit
+      find "${!saved[@]}" -type f -print0 | xargs -0 -r sha256sum -- | LC_ALL=C sort -u
+    )
+  fi
+  [[ $actual == "$expected" ]] || { echo "Profile files do not match sha256sums.txt" >&2; exit 1; }
+fi
 
 # Paths Plasma Fusion adds. Removed when they were absent in the snapshot.
 ADDED=(
