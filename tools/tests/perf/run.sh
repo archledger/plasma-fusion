@@ -238,11 +238,11 @@ if [[ $SAVE = 1 ]]; then
   trap 'rm -f -- "$tmp"' EXIT
   cp "$RES/result.json" "$tmp" || exit 2
   # Gate comparisons can use a quiet subset. A new reference needs every requested run.
-  python3 - "$tmp" "$KWIN_GPU" "${runs[@]}" <<'PY' || exit 2
+  python3 - "$tmp" "$KWIN_GPU" "$BASELINE" "${runs[@]}" <<'PY' || exit 2
 import json, math, os, sys
 with open(sys.argv[1]) as source:
     result = json.load(source)
-expected = [os.path.basename(path) for path in sys.argv[3:]]
+expected = [os.path.basename(path) for path in sys.argv[4:]]
 if (result["runs"] != len(expected) or result["clean_runs"] != len(expected)
         or [r["run"] for r in result["per_run"]] != expected
         or not any(result["metrics"].values())):
@@ -259,6 +259,12 @@ for name, row in result["metrics"].items():
     if not row or row["produced"] != len(expected) or not all(
             math.isfinite(row[key]) for key in ("min", "median", "max")):
         sys.exit(f"incomplete metric {name}; baseline unchanged")
+# Keep the temporary copy private until validation finishes.
+try:
+    mode = os.stat(sys.argv[3]).st_mode & 0o777
+except FileNotFoundError:
+    mode = 0o666 & ~os.umask(0o777)
+os.chmod(sys.argv[1], mode)
 PY
   mv -fT -- "$tmp" "$BASELINE" || exit 2
   trap - EXIT

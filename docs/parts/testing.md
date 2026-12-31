@@ -1074,8 +1074,10 @@ back outside. Directories must be searchable even when followed by `..`.
 and all requested runs quiet and complete. Each reported measurement must be finite, even when
 the aggregate looks valid. Unavailable DRM counters may stay absent throughout;
 `--kwin-gpu` requires the requested KWin counter. A failed gate leaves its diagnostics in place.
-The driver replaces the baseline by renaming a temporary file in the same directory. A rejected
-result or failed publication leaves the old baseline intact and returns a nonzero status.
+The driver validates a private temporary file before renaming it in the target directory.
+It preserves the target's read, write and execute permissions. New files use the caller's
+umask applied to `0666`. A rejected result or failed publication leaves the old baseline
+intact and returns a nonzero status.
 The offline Python suite runs the driver with fake host commands and synthetic gate inputs to
 check both arms, failure evidence, relative paths and baseline replacement.
 

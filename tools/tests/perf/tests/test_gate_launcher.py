@@ -72,7 +72,7 @@ class GateLauncherTest(unittest.TestCase):
                                '--budget', str(self.budget), *args, str(self.run), *map(str, extra_runs)],
                               text=True, capture_output=True, check=False)
 
-    def driver(self, fault, *args, arm='fusion', target='reference.json', unprivileged=False):
+    def driver(self, fault, *args, arm='fusion', target='reference.json', unprivileged=False, umask=-1):
         # A private tools tree has no remote.sh and never sources the real host helpers.
         perf = self.root / 'tools/tests/perf'
         perf.mkdir(parents=True, exist_ok=True)
@@ -144,7 +144,7 @@ run_remote() {
             ['bash', str(perf / 'run.sh'), '--stage', 'stage', '--work', 'work dir',
              '--label', 'fixture', '--runs', '3', '--arm', arm, '--baseline', str(target), *args],
             cwd=self.root, env={'HOME': str(self.root), 'FAULT': fault, 'PATH': '/usr/bin:/bin'},
-            capture_output=True, text=True, check=False, timeout=10, **credentials)
+            capture_output=True, text=True, check=False, timeout=10, umask=umask, **credentials)
 
     def test_driver_requires_every_session_on_both_arms(self):
         baseline = self.root / 'reference.json'
@@ -210,22 +210,44 @@ run_remote() {
         self.assertEqual([json.loads(line)['arm'] for line in (evidence / 'ab-runs.jsonl').read_text().splitlines()],
                          ['stock'] * 3)
 
+    def test_driver_preserves_existing_baseline_mode(self):
+        target = self.root / 'reference.json'
+        for mode, mask in ((0o644, 0o077), (0o640, 0o022), (0o600, 0o022)):
+            with self.subTest(mode=oct(mode), mask=oct(mask)):
+                target.write_text('previous')
+                target.chmod(mode)
+                result = self.driver('none', '--save-baseline', umask=mask)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(json.loads(target.read_text())['runs'], 3)
+                self.assertEqual(target.stat().st_mode & 0o7777, mode)
+
+    def test_driver_creates_baseline_with_caller_umask(self):
+        for mask, mode in ((0o022, 0o644), (0o027, 0o640), (0o077, 0o600)):
+            with self.subTest(mask=oct(mask)):
+                target = self.root / f'new-{mask}.json'
+                result = self.driver('none', '--save-baseline', target=target, umask=mask)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(target.stat().st_mode & 0o7777, mode)
+                self.assertEqual((self.root / 'work dir/results/result.json').stat().st_mode & 0o7777, mode)
+
     def test_driver_updates_relative_symlink_target_atomically(self):
         directory = self.root / 'references'
         directory.mkdir()
         target = directory / 'saved.json'
         target.write_text('previous')
+        target.chmod(0o640)
         link = self.root / 'reference.json'
         link.symlink_to('references/../references/current')
         (directory / 'current').symlink_to('saved.json')
         with target.open() as old:
-            result = self.driver('none', '--save-baseline')
+            result = self.driver('none', '--save-baseline', umask=0o077)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(old.read(), 'previous')
         self.assertTrue(link.is_symlink())
         self.assertEqual(link.readlink(), Path('references/../references/current'))
         self.assertEqual((directory / 'current').readlink(), Path('saved.json'))
         self.assertEqual(json.loads(target.read_text())['runs'], 3)
+        self.assertEqual(target.stat().st_mode & 0o7777, 0o640)
 
     def test_driver_rejects_symlink_crossing_disposable_tree_before_cleanup(self):
         work = self.root / 'work dir'
