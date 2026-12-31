@@ -100,7 +100,10 @@ while pending:
     if path in disposable:
         sys.exit(f"keep the baseline outside the disposable work trees: {path}")
     try:
-        mode = path.lstat().st_mode
+        # The kernel must check search permission even for "." and "..".
+        mode = os.lstat(os.path.join(directory, part)).st_mode
+    except PermissionError as error:
+        sys.exit(str(error))
     except FileNotFoundError:
         if pending:
             sys.exit(f"missing baseline directory: {path}")

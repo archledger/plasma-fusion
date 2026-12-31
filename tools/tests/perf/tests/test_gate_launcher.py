@@ -3,7 +3,9 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Exercise the real analyzer and gate CLI on synthetic session files."""
 import json
+import os
 from pathlib import Path
+import pwd
 import shutil
 import subprocess
 import sys
@@ -70,7 +72,7 @@ class GateLauncherTest(unittest.TestCase):
                                '--budget', str(self.budget), *args, str(self.run), *map(str, extra_runs)],
                               text=True, capture_output=True, check=False)
 
-    def driver(self, fault, *args, arm='fusion', target='reference.json'):
+    def driver(self, fault, *args, arm='fusion', target='reference.json', unprivileged=False):
         # A private tools tree has no remote.sh and never sources the real host helpers.
         perf = self.root / 'tools/tests/perf'
         perf.mkdir(parents=True, exist_ok=True)
@@ -130,11 +132,19 @@ run_remote() {
     return 0
 }
 ''')
+        credentials = {}
+        if unprivileged and os.geteuid() == 0:
+            # Root in the build container can search mode-000 directories.
+            user = pwd.getpwnam('nobody')
+            credentials = dict(user=user.pw_uid, group=user.pw_gid, extra_groups=[])
+            self.root.chmod(0o711)
+            for name in ('work dir', 'work dir/results', 'references'):
+                os.chown(self.root / name, user.pw_uid, user.pw_gid)
         return subprocess.run(
             ['bash', str(perf / 'run.sh'), '--stage', 'stage', '--work', 'work dir',
              '--label', 'fixture', '--runs', '3', '--arm', arm, '--baseline', str(target), *args],
             cwd=self.root, env={'HOME': str(self.root), 'FAULT': fault, 'PATH': '/usr/bin:/bin'},
-            capture_output=True, text=True, check=False, timeout=10)
+            capture_output=True, text=True, check=False, timeout=10, **credentials)
 
     def test_driver_requires_every_session_on_both_arms(self):
         baseline = self.root / 'reference.json'
@@ -266,6 +276,32 @@ run_remote() {
         self.assertEqual(link.readlink(), Path('absent/../saved.json'))
         self.assertEqual(target.read_text(), 'previous')
         self.assertEqual(evidence.read_text(), 'evidence')
+
+    def test_driver_requires_search_permission_before_symlink_parent_traversal(self):
+        evidence = self.root / 'work dir/results/previous'
+        evidence.parent.mkdir(parents=True)
+        evidence.write_text('evidence')
+        closed = self.root / 'references/closed'
+        closed.mkdir(parents=True)
+        closed.chmod(0)
+        self.addCleanup(closed.chmod, 0o700)
+        saved = closed.parent / 'saved.json'
+        saved.write_text('previous')
+        link = self.root / 'reference.json'
+        for dest in ('references/closed/../saved.json', 'references/closed/./../saved.json'):
+            with self.subTest(dest=dest):
+                link.unlink(missing_ok=True)
+                link.symlink_to(dest)
+                result = self.driver('none', '--save-baseline', unprivileged=True)
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertIn('closed', result.stderr)
+                self.assertEqual(os.readlink(link), dest)
+                self.assertEqual(saved.read_text(), 'previous')
+                self.assertEqual(evidence.read_text(), 'evidence')
+        closed.chmod(0o111)
+        result = self.driver('none', '--save-baseline', unprivileged=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(saved.read_text())['runs'], 3)
 
     def production_budget(self):
         self.budget = PERF / 'budget.json'
