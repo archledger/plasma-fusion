@@ -25,7 +25,6 @@ if command -v node >/dev/null 2>&1; then
   node "$src/tests/pins.test.js" >/dev/null
   node "$src/tests/metrics.test.js" >/dev/null
   node "$src/tests/placement.test.js" >/dev/null
-  node "$src/tests/date-timer.test.js" >/dev/null
   node "$src/tests/audio.test.js" >/dev/null
   node "$src/tests/previews.test.js" >/dev/null
   node "$src/tests/jobs.test.js" >/dev/null
@@ -34,8 +33,12 @@ fi
 
 rm -rf "$dest"
 mkdir -p "$dest"
-cp -r "$src/metadata.json" "$src/contents" "$dest/"
+cp -R "$src/metadata.json" "$src/contents" "$dest/"
 bash "$ROOT/tools/build-lib/shared-qml.sh" install "$src" "$dest/contents/ui"
+test -f "$dest/contents/ui/FusionDateTimer.js"
+if command -v node >/dev/null 2>&1; then
+  node "$ROOT/packages/common/tests/date-timer.test.js" "$dest/contents/ui/main.qml" >/dev/null
+fi
 # The shared libraries (an import a QML engine only fails on at run time): saved app pairs, and the
 # command of the settings writer (docs/parts/config-write.md).
 test -f "$dest/contents/ui/FusionPairs.js" || { echo "dock: FusionPairs.js was not installed" >&2; exit 1; }

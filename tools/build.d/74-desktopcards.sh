@@ -26,7 +26,6 @@ done
 
 if command -v node >/dev/null 2>&1; then
   node "$PKG/org.plasmafusion.weathercard/tests/weather.test.js" >/dev/null
-  node "$PKG/org.plasmafusion.calendarcard/tests/date-timer.test.js" >/dev/null
 fi
 
 for id in $IDS; do
@@ -47,8 +46,14 @@ PY
 
   rm -rf "$dest"
   mkdir -p "$dest"
-  cp -r "$src/metadata.json" "$src/contents" "$dest/"
+  cp -R "$src/metadata.json" "$src/contents" "$dest/"
   bash "$ROOT/tools/build-lib/shared-qml.sh" install "$src" "$dest/contents/ui"
+  if [[ $id == org.plasmafusion.calendarcard ]]; then
+    test -f "$dest/contents/ui/FusionDateTimer.js"
+    if command -v node >/dev/null 2>&1; then
+      node "$ROOT/packages/common/tests/date-timer.test.js" "$dest/contents/ui/main.qml" >/dev/null
+    fi
+  fi
   find "$dest" -type d -exec chmod 0755 {} +
   find "$dest" -type f -exec chmod 0644 {} +
   echo "  $id -> ${dest#"$STAGE"/} ($(find "$dest" -type f | wc -l) files)"

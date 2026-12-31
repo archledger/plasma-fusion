@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Wisbendji Fimerlus <archledger236@gmail.com>
 // SPDX-License-Identifier: GPL-2.0-or-later
 //
-// Tests of contents/code/date-timer.js (not installed). Run: node tests/date-timer.test.js
+// Run: node tests/date-timer.test.js [staged consumer.qml]
 // The 2026-10-06 case: Qt timers pause across system suspend, so one long "next midnight"
 // interval left the calendar tile on yesterday's date for hours after resume.
 "use strict";
@@ -11,14 +11,22 @@ const assert = require("assert");
 const vm = require("vm");
 const { pathToFileURL } = require("url");
 
-const file = path.join(__dirname, "..", "contents", "code", "date-timer.js");
+const consumer = process.argv[2];
+const source = path.join(__dirname, "..", "FusionDateTimer.js");
+const file = consumer ? path.resolve(path.dirname(consumer), "FusionDateTimer.js") : source;
+if (consumer) {
+    assert.match(fs.readFileSync(consumer, "utf8"), /^import "FusionDateTimer\.js" as DateTimer$/m, consumer);
+    assert.ok(fs.lstatSync(file).isFile(), `expected a standalone timer in ${file}`);
+    assert.deepStrictEqual(fs.readFileSync(file), fs.readFileSync(source));
+}
 const code = fs.readFileSync(file, "utf8").replace(/^\.pragma library$/m, (line) => " ".repeat(line.length));
 vm.runInThisContext(code, { filename: pathToFileURL(file).href });
 const changed = globalThis.changed;
 const intervalTo = globalThis.intervalTo;
 const CAP_MS = globalThis.CAP_MS;
-assert.notStrictEqual(changed, undefined, "date-timer.js does not define changed");
-assert.notStrictEqual(intervalTo, undefined, "date-timer.js does not define intervalTo");
+assert.notStrictEqual(changed, undefined, "FusionDateTimer.js does not define changed");
+assert.notStrictEqual(intervalTo, undefined, "FusionDateTimer.js does not define intervalTo");
+assert.strictEqual(CAP_MS, 600000, "ten-minute resume cap");
 
 // changed(): same day false; midnight, month and year rollovers true
 assert.strictEqual(changed(new Date(2026, 9, 6, 2, 14), new Date(2026, 9, 6, 23, 59)), false, "same day");
@@ -43,5 +51,10 @@ for (const h of [0, 1, 8, 10, 12, 18, 22, 23]) {
 }
 // just before midnight keeps the exact 00:00:05 fire point (below the cap)
 assert.strictEqual(intervalTo(new Date(2026, 9, 5, 23, 59, 58), CAP_MS), 7000, "two seconds before midnight");
+
+// Lift the cap to expose the actual time to local midnight on both DST transitions.
+process.env.TZ = "America/New_York";
+assert.strictEqual(intervalTo(new Date(2026, 2, 8), Infinity), 23 * 3600000 + 5000, "spring forward");
+assert.strictEqual(intervalTo(new Date(2026, 10, 1), Infinity), 25 * 3600000 + 5000, "fall back");
 
 console.log("date-timer: all checks passed");

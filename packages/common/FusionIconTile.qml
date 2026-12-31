@@ -156,7 +156,7 @@ Item {
     readonly property string dayText: String(today.getDate())
     // Qt timers count monotonic time, which stops across a suspend: the timer re-arms to the next
     // midnight capped at ten minutes and rechecks the date on every tick (the launcher's and the
-    // dock's date-timer.js).
+    // dock's FusionDateTimer.js).
     function nextDateCheck(now: date): int {
         const next = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 0, 0, 5);
         return Math.max(1000, Math.min(next.getTime() - now.getTime(), 600000));

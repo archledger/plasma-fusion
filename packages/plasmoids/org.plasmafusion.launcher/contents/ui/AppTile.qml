@@ -10,7 +10,7 @@ import org.kde.kirigami as Kirigami
 import org.kde.plasma.components as PC3
 
 import "../code/launcher.js" as Launcher
-import "../code/date-timer.js" as DateTimer
+import "FusionDateTimer.js" as DateTimer
 
 // App tile of the launcher grids: 84 px tall, radius 14, 52 px icon with a soft drop shadow, 12 px name.
 // The height, the name and its gap follow the user's text size; the icon keeps its size. The icon
