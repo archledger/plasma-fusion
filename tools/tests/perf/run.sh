@@ -82,15 +82,46 @@ slot_prefix exclusive || exit 2
 mkdir -p "$WORK" || exit 2
 WORK=$(cd "$WORK" && pwd -P) || exit 2
 RES=$WORK/results
+# Cleanup can remove a link in the middle of the path even when both ends are outside.
+resolve_baseline() {
+  python3 - "$WORK" "$BASELINE" <<'PY'
+from collections import deque
+from pathlib import Path
+import os, stat, sys
+
+work = Path(sys.argv[1])
+disposable = {work / name for name in ("results", "vsession-out", "seed")}
+pending = deque(os.path.join(os.getcwd(), sys.argv[2]).split("/"))
+directory = Path("/")
+links = 0
+while pending:
+    part = pending.popleft()
+    path = directory.parent if part == ".." else directory / part
+    if path in disposable:
+        sys.exit(f"keep the baseline outside the disposable work trees: {path}")
+    try:
+        mode = path.lstat().st_mode
+    except FileNotFoundError:
+        if pending:
+            sys.exit(f"missing baseline directory: {path}")
+        break
+    if stat.S_ISLNK(mode):
+        links += 1
+        if links > 40:
+            sys.exit(f"too many baseline symlinks: {path}")
+        dest = os.readlink(path)
+        if dest.startswith("/"):
+            directory = Path("/")
+        pending.extendleft(reversed(dest.split("/")))
+    elif pending and stat.S_ISDIR(mode):
+        directory = path
+    elif pending or not stat.S_ISREG(mode):
+        sys.exit(f"invalid baseline path: {path}")
+print(path, end="\0")
+PY
+}
 if [[ -n $BASELINE ]]; then
-  [[ $BASELINE = /* ]] || BASELINE=$PWD/$BASELINE
-  # The driver clears these trees before collecting any measurements.
-  target=$(realpath -m -- "$BASELINE") || exit 2
-  case "$target/" in
-    "$RES"/*|"$WORK/vsession-out"/*|"$WORK/seed"/*)
-      echo "keep the baseline outside the disposable work trees: $BASELINE" >&2
-      exit 2 ;;
-  esac
+  IFS= read -r -d '' BASELINE < <(resolve_baseline) || exit 2
 elif [[ $SAVE = 1 && $ARM = fusion ]]; then
   echo "--save-baseline requires a baseline path" >&2
   exit 2

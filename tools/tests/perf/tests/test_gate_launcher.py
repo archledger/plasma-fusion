@@ -134,7 +134,7 @@ run_remote() {
             ['bash', str(perf / 'run.sh'), '--stage', 'stage', '--work', 'work dir',
              '--label', 'fixture', '--runs', '3', '--arm', arm, '--baseline', str(target), *args],
             cwd=self.root, env={'HOME': str(self.root), 'FAULT': fault, 'PATH': '/usr/bin:/bin'},
-            capture_output=True, text=True, check=False)
+            capture_output=True, text=True, check=False, timeout=10)
 
     def test_driver_requires_every_session_on_both_arms(self):
         baseline = self.root / 'reference.json'
@@ -199,6 +199,73 @@ run_remote() {
         self.assertFalse((evidence / 'result.json').exists())
         self.assertEqual([json.loads(line)['arm'] for line in (evidence / 'ab-runs.jsonl').read_text().splitlines()],
                          ['stock'] * 3)
+
+    def test_driver_updates_relative_symlink_target_atomically(self):
+        directory = self.root / 'references'
+        directory.mkdir()
+        target = directory / 'saved.json'
+        target.write_text('previous')
+        link = self.root / 'reference.json'
+        link.symlink_to('references/../references/current')
+        (directory / 'current').symlink_to('saved.json')
+        with target.open() as old:
+            result = self.driver('none', '--save-baseline')
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(old.read(), 'previous')
+        self.assertTrue(link.is_symlink())
+        self.assertEqual(link.readlink(), Path('references/../references/current'))
+        self.assertEqual((directory / 'current').readlink(), Path('saved.json'))
+        self.assertEqual(json.loads(target.read_text())['runs'], 3)
+
+    def test_driver_rejects_symlink_crossing_disposable_tree_before_cleanup(self):
+        work = self.root / 'work dir'
+        evidence = work / 'results/previous'
+        for tree in ('results', 'seed', 'vsession-out'):
+            for direction in ('inside', 'outside', 'through'):
+                with self.subTest(tree=tree, direction=direction):
+                    evidence.parent.mkdir(parents=True, exist_ok=True)
+                    evidence.write_text('evidence')
+                    inside = work / tree / direction
+                    inside.parent.mkdir(exist_ok=True)
+                    outside = self.root / f'{tree}-{direction}'
+                    link, target = (outside, inside) if direction == 'outside' else (inside, outside)
+                    target.write_text('previous')
+                    link.symlink_to(target)
+                    entry = link
+                    if direction == 'through':
+                        entry = self.root / f'via-{tree}'
+                        entry.symlink_to(link.relative_to(self.root))
+                    result = self.driver('none', '--save-baseline', target=entry)
+                    self.assertEqual(result.returncode, 2, result.stderr)
+                    self.assertEqual(evidence.read_text(), 'evidence')
+                    self.assertTrue(entry.is_symlink())
+                    self.assertEqual(link.readlink(), target)
+                    self.assertEqual(target.read_text(), 'previous')
+
+    def test_driver_rejects_symlink_loop_before_cleanup(self):
+        evidence = self.root / 'work dir/results/previous'
+        evidence.parent.mkdir(parents=True)
+        evidence.write_text('evidence')
+        (self.root / 'reference.json').symlink_to('next')
+        (self.root / 'next').symlink_to('reference.json')
+        result = self.driver('none', '--save-baseline')
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertEqual(evidence.read_text(), 'evidence')
+        self.assertEqual((self.root / 'reference.json').readlink(), Path('next'))
+
+    def test_driver_rejects_symlink_with_missing_parent_before_cleanup(self):
+        evidence = self.root / 'work dir/results/previous'
+        evidence.parent.mkdir(parents=True)
+        evidence.write_text('evidence')
+        target = self.root / 'saved.json'
+        target.write_text('previous')
+        link = self.root / 'reference.json'
+        link.symlink_to('absent/../saved.json')
+        result = self.driver('none', '--save-baseline')
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertEqual(link.readlink(), Path('absent/../saved.json'))
+        self.assertEqual(target.read_text(), 'previous')
+        self.assertEqual(evidence.read_text(), 'evidence')
 
     def production_budget(self):
         self.budget = PERF / 'budget.json'

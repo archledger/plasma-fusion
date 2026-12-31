@@ -1066,8 +1066,10 @@ Fusion budgets do not apply to stock. A failed or missing session fails the batc
 The driver keeps the remote logs and available output under
 `--work` and finishes collecting the other runs. Fusion passes only the requested paths to the gate.
 
-Relative baseline paths start in the caller's directory. Keep the file outside the driver's
-`results`, `vsession-out` and `seed` trees. `--save-baseline` requires a successful Fusion gate
+Relative baseline paths start in the caller's directory. The driver follows symbolic links and
+replaces the target file atomically, leaving the links intact. Before cleanup it rejects loops
+and paths that enter `results`, `vsession-out` or `seed` under `--work`, even when a link leads
+back outside. `--save-baseline` requires a successful Fusion gate
 and all requested runs quiet and complete. Each reported measurement must be finite, even when
 the aggregate looks valid. Unavailable DRM counters may stay absent throughout;
 `--kwin-gpu` requires the requested KWin counter. A failed gate leaves its diagnostics in place.
