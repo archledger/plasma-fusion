@@ -303,5 +303,35 @@ invoke "$restore" "$backup"
 if [[ $rc != 0 || -e $state/app-icons.json ]] || ! grep -qx 'icons remove' "$home/trace"; then
   bad "icon removal retry"
 fi
+
+# Nix wraps the managed restore command. Sourcing that wrapper would replace the profile
+# restore process, even if the managed command itself checked whether it was sourced.
+pkg="$base/package tree"
+installed=$pkg/share/plasma-fusion/tools/device
+mkdir -p "$installed" "$pkg/bin"
+cp "$device"/*.sh "$installed/"
+cp "$device/../plasma-fusion" "$pkg/bin/"
+echo fixture >"$pkg/share/plasma-fusion/version"
+mv "$installed/fusion-restore.sh" "$installed/.fusion-restore.sh-wrapped"
+cat >"$installed/fusion-restore.sh" <<'EOF'
+#!/bin/bash
+echo wrapped >>"$TRACE"
+exec bash "$(dirname "${BASH_SOURCE[0]}")/.fusion-restore.sh-wrapped" "$@"
+EOF
+chmod +x "$installed/fusion-restore.sh"
+invoke "$pkg/bin/plasma-fusion" restore --help
+[[ $rc == 0 && $(cat "$home/trace") == wrapped ]] &&
+  grep -Fq 'plasma-fusion restore [BACKUP_DIR' "$home/out" || bad "wrapped restore help"
+invoke "$installed/restore-profile.sh" "$home/profile.tar.gz" --dry-run
+[[ $rc == 0 && ! -s $home/trace && $(cat "$home/.config/kdedefaults/key") == current ]] &&
+  grep -Fq '.config/kdedefaults' "$home/out" || bad "wrapped layout profile preview"
+invoke "$installed/restore-profile.sh" "$home/profile.tar.gz"
+[[ $rc == 0 && $(cat "$home/.config/kdedefaults/key") == saved ]] &&
+  ! grep -qx wrapped "$home/trace" || bad "profile restore entered the managed wrapper"
+echo 'present kdeglobals' >"$backup/manifest"
+invoke -c 'export DBUS_SESSION_BUS_ADDRESS=unix:path=/fixture-session XDG_RUNTIME_DIR=$HOME/tmp
+  exec bash "$1" restore' _ "$pkg/bin/plasma-fusion"
+[[ $rc == 0 && $(cat "$home/.config/kdeglobals") == saved ]] &&
+  grep -qx wrapped "$home/trace" || bad "default managed restore bypassed the wrapper"
 [[ $failures == 0 ]]
 echo "PASS restore selection, preflight, lock and copy failures"

@@ -83,7 +83,7 @@ RESTORE_LIB=$BASE/restore-lib.sh
   grep -m1 '^SHADOW_CSD_UUID_CHROMIUM=' "$RESTORE" || true
   grep -m1 '^SHADOW_CSD_UUID_STEAM=' "$RESTORE" || true
   awk '/^SHADOW_CSD_UUIDS=\(/ { on = 1 } on { print } on && /\)$/ { exit }' "$RESTORE"
-  printf 'source %q\n' "$RESTORE"
+  printf 'source %q\n' "$HERE/../restore-common.sh"
   extract "$RESTORE" shadow_csd_remove_rules shadow_csd_add_rules restore_shadow_csd_rules
 } >"$RESTORE_LIB"
 

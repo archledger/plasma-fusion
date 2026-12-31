@@ -594,8 +594,10 @@ pins go into the dock's `launchers` and `~/.config/autostart/org.kde.kalendarac.
 
 Choose one backup directory, `--latest` or `--list`. Both `plasma-fusion restore` and the
 script reject conflicting choices before checking the session. `restore-profile.sh` accepts
-only a snapshot path followed optionally by `--dry-run`. Keep it beside `fusion-restore.sh`
-for the shared restore functions.
+only a snapshot path followed optionally by `--dry-run`. Keep `restore-common.sh` beside
+each restore script when copying it. Both commands load their shared functions from this
+file. On NixOS, the `fusion-restore.sh` wrapper starts the managed restore command, so
+`restore-profile.sh` must never source it.
 
 Both restores check the saved paths and their sources before changing the desktop. When a
 profile contains `sha256sums.txt`, restore also checks the files inside saved directories
@@ -619,7 +621,9 @@ or remove the key if it was absent. It reports a failed rollback and returns the
 Earlier changes can remain; correct the error and retry the restore. If the restore stopped
 plasmashell, it tries to start it again on error. `tests/notifications-restore-unit.sh` runs
 `tests/restore-safety-unit.sh` with session stand-ins to check selection, contention, missing
-sources, failed copies, keyboard rollback and shell recovery.
+sources, failed copies, keyboard rollback and shell recovery. A temporary package tree
+checks that only `plasma-fusion restore` enters the managed wrapper when previewing or
+restoring a profile in the same installation.
 
 In addition to what `gate.md` describes, for the chosen backup and every later run, newest first:
 

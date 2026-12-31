@@ -16,7 +16,9 @@ if [[ $# -lt 1 || $# -gt 2 || -z $1 || $1 == -* || ( $# == 2 && $2 != --dry-run 
 fi
 TARBALL=$1
 DRY=${2:-}
-source "$(dirname "$0")/fusion-restore.sh"
+SELF=$(readlink -f -- "$0")
+# shellcheck source=tools/device/restore-common.sh
+source "${SELF%/*}/restore-common.sh"
 STATE=${XDG_STATE_HOME:-$HOME/.local/state}/plasma-fusion
 if [[ -z $DRY ]]; then lock_restore "$STATE"; fi
 WORK=$(mktemp -d)
