@@ -26,7 +26,6 @@ python3 -B "$ROOT/packages/common/tests/backdrop_glass_test.py" "$src"
 python3 -B "$ROOT/packages/common/tests/config_page_keys_test.py" "$src"
 
 if command -v node >/dev/null 2>&1; then
-  node "$src/tests/date-timer.test.js" >/dev/null
   node "$src/tests/places.test.js" >/dev/null
   node "$src/tests/hidden.test.js" >/dev/null
   node "$src/tests/sections.test.js" >/dev/null
@@ -39,5 +38,9 @@ rm -rf "$dest"
 mkdir -p "$dest"
 cp -R "$src/metadata.json" "$src/contents" "$dest/"
 bash "$ROOT/tools/build-lib/shared-qml.sh" install "$src" "$dest/contents/ui"
+test -f "$dest/contents/ui/FusionDateTimer.js"
+if command -v node >/dev/null 2>&1; then
+  node "$ROOT/packages/common/tests/date-timer.test.js" "$dest/contents/ui/AppTile.qml" >/dev/null
+fi
 find "$dest" -type f -exec chmod 0644 {} +
 echo "launcher: $dest"

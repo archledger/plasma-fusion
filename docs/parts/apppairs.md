@@ -228,7 +228,9 @@ dock-pinned pairs stay completely untouched and continue to run through `plasma-
     `right-two-thirds`, `full`, or explicit fractional coordinates `x,y,w,h`) or by capturing live
     eligible KWin windows when `--app` is omitted. With `--desktop-entry`, writes an opt-in
     `${XDG_DATA_HOME:-~/.local/share}/applications/org.plasmafusion.workspaceset-<id>.desktop` entry
-    (`NoDisplay=false`, never colliding with `org.plasmafusion.pair-*`) and refreshes KSycoca.
+    (`NoDisplay=false`, never colliding with `org.plasmafusion.pair-*`). Saving the same name
+    updates its inferred ID. If another name already uses that ID, choose a new `--id` or pass
+    the existing ID explicitly to replace that set.
   - `plasma-fusion workspace-sets open <id> [--reuse | --new] [--json]`: arm the KWin placement plan
     (`--reuse` default repositions matching running windows 1-to-1 and only launches unmatched apps;
     `--new` requests fresh instances for all slots). Before each launch the helper looks up the
@@ -329,6 +331,13 @@ dock-pinned pairs stay completely untouched and continue to run through `plasma-
   - `plasma-fusion workspace-sets remove <id>` — remove the set from the JSON store and delete any
     generated `org.plasmafusion.workspaceset-<id>.desktop` entry.
 
+  Both `save` and `remove` keep a temporary hard link to an existing launcher until the store
+  write succeeds. If the write fails, the helper restores the old launcher and permissions or
+  removes a newly created launcher. It reports any rollback failure. If an interruption leaves
+  the store write uncertain, the helper keeps the original launcher and prints its backup path.
+  Check the saved set before restoring that file: the new store may already be in place.
+  After a successful launcher change it releases the store lock before refreshing KSycoca.
+
 ### KWin coordination and non-Qt Wayland app behavior
 
 - **KWin script (`packages/kwin/scripts/plasmafusion-placement`):** `WorkspaceSets.js` (pure JS,
@@ -401,7 +410,10 @@ dock-pinned pairs stay completely untouched and continue to run through `plasma-
 ### Workspace Sets tests
 
 - `packages/workspacesets/tests/workspace_sets_test.py` (build `83-workspacesets.sh` & CI `build`):
-  Tests cover slug/name/`desktopId` validation, all 14 slot presets + explicit fractions,
+  Tests cover slug/name/`desktopId` validation, inferred ID collisions, explicit updates,
+  launcher rollback on failed store replacement, interruptions before and after replacement,
+  cache refresh after unlocking,
+  all 14 slot presets + explicit fractions,
   QSettings INI roundtrip, `save`/`list`/`show`/`remove` + optional `.desktop` entry while leaving
   `org.plasmafusion.pair-*` untouched, symlink/size/count limits, KWin capture IPC, `--reuse` vs
   `--new` launch + shell-free `.desktop` `Exec=` fallback (including an entry moved during

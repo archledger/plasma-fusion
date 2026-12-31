@@ -821,6 +821,9 @@ and shared with `plasma-fusion export` / `plasma-fusion import` in `tools/device
   `${XDG_CONFIG_HOME:-~/.config}/plasmafusion-workspacesets.json` and optional
   `org.plasmafusion.workspaceset-<id>.desktop` entries, with full validation/export/import parity
   with `tools/device/profile-io.py` ([`apppairs.md`](apppairs.md#named-workspace-sets-3-apps)).
+  If another writer holds the store lock, import skips this section immediately and asks the
+  user to try again. `tests/run-settings-file.sh` holds the lock during import and checks the
+  retry message, unchanged store and absence of a new launcher.
   Internal KWin workspace-set IPC actions are excluded from exported/managed `shortcuts`.
 - `desktopLayouts`: optional object mapping up to 64 validated desktop IDs (`^[A-Za-z0-9{}_-]{1,64}$`)
   to `"floating"`, `"master-stack"`, `"dwindle"`, or `"columns"`, backed by

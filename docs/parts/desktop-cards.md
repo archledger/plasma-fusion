@@ -29,16 +29,18 @@ yet deployed to the live test session. Last edited 2026-09-29.
 | `.../weathercard/contents/code/weather.js` | engine source names, safety check, units, forecast parsing, glyph map |
 | `.../weathercard/contents/config/main.xml`, `config.qml` | settings (below) and their pages |
 | `.../weathercard/tests/weather.test.js` | tests of weather.js (`node`), not installed |
-| `packages/plasmoids/org.plasmafusion.calendarcard/...` | `metadata.json`, `ui/main.qml` (the card), `ui/ConfigGeneral.qml`, `code/date-timer.js` (the midnight timer, as the dock's; `tests/date-timer.test.js`), `config/main.xml`, `config/config.qml` |
+| `packages/plasmoids/org.plasmafusion.calendarcard/...` | `metadata.json`, `ui/main.qml` (the card), `ui/ConfigGeneral.qml`, `config/main.xml`, `config/config.qml` |
+| `packages/common/FusionDateTimer.js` | Midnight timer shared by the calendar card, dock and launcher. Each build copies it into the widget's `contents/ui/` and runs `packages/common/tests/date-timer.test.js` on that copy when Node is available. Run `node packages/common/tests/date-timer.test.js` for the same checks on the source: day changes, the ten-minute cap and both daylight saving transitions. |
 | `packages/plasmoids/org.plasmafusion.systemcard/...` | `metadata.json`, `ui/main.qml` (the card), `ui/ConfigGeneral.qml`, `config/main.xml`, `config/config.qml`, `code/memory.js` (the memory figures; the same file as the system meters', compared by their `tests/memory.test.js` in `tools/build.sh meters`) |
 | `.../contents/ui/CardPalette.qml`, `CardText.qml`, `LineGlyph.qml` | shared colours and fonts, board type scale, 24-box line icons; the same file in all three packages |
 | `tools/build.d/74-desktopcards.sh` | checks metadata ids, config XML, that the three copies of the shared files are identical, runs the weather.js tests when `node` exists; copies the packages to `$STAGE/.local/share/plasma/plasmoids/` |
 | `packages/look-and-feel/common/contents/layouts/org.kde.plasma.desktop-layout.js` | only the `CARDS` table with its placement loop, and the tray block (`TRAY_ITEMS_REPLACED`, `TRAY_ITEMS_UNLOADED`, `readList`) |
 
 Build: `bash tools/build.sh desktopcards` (with `STAGE=...` for another HOME tree). Two builds give
-identical files. Install per user as any Plasma/Applet package
-(`kpackagetool6 -t Plasma/Applet -i packages/plasmoids/org.plasmafusion.weathercard`, `-u` to
-upgrade), or through `tools/device/fusion-config.sh --install <stage>`.
+identical files. Install the staged package so it includes the shared files. For example,
+with the default stage, run
+`kpackagetool6 -t Plasma/Applet -i stage/home/.local/share/plasma/plasmoids/org.plasmafusion.weathercard`
+(`-u` to upgrade), or install the whole stage with `tools/device/fusion-config.sh --install <stage>`.
 
 ## Board values and what the cards draw
 
@@ -147,7 +149,7 @@ Settings (`[General]`, `contents/config/main.xml`):
 - Month navigation: the < > arrows (16 px glyphs, 22 px hover tint, tooltips), a click on the
   month title when another month is shown goes back to today. Blank cells before the 1st and after
   the last day, as on the board.
-- Today moves at midnight (a cap-bounded timer, `code/date-timer.js` as the dock's tile: it
+- Today moves at midnight (the shared timer, `FusionDateTimer.js`:
   re-arms to the next midnight, capped at 10 minutes, and every tick rechecks the date, so it is
   also right after a resume; was a 30-second poll until 2026-10-12). A new day also brings the
   card back to today's month unless it was browsed in the last minute, so a month browsed to

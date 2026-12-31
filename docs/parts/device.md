@@ -578,11 +578,14 @@ Opt-in Plasma 6.8 `Style::Shadow` (`decorationpolicy=shadow`) rules for Chromium
   `false`). Importing `shadowCsd: true` runs the same capability gate and skips gracefully with an
   informational note on Plasma 6.7 or when `org.plasmafusion.decoration` is inactive/lacks
   `"shadow"` metadata; `shadowCsd: false` always strips managed rules.
+  Import holds the rules lock while it snapshots, edits and saves the setting. If the edit or
+  setting write fails, it tries to restore both `kwinrulesrc` and the tracking file before unlocking.
 - **Verification:** `tools/device/tests/shadow-csd-unit.sh` (missing file, migrated `Order=`
   precedence, legacy `rules=` + `count=`, surgical post-enable restore and disable rollback,
   pre-feature backup restore, capability-gate refusal matrix, and `QRegularExpression` +
   `kreadconfig6` class/escaping checks including `steam_app_730` negative), plus
-  `tools/device/tests/profile_io_test.py` and `tools/tests/cli-help-test.sh`.
+  `tools/device/tests/profile_io_test.py` (including inherited rule order and refusal of a
+  dangling `kwinrulesrc` symlink) and `tools/tests/cli-help-test.sh`.
 
 ### Decision 7
 
