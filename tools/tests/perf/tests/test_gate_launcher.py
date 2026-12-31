@@ -70,6 +70,126 @@ class GateLauncherTest(unittest.TestCase):
                                '--budget', str(self.budget), *args, str(self.run), *map(str, extra_runs)],
                               text=True, capture_output=True, check=False)
 
+    def driver(self, fault, *args, arm='fusion', target='reference.json'):
+        # A private tools tree has no remote.sh and never sources the real host helpers.
+        perf = self.root / 'tools/tests/perf'
+        perf.mkdir(parents=True, exist_ok=True)
+        for name in ('run.sh', 'gate.py', 'analyze_ab.py', 'launcher_timing.py'):
+            shutil.copy(PERF / name, perf)
+        shutil.copy(self.budget, perf)
+        (self.root / 'stage/.local/share/plasma').mkdir(parents=True, exist_ok=True)
+        lib = perf.parent / 'lib'
+        lib.mkdir(exist_ok=True)
+        (lib / 'common.sh').write_text(r'''
+HOST=fake
+SLOT=()
+slot_prefix() { :; }
+make_seed() { mkdir -p "$3"; }
+hssh() { echo 0; }
+session_in_use() { return 1; }
+slot_note() { :; }
+host_packages() { :; }
+pf_vslot() { :; }
+host_state() { echo sessions=; }
+host_cleanup() { :; }
+host_coredumps() { echo '[]'; }
+run_remote() {
+    local out=vsession-out/$2
+    echo "$2" >"$1"
+    mkdir -p vsession-out
+    [[ $2 == perf-2 && $FAULT == absent ]] && return 0
+    cp -R "$HOME/run" "$out" || return 1
+    printf 'scenario rc=0\nsession rc=0\n' >"$out/scenario.log"
+    if [[ $2 == perf-2 ]]; then
+        case $FAULT in
+            remote) return 1 ;;
+            scenario) echo 'scenario rc=1' >>"$out/scenario.log" ;;
+            timeout) printf 'scenario rc=0\nsession rc=124\n' >"$out/scenario.log" ;;
+            partial) echo 'scenario rc=0' >"$out/scenario.log" ;;
+            unusable) : >"$out/marks.jsonl" ;;
+            noisy) sed -i 's/^{/{"others": ["busy"], /' "$out/stats.jsonl" ;;
+            extra) mkdir -p results/runs/unrequested ;;
+        esac
+    fi
+    return 0
+}
+''')
+        return subprocess.run(
+            ['bash', str(perf / 'run.sh'), '--stage', 'stage', '--work', 'work dir',
+             '--label', 'fixture', '--runs', '3', '--arm', arm, '--baseline', str(target), *args],
+            cwd=self.root, env={'HOME': str(self.root), 'FAULT': fault, 'PATH': '/usr/bin:/bin'},
+            capture_output=True, text=True, check=False)
+
+    def test_driver_requires_every_session_on_both_arms(self):
+        baseline = self.root / 'reference.json'
+        for arm in ('fusion', 'stock'):
+            for fault in ('absent', 'remote', 'scenario', 'timeout', 'partial'):
+                with self.subTest(arm=arm, fault=fault):
+                    baseline.write_text('previous')
+                    result = self.driver(fault, '--save-baseline', arm=arm, target=baseline)
+                    self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+                    self.assertEqual(baseline.read_text(), 'previous')
+                    evidence = self.root / 'work dir/results'
+                    self.assertTrue((evidence / 'remote-2.log').exists())
+                    self.assertTrue((evidence / 'runs/perf-3/scenario.log').exists())
+                    if fault != 'absent':
+                        self.assertTrue((evidence / 'runs/perf-2/scenario.log').exists())
+
+    def test_driver_preserves_baseline_on_gate_failure(self):
+        baseline = self.root / 'reference.json'
+        for fault, options in [('unusable', []), ('none', ['--strict-budget'])]:
+            with self.subTest(fault=fault):
+                baseline.write_text('previous')
+                result = self.driver(fault, '--save-baseline', *options, target=baseline)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertEqual(baseline.read_text(), 'previous')
+
+    def test_driver_publishes_only_requested_runs_atomically(self):
+        baseline = self.root / 'reference.json'
+        baseline.write_text('previous')
+        with baseline.open() as old:
+            result = self.driver('extra', '--save-baseline')
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertEqual(old.read(), 'previous')
+        self.assertEqual(json.loads(baseline.read_text())['runs'], 3)
+        result = self.driver('none')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        result = self.driver('none', arm='stock')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_driver_reports_publication_failure(self):
+        directory = self.root / 'destination'
+        directory.mkdir()
+        result = self.driver('none', '--save-baseline', target=directory)
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(list(directory.iterdir()), [])
+
+    def test_driver_keeps_noisy_result_out_of_baseline(self):
+        baseline = self.root / 'reference.json'
+        baseline.write_text('previous')
+        result = self.driver('noisy', '--save-baseline', target=baseline)
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(baseline.read_text(), 'previous')
+        self.assertTrue((self.root / 'work dir/results/result.json').exists())
+
+    def test_driver_rejects_missing_measurement_even_without_comparison(self):
+        budget = json.loads(self.budget.read_text())
+        budget['metrics']['idle_fps_covered'] = budget['metrics']['launcher_settled_ms']
+        self.budget.write_text(json.dumps(budget))
+        baseline = self.root / 'reference.json'
+        baseline.write_text('previous')
+        result = self.driver('none', '--save-baseline', target=baseline)
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(baseline.read_text(), 'previous')
+
+    def test_driver_rejects_baseline_inside_disposable_results(self):
+        baseline = self.root / 'work dir/results/reference.json'
+        baseline.parent.mkdir(parents=True)
+        baseline.write_text('previous')
+        result = self.driver('none', '--save-baseline', '--strict-budget', target=baseline)
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(baseline.read_text(), 'previous')
+
     def test_analyzer_selects_card_and_post_mapping_composition(self):
         result = analyze_ab.analyze(str(self.run))
         for value in result['launcher_first_frame_ms']:

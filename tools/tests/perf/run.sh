@@ -37,8 +37,8 @@
 # Each run ends with KWrite maximized over the desktop cards and 30 s more idle (EFFECTS.md X3:
 # the covered row); the dock windows' geometry changes during the sweep are counted (winmon.js).
 # Exit status: 0 no regression, 1 regression (or budget failure with --strict-budget), 2 setup
-# error, 3 no usable run, 4 the baseline is for another geometry, 5 worse than the baseline only in
-# runs that overlapped another virtual session (not counted as a regression; re-run when quiet),
+# or publication error, 3 failed or incomplete session or no usable run, 4 geometry mismatch,
+# 5 worse than the baseline only in noisy runs (re-run when quiet),
 # 6 incompatible launcher timing in the baseline (record a separate card-aware baseline).
 # Each run holds every session slot and the container-build lock of build/lead/vslot.sh (a quiet
 # host; tools/tests/lib/common.sh, slot_prefix exclusive). Started under 'vslot.sh --exclusive',
@@ -80,9 +80,23 @@ case "$MAGNIFY" in on) ;; off) [ "$BASE_SET" = 1 ] || BASELINE= ;; *) echo "bad 
 slot_prefix exclusive || exit 2
 [ -n "$LABEL" ] || LABEL=$(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null || echo unknown)
 mkdir -p "$WORK" || exit 2
-WORK=$(cd "$WORK" && pwd)
+WORK=$(cd "$WORK" && pwd -P) || exit 2
 RES=$WORK/results
-rm -rf "$RES" "$WORK/vsession-out"; mkdir -p "$RES/runs"
+if [[ -n $BASELINE ]]; then
+  [[ $BASELINE = /* ]] || BASELINE=$PWD/$BASELINE
+  # The driver clears these trees before collecting any measurements.
+  target=$(realpath -m -- "$BASELINE") || exit 2
+  case "$target/" in
+    "$RES"/*|"$WORK/vsession-out"/*|"$WORK/seed"/*)
+      echo "keep the baseline outside the disposable work trees: $BASELINE" >&2
+      exit 2 ;;
+  esac
+elif [[ $SAVE = 1 && $ARM = fusion ]]; then
+  echo "--save-baseline requires a baseline path" >&2
+  exit 2
+fi
+rm -rf "$RES" "$WORK/vsession-out" || exit 2
+mkdir -p "$RES/runs" || exit 2
 make_seed "$STAGE" "$ROOT/tools" "$WORK/seed" || { echo "seed failed" >&2; exit 2; }
 # Two ksystemstats instances can keep writing NetworkManager's global refresh rate.
 # Let only the test daemon use its Linux network fallback, on both benchmark arms.
@@ -124,6 +138,8 @@ wait_quiet() {
 slot_note | tee "$RES/slot.txt"
 host_packages >"$RES/packages.txt"
 cur=
+failed=0
+runs=()
 trap 'echo "interrupted; cleaning up $cur on $HOST"; [ -n "$cur" ] && host_cleanup "$cur"; exit 130' INT TERM
 for i in $(seq 1 "$RUNS"); do
   # the exclusive slot lock keeps the laptop's other sessions away; without vslot.sh, wait
@@ -133,11 +149,21 @@ for i in $(seq 1 "$RUNS"); do
   cur=$NAME-$i
   run_remote "$RES/remote-$i.log" "$NAME-$i" "${SLOT[@]}" env PFV_SCALE="$SCALE" PFV_CWD=out \
     bash "$ROOT/tools/vsession/remote.sh" "$NAME-$i" "$HERE/scen-perf.sh" "$WORK/seed" "$SIZE" 420 \
-    || echo "   run $i: remote.sh failed (see $RES/remote-$i.log)"
+    || { echo "   run $i: remote.sh failed (see $RES/remote-$i.log)" >&2; failed=1; }
   after=$(host_state)
   echo "   done $(date +%T) $after"
   printf '{"run": "%s-%s", "before": "%s", "after": "%s"}\n' "$NAME" "$i" "$before" "$after" >>"$RES/host.jsonl"
-  [ -d "vsession-out/$NAME-$i" ] && mv "vsession-out/$NAME-$i" "$RES/runs/$NAME-$i"
+  run=$RES/runs/$cur
+  runs+=("$run")
+  # A successful fetch can still contain a failed scenario or a timed-out session.
+  if [[ ! -d vsession-out/$cur ]] || ! mv -T "vsession-out/$cur" "$run"; then
+    echo "$cur: missing or uncollected output (see $RES/remote-$i.log)" >&2
+    failed=1
+  elif ! status=$(grep -E '^(scenario|session) rc=' "$run/scenario.log") ||
+       [[ $status != $'scenario rc=0\nsession rc=0' ]]; then
+    echo "$cur: incomplete or failed session (see $run/scenario.log)" >&2
+    failed=1
+  fi
   # remote.sh removes the host directory; also after a failed run
   host_cleanup "$NAME-$i"; cur=
 done
@@ -147,6 +173,7 @@ for i in $(seq 1 "$RUNS"); do
 done | python3 -c 'import json,sys; print(json.dumps([d for l in sys.stdin for d in json.loads(l)]))' >"$RES/coredumps.json"
 echo "core dumps of these sessions: $(cat "$RES/coredumps.json")"
 echo
+[[ $failed = 0 && ${#runs[@]} = "$RUNS" ]] || exit 3
 if [ "$ARM" = stock ]; then
   echo "stock arm: no gate; runs in $RES/runs (tools/tests/perf/analyze_ab.py RUN_DIR... compares the arms)"
   exit 0
@@ -155,10 +182,35 @@ fi
 CMP=$BASELINE; [ "$SAVE" = 1 ] && CMP=
 [ "$MAGNIFY" = off ] && LABEL="$LABEL (dock magnification off)"
 python3 "$HERE/gate.py" --geometry "$SIZE@$SCALE" --baseline "$CMP" --label "$LABEL" --host "$RES/host.jsonl" \
-  --packages "$RES/packages.txt" --save "$RES/result.json" "${STRICT[@]}" "$RES"/runs/* | tee "$RES/table.md"
-rc=${PIPESTATUS[0]}
-if [ "$SAVE" = 1 ] && [ -s "$RES/result.json" ]; then
-  cp "$RES/result.json" "$BASELINE" && echo "baseline written: $BASELINE"
-fi
+  --packages "$RES/packages.txt" --save "$RES/result.json" "${STRICT[@]}" "${runs[@]}" | tee "$RES/table.md"
+rc=("${PIPESTATUS[@]}")
 echo "results: $RES (table.md, result.json, runs/*)"
-exit "$rc"
+[[ ${rc[0]} = 0 ]] || exit "${rc[0]}"
+[[ ${rc[1]} = 0 ]] || exit 2
+if [[ $SAVE = 1 ]]; then
+  tmp=$(mktemp -- "$BASELINE.XXXXXX") || exit 2
+  trap 'rm -f -- "$tmp"' EXIT
+  cp "$RES/result.json" "$tmp" || exit 2
+  # Gate comparisons can use a quiet subset. A new reference needs every requested run.
+  python3 - "$tmp" "$KWIN_GPU" "${runs[@]}" <<'PY' || exit 2
+import json, math, os, sys
+with open(sys.argv[1]) as source:
+    result = json.load(source)
+expected = [os.path.basename(path) for path in sys.argv[3:]]
+if (result["runs"] != len(expected) or result["clean_runs"] != len(expected)
+        or [r["run"] for r in result["per_run"]] != expected
+        or not any(result["metrics"].values())):
+    sys.exit("incomplete or noisy result; baseline unchanged")
+for name, row in result["metrics"].items():
+    # Some drivers expose no memory or engine counters. Keep these unavailable on every run.
+    if row is None and (name.startswith("gem_") or name.endswith("_gpu_plasmashell")
+                        or (name == "kwin_gpu_launcher_ms_per_frame" and sys.argv[2] == "0")):
+        continue
+    if not row or row["produced"] != len(expected) or not all(
+            math.isfinite(row[key]) for key in ("min", "median", "max")):
+        sys.exit(f"incomplete metric {name}; baseline unchanged")
+PY
+  mv -fT -- "$tmp" "$BASELINE" || exit 2
+  trap - EXIT
+  echo "baseline written: $BASELINE"
+fi

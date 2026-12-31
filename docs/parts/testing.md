@@ -1056,6 +1056,20 @@ unavailable to that daemon. The shell, Quick Settings and the logged-in session 
 bus connections. Compare runs with the same sensor setup and retain the noise flags. Use a
 separate session to qualify NetworkManager sensors.
 
+Both arms require every requested session to return successfully, produce its output directory
+and record `scenario rc=0` followed by `session rc=0` in `scenario.log`. A failed or missing
+session fails the batch (exit 3). The driver keeps the remote logs and available output under
+`--work` and finishes collecting the other runs. Fusion passes only the requested paths to the gate.
+
+Relative baseline paths start in the caller's directory. Keep the file outside the driver's
+`results`, `vsession-out` and `seed` trees. `--save-baseline` requires a successful Fusion gate
+and all requested runs quiet and complete. Unavailable DRM counters may stay absent throughout;
+`--kwin-gpu` requires the requested KWin counter. A failed gate leaves its diagnostics in place.
+The driver replaces the baseline by renaming a temporary file in the same directory. A rejected
+result or failed publication leaves the old baseline intact and returns a nonzero status.
+The offline Python suite runs the driver with fake host commands and synthetic gate inputs to
+check both arms, failure evidence, relative paths and baseline replacement.
+
 Each run is one session (the perf-measure method): `fusion-config.sh --install`, a fresh
 plasmashell, KWin reconfigure, 30 s settle; idle 30 s with the pointer mid-screen; a 10 s dock
 hover sweep across the dock's middle line (paced at 8 ms, but every motion also waits up to 10 ms
