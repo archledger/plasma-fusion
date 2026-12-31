@@ -1640,7 +1640,10 @@ comes back with `moreRows` at 0; another app's header on row 24 is not made, and
 group moves to the top with a new notification the first 25 rows are made; a focused group header
 pushed to row 24 stays with its first notification (26 rows); with a page that reaches another app's
 group, Show More lists 25 notifications and the header between them (51 rows), then **Show 1 More
-Notification**. Red runs: with the list as it was, 61 of 61 rows are made; without the kept row, the
+Notification**. The test counts model lookups for that page: 26 including the header. Reading
+the last notification before capping the count would take 27.
+
+Red runs: with the list as it was, 61 of 61 rows are made; without the kept row, the
 focused 25th row goes (25 rows); without the scroll request, the sheet is not asked to show the
 button; without the focus move, focus stays on the button; without the header's first notification,
 the list ends on the header; with Show More counting rows, it makes 50.

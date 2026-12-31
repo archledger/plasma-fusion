@@ -95,6 +95,7 @@ HARNESS = """
 import QtQuick
 import "file://%(ui)s" as UI
 import "file://%(ui)s/components" as C
+import "file://%(ui)s/services" as Services
 Item {
     id: root
     width: 380
@@ -107,6 +108,19 @@ Item {
     property bool menusOn: false
     property int menuRequests: 0
     UI.Backend { id: backend; objectName: "backend" }
+    Services.Notifications {
+        id: probe
+        property int reads: 0
+        function indexFor(row) {
+            ++reads;
+            return model.index(row, 0);
+        }
+    }
+    function pageReads() {
+        probe.reads = 0;
+        const offered = probe.notificationsFrom(25, 25);
+        return JSON.stringify([offered, probe.reads]);
+    }
     C.FusionMetrics { id: fusionMetrics }
     Component {
         id: editable
@@ -961,9 +975,9 @@ try:
     QTest.qWaitForWindowActive(view)
     check(root.sheetRowCount() == 25 and rows_settle(lambda r: r[1:2], ["Long history 61"]), "still 25 rows, the new one first")
     check(same_card("Long history 50"), "the rows already made are not made again when one arrives")
-    unnecessary = [name for name in ("notificationThumbnail", "jobPause", "jobOpen", "replyField")
+    unnecessary = [name for name in ("notificationThumbnail", "jobPause", "jobOpen", "replyButton", "replyField")
                    if info("Long history 50", name) is not None]
-    check(not unnecessary, f"plain messages have no preview, transfer or reply controls: {unnecessary}")
+    check(not unnecessary, f"plain messages have no preview, transfer, action or reply controls: {unnecessary}")
     # A row's calls go to its own notification (its index is its row in the history).
     click("Long history 61", "closeButton")
     wait_for(lambda: info("Long history 61") is None, "Close on a row of the limited list did not close it")
@@ -1057,6 +1071,8 @@ try:
     QTest.qWait(300)
     check(root.sheetRowCount() == 25 and more_text() == "Show 25 More Notifications",
           "two apps, 52 rows: 25 made and 25 more offered (%d, %r)" % (root.sheetRowCount(), more_text()))
+    reads = js("pageReads")
+    check(reads == [25, 26], f"counting 25 notifications reads only those and the intervening header: {reads}")
     QMetaObject.invokeMethod(more, "forceActiveFocus")
     QTest.keyClick(view, Qt.Key_Return)
     wait_for(lambda: root.sheetRowCount() == 51, "Show More did not list 25 notifications and the header between them (%d)"
