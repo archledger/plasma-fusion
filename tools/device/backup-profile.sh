@@ -100,7 +100,11 @@ if [[ $config != "$HOME/.config" ]]; then
 fi
 
 printf '%s\n' "${list[@]}" "${custom[@]}" >"$WORK/paths.txt"
+# Plasma can rewrite a live file between hashing and tar reading it.
+mkdir "$WORK/tree"
 if [ ${#list[@]} -gt 0 ]; then
+  cp -a --parents -- "${list[@]}" "$WORK/tree"
+  cd "$WORK/tree"
   find "${list[@]}" -type f -print0 | sort -z |
     while IFS= read -r -d '' f; do
       if [[ $config != "$HOME/.config" && " ${NOTIFICATIONS_FILES[*]} " == *" ${f#.config/} "* ]]; then continue; fi
@@ -150,9 +154,9 @@ esac
 if ((${#custom[@]})); then
   # Exclusions for the default tree must not apply to the canonicalized custom members.
   tar -czf "$WORK/profile.tar.gz" -C "$WORK/xdg" "${custom[@]}" \
-    -C "$HOME" "${exclude[@]}" "${list[@]}" -C "$WORK" paths.txt sha256sums.txt kscreen.json info.txt
+    -C "$WORK/tree" "${exclude[@]}" "${list[@]}" -C "$WORK" paths.txt sha256sums.txt kscreen.json info.txt
 else
-  tar -czf "$WORK/profile.tar.gz" "${exclude[@]}" -C "$HOME" "${list[@]}" \
+  tar -czf "$WORK/profile.tar.gz" "${exclude[@]}" -C "$WORK/tree" "${list[@]}" \
     -C "$WORK" paths.txt sha256sums.txt kscreen.json info.txt
 fi
 # A concurrent writer can claim the same name between discovery and publication.

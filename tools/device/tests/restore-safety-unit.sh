@@ -81,6 +81,29 @@ for row in 'present missing' 'absent ../dummy' 'unknown file' 'absent kdeglobals
     bad "preflight $row"
 done
 echo 'present kdeglobals' >"$backup/manifest"
+echo 'config-version=0' >>"$backup/info"
+printf 'plasmashell\tshow-on-mouse-pos\t%s\n' "$((0x10000000 + 0x56))" >"$backup/shortcuts"
+touch "$backup/created-desktops" "$backup/services"
+echo 1 >"$backup/rows"
+later=$state/backup-2
+cp -a "$backup" "$later"
+invoke "$restore" "$backup" --dry-run
+[[ $rc == 0 && $(grep -Fc 'plasmashell / show-on-mouse-pos -> 268435542' "$home/out") == 2 ]] ||
+  bad "complete journals did not replay both Meta+V records"
+for b in "$backup" "$later"; do
+  for journal in shortcuts created-desktops services rows; do
+    mv "$b/$journal" "$home/saved"
+    invoke "$restore" "$backup"
+    if [[ $rc == 0 || -s $home/queries || -s $home/trace ]] ||
+      ! grep -Fq "$b/$journal" "$home/out"; then
+      bad "missing $b/$journal before Meta+V restore"
+    fi
+    mv "$home/saved" "$b/$journal"
+  done
+done
+rm -r "$later"
+rm "$backup/"{shortcuts,created-desktops,services,rows}
+echo 'lookandfeel=old' >"$backup/info"
 echo 'invalid' >"$backup/desktops.json"
 invoke "$restore" "$backup"
 [[ $rc != 0 && ! -s $home/queries ]] || bad "workspace preflight"
@@ -261,5 +284,24 @@ invoke "$restore" "$backup"
 [[ $rc == 0 && ! -e $home/.config/kwinrc ]] &&
   grep -Fxq -- '--file kwinrc --group Wayland --key InputMethod --delete' "$home/trace" ||
   bad "absent kwinrc did not notify the keyboard reset"
+icons=${helper%/*}/plasma-fusion-app-icons
+cat >"$icons" <<'EOF'
+#!/bin/bash
+echo "icons $*" >>"$TRACE"
+[[ ! -e $HOME/fail-icons ]] || exit 47
+EOF
+chmod +x "$icons"
+echo tracked >"$state/app-icons.json"
+touch "$home/fail-icons"
+invoke "$restore" "$backup"
+if [[ $rc == 0 ]] || ! grep -qx tracked "$state/app-icons.json" ||
+  ! grep -qx 'icons remove' "$home/trace" || ! grep -qi 'app icons.*failed' "$home/out"; then
+  bad "failed icon removal lost tracking or went unreported"
+fi
+rm "$home/fail-icons"
+invoke "$restore" "$backup"
+if [[ $rc != 0 || -e $state/app-icons.json ]] || ! grep -qx 'icons remove' "$home/trace"; then
+  bad "icon removal retry"
+fi
 [[ $failures == 0 ]]
 echo "PASS restore selection, preflight, lock and copy failures"

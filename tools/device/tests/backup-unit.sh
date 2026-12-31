@@ -112,6 +112,8 @@ echo none >"$base/fail-key"
 ) 8>>"$state/setup-restore.lock"
 ln -s /usr/bin/false "$base/bin/cp"
 if run "$base/setup"; then exit 1; fi
+if run "$profile" "$base/profiles"; then exit 1; fi
+rm "$base/bin/cp"
 printf '#!/bin/bash\necho partial >"$2"\nexit 1\n' >"$base/bin/tar"
 chmod +x "$base/bin/tar"
 if run "$device/backup-profile.sh" "$base/profiles"; then exit 1; fi

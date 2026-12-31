@@ -142,6 +142,20 @@ printf 'not the live override\n' >"$D/$dropin"
 mkdir -p "$D/${wants%/*}"
 ln -s ../other.service "$D/${wants%/*}/other.service"
 ln -s ../plasma-fusion-notifications-notify.service "$D/$wants"
+mkdir -p "$BASE/rewrite" "$D/.config/kdedefaults"
+echo saved >"$D/.config/kdeglobals"
+echo escaped >"$D/.config/kdedefaults/"$'name\\with\nescapes'
+cat >"$BASE/rewrite/tar" <<'EOF'
+#!/bin/bash
+echo changed >"$HOME/.config/kdeglobals"
+exec /usr/bin/tar "$@"
+EOF
+chmod +x "$BASE/rewrite/tar"
+race=$(in_home "$D" env PATH="$BASE/rewrite:$PATH" XDG_CONFIG_HOME="$xdg" \
+  bash "$BACKUP" "$BASE/snap-race")
+check "d: live config changed during backup" grep -qx changed "$D/.config/kdeglobals"
+check "d: concurrent rewrite leaves a restorable archive" \
+  in_home "$D" env XDG_CONFIG_HOME="$xdg" bash "$RESTORE" "$race" --dry-run
 snap_d=$(in_home "$D" env XDG_CONFIG_HOME="$xdg" bash "$BACKUP" "$BASE/snap-d" 2>"$BASE/backup-d.err")
 check "d: snapshot captures live XDG override at the compatible archive path" bash -c '
   actual=$(tar -xzOf "$1" "$2"); [[ $actual == "custom $2" ]]' _ "$snap_d" "$dropin"

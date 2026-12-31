@@ -259,6 +259,19 @@ if [ "$(cd "$(dirname "$BACKUP")" && pwd -P)" = "$(cd "$STATE" 2>/dev/null && pw
 fi
 [ ${#LATER[@]} -eq 0 ] || echo "Also undoing the shortcuts and workspaces of ${#LATER[@]} later run(s)"
 
+# Setup has always written all four records since it began saving config-version.
+for b in "${LATER[@]}" "$BACKUP"; do
+  [[ -f $b/info && -r $b/info ]] || die "cannot read $b/info"
+  if grep -q '^config-version=' "$b/info"; then
+    for journal in shortcuts created-desktops services rows; do
+      [[ -f $b/$journal && -r $b/$journal && ! -L $b/$journal ]] ||
+        die "missing or unreadable backup record: $b/$journal"
+    done
+  elif [[ $? != 1 ]]; then
+    die "cannot read $b/info"
+  fi
+done
+
 # 1. Shortcuts, newest change first, through kglobalaccel (it lives inside KWin and would
 #    overwrite a restored kglobalshortcutsrc).
 echo "Shortcuts"
@@ -393,11 +406,11 @@ fi
 
 # 1f. Familiar app icons: the drawn icons out of ~/.local/share/icons (any of the user's own icons
 #     they replaced come back; docs/parts/app-icons.md). The service was stopped above.
-if [ -e "${XDG_STATE_HOME:-$HOME/.local/state}/plasma-fusion/app-icons.json" ] &&
+if [ -e "$STATE/app-icons.json" ] &&
   prog=$(helper_path plasma-fusion-app-icons); then
-  note "app icons: the familiar icons removed"
-  run "$prog" remove || true
-  run rm -f "${XDG_STATE_HOME:-$HOME/.local/state}/plasma-fusion/app-icons.json"
+  note "app icons: remove familiar icons"
+  run "$prog" remove || die "app icons: removal failed; retry restore after fixing the error"
+  run rm -f "$STATE/app-icons.json"
 fi
 
 # 2. Workspaces: remove the ones fusion-config.sh created, give the others their old names.

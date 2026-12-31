@@ -604,6 +604,12 @@ an exclusive lock on `$XDG_STATE_HOME/plasma-fusion/setup-restore.lock` (default
 `~/.local/state`). If setup or another restore holds the lock, retry when it finishes. Listing
 and dry runs leave the lock alone.
 
+For backups with `config-version` in `info`, restore checks `shortcuts`, `created-desktops`,
+`services` and `rows` in the selected backup and every later run it will undo. A missing record
+stops restore before the first shortcut change. Older backups can omit these records. If the
+app icon helper fails to remove familiar icons, restore stops and keeps `app-icons.json` so
+you can retry. The offline `notifications-restore-unit.sh` suite covers both failures.
+
 Each replacement is copied beside its destination first, including directories and symbolic
 links. A failed copy leaves that destination in place. Restore reads both keyboard settings
 before writing either the key or `kwinrc`. A missing file or key uses the default. A read
@@ -671,7 +677,10 @@ name, so restore finds them in order. Both commands build the snapshot under a h
 publish it only after the files are ready. Missing theme keys leave empty values in `info`.
 If `kreadconfig6` fails, setup stops before publishing a restore point. Concurrent profile
 writers retry a name collision with the next suffix. Setup records shortcut changes in that run's
-own directory. Run `bash tools/device/tests/backup-unit.sh` to check collisions, failed copies
+own directory. Profile backups hash and archive the same private copies so a live settings
+rewrite cannot invalidate the checksums. Allow space for the uncompressed copies alongside
+the archive. `profile-unit.sh` tests a rewrite during archiving with a custom config home.
+Run `bash tools/device/tests/backup-unit.sh` to check collisions, failed copies
 and archive writes, lock contention and dry runs in a temporary home.
 
 It started `kscreen-doctor -j` and `plasmashell --version` unconditionally; over SSH without
