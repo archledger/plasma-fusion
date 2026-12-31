@@ -513,6 +513,7 @@ def drop_icon(theme, name):
     if os.path.lexists(path):
         path.unlink()
     if os.path.lexists(saved):
+        path.parent.mkdir(parents=True, exist_ok=True)
         shutil.move(str(saved), str(path))
 
 
@@ -529,7 +530,7 @@ def icons_changed():
 def managed_names(rec):
     # Older records kept only the failed name when a redraw left the previous tile in place.
     names = set(rec.get("icons", {}))
-    for name in rec.get("failed", []):
+    for name in rec.get("failed", []) + rec.get("pending", []):
         if isinstance(name, str) and "/" not in name and "\0" not in name and fits(name):
             if any(ours(theme_file(t, name)) or os.path.lexists(BACKUP / t / (name + ".svg")) for t in THEMES):
                 names.add(name)
@@ -553,18 +554,18 @@ def remove_all(rec, dry):
 def refresh(force, dry):
     rec = load_record()
     if mode() == "designs":
-        if rec.get("icons") or rec.get("mode") == "familiar" or any(ours(theme_file(t, MARKER)) for t in THEMES):
+        if rec.get("icons") or rec.get("pending") or rec.get("mode") == "familiar" or any(ours(theme_file(t, MARKER)) for t in THEMES):
             return remove_all(rec, dry)
         print("designs mode: nothing to do")
         return 0
     want = wanted()
     have = rec.get("icons", {}) if rec.get("version") == VERSION and rec.get("mode") == "familiar" else {}
-    retry = set(rec.get("failed", []))
+    retry = set(rec.get("failed", [])) | set(rec.get("pending", []))
     todo = [n for n in want if force or n in retry or n not in have or have[n].get("src") != want[n]["src"]
             or have[n].get("mtime") != want[n]["mtime"] or not all(ours(theme_file(t, n)) for t in THEMES)]
     gone = sorted(managed_names(rec) - want.keys())
     marker_missing = not all(ours(theme_file(t, MARKER)) for t in THEMES)
-    if not todo and not gone and not marker_missing:
+    if not todo and not gone and not marker_missing and not rec.get("pending"):
         print(f"familiar app icons: {len(want)} up to date")
         return 0
     if dry:
@@ -578,6 +579,9 @@ def refresh(force, dry):
         return 1
     icons = {n: have[n] for n in have if n in want}
     failed = []
+    # A child can be stopped between theme writes. Keep the whole batch recoverable until commit.
+    if todo:
+        save_record(dict(rec, pending=todo + gone))
     for name in todo:
         try:
             svg, info = compose(painter, want[name]["src"])

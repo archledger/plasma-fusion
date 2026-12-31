@@ -73,7 +73,10 @@ of the theme) has replaced a familiar icon since, that file stays and the out-of
 discarded; such a name is built again at the next refresh. A refresh checks both themes and
 repairs missing tiles and markers. If a redraw fails, the last successful record and backup stay
 in place and the next refresh retries that name. Switching to `designs` also restores files left
-by older failed redraws and removes the familiar markers even when no tiles remain.
+by older failed redraws and removes the familiar markers even when no tiles remain. Before writing
+tiles, the tool records the pending names once per batch. If a refresh stops between themes, the
+next refresh can finish the work or restore the originals if the app is gone or `designs` is
+selected. Restoration recreates a missing `apps/scalable` directory when it has a backup to return.
 
 `plasma-fusion-app-icons.service` (user unit, enabled by fusion-config.sh) runs `watch`: a refresh
 at login, then it sleeps on inotify watches of the application directories, the user `hicolor`
@@ -126,7 +129,8 @@ removes the familiar icons. fusion-restore.sh stops the service and runs `remove
 hands back get a per-app tile only; dropping a familiar icon puts the theme's link back, keeps a link
 that replaced it since, the backup is the newest file, and user `hicolor` PWA icon additions change
 `signature()` while `PlasmaFusion` output writes do not; one-sided repairs, failed redraws and
-the return to `designs` with or without tracked tiles; standard library only),
+the return to `designs` with or without tracked tiles, interruption between theme writes followed
+by reset or uninstall, and restoration into a missing theme directory; standard library only),
 `packages/appicons/tests/parse_test.py` (what the tool reads from other programs' files: a desktop
 entry's first value of a key wins, other groups and hidden entries are left out; plasmafusionrc and
 `designed-apps.txt` with bytes that are not UTF-8 are read, not a crash; a desktop id too long for

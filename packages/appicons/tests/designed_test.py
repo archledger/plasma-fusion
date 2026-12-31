@@ -8,6 +8,7 @@
 # puts the newest file back, or keeps a file that replaced it since. Standard library only.
 # Usage: python3 designed_test.py <path to plasma-fusion-app-icons>
 import importlib.machinery, importlib.util, os, pathlib, sys, tempfile
+from unittest.mock import patch
 
 with tempfile.TemporaryDirectory() as d:
     d = pathlib.Path(d)
@@ -165,6 +166,50 @@ with tempfile.TemporaryDirectory() as d:
     tool.refresh(False, False)
     if not path.is_symlink() or replacement.read_text() != "new design" or tool.load_record()["icons"]:
         fails.append("designs did not restore the link and keep the newer design")
+
+    config = tool.CONFIG / "plasmafusionrc"
+    tool.compose = lambda painter, src: (familiar, {"kind": "tile"})
+    write_icon = tool.write_icon
+
+    def interrupt(t, name, svg):
+        if t == tool.THEMES[1]:
+            raise InterruptedError("second theme")
+        write_icon(t, name, svg)
+
+    for reset in ("designs", "uninstall"):
+        config.write_text("[Icons]\nAppIcons=familiar\n")
+        tool.wanted = lambda: {"new": want["foo"]}
+        light, dark = [tool.theme_file(t, "new") for t in tool.THEMES]
+        light.write_text("original")
+        dark.write_text("untouched")
+        with patch.object(tool, "write_icon", interrupt):
+            try:
+                tool.refresh(False, False)
+            except InterruptedError:
+                pass
+        if not tool.ours(light) or dark.read_text() != "untouched":
+            fails.append("fixture did not interrupt the refresh between themes")
+        if reset == "designs":
+            config.write_text("[Icons]\nAppIcons=designs\n")
+        else:
+            tool.wanted = lambda: {}
+        tool.refresh(False, False)
+        if light.read_text() != "original" or dark.read_text() != "untouched" or (tool.BACKUP / theme / "new.svg").exists():
+            fails.append(f"{reset} left a partial tile or backup, or changed the other theme")
+
+    tool.wanted = lambda: {"foo": want["foo"], "another": want["foo"]}
+    with patch.object(tool, "save_record", wraps=tool.save_record) as save:
+        tool.refresh(False, False)
+    if save.call_count != 2 or tool.load_record().get("pending"):
+        fails.append("refresh did not save and clear pending ownership once per batch")
+    replacement.parent.rename(d / "removed-scalable")
+    config.write_text("[Icons]\nAppIcons=designs\n")
+    try:
+        tool.refresh(False, False)
+    except FileNotFoundError as e:
+        fails.append(f"designs failed with missing theme directory: {e}")
+    if not replacement.exists() or replacement.read_text() != "new design":
+        fails.append("designs did not recreate the directory and restore its backup")
 
     for f in fails:
         print("app-icons designed test:", f, file=sys.stderr)
