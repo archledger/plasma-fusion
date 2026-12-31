@@ -415,10 +415,6 @@ Item {
         return _dispatchCameraKill(killed);
     }
 
-    function toggleCameraKill(): bool {
-        return setCameraKilled(!cameraKilled);
-    }
-
     function setGlobalMicMuted(muted: bool): void {
         if (!life.alive) {
             return;

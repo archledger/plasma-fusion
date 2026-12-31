@@ -4728,11 +4728,6 @@ def _shadow_csd_edit_kwinrulesrc_unlocked(enable):
             pass
 
 
-def _shadow_csd_edit_kwinrulesrc(enable):
-    with _shadow_csd_lock():
-        _shadow_csd_edit_kwinrulesrc_unlocked(enable)
-
-
 def _shadow_csd_apply(enable):
     rules_path = os.path.join(xdg_config_home(), "kwinrulesrc")
     state_file = os.path.join(_shadow_csd_state_dir(), "shadow-csd-rules")
