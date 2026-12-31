@@ -1048,6 +1048,39 @@ of each arm in turn (stock, Fusion, stock, ...) under `vslot.sh --exclusive`, th
 `tools/tests/perf/analyze_ab.py RUN_DIR...` prints the per-arm table. After the measured steps the
 scenario opens quick settings once more for a screenshot (`qs-check.png`) of the target.
 
+Both arms give the private `ksystemstats` daemon an unavailable system bus. With Plasma 6.8.4,
+two daemons can repeatedly set NetworkManager's global statistics interval to 500 ms. On the
+ThinkPad this produced over 3,100 writes per 29 seconds of idle measurement. The private daemon
+can use Linux's rtnetlink network backend instead. Sensors that require the system bus may be
+unavailable to that daemon. The shell, Quick Settings and the logged-in session keep their usual
+bus connections. Compare runs with the same sensor setup and retain the noise flags. Use a
+separate session to qualify NetworkManager sensors.
+
+Both arms require every requested session to return successfully, identify the requested arm
+in `arm.txt` and record `scenario rc=0` followed by `session rc=0` in `scenario.log`.
+Fusion stops the scenario if setup fails. The driver also requires exactly one setup result,
+`fusion-config rc=0` in `fusion-config.log`, before accepting a Fusion run. The offline driver
+tests check that missing, conflicting or failed setup results leave the baseline intact. Stock runs
+must pass the A/B analyzer's input and launcher checks (`results/stock.md` and `ab-runs.jsonl`);
+Fusion budgets do not apply to stock. A failed or missing session fails the batch (exit 3).
+The driver keeps the remote logs and available output under
+`--work` and finishes collecting the other runs. Fusion passes only the requested paths to the gate.
+
+Relative baseline paths start in the caller's directory. The driver follows symbolic links and
+replaces the target file atomically, leaving the links intact. Before cleanup it rejects loops
+and paths that enter `results`, `vsession-out` or `seed` under `--work`, even when a link leads
+back outside. Directories must be searchable even when followed by `..`.
+`--save-baseline` requires a successful Fusion gate
+and all requested runs quiet and complete. Each reported measurement must be finite, even when
+the aggregate looks valid. Unavailable DRM counters may stay absent throughout;
+`--kwin-gpu` requires the requested KWin counter. A failed gate leaves its diagnostics in place.
+The driver validates a private temporary file before renaming it in the target directory.
+It preserves the target's read, write and execute permissions. New files use the caller's
+umask applied to `0666`. A rejected result or failed publication leaves the old baseline
+intact and returns a nonzero status.
+The offline Python suite runs the driver with fake host commands and synthetic gate inputs to
+check both arms, failure evidence, relative paths and baseline replacement.
+
 Each run is one session (the perf-measure method): `fusion-config.sh --install`, a fresh
 plasmashell, KWin reconfigure, 30 s settle; idle 30 s with the pointer mid-screen; a 10 s dock
 hover sweep across the dock's middle line (paced at 8 ms, but every motion also waits up to 10 ms
