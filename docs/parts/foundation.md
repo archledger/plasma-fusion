@@ -173,6 +173,27 @@ fits a video; `tools/tests/packages/` checks those relations. Arch installs opti
 only when asked (`pacman -S --asdeps qt6-multimedia ffmpeg`), and NixOS has no weak dependencies
 and the module adds neither, so there the fit command needs `ffmpeg` in the system's packages.
 
+When two or more window frames exactly tile the work area, the wallpaper asks Qt Multimedia
+for quarter-speed playback. This slows the clip itself on backends that support rate changes.
+The task manager reports geometry but no opacity, so video keeps moving through transparent
+windows and gaps. The check accepts flush tiles and the default 8 logical pixel spacing, with
+one logical pixel of tolerance for integer frame reporting. If tiles extend behind a
+dodging dock, the check includes that extra space so a shorter tile cannot hide a gap.
+Overlaps, incomplete layouts, other gaps and Show Desktop leave playback at normal speed.
+The existing pause conditions still take precedence.
+
+The wallpaper reads its parent containment's `availableScreenRect` relative to the output
+and translates it to the task model's global coordinates. Without that rectangle it skips
+the optimization. Moving a window restores normal speed immediately. After 150 ms without
+geometry changes, `CoverWatch.qml` divides the area at window edges and rejects overlapping
+frames. It checks gaps across rows first and then down columns, and repeats in reverse order.
+Each region can match either order, so staggered splits can meet at the same seam and a tall
+tile can face two neighbors with different rounded gaps. When both splits are offset at one
+crossing, the four gaps between facing frames must share a point. A flush edge can meet a
+spaced seam at its endpoint, even when the splits shift in opposite directions.
+It only tracks geometry while video is allowed. `ambient_test.py` exercises
+the layout changes and playback policy offscreen; decoder cost needs a session measurement.
+
 A wallpaper never needs more pixels or frames than the screen has, and the decoder's cost follows the
 file, not the screen. Measured on the ThinkPad: 1080p30 costs about 15 % of a core, 4K60 about 52 %,
 and the owner's 8K60 clip needs 145 % and cannot keep up. Use

@@ -466,15 +466,21 @@ harness.write_text("""import QtQuick
 CoverWatch {
     windows: ListModel {
         id: fake
-        ListElement { IsMaximized: false; IsFullScreen: false }
-        ListElement { IsMaximized: false; IsFullScreen: false }
+        dynamicRoles: true
+    }
+    Component.onCompleted: {
+        addWindow(false);
+        addWindow(false);
     }
     function setWindow(i, maximized, fullScreen) {
         fake.setProperty(i, "IsMaximized", maximized);
         fake.setProperty(i, "IsFullScreen", fullScreen);
     }
-    function addWindow(maximized) { fake.append({ IsMaximized: maximized, IsFullScreen: false }); }
+    function addWindow(maximized) {
+        fake.append({ IsMaximized: maximized, IsFullScreen: false, Geometry: Qt.rect(0, 0, 0, 0) });
+    }
     function removeLast() { fake.remove(fake.count - 1); }
+    function place(i, x, y, w, h) { fake.setProperty(i, "Geometry", Qt.rect(x, y, w, h)); }
 }
 """)
 cover_view = QQuickView()
@@ -504,6 +510,146 @@ if cw is not None:
     cw.removeLast()
     QTest.qWait(50)
     check(cw.property("covered") is False, "closing it uncovers it")
+
+    # The filtered model reports global frame coordinates. This output is left of the primary.
+    cw.setProperty("workArea", QtCore.QRectF(-1440, 34, 1440, 866))
+    cw.setProperty("trackTiles", True)
+
+    def rate(expected, message):
+        QTest.qWait(220)
+        check(cw.property("videoRate") == expected and cw.property("covered") is False, message)
+
+    cw.place(0, -1440, 34, 716, 866)
+    cw.place(1, -716, 34, 716, 866)
+    rate(0.25, "two tiles with the default gap keep video moving at quarter speed")
+    cw.place(1, -800, 34, 716, 866)
+    rate(1, "overlap and an exposed edge restore normal playback")
+    cw.place(1, -700, 34, 700, 866)
+    rate(1, "a wide gap stays at normal speed")
+    cw.place(1, 724, 34, 716, 866)
+    rate(1, "another output cannot complete this layout")
+    cw.place(1, -716, 34, 716, 429)
+    cw.addWindow(False)
+    cw.place(2, -716, 471, 716, 429)
+    rate(0.25, "a second Dwindle split still fills the work area")
+    cw.setProperty("showingDesktop", True)
+    rate(1, "Show Desktop restores normal playback")
+    cw.setProperty("showingDesktop", False)
+    rate(0.25, "leaving Show Desktop restores the tiled rate")
+    cw.removeLast()
+    rate(1, "losing one filtered row exposes the desktop")
+    cw.place(0, -1440, 34, 720, 866)
+    cw.place(1, -720, 34, 720, 866)
+    rate(0.25, "gapless halves keep motion for potentially transparent windows")
+    cw.place(1, -721, 34, 720, 866)
+    rate(1, "equal total area cannot hide a one-pixel hole and overlap")
+    cw.place(1, -720, 34, 720, 866)
+    rate(0.25, "restoring the tile restores the reduced rate")
+    cw.setProperty("workArea", QtCore.QRectF(-1440, 0, 1440, 900))
+    rate(1, "a panel disappearing exposes the desktop")
+    # Fedora 45 at 4/3 scale: Plasma subtracts the dodging dock, KWin tiles behind it.
+    cw.setProperty("workArea", QtCore.QRectF(0, 34, 1440, 762))
+    cw.place(0, 0, 34, 715, 866)
+    cw.place(1, 724, 34, 715, 866)
+    rate(0.25, "rounded tile edges cover the work area through the auto-hiding dock")
+    cw.place(0, 0, 34, 715, 762)
+    rate(1, "a shorter tile exposes the wallpaper behind the dodging dock")
+    cw.place(0, 0, 34, 715, 866)
+    cw.place(1, 724, 34, 710, 866)
+    rate(1, "a visible strip at the outer edge keeps normal speed")
+    cw.place(1, 724, 34, 715, 429)
+    cw.addWindow(False)
+    cw.place(2, 724, 471, 715, 428)
+    rate(0.25, "rounded horizontal and exact vertical gaps can coexist")
+    cw.place(0, 0, 34, 715, 429)
+    cw.place(2, 723, 471, 717, 429)
+    cw.addWindow(False)
+    cw.place(3, 0, 471, 715, 429)
+    rate(0.25, "parallel rows with different rounded gaps match their own neighbors")
+    cw.removeLast()
+    cw.setProperty("workArea", QtCore.QRectF(0, 34, 1440, 866))
+    cw.place(0, 0, 34, 715, 866)
+    cw.place(1, 724, 34, 716, 429)
+    rate(0.25, "one tall tile faces both a nine and an eight pixel gap")
+    cw.place(1, 725, 34, 715, 429)
+    rate(1, "one ten pixel gap exposes the desktop")
+    cw.place(1, 715, 34, 725, 429)
+    cw.place(2, 716, 471, 724, 429)
+    rate(0.25, "flush and one pixel seams can share an edge")
+    cw.place(1, 714, 34, 726, 429)
+    rate(1, "one overlapping segment rules out a tiled layout")
+    cw.place(0, 725, 34, 715, 866)
+    cw.place(1, 0, 34, 718, 429)
+    cw.place(2, 0, 471, 716, 429)
+    rate(0.25, "a tall right tile faces seven and nine pixel gaps")
+    cw.place(0, 0, 34, 1440, 429)
+    cw.place(1, 0, 470, 716, 430)
+    cw.place(2, 724, 472, 716, 428)
+    rate(0.25, "a wide top tile faces seven and nine pixel gaps")
+    cw.place(0, 0, 471, 1440, 429)
+    cw.place(1, 0, 34, 716, 428)
+    cw.place(2, 724, 34, 716, 430)
+    rate(0.25, "a wide bottom tile faces nine and seven pixel gaps")
+    cw.place(2, 724, 34, 714, 430)
+    rate(1, "a two pixel strip beside a split tile remains visible")
+    grid = [(0, 0, 716, 446), (0, 454, 716, 446),
+            (724, 0, 716, 448), (724, 456, 716, 444)]
+    cw.addWindow(False)
+    cw.setProperty("workArea", QtCore.QRectF(0, 0, 1440, 900))
+    for i, frame in enumerate(grid):
+        cw.place(i, *frame)
+    rate(0.25, "staggered horizontal seams meet the same vertical gap")
+    cw.setProperty("workArea", QtCore.QRectF(0, 0, 900, 1440))
+    for i, (x, y, w, h) in enumerate(grid):
+        cw.place(i, y, x, h, w)
+    rate(0.25, "staggered vertical seams meet the same horizontal gap")
+    cw.setProperty("workArea", QtCore.QRectF(0, 0, 900, 900))
+    cw.place(0, 0, 0, 446, 446)
+    cw.place(1, 454, 0, 446, 448)
+    cw.place(2, 0, 454, 448, 446)
+    cw.place(3, 456, 456, 444, 444)
+    rate(0.25, "four eight pixel seams can cross with offsets on both axes")
+    cw.place(3, 456, 458, 444, 442)
+    rate(1, "a ten pixel gap below the top right tile is still exposed")
+    cw.place(3, 458, 456, 442, 444)
+    rate(1, "a ten pixel gap beside the bottom left tile is still exposed")
+    cw.place(1, 454, 0, 446, 444)
+    cw.place(3, 456, 452, 444, 448)
+    rate(0.25, "the two splits can shift in opposite directions")
+    cw.place(2, 0, 456, 448, 444)
+    rate(1, "opposite offsets cannot hide a ten pixel gap on the left")
+    cw.place(0, 0, 0, 520, 330)
+    cw.place(1, 528, 0, 372, 520)
+    cw.place(2, 0, 338, 330, 562)
+    cw.place(3, 338, 528, 562, 372)
+    rate(1, "four eight pixel seams around an open center do not cross")
+    flush = [(0, 0, 440, 440), (440, 0, 460, 441),
+             (0, 441, 434, 459), (441, 442, 459, 458)]
+    for i, frame in enumerate(flush):
+        cw.place(i, *frame)
+    rate(0.25, "a flush seam meets a seven pixel seam at a single point")
+    cw.place(1, 439, 0, 461, 441)
+    rate(1, "a one pixel overlap at the flush seam remains invalid")
+    for i, (x, y, w, h) in enumerate(flush):
+        cw.place(i, y, x, h, w)
+    rate(0.25, "a horizontal flush seam can also meet a spaced seam")
+    cw.place(3, 442, 444, 458, 456)
+    rate(1, "a flush crossing cannot excuse a ten pixel gap")
+    cw.place(3, 442, 441, 456, 459)
+    rate(1, "a flush crossing cannot hide an exposed outer strip")
+    cw.setProperty("workArea", QtCore.QRectF(0, 0, 2348, 1440))
+    for i, (x, y, w, h) in enumerate(grid):
+        cw.place(i, y, x, h, w)
+        cw.addWindow(False)
+        cw.place(i + 4, 908 + x, y, w, h if not y else 1440 - y)
+    rate(0.25, "two grids can stagger their seams in different directions")
+    cw.place(7, 1632, 458, 716, 982)
+    rate(1, "a ten pixel gap in one grid stays exposed")
+    for _ in range(5):
+        cw.removeLast()
+    cw.removeLast()
+    cw.place(0, -1440, 34, 720, 866)
+    cw.place(1, -720, 34, 720, 866)
 
 # 5c: the settings page. Plasma 6.8's ConfigurationContainmentAppearance.qml gives the page the
 # RUNNING wallpaper's configuration as wallpaperConfiguration and, on Apply, copies the page's cfg_*
@@ -632,6 +778,17 @@ if child is not None:
           "and neither the video nor the drift may run behind the lock screen")
     active_changed(False)
     check(wait_for(lambda: child.property("locked") is False, 2000), "unlocking reaches it")
+    if watch_item is not None and cw is not None:
+        child.setProperty("videoLayerAllowed", False)
+        watch_item.setProperty("windows", cw.property("windows"))
+        watch_item.setProperty("workArea", QtCore.QRectF(-1440, 34, 1440, 866))
+        check(watch_item.property("trackTiles") is False, "static scenes ignore tile geometry")
+        child.setProperty("video", QUrl.fromLocalFile(str(clip)))
+        check(wait_for(lambda: child.property("videoRate") == 0.25, 1000)
+              and child.property("videoAllowed") is True, "the tiled scene keeps video running")
+        child.setProperty("video", QUrl())
+        check(child.property("videoRate") == 1 and watch_item.property("trackTiles") is False,
+              "removing the video clears the tiled rate and stops tracking")
     active_changed(True)
     check(wait_for(lambda: child.property("locked") is True, 2000), "and locking again")
     active_changed(False)
