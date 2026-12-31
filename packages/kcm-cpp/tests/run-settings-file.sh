@@ -119,7 +119,7 @@ session() {
   check "the stand-in shell started ($name)" grep -q ready "$work/mock-session.out"
   grep -q ready "$work/mock-session.out" || sed 's/^/  mock: /' "$work/mock-session.out"
   # Bounded: a module that hangs (an import that blocks) fails its checks instead of the test.
-  printf '%s\n' waitshell "$@" waitidle "get errorText" "get infoText" | timeout 120 "$kcmctl" >"$work/$name.log" 2>&1
+  printf '%s\n' waitshell "$@" waitidle "get errorText" "get infoText" | timeout "${session_timeout:-120}" "$kcmctl" >"$work/$name.log" 2>&1
   kill "$mock" 2>/dev/null; wait "$mock" 2>/dev/null
 }
 text() { sed -n "s/^kcmctl: $2=//p" "$work/$1.log"; }
@@ -601,6 +601,16 @@ json.dump({
     }],
 }, open(sys.argv[2], "w"), ensure_ascii=False)
 PY
+cp "$XDG_CONFIG_HOME/plasmafusion-workspacesets.json" "$work/before-busy.json"
+{
+  python3 -c 'import fcntl; fcntl.flock(9, fcntl.LOCK_EX | fcntl.LOCK_NB)' || exit 1
+  session_timeout=10 session v2-ws-busy "call importSettings $work/v2-ws-edge.json"
+} 9>>"$XDG_CONFIG_HOME/plasmafusion-workspacesets.lock"
+check "  busy workspace store reports a retry without changing the set or launcher" bash -c '
+  grep -q "Workspace sets could not be locked: .*busy; try again" "$0/v2-ws-busy.log" &&
+  cmp "$0/before-busy.json" "$1/plasmafusion-workspacesets.json" &&
+  test ! -e "$0/data/applications/org.plasmafusion.workspaceset-emoji-set.desktop"
+' "$work" "$XDG_CONFIG_HOME"
 mkdir -p "$work/data/applications"
 ln -sf "$work/good.json" "$work/data/applications/org.plasmafusion.workspaceset-emoji-set.desktop"
 LAYOUT=$work/layout-base.json KGA_STATE=$work/kga-v2-dst.json session v2-ws-edge "call importSettings $work/v2-ws-edge.json"

@@ -462,7 +462,7 @@ def atomic_write_bytes(path: Path, data: bytes, mode: int = 0o600) -> None:
         fd = -1
         check_target_not_symlink_or_special(path)
         os.replace(tmp_name, str(path))
-    except Exception:
+    except BaseException:
         if fd >= 0:
             try:
                 os.close(fd)
@@ -717,7 +717,6 @@ def write_desktop_entry(ws: dict[str, object], env: dict[str, str] | None = None
         f"X-PlasmaFusion-WorkspaceSet={set_id}\n"
     )
     atomic_write_bytes(dest, content.encode("utf-8"), mode=0o644)
-    refresh_sycoca(env)
     return dest
 
 
@@ -730,8 +729,55 @@ def remove_desktop_entry(set_id: str, env: dict[str, str] | None = None) -> bool
     if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
         raise ValueError(f"refusing to remove non-regular desktop entry: {dest}")
     os.unlink(str(dest))
-    refresh_sycoca(env)
     return True
+
+
+def commit_workspace_sets(sets: list[dict[str, object]], set_id: str, launcher: dict[str, object] | None) -> bool:
+    """Commit under the store lock and tell the caller whether to refresh KSycoca."""
+    dest = desktop_entry_path(set_id)
+    check_target_not_symlink_or_special(dest)
+    # Keep the old inode so rollback needs no new file data even on a full disk.
+    backup = dest.with_name(f".plasmafusion-ws.{secrets.token_hex(12)}")
+    try:
+        os.link(dest, backup, follow_symlinks=False)
+    except FileNotFoundError:
+        backup = None
+    discard_backup = False
+    try:
+        try:
+            if launcher is not None:
+                write_desktop_entry(launcher)
+                changed = True
+            else:
+                changed = remove_desktop_entry(set_id)
+        except (OSError, ValueError):
+            discard_backup = True
+            raise
+        try:
+            save_store({"version": STORE_VERSION, "sets": sets})
+        except (OSError, ValueError) as exc:
+            try:
+                if backup is not None:
+                    os.replace(backup, dest)
+                    backup = None
+                elif changed:
+                    remove_desktop_entry(set_id)
+            except (OSError, ValueError) as rollback:
+                recovery = f"; original retained at {backup}" if backup is not None else ""
+                backup = None
+                raise ValueError(f"{exc}; launcher rollback failed for {dest}: {rollback}{recovery}") from exc
+            raise
+        discard_backup = True
+        return changed
+    finally:
+        # An interruption can arrive on either side of the store rename.
+        if backup is not None and not discard_backup:
+            sys.stderr.write(f"plasma-fusion-workspace-set: commit interrupted; original launcher retained at {backup}\n")
+        elif backup is not None:
+            try:
+                backup.unlink()
+            except OSError as exc:
+                sys.stderr.write(f"plasma-fusion-workspace-set: could not remove backup {backup}: {exc}\n")
 
 
 # ---------- Shell-Free .desktop Launch Fallback (modeled on plasma-fusion-gpu-launch) ----------
@@ -1605,28 +1651,16 @@ def cmd_save(args: argparse.Namespace) -> int:
             sets = list(store["sets"])  # type: ignore[arg-type]
             existing_idx = next((i for i, item in enumerate(sets) if item["id"] == set_id), None)
             if existing_idx is not None:
+                if args.id is None and sets[existing_idx]["name"] != name:
+                    raise ValueError(f"workspace set id '{set_id}' belongs to another name; specify --id")
                 sets[existing_idx] = ws
             else:
                 if len(sets) >= MAX_SETS:
                     raise ValueError(f"maximum of {MAX_SETS} workspace sets reached; remove one before adding another")
                 sets.append(ws)
-            # Update or remove the optional desktop entry before committing the store so a
-            # launcher write/unlink failure never leaves the store out of sync.
-            de_dest = desktop_entry_path(set_id)
-            had_de_before = de_dest.exists() or de_dest.is_symlink()
-            if args.desktop_entry:
-                write_desktop_entry(ws)
-            else:
-                remove_desktop_entry(set_id)
-            try:
-                save_store({"version": STORE_VERSION, "sets": sets})
-            except (OSError, ValueError):
-                if args.desktop_entry and not had_de_before:
-                    try:
-                        remove_desktop_entry(set_id)
-                    except (OSError, ValueError):
-                        pass
-                raise
+            changed = commit_workspace_sets(sets, set_id, ws if args.desktop_entry else None)
+        if changed:
+            refresh_sycoca()
     except (OSError, ValueError) as exc:
         sys.stderr.write(f"plasma-fusion-workspace-set: {exc}\n")
         return 1
@@ -1909,10 +1943,9 @@ def cmd_remove(args: argparse.Namespace) -> int:
             if len(kept) == len(sets):
                 sys.stderr.write(f"plasma-fusion-workspace-set: workspace set not found: {args.id}\n")
                 return 1
-            # Remove the optional desktop entry first so a failed unlink keeps the set in the store
-            # for clean retry after permissions or target issues are resolved.
-            remove_desktop_entry(args.id)
-            save_store({"version": STORE_VERSION, "sets": kept})
+            changed = commit_workspace_sets(kept, args.id, None)
+        if changed:
+            refresh_sycoca()
     except (OSError, ValueError) as exc:
         sys.stderr.write(f"plasma-fusion-workspace-set: {exc}\n")
         return 1

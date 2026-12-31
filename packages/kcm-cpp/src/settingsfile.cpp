@@ -1438,12 +1438,15 @@ public:
             ::close(fd);
             return i18nc("@info reason", "the lock path is not a regular file");
         }
-        while (::flock(fd, LOCK_EX) != 0) {
+        while (::flock(fd, LOCK_EX | LOCK_NB) != 0) {
             if (errno == EINTR) {
                 continue;
             }
             const int err = errno;
             ::close(fd);
+            if (err == EWOULDBLOCK) {
+                return i18nc("@info reason", "the workspace sets file is busy; try again");
+            }
             return QString::fromLocal8Bit(std::strerror(err));
         }
         m_fd = fd;
