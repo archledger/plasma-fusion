@@ -136,7 +136,7 @@ Item {
         const columns = Array.from(xs).sort((a, b) => a - b);
         const rows = Array.from(ys).sort((a, b) => a - b);
         const width = columns.length - 1, height = rows.length - 1;
-        const cells = new Uint8Array(width * height);
+        const cells = new Array(width * height).fill(null);
         for (const r of frames) {
             const left = columns.indexOf(r.left);
             for (let y = rows.indexOf(r.top); rows[y] < r.bottom; ++y) {
@@ -145,9 +145,31 @@ Item {
                     if (cells[index]) {
                         return false;
                     }
-                    cells[index] = 1;
+                    cells[index] = r;
                 }
             }
+        }
+        function seam(gap) {
+            return (gap >= 0 && gap <= 1) || (gap >= 7 && gap <= 9);
+        }
+        function faces(above, below) {
+            return above.left < below.right && below.left < above.right
+                && seam(below.top - above.bottom);
+        }
+        function span(first, second, gap, horizontal) {
+            if (!first || !second) {
+                return gap <= 1;
+            }
+            if (seam(gap)) {
+                return horizontal ? { west: first, east: second } : true;
+            }
+            // At a crossing offset on both axes, the distance between horizontal
+            // seams can exceed both actual gaps. Require four facing frames and
+            // a common interval where the two vertical gaps intersect.
+            return !horizontal && first.west && second.west
+                && faces(first.west, second.west) && faces(first.east, second.east)
+                && Math.max(first.west.bottom, first.east.bottom)
+                    < Math.min(second.west.top, second.east.top);
         }
         function bridge(grid, horizontal) {
             const edges = horizontal ? columns : rows;
@@ -161,10 +183,14 @@ Item {
                     if (i < end && !grid[base + i * step]) {
                         continue;
                     }
-                    const gap = edges[i] - edges[start];
-                    if (gap <= 1 || (start > 0 && i < end && gap >= 7 && gap <= 9)) {
-                        for (let j = start; j < i; ++j) {
-                            grid[base + j * step] = 1;
+                    if (i > start) {
+                        const first = start > 0 ? grid[base + (start - 1) * step] : null;
+                        const second = i < end ? grid[base + i * step] : null;
+                        const fill = span(first, second, edges[i] - edges[start], horizontal);
+                        if (fill) {
+                            for (let j = start; j < i; ++j) {
+                                grid[base + j * step] = fill;
+                            }
                         }
                     }
                     start = i + 1;
@@ -176,7 +202,7 @@ Item {
         const horizontalFirst = cells.slice();
         bridge(horizontalFirst, true);
         bridge(horizontalFirst, false);
-        if (horizontalFirst.indexOf(0) < 0) {
+        if (horizontalFirst.indexOf(null) < 0) {
             return true;
         }
         bridge(cells, false);
