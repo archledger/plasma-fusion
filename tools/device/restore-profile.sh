@@ -10,11 +10,45 @@
 # snapshot was taken but are known Plasma Fusion additions are removed. Log out and back in
 # afterwards for KWin, fonts and the lock screen to pick up everything.
 set -euo pipefail
-TARBALL=${1:?tarball}
+if [[ $# -lt 1 || $# -gt 2 || -z $1 || $1 == -* || ( $# == 2 && $2 != --dry-run ) ]]; then
+  echo "usage: restore-profile.sh TARBALL [--dry-run]" >&2
+  exit 2
+fi
+TARBALL=$1
 DRY=${2:-}
+SELF=$(readlink -f -- "$0")
+# shellcheck source=tools/device/restore-common.sh
+source "${SELF%/*}/restore-common.sh"
+STATE=${XDG_STATE_HOME:-$HOME/.local/state}/plasma-fusion
+if [[ -z $DRY ]]; then lock_restore "$STATE"; fi
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 tar -xzf "$TARBALL" -C "$WORK"
+[[ -f $WORK/paths.txt && ! -L $WORK/paths.txt ]] || { echo "Missing paths.txt" >&2; exit 1; }
+declare -A saved=()
+while IFS= read -r p || [[ -n $p ]]; do
+  [[ -n $p ]] || continue
+  restore_path "$p"
+  case $p in -*|'!'|'('|')') echo "Invalid profile path: $p" >&2; exit 1 ;; esac
+  require_source "$WORK/$p"
+  saved[$p]=1
+done <"$WORK/paths.txt"
+
+# Rebuild the writer's inventory from regular files only. This preserves sha256sum's
+# filename escaping and never follows a replacement link to verify a missing member.
+if [[ -e $WORK/sha256sums.txt || -L $WORK/sha256sums.txt ]]; then
+  [[ -f $WORK/sha256sums.txt && ! -L $WORK/sha256sums.txt ]] ||
+    { echo "Invalid profile inventory" >&2; exit 1; }
+  expected=$(LC_ALL=C sort -u "$WORK/sha256sums.txt")
+  actual=
+  if ((${#saved[@]})); then
+    actual=$(
+      cd "$WORK" || exit
+      find "${!saved[@]}" -type f -print0 | xargs -0 -r sha256sum -- | LC_ALL=C sort -u
+    )
+  fi
+  [[ $actual == "$expected" ]] || { echo "Profile files do not match sha256sums.txt" >&2; exit 1; }
+fi
 
 # Paths Plasma Fusion adds. Removed when they were absent in the snapshot.
 ADDED=(
@@ -120,9 +154,12 @@ SHELL_UNIT=plasma-plasmashell.service
 if [ "$DRY" != --dry-run ]; then
   if systemctl --user -q is-active "$SHELL_UNIT"; then
     systemctl --user stop "$SHELL_UNIT"
+    trap 'start_shell || true; rm -rf "$WORK"' EXIT
   else
-    kquitapp6 plasmashell >/dev/null 2>&1 || true
     SHELL_UNIT=
+    if kquitapp6 plasmashell >/dev/null 2>&1; then
+      trap 'start_shell || true; rm -rf "$WORK"' EXIT
+    fi
   fi
   sleep 2
 fi
@@ -162,8 +199,7 @@ if [[ $config != "$HOME/.config" ]]; then
   for p in "${NOTIFICATIONS_FILES[@]}"; do
     live=$config/${p#.config/}
     if [[ -e $WORK/$p || -L $WORK/$p ]]; then
-      run mkdir -p -- "${live%/*}"
-      run cp -aT --remove-destination -- "$WORK/$p" "$live"
+      restore_copy "$WORK/$p" "$live"
       rm -- "$WORK/$p"
     elif [[ -e $live || -L $live ]]; then
       run rm -f -- "$live"
@@ -172,16 +208,27 @@ if [[ $config != "$HOME/.config" ]]; then
 else
   ADDED+=("${NOTIFICATIONS_FILES[@]}")
 fi
+covered() {
+  local path=$1
+  while [[ $path == */* ]]; do
+    path=${path%/*}
+    if [[ ${saved[$path]+yes} ]]; then return 0; fi
+  done
+  return 1
+}
 for p in "${ADDED[@]}"; do
+  covered "$p" && continue
   if ! grep -qx -- "$p" "$WORK/paths.txt" && ! grep -q -- "^$p/" "$WORK/paths.txt" && { [ -e "$p" ] || [ -L "$p" ]; }; then
     run rm -rf -- "$p"
   fi
 done
-for w in .local/share/wallpapers/PlasmaFusion*; do [ -e "$w" ] && run rm -rf -- "$w"; done
-while IFS= read -r p; do
+if [[ ! ${saved[.local/share/wallpapers]+yes} ]]; then
+  for w in .local/share/wallpapers/PlasmaFusion*; do [ -e "$w" ] && run rm -rf -- "$w"; done
+fi
+while IFS= read -r p || [[ -n $p ]]; do
   [ -n "$p" ] || continue
   if [[ $config != "$HOME/.config" && " ${NOTIFICATIONS_FILES[*]} " == *" $p "* ]]; then continue; fi
-  if [ -d "$WORK/$p" ]; then
+  if [[ -d $WORK/$p && ! -L $WORK/$p ]]; then
     # With another config home the archive holds that home's notification files, not this tree's:
     # carry this tree's own through the directory restore unchanged, or leave the directory alone.
     kept=1
@@ -196,10 +243,8 @@ while IFS= read -r p; do
       echo "warning: could not keep the notification entries of $p; left as it is" >&2
       continue
     fi
-    run rm -rf -- "$p"; run mkdir -p "$(dirname "$p")"; run cp -a "$WORK/$p" "$p"
-  else
-    run mkdir -p "$(dirname "$p")"; run cp -a "$WORK/$p" "$p"
   fi
+  restore_copy "$WORK/$p" "$p"
 done <"$WORK/paths.txt"
 
 # The reconfigure below loads every KWin script the restored kwinrc enables (KWin connects its
@@ -225,9 +270,10 @@ if [ "$DRY" != --dry-run ]; then
       qdbus-qt6 org.kde.KWin /Scripting org.kde.kwin.Scripting.unloadScript plasmafusion-workspaces >/dev/null 2>&1 || true
     fi
   fi
-  if [ -n "$SHELL_UNIT" ]; then systemctl --user start "$SHELL_UNIT"; else setsid -f plasmashell >/dev/null 2>&1; fi
+  trap 'rm -rf "$WORK"' EXIT
+  start_shell
 fi
 if [ "$HOLD_WORKSPACES" = 1 ]; then
-  run cp -a "$WORK/.config/kwinrc" .config/kwinrc
+  restore_copy "$WORK/.config/kwinrc" .config/kwinrc
 fi
 echo "Restored from $TARBALL. The display scale was recorded in kscreen.json inside it; log out and in to finish."

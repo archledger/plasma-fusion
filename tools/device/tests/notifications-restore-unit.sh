@@ -43,6 +43,8 @@ esac
 EOF
 chmod +x "$base/bin/busctl" "$base/bin/systemctl"
 
+bash "$(dirname "$0")/restore-safety-unit.sh" "$base"
+
 paths=(
   systemd/user/plasma-plasmashell.service.d/20-plasma-fusion-notifications.conf
   systemd/user/plasma-fusion-notifications-notify.service

@@ -595,6 +595,39 @@ pins go into the dock's `launchers` and `~/.config/autostart/org.kde.kalendarac.
 
 ## fusion-restore.sh
 
+Choose one backup directory, `--latest` or `--list`. Both `plasma-fusion restore` and the
+script reject conflicting choices before checking the session. `restore-profile.sh` accepts
+only a snapshot path followed optionally by `--dry-run`. Keep `restore-common.sh` beside
+each restore script when copying it. Both commands load their shared functions from this
+file. On NixOS, the `fusion-restore.sh` wrapper starts the managed restore command, so
+`restore-profile.sh` must never source it.
+
+Both restores check the saved paths and their sources before changing the desktop. When a
+profile contains `sha256sums.txt`, restore also checks the files inside saved directories
+against that inventory. A missing or changed file stops the restore. Both commands take
+an exclusive lock on `$XDG_STATE_HOME/plasma-fusion/setup-restore.lock` (default state home:
+`~/.local/state`). If setup or another restore holds the lock, retry when it finishes. Listing
+and dry runs leave the lock alone.
+
+For backups with `config-version` in `info`, restore checks `shortcuts`, `created-desktops`,
+`services` and `rows` in the selected backup and every later run it will undo. A missing record
+stops restore before the first shortcut change. Older backups can omit these records. If the
+app icon helper fails to remove familiar icons, restore stops and keeps `app-icons.json` so
+you can retry. The offline `notifications-restore-unit.sh` suite covers both failures.
+
+Each replacement is copied beside its destination first, including directories and symbolic
+links. A failed copy leaves that destination in place. Restore reads both keyboard settings
+before writing either the key or `kwinrc`. A missing file or key uses the default. A read
+error stops the restore before the keyboard change. If replacing or removing `kwinrc` fails
+after the keyboard notification, restore tries to notify KWin of the prior `InputMethod` value
+or remove the key if it was absent. It reports a failed rollback and returns the original error.
+Earlier changes can remain; correct the error and retry the restore. If the restore stopped
+plasmashell, it tries to start it again on error. `tests/notifications-restore-unit.sh` runs
+`tests/restore-safety-unit.sh` with session stand-ins to check selection, contention, missing
+sources, failed copies, keyboard rollback and shell recovery. A temporary package tree
+checks that only `plasma-fusion restore` enters the managed wrapper when previewing or
+restoring a profile in the same installation.
+
 In addition to what `gate.md` describes, for the chosen backup and every later run, newest first:
 
 1. shortcuts through kglobalaccel (the Windows-style set included, so Klipper's pop-up gets Meta+V
@@ -605,7 +638,8 @@ In addition to what `gate.md` describes, for the chosen backup and every later r
 3. user services: stopped in this session's own manager (`plasma-fusion-powerfx` gives the
    power-tier values back in `ExecStopPost=... --apply full`); without a manager its program runs
    `--apply full` itself;
-4. the backup's `[Wayland] InputMethod` told to KWin with `plasma-fusion-config-write`
+4. the backup's `[Wayland] InputMethod` told to KWin with `plasma-fusion-config-write` after
+   the replacement `kwinrc` has been copied successfully and before it replaces the live file
    (docs/parts/config-write.md; `kwriteconfig6 --notify`, whose notification can be lost, where it
    is not installed; a restored file alone does not start or stop the keyboard);
 5. files: `~/.config` as listed in the manifest (layout, plasmashellrc, kwinrc, fonts.conf, the
@@ -639,6 +673,22 @@ still installed. Link records are checked against the one allowed path, so a han
 cannot move another file.
 
 ## backup-profile.sh
+
+Setup and update take an exclusive lock on `setup-restore.lock` in the Plasma Fusion state
+directory before reading settings. If another setup or restore holds the lock, the command
+stops immediately. A dry run leaves the state directory alone.
+
+Setup snapshots and profile archives keep their UTC names. Further copies in the same second
+add `_v000001`, `_v000002` and so on before the archive extension or at the end of the directory
+name, so restore finds them in order. Both commands build the snapshot under a hidden name and
+publish it only after the files are ready. Missing theme keys leave empty values in `info`.
+If `kreadconfig6` fails, setup stops before publishing a restore point. Concurrent profile
+writers retry a name collision with the next suffix. Setup records shortcut changes in that run's
+own directory. Profile backups hash and archive the same private copies so a live settings
+rewrite cannot invalidate the checksums. Allow space for the uncompressed copies alongside
+the archive. `profile-unit.sh` tests a rewrite during archiving with a custom config home.
+Run `bash tools/device/tests/backup-unit.sh` to check collisions, failed copies
+and archive writes, lock contention and dry runs in a temporary home.
 
 It started `kscreen-doctor -j` and `plasmashell --version` unconditionally; over SSH without
 `WAYLAND_DISPLAY` both aborted (2026-09-30 02:56Z, `kscreen.json` empty). Now:

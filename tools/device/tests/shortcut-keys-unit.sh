@@ -88,7 +88,8 @@ UNDO=$BASE/undo.sh
   grep -m1 '^CLIPBOARD_COMPONENT=' "$RESTORE" || true
   grep -m1 '^PLAIN_CLIPBOARD_COMPONENT=' "$RESTORE" || true
   awk '/^# 1\. Shortcuts, newest change first/ { on = 1 } /^# 1b\. / { exit } on { print }' "$RESTORE"
-  awk '/^while read -r state path; do/ { on = 1 } on { print } on && /^done <"\$BACKUP\/manifest"/ { exit }' "$RESTORE"
+  printf 'source %q\n' "$HERE/../restore-common.sh"
+  awk '/^while read -r state path / { on = 1 } on { print } on && /^done <"\$BACKUP\/manifest"/ { exit }' "$RESTORE"
 } >"$UNDO"
 grep -q '^PLAIN_CLIPBOARD_COMPONENT=' "$UNDO" || { echo "FAIL: PLAIN_CLIPBOARD_COMPONENT was not found in fusion-restore.sh"; exit 1; }
 

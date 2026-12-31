@@ -21,6 +21,7 @@ set -euo pipefail
 DEST=${1:-$HOME/.local/state/plasma-fusion/profile-backups}
 STAMP=$(date -u +%Y%m%dT%H%M%SZ)
 mkdir -p "$DEST"
+DEST=$(CDPATH='' cd -- "$DEST" && pwd -P)
 WORK=$(mktemp -d "$DEST/.profile-$STAMP.XXXXXX")
 trap 'rm -rf "$WORK"' EXIT
 
@@ -99,7 +100,11 @@ if [[ $config != "$HOME/.config" ]]; then
 fi
 
 printf '%s\n' "${list[@]}" "${custom[@]}" >"$WORK/paths.txt"
+# Plasma can rewrite a live file between hashing and tar reading it.
+mkdir "$WORK/tree"
 if [ ${#list[@]} -gt 0 ]; then
+  cp -a --parents -- "${list[@]}" "$WORK/tree"
+  cd "$WORK/tree"
   find "${list[@]}" -type f -print0 | sort -z |
     while IFS= read -r -d '' f; do
       if [[ $config != "$HOME/.config" && " ${NOTIFICATIONS_FILES[*]} " == *" ${f#.config/} "* ]]; then continue; fi
@@ -148,10 +153,34 @@ esac
 
 if ((${#custom[@]})); then
   # Exclusions for the default tree must not apply to the canonicalized custom members.
-  tar -czf "$DEST/profile-$STAMP.tar.gz" -C "$WORK/xdg" "${custom[@]}" \
-    -C "$HOME" "${exclude[@]}" "${list[@]}" -C "$WORK" paths.txt sha256sums.txt kscreen.json info.txt
+  tar -czf "$WORK/profile.tar.gz" -C "$WORK/xdg" "${custom[@]}" \
+    -C "$WORK/tree" "${exclude[@]}" "${list[@]}" -C "$WORK" paths.txt sha256sums.txt kscreen.json info.txt
 else
-  tar -czf "$DEST/profile-$STAMP.tar.gz" "${exclude[@]}" -C "$HOME" "${list[@]}" \
+  tar -czf "$WORK/profile.tar.gz" "${exclude[@]}" -C "$WORK/tree" "${list[@]}" \
     -C "$WORK" paths.txt sha256sums.txt kscreen.json info.txt
 fi
-echo "$DEST/profile-$STAMP.tar.gz"
+# A concurrent writer can claim the same name between discovery and publication.
+prefix=$DEST/profile-$STAMP
+n=0
+for last in "$prefix"_v[0-9][0-9][0-9][0-9][0-9][0-9].tar.gz; do
+  [[ -e $last || -L $last ]] || continue
+  suffix=${last##*_v}
+  n=$((10#${suffix%.tar.gz} + 1))
+done
+target=$prefix.tar.gz
+while :; do
+  if ((n > 0)); then
+    ((n <= 999999)) || { echo "too many profiles for $STAMP" >&2; exit 1; }
+    printf -v target '%s_v%06d.tar.gz' "$prefix" "$n"
+  fi
+  # Coreutils versions disagree on the exit status of a skipped no-clobber move.
+  if mv -nT -- "$WORK/profile.tar.gz" "$target"; then
+    [[ -e $WORK/profile.tar.gz ]] || break
+    status=1
+  else
+    status=$?
+  fi
+  [[ -f $WORK/profile.tar.gz && ( -e $target || -L $target ) ]] || exit "$status"
+  n=$((n + 1))
+done
+echo "$target"

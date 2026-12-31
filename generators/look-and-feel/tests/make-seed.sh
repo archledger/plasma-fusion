@@ -17,7 +17,7 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 rm -rf "$SEED"
 mkdir -p "$SEED/pf-tools" "$SEED/pf-stage" "$SEED/.config/gtk-3.0"
 STAGE=$SEED/pf-stage PF_WALLPAPER_SIZES=${PF_WALLPAPER_SIZES:-quick} bash "$ROOT/tools/build.sh" >/dev/null
-cp "$ROOT"/tools/device/fusion-config.sh "$ROOT"/tools/device/fusion-restore.sh \
+cp "$ROOT"/tools/device/{fusion-config,fusion-restore,restore-common}.sh \
    "$ROOT"/tools/device/lockscreen-enable.sh "$ROOT"/tools/device/lockscreen-disable.sh "$SEED/pf-tools/"
 cp "$HERE"/merge-kdedefaults.py "$HERE"/dump-layout.js "$HERE"/session-common.sh "$SEED/pf-tools/"
 printf "@import 'colors.css';\n\n/* a rule of the user's own */\nwindow { border-radius: 3px; }\n" >"$SEED/.config/gtk-3.0/gtk.css"

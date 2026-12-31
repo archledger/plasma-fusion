@@ -1004,28 +1004,6 @@ check_setup_args() {
   done
 }
 
-# Validate restore arguments before requiring a Plasma session. Returns 0 when the invocation
-# only lists backups (no session needed), 1 when a Plasma session is required (including
-# --dry-run, because fusion-restore.sh queries plasmashell/kglobalaccel/systemd on the bus).
-check_restore_args() {
-  local list_only=0
-  while [ $# -gt 0 ]; do
-    case $1 in
-      -h|--help)
-        bash "$TOOLS/fusion-restore.sh" --help | sed 's/^  fusion-restore\.sh /  plasma-fusion restore /'
-        exit 0 ;;
-      --list) list_only=1 ;;
-      --dry-run|--latest) ;;
-      -*)
-        echo "plasma-fusion restore: unknown option '$1' (see plasma-fusion restore --help)" >&2
-        exit 2 ;;
-      *) ;;
-    esac
-    shift
-  done
-  [ "$list_only" = 1 ]
-}
-
 gate_cmd() {
   local action=${1:-status} gate_script=
   if [ $# -gt 0 ]; then shift; fi
@@ -1102,11 +1080,7 @@ case $cmd in
     warn_user_copies
     PF_CLI_NAME="plasma-fusion update" exec bash "$TOOLS/fusion-config.sh" ;;
   restore)
-    if check_restore_args "$@"; then
-      exec bash "$TOOLS/fusion-restore.sh" "$@"
-    fi
-    in_session
-    exec bash "$TOOLS/fusion-restore.sh" "$@" ;;
+    PF_CLI_NAME="plasma-fusion restore" exec bash "$TOOLS/fusion-restore.sh" "$@" ;;
   gate)
     gate_cmd "$@" ;;
   export|import|tiling-shortcuts)

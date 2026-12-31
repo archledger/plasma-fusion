@@ -379,6 +379,9 @@ printf 'created=20261206T000000Z\nlookandfeel=\nautomatic=\nwidgetstyle=\nvarian
   >"$H_UNSET/.local/state/plasma-fusion/backup-20261206T000000Z/info"
 printf '{"data":[]}\n' >"$H_UNSET/.local/state/plasma-fusion/backup-20261206T000000Z/desktops.json"
 printf 'absent kdeglobals\n' >"$H_UNSET/.local/state/plasma-fusion/backup-20261206T000000Z/manifest"
+# Versioned setup backups include these records even when no shortcuts or services changed.
+touch "$H_UNSET/.local/state/plasma-fusion/backup-20261206T000000Z/"{shortcuts,created-desktops,services}
+printf '1\n' >"$H_UNSET/.local/state/plasma-fusion/backup-20261206T000000Z/rows"
 restore_unset_rc=0
 env -i PATH="$RBIN:$PATH" LC_ALL=C.UTF-8 HOME="$H_UNSET" XDG_CONFIG_HOME="$H_UNSET/.config" XDG_STATE_HOME="$H_UNSET/.local/state" \
   bash "$REPO/tools/device/fusion-restore.sh" "$H_UNSET/.local/state/plasma-fusion/backup-20261206T000000Z" >"$BASE/restore-unset.log" 2>&1 || restore_unset_rc=$?
