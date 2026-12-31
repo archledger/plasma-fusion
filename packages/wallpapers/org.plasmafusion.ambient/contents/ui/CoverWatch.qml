@@ -109,66 +109,66 @@ Item {
         const frames = [];
         let x1 = area.x, y1 = area.y;
         let x2 = area.x + area.width, y2 = area.y + area.height;
-        const lefts = new Map();
-        const tops = new Map();
-        function indexEdge(edges, at, start, end) {
-            if (!edges.has(at)) {
-                edges.set(at, []);
-            }
-            edges.get(at).push({ start, end });
-        }
+        const xs = new Set();
+        const ys = new Set();
         for (let i = 0; i < windowStates.count; ++i) {
             const w = windowStates.objectAt(i) as WindowState;
             const r = w?.frame;
             if (!r || !(r.width > 0 && r.height > 0)) {
                 return false;
             }
-            frames.push(r);
+            const right = r.x + r.width, bottom = r.y + r.height;
+            frames.push({ left: r.x, top: r.y, right, bottom });
             x1 = Math.min(x1, r.x);
             y1 = Math.min(y1, r.y);
-            x2 = Math.max(x2, r.x + r.width);
-            y2 = Math.max(y2, r.y + r.height);
-            indexEdge(lefts, r.x, r.y, r.y + r.height);
-            indexEdge(tops, r.y, r.x, r.x + r.width);
+            x2 = Math.max(x2, right);
+            y2 = Math.max(y2, bottom);
+            xs.add(r.x);
+            xs.add(right);
+            ys.add(r.y);
+            ys.add(bottom);
         }
-        function end(edge, limit, starts, low, high) {
-            if (edge >= limit - 1) {
-                return limit;
-            }
-            // Only bridge to a neighbor along this edge. The task model rounds
-            // fractional coordinates, so a flush seam or an 8 px gap can vary by 1.
-            for (const gap of [0, 1, 8, 7, 9]) {
-                const spans = starts.get(edge + gap);
-                if (spans?.some(span => span.start < high && span.end > low)) {
-                    return edge + gap;
+        // At a T junction each neighbor can round the same seam differently.
+        // Between consecutive frame edges the set of neighbors is constant.
+        function seam(gap) {
+            return gap <= 1 || (gap >= 7 && gap <= 9);
+        }
+        xs.add(x1);
+        xs.add(x2);
+        const columns = Array.from(xs).sort((a, b) => a - b);
+        const rows = Array.from(ys).sort((a, b) => a - b);
+        const bottoms = new Array(columns.length - 1).fill(y1);
+        frames.sort((a, b) => a.left - b.left);
+        for (let i = 0; i + 1 < rows.length; ++i) {
+            const top = rows[i];
+            let column = 0;
+            let previous = x1;
+            for (const r of frames) {
+                if (r.top > top || r.bottom <= top) {
+                    continue;
                 }
+                if (r.left < previous) {
+                    return false;
+                }
+                // Leave wider breaks for the vertical check: a row may cross
+                // the gap between two stacked windows beside a full-height tile.
+                const gap = r.left - previous;
+                if (previous === x1 ? gap > 1 : !seam(gap)) {
+                    while (columns[column] < r.left) {
+                        ++column;
+                    }
+                }
+                const end = x2 - r.right <= 1 ? x2 : r.right;
+                while (columns[column] < end) {
+                    const bottom = bottoms[column];
+                    if (bottom === y1 ? top - bottom > 1 : !seam(top - bottom)) {
+                        return false;
+                    }
+                    bottoms[column++] = rows[i + 1];
+                }
+                previous = r.right;
             }
-            return edge;
         }
-        // Signed corners cancel at shared boundaries. A hole or overlap leaves
-        // a nonzero count, even if the total area happens to match.
-        const corners = {};
-        function add(x, y, amount) {
-            const key = x + "," + y;
-            corners[key] = (corners[key] || 0) + amount;
-        }
-        function mark(left, top, right, bottom, sign) {
-            add(left, top, sign);
-            add(right, top, -sign);
-            add(left, bottom, -sign);
-            add(right, bottom, sign);
-        }
-        mark(x1, y1, x2, y2, -1);
-        for (const r of frames) {
-            const left = r.x <= x1 + 1 ? x1 : r.x;
-            const top = r.y <= y1 + 1 ? y1 : r.y;
-            const right = end(r.x + r.width, x2, lefts, r.y, r.y + r.height);
-            const bottom = end(r.y + r.height, y2, tops, r.x, r.x + r.width);
-            if (right <= left || bottom <= top) {
-                return false;
-            }
-            mark(left, top, right, bottom, 1);
-        }
-        return Object.values(corners).every(value => value === 0);
+        return bottoms.every(bottom => y2 - bottom <= 1);
     }
 }

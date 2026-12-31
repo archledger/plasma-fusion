@@ -185,8 +185,10 @@ The existing pause conditions still take precedence.
 The wallpaper reads its parent containment's `availableScreenRect` relative to the output
 and translates it to the task model's global coordinates. Without that rectangle it skips
 the optimization. Moving a window restores normal speed immediately. After 150 ms without
-geometry changes, `CoverWatch.qml` matches neighboring edges and checks the filtered frames
-by cancelling shared corners. It only tracks geometry while video is allowed. `ambient_test.py` exercises
+geometry changes, `CoverWatch.qml` checks horizontal bands between window edges for overlaps
+and gaps. A tall tile can face two neighbors with different rounded gaps. The check tracks
+how far down each column is filled so it can also recognize gaps between stacked tiles.
+It only tracks geometry while video is allowed. `ambient_test.py` exercises
 the layout changes and playback policy offscreen; decoder cost needs a session measurement.
 
 A wallpaper never needs more pixels or frames than the screen has, and the decoder's cost follows the
