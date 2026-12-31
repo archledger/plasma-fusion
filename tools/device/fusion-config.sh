@@ -320,6 +320,15 @@ while [ $# -gt 0 ]; do
   shift
 done
 [ "$PEN_GARAGE" = 0 ] || [ "$PEN" = 1 ] || { echo "--pen-garage needs --pen" >&2; exit 2; }
+
+die() { printf 'fusion-config: %s\n' "$*" >&2; exit 1; }
+STATE=${XDG_STATE_HOME:-$HOME/.local/state}/plasma-fusion
+if [ "$DRY" = 0 ]; then
+  mkdir -p "$STATE"
+  exec 9>>"$STATE/setup-restore.lock" || die "cannot open setup/restore lock"
+  flock -xn 9 || die "cannot lock $STATE/setup-restore.lock (setup or restore may be running)"
+fi
+
 # A later run (a package update) keeps the user's light, dark or automatic choice.
 current_lnf=$(kreadconfig6 --file kdeglobals --group KDE --key LookAndFeelPackage 2>/dev/null || true)
 if [ -z "$VARIANT" ]; then
@@ -335,7 +344,6 @@ fi
 
 CONFIG=${XDG_CONFIG_HOME:-$HOME/.config}
 DATA=${XDG_DATA_HOME:-$HOME/.local/share}
-STATE=${XDG_STATE_HOME:-$HOME/.local/state}/plasma-fusion
 # Plasma Fusion's helper programs: the user's copy (--install) first, then a system package's
 # (/usr/lib/plasma-fusion where the distribution has no /usr/libexec, such as Arch; the system
 # profile on NixOS).
@@ -371,7 +379,6 @@ STEP_FAILED=0
 
 say() { printf '%s\n' "$*"; }
 note() { printf '  %s\n' "$*"; }
-die() { printf 'fusion-config: %s\n' "$*" >&2; exit 1; }
 
 # ---------- preflight ----------
 
@@ -666,9 +673,11 @@ fi
 BACKUP_DIRS=(kdedefaults)
 
 make_backup() {
-  local stamp f
+  local stamp f target last n=0
   stamp=$(date -u +%Y%m%dT%H%M%SZ)
-  BACKUP=$STATE/backup-$stamp
+  mkdir -p "$STATE"
+  BACKUP=$(mktemp -d "$STATE/.backup-$stamp.XXXXXX")
+  trap 'rm -rf -- "$BACKUP"' EXIT
   mkdir -p "$BACKUP/config"
   : >"$BACKUP/manifest"
   for f in "${BACKUP_FILES[@]}" "${BACKUP_DIRS[@]}"; do
@@ -715,6 +724,20 @@ make_backup() {
   # Values of kwinrc [Wayland] InputMethod and the user services as they were, for fusion-restore.sh,
   # which has to tell KWin and systemd (a restored file alone changes neither).
   : >"$BACKUP/services"
+  # Restore walks backup-*/ in lexical order, even after an older copy was removed.
+  target=$STATE/backup-$stamp
+  for last in "$target"_v[0-9][0-9][0-9][0-9][0-9][0-9]; do
+    [[ -e $last || -L $last ]] || continue
+    n=$((10#${last##*_v}))
+  done
+  if [[ -e $target || -L $target || $n != 0 ]]; then
+    ((n < 999999)) || die "too many backups for $stamp"
+    printf -v target '%s_v%06d' "$target" "$((n + 1))"
+  fi
+  mv -nT -- "$BACKUP" "$target"
+  [[ ! -d $BACKUP ]] || die "cannot publish backup: $target already exists"
+  trap - EXIT
+  BACKUP=$target
   say "backup: $BACKUP"
 }
 
@@ -1242,9 +1265,9 @@ start_plasmashell() {
   else
     mkdir -p "$STATE"
     if [ ${#SHELL_ENV[@]} -gt 0 ]; then
-      env -i "${SHELL_ENV[@]}" setsid -f plasmashell >>"$STATE/plasmashell.log" 2>&1 </dev/null
+      env -i "${SHELL_ENV[@]}" setsid -f plasmashell 9>&- >>"$STATE/plasmashell.log" 2>&1 </dev/null
     else
-      setsid -f plasmashell >>"$STATE/plasmashell.log" 2>&1 </dev/null
+      setsid -f plasmashell 9>&- >>"$STATE/plasmashell.log" 2>&1 </dev/null
     fi
   fi
   for _ in $(seq 1 60); do has_name org.kde.plasmashell && break; sleep 0.5; done

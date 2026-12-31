@@ -21,6 +21,7 @@ set -euo pipefail
 DEST=${1:-$HOME/.local/state/plasma-fusion/profile-backups}
 STAMP=$(date -u +%Y%m%dT%H%M%SZ)
 mkdir -p "$DEST"
+DEST=$(cd "$DEST" && pwd)
 WORK=$(mktemp -d "$DEST/.profile-$STAMP.XXXXXX")
 trap 'rm -rf "$WORK"' EXIT
 
@@ -148,10 +149,28 @@ esac
 
 if ((${#custom[@]})); then
   # Exclusions for the default tree must not apply to the canonicalized custom members.
-  tar -czf "$DEST/profile-$STAMP.tar.gz" -C "$WORK/xdg" "${custom[@]}" \
+  tar -czf "$WORK/profile.tar.gz" -C "$WORK/xdg" "${custom[@]}" \
     -C "$HOME" "${exclude[@]}" "${list[@]}" -C "$WORK" paths.txt sha256sums.txt kscreen.json info.txt
 else
-  tar -czf "$DEST/profile-$STAMP.tar.gz" "${exclude[@]}" -C "$HOME" "${list[@]}" \
+  tar -czf "$WORK/profile.tar.gz" "${exclude[@]}" -C "$HOME" "${list[@]}" \
     -C "$WORK" paths.txt sha256sums.txt kscreen.json info.txt
 fi
-echo "$DEST/profile-$STAMP.tar.gz"
+# A concurrent writer can claim the same name between discovery and publication.
+prefix=$DEST/profile-$STAMP
+n=0
+for last in "$prefix"_v[0-9][0-9][0-9][0-9][0-9][0-9].tar.gz; do
+  [[ -e $last || -L $last ]] || continue
+  suffix=${last##*_v}
+  n=$((10#${suffix%.tar.gz} + 1))
+done
+target=$prefix.tar.gz
+while :; do
+  if ((n > 0)); then
+    ((n <= 999999)) || { echo "too many profiles for $STAMP" >&2; exit 1; }
+    printf -v target '%s_v%06d.tar.gz' "$prefix" "$n"
+  fi
+  mv -nT -- "$WORK/profile.tar.gz" "$target"
+  [[ -e $WORK/profile.tar.gz ]] || break
+  n=$((n + 1))
+done
+echo "$target"

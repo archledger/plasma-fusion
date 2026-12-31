@@ -637,6 +637,17 @@ cannot move another file.
 
 ## backup-profile.sh
 
+Setup and update take an exclusive lock on `setup-restore.lock` in the Plasma Fusion state
+directory before reading settings. If another setup or restore holds the lock, the command
+stops immediately. A dry run leaves the state directory alone.
+
+Setup snapshots and profile archives keep their UTC names. Further copies in the same second
+add `_v000001`, `_v000002` and so on before the archive extension or at the end of the directory
+name, so restore finds them in order. Both commands build the snapshot under a hidden name and
+publish it only after the files are ready. Setup then records shortcut changes in that run's
+own directory. Run `bash tools/device/tests/backup-unit.sh` to check collisions, failed copies
+and archive writes, lock contention and dry runs in a temporary home.
+
 It started `kscreen-doctor -j` and `plasmashell --version` unconditionally; over SSH without
 `WAYLAND_DISPLAY` both aborted (2026-09-30 02:56Z, `kscreen.json` empty). Now:
 
