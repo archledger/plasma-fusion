@@ -144,8 +144,6 @@ PlasmoidItem {
     property bool pointerOverTasks: false
     // A touchscreen press turns magnification off until a mouse, touchpad or pen hovers again.
     property bool touchSuppress: false
-    // The crisp magnified icons are loaded after the first hover, not at start.
-    property bool zoomIconsReady: false
     property real zoom: (Plasmoid.configuration.magnify && !touchSuppress && (pointerOverTasks || debugHover)
                          && dragRow < 0 && !launcherOpen && !menuOpen) ? 1 : 0
     property real leftInset: 0
@@ -329,10 +327,13 @@ PlasmoidItem {
         const rawPins = tasksModel.launcherList || [];
         const dupRows = [];
         const rows = [];
+        const atm = TaskManager.AbstractTasksModel;
         for (let i = 0; i < n; ++i) {
-            const isLauncher = role(i, TaskManager.AbstractTasksModel.IsLauncher) === true;
-            const url = role(i, TaskManager.AbstractTasksModel.LauncherUrlWithoutIcon);
+            const index = tasksModel.makeModelIndex(i);
+            const isLauncher = tasksModel.data(index, atm.IsLauncher) === true;
+            const url = tasksModel.data(index, atm.LauncherUrlWithoutIcon);
             rows.push({ launcher: isLauncher, url: url ? String(url) : "",
+                        app: isLauncher ? tasksModel.data(index, atm.AppId) : null,
                         pinned: isLauncher || (url ? tasksModel.launcherPosition(url) !== -1 : false) });
         }
         const pinOf = Pins.pinIndexes(rows);
@@ -340,9 +341,9 @@ PlasmoidItem {
         for (let i = 0; i < n; ++i) {
             const isLauncher = rows[i].launcher;
             const isPinned = rows[i].pinned;
-            let shown = !isMissingLauncher(i);
-            if (isPinned && isLauncher) {
-                dupRows.push({ row: i, app: String(role(i, TaskManager.AbstractTasksModel.AppId) || ""),
+            let shown = !isLauncher || !!rows[i].app;
+            if (isLauncher && shown) {
+                dupRows.push({ row: i, app: String(rows[i].app),
                                rolePin: Pins.isRolePin(rawPins[pinOf[i]]) });
             }
             // Tablet posture: only the most recent apps that are not pinned (the rows come in
@@ -355,12 +356,14 @@ PlasmoidItem {
         }
         // The Ubuntu 2026-10-03 defect: preferred://browser resolved to the pinned Kate on a
         // machine without a browser and the dock showed two identical Kate tiles.
-        const dup = Pins.hiddenDuplicates(dupRows.map(r => ({ app: r.app, rolePin: r.rolePin })));
+        const dup = Pins.hiddenDuplicates(dupRows);
         for (const j of dup) {
             visible[dupRows[j].row] = false;
         }
-        if (JSON.stringify(visible) !== JSON.stringify(taskVisible) || JSON.stringify(pinned) !== JSON.stringify(taskPinned)) {
+        if (!sameList(visible, taskVisible)) {
             taskVisible = visible;
+        }
+        if (!sameList(pinned, taskPinned)) {
             taskPinned = pinned;
         }
         // Rows may have moved (a launcher became a starting app, an app closed): find the
@@ -549,7 +552,6 @@ PlasmoidItem {
         }
         if (over) {
             cursorX = cursor;
-            zoomIconsReady = true;
         }
 
         const amplitude = (zoomSize - r.taskTile) * zoom;
@@ -2477,7 +2479,6 @@ PlasmoidItem {
                 along: root.rest.taskX[taskItem.index] ?? 0
                 iconSize: root.rest.taskW[taskItem.index] ?? root.tile
                 zoomSize: root.zoomSize
-                zoomReady: root.zoomIconsReady
                 bottomPad: root.bottomPad
                 onActivated: modifiers => {
                     // A saved pair kept here opens both apps; with one of them gone, the menu.

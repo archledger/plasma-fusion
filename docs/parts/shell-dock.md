@@ -311,13 +311,19 @@ BACKLOG M4.
   Trash stay where they are and every gap gives up the same share, never below 3 px. Task items scale around
   the icon's bottom centre and translate; buttons and separators only translate.
 - **Icons stay crisp and are rasterised once.** A task shows a plain icon at rest size, and while magnified a
-  second icon rendered at the magnified size (loaded after the first hover). The drop shadow (MultiEffect)
-  keeps its size, so it is rendered once and only transformed afterwards.
+  second icon rendered at the magnified size. Each task starts loading its own large tile when it
+  first grows and keeps it for later sweeps. Tasks outside the falloff stay at rest without loading
+  a second tile (`tests/transfers_test.py`). Only saved pairs build the two smaller app tiles.
+  Reusing that row for a single app releases both. The drop shadow keeps its logical size and
+  follows the icon's transform.
 - **One hover source.** The dock's HoverHandler knows the pointer position; the item under it (task or
   button, in the magnified geometry, from 10 px above the icon) is computed with the magnification. Items no
   longer track hover themselves: their state could stay behind when the pointer jumped off the panel, and
   per-item hover gaps between magnified neighbours unmapped and remapped the name pill window many times a
   second.
+- **Task changes:** each rescan reads the launcher flag and URL once per row and the app ID once
+  per launcher. Missing-launcher and duplicate checks share that ID. `tests/pins.test.js` counts
+  role reads while checking duplicate pins, missing launchers and the tablet recents limit.
 - **The name pill** is placed when the hovered item changes (at its magnified position at that moment) and
   stays mapped for 150 ms when the pointer moves between two items.
 - **Nothing runs at rest.** One update per event-loop pass while the pointer moves (Qt.callLater); a

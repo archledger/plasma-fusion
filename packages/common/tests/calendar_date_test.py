@@ -20,7 +20,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from PySide6.QtCore import QDate, QLocale, QMetaObject, QObject, QUrl
+from PySide6.QtCore import QDate, QLocale, QMetaObject, QObject, QUrl, Q_RETURN_ARG
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtQuick import QQuickView
 from PySide6.QtTest import QTest
@@ -50,6 +50,14 @@ Item {
     FusionIconTile { objectName: "calendar"; size: 64; source: "korganizer"; iconName: "korganizer"; calendarDate: true }
     FusionIconTile { objectName: "plain"; x: 70; size: 64; source: "korganizer"; iconName: "korganizer" }
     FusionIconTile { objectName: "other"; x: 140; size: 64; source: "kate"; iconName: "org.kde.kate"; calendarDate: true }
+    function labels(): string {
+        function count(item) {
+            let n = item instanceof Text ? 1 : 0;
+            for (const child of item.children) n += count(child);
+            return n;
+        }
+        return children.map(count).join(",");
+    }
     // The day before, as the tile shows it after a night in suspend (set from JavaScript: a
     // Python datetime does not reach a var property as a Date).
     function setBack(): void {
@@ -84,6 +92,18 @@ check(month == expected_month, "the month is today's, short and upper case (%r, 
 check(tile("plain").property("calendarTile") is False, "with calendarDate off (the default) the block draws nothing")
 check(tile("other").property("calendarTile") is False, "another app's tile gets no date")
 
+
+def labels():
+    return QMetaObject.invokeMethod(root, "labels", Q_RETURN_ARG(str))
+
+
+check(labels() == "2,0,0", "only the calendar overlay creates month and day labels")
+other = tile("other")
+other.setProperty("iconName", "korganizer")
+check(labels() == "2,0,2", "reusing a tile for a calendar creates both labels immediately")
+other.setProperty("iconName", "org.kde.kate")
+check(labels() == "2,0,0", "reusing the same tile for an editor releases both labels")
+
 # A tile shown again after the date changed (a resume from suspend, a new day) shows the new day.
 cal.setProperty("visible", False)
 QTest.qWait(50)
@@ -93,6 +113,13 @@ check(cal.property("dayText") == str(yesterday.day), "the tile can be set back a
 cal.setProperty("visible", True)
 QTest.qWait(200)
 check(cal.property("dayText") == str(datetime.datetime.now().day), "shown again, it rechecks the date (%r)" % cal.property("dayText"))
+
+cal.setProperty("calendarDate", False)
+check(labels() == "0,0,0", "disabling the overlay drops both labels without changing the app")
+QMetaObject.invokeMethod(root, "setBack")
+cal.setProperty("calendarDate", True)
+check(labels() == "2,0,0" and cal.property("dayText") == str(datetime.datetime.now().day),
+      "enabling the overlay refreshes the date immediately")
 
 print(f"Calendar date: {checks} checks, {len(failures)} failures")
 sys.exit(1 if failures else 0)

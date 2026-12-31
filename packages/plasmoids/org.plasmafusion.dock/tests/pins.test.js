@@ -91,4 +91,53 @@ assert.deepStrictEqual(pinIndexes([pin(D), pin(D)]), [0, 1], "two launchers are 
 assert.deepStrictEqual(pinIndexes([win(""), win("")]), [0, 1], "rows without a URL are not merged");
 assert.deepStrictEqual(pinIndexes([]), []);
 
+// Run the dock's scan with a counting task model. A role pin duplicates Kate, one launcher
+// is missing, and only the first of two unpinned windows fits the tablet recents limit.
+const main = fs.readFileSync(path.join(__dirname, "..", "contents", "ui", "main.qml"), "utf8");
+const scan = main.match(/^    function (?:role|isMissingLauncher|rescan|sameList)\(.*?^    }/gms)
+    .join("\n").replace(/: (?:int|var|bool|void)\b/g, "");
+const apps = ["", "kate", "kate", null, null];
+const urls = ["applications:missing.desktop", "applications:kate.desktop", "applications:kate.desktop", D, K];
+const launcherList = [urls[0], "preferred://browser", urls[2]];
+let reads = 0, visibleWrites = 0, pinnedWrites = 0;
+let visible = [], pinned = [];
+const context = {
+    Pins: { pinIndexes, hiddenDuplicates, isRolePin },
+    TaskManager: { AbstractTasksModel: { IsLauncher: 0, LauncherUrlWithoutIcon: 1, AppId: 2 } },
+    tasksModel: {
+        count: apps.length, launcherList,
+        makeModelIndex: i => i, launcherPosition: url => launcherList.indexOf(url),
+        data(i, role) {
+            ++reads;
+            return [apps[i] !== null, urls[i], apps[i]][role];
+        },
+    },
+    tablet: true, Plasmoid: { configuration: { tabletRecents: 1 } },
+    get taskVisible() { return visible; },
+    set taskVisible(value) { visible = value; ++visibleWrites; },
+    get taskPinned() { return pinned; },
+    set taskPinned(value) { pinned = value; ++pinnedWrites; },
+    fallbacksApplied: true,
+    setTaskHover() {}, relayout() {}, publishTimer: { restart() {} },
+};
+vm.runInNewContext(scan, context);
+function checkScan(expectedVisible, expectedPinned, writes) {
+    reads = 0;
+    context.rescan();
+    assert.deepStrictEqual([...visible], expectedVisible);
+    assert.deepStrictEqual([...pinned], expectedPinned);
+    assert.deepStrictEqual([visibleWrites, pinnedWrites], writes);
+    assert.ok(reads <= 13, `two roles per row plus AppId for three launchers, got ${reads} reads`);
+}
+
+const launchersOnly = [true, true, true, false, false];
+const bothWindows = [false, false, true, true, true];
+const withDolphin = [true, true, true, true, false];
+checkScan([false, false, true, true, false], launchersOnly, [1, 1]);
+context.Plasmoid.configuration.tabletRecents = 2;
+checkScan(bothWindows, launchersOnly, [2, 1]);
+launcherList.push(D);
+checkScan(bothWindows, withDolphin, [2, 2]);
+checkScan(bothWindows, withDolphin, [2, 2]);
+
 console.log("pins: all checks passed");

@@ -45,9 +45,14 @@ Item {
     // Magnification of this frame, set by the dock.
     property real grow: 0
     property real shift: 0
-    // Size of the crisp magnified icon; it is loaded once the dock was first hovered.
+    // Start loading at the first hint of growth and keep the tile for later sweeps.
     property int zoomSize: 62
     property bool zoomReady: false
+    onGrowChanged: {
+        if (!zoomReady && grow > 0) {
+            zoomReady = true;
+        }
+    }
     // Start-up pulse cycles (3, or fewer on battery: the dock's powerTier).
     property int pulseCycles: 3
     // The dock's gap between icons (12 in tablet posture, 8 on the laptop).
@@ -256,18 +261,6 @@ Item {
             iconName: task.iconName
             visible: !task.pair && (!zoomLoader.item || task.grow <= 0.5)
         }
-        FusionPairTile {
-            visible: !!task.pair
-            anchors.fill: parent
-            size: iconBox.width
-            leftSource: task.pair ? task.pair.left.source : ""
-            leftIconName: task.pair ? task.pair.left.iconName : ""
-            leftMissing: !!task.pair && task.pair.left.missing
-            rightSource: task.pair ? task.pair.right.source : ""
-            rightIconName: task.pair ? task.pair.right.iconName : ""
-            rightMissing: !!task.pair && task.pair.right.missing
-        }
-
         Loader {
             id: zoomLoader
             active: task.zoomReady && task.zoomSize > task.iconSize && !task.pair
@@ -281,6 +274,21 @@ Item {
                 source: task.model.decoration
                 iconName: task.iconName
                 visible: task.grow > 0.5
+            }
+        }
+
+        // A pair has two more icon tiles, each with its own theme lookups.
+        Loader {
+            active: !!task.pair
+            anchors.fill: parent
+            sourceComponent: FusionPairTile {
+                size: iconBox.width
+                leftSource: task.pair ? task.pair.left.source : ""
+                leftIconName: task.pair ? task.pair.left.iconName : ""
+                leftMissing: !!task.pair && task.pair.left.missing
+                rightSource: task.pair ? task.pair.right.source : ""
+                rightIconName: task.pair ? task.pair.right.iconName : ""
+                rightMissing: !!task.pair && task.pair.right.missing
             }
         }
 
