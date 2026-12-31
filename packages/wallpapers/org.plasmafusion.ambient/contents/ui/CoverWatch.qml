@@ -156,17 +156,7 @@ Item {
             return above.left < below.right && below.left < above.right
                 && seam(below.top - above.bottom);
         }
-        function crossing(first, second) {
-            // At a crossing offset on both axes, the distance between horizontal
-            // seams can exceed both actual gaps. Require four facing frames and
-            // a common interval where the two vertical gaps intersect.
-            return first.west && second.west
-                && faces(first.west, second.west) && faces(first.east, second.east)
-                && Math.max(first.west.bottom, first.east.bottom)
-                    < Math.min(second.west.top, second.east.top);
-        }
-        const crossings = [];
-        function bridge(grid, horizontal) {
+        function bridge(grid, horizontal, pairs) {
             const edges = horizontal ? columns : rows;
             const lines = horizontal ? height : width;
             const step = horizontal ? 1 : width;
@@ -178,23 +168,20 @@ Item {
                     if (i < end && !grid[base + i * step]) {
                         continue;
                     }
-                    if (i > start) {
-                        const first = start > 0 ? grid[base + (start - 1) * step] : null;
-                        const second = i < end ? grid[base + i * step] : null;
-                        const gap = edges[i] - edges[start];
-                        const internal = first && second;
-                        if (internal && !horizontal && crossing(first, second)
-                                && line === Math.max(first.start, second.start)) {
-                            crossings.push({ top: start, bottom: i,
-                                left: Math.min(first.start, second.start),
-                                right: Math.max(first.end, second.end) });
-                        }
-                        if (internal ? seam(gap) : gap <= 1) {
-                            const fill = horizontal && internal
-                                ? { west: first, east: second, start, end: i } : true;
-                            for (let j = start; j < i; ++j) {
-                                grid[base + j * step] = fill;
+                    const gap = edges[i] - edges[start];
+                    const internal = start > 0 && i < end;
+                    if (internal ? seam(gap) : gap <= 1) {
+                        // Record each facing pair once, including flush edges that
+                        // have no empty cell to mark.
+                        if (pairs && internal) {
+                            const west = grid[base + start - 1];
+                            const east = grid[base + i];
+                            if (west !== east && rows[line] === Math.max(west.top, east.top)) {
+                                pairs.push({ west, east, start, end: i });
                             }
+                        }
+                        for (let j = start; j < i; ++j) {
+                            grid[base + j * step] = true;
                         }
                     }
                     start = i + 1;
@@ -204,20 +191,34 @@ Item {
         // Staggered splits can make a crossing look wider than either seam.
         // Separate groups on the same screen can need opposite orders.
         const horizontalFirst = cells.slice();
-        bridge(horizontalFirst, true);
+        const pairs = [];
+        bridge(horizontalFirst, true, pairs);
         bridge(horizontalFirst, false);
-        // Opposite offsets leave short ends beside the common span. Cover both
-        // seam widths only after checking the four frames, never as new neighbors.
-        for (const c of crossings) {
-            for (let y = c.top; y < c.bottom; ++y) {
-                horizontalFirst.fill(true, y * width + c.left, y * width + c.right);
-            }
-        }
         if (horizontalFirst.indexOf(null) < 0) {
             return true;
         }
         bridge(cells, false);
         bridge(cells, true);
+        if (cells.indexOf(null) < 0) {
+            return true;
+        }
+        // The four original gaps must share a point, possibly just an endpoint.
+        // Include the ends of both seams without using them as new neighbors.
+        for (const a of pairs) {
+            for (const b of pairs) {
+                if (Math.max(a.start, b.start) > Math.min(a.end, b.end)
+                        || Math.max(a.west.bottom, a.east.bottom) > Math.min(b.west.top, b.east.top)
+                        || !faces(a.west, b.west) || !faces(a.east, b.east)) {
+                    continue;
+                }
+                const top = Math.min(a.west.bottom, a.east.bottom);
+                const bottom = Math.max(b.west.top, b.east.top);
+                const left = Math.min(a.start, b.start), right = Math.max(a.end, b.end);
+                for (let y = rows.indexOf(top); rows[y] < bottom; ++y) {
+                    cells.fill(true, y * width + left, y * width + right);
+                }
+            }
+        }
         return cells.every((filled, i) => filled || horizontalFirst[i]);
     }
 }

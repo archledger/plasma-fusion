@@ -623,6 +623,20 @@ if cw is not None:
     cw.place(2, 0, 338, 330, 562)
     cw.place(3, 338, 528, 562, 372)
     rate(1, "four eight pixel seams around an open center do not cross")
+    flush = [(0, 0, 440, 440), (440, 0, 460, 441),
+             (0, 441, 434, 459), (441, 442, 459, 458)]
+    for i, frame in enumerate(flush):
+        cw.place(i, *frame)
+    rate(0.25, "a flush seam meets a seven pixel seam at a single point")
+    cw.place(1, 439, 0, 461, 441)
+    rate(1, "a one pixel overlap at the flush seam remains invalid")
+    for i, (x, y, w, h) in enumerate(flush):
+        cw.place(i, y, x, h, w)
+    rate(0.25, "a horizontal flush seam can also meet a spaced seam")
+    cw.place(3, 442, 444, 458, 456)
+    rate(1, "a flush crossing cannot excuse a ten pixel gap")
+    cw.place(3, 442, 441, 456, 459)
+    rate(1, "a flush crossing cannot hide an exposed outer strip")
     cw.setProperty("workArea", QtCore.QRectF(0, 0, 2348, 1440))
     for i, (x, y, w, h) in enumerate(grid):
         cw.place(i, y, x, h, w)

@@ -189,8 +189,8 @@ geometry changes, `CoverWatch.qml` divides the area at window edges and rejects 
 frames. It checks gaps across rows first and then down columns, and repeats in reverse order.
 Each region can match either order, so staggered splits can meet at the same seam and a tall
 tile can face two neighbors with different rounded gaps. When both splits are offset at one
-crossing, the check uses the four facing frame gaps and requires the seams to intersect.
-This includes the short ends of a crossing where the splits shift in opposite directions.
+crossing, the four gaps between facing frames must share a point. A flush edge can meet a
+spaced seam at its endpoint, even when the splits shift in opposite directions.
 It only tracks geometry while video is allowed. `ambient_test.py` exercises
 the layout changes and playback policy offscreen; decoder cost needs a session measurement.
 
