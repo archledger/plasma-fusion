@@ -31,8 +31,11 @@ ARM=${PF_ARM:-fusion}
 echo "arm=$ARM kwin=$KWIN_PID" >"$OUT/arm.txt"
 M begin
 if [ "$ARM" = fusion ]; then
-  bash "$HOME/pf-tools/device/fusion-config.sh" --install "$HOME/pf-stage" >"$OUT/fusion-config.log" 2>&1
-  echo "fusion-config rc=$?" >>"$OUT/fusion-config.log"
+  setup_rc=0
+  bash "$HOME/pf-tools/device/fusion-config.sh" --install "$HOME/pf-stage" \
+    >"$OUT/fusion-config.log" 2>&1 || setup_rc=$?
+  echo "fusion-config rc=$setup_rc" >>"$OUT/fusion-config.log" || return 1
+  ((setup_rc == 0)) || return "$setup_rc"
   # Familiar app icons (PF_APP_ICONS=familiar): what the user service draws at login, drawn here
   # before the fresh plasmashell (a private session has no systemd user manager).
   if [ "${PF_APP_ICONS:-designs}" = familiar ]; then

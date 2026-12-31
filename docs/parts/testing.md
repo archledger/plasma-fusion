@@ -1057,7 +1057,10 @@ bus connections. Compare runs with the same sensor setup and retain the noise fl
 separate session to qualify NetworkManager sensors.
 
 Both arms require every requested session to return successfully, identify the requested arm
-in `arm.txt` and record `scenario rc=0` followed by `session rc=0` in `scenario.log`. Stock runs
+in `arm.txt` and record `scenario rc=0` followed by `session rc=0` in `scenario.log`.
+Fusion stops the scenario if setup fails. The driver also requires exactly one setup result,
+`fusion-config rc=0` in `fusion-config.log`, before accepting a Fusion run. The offline driver
+tests check that missing, conflicting or failed setup results leave the baseline intact. Stock runs
 must pass the A/B analyzer's input and launcher checks (`results/stock.md` and `ab-runs.jsonl`);
 Fusion budgets do not apply to stock. A failed or missing session fails the batch (exit 3).
 The driver keeps the remote logs and available output under

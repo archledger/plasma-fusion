@@ -105,6 +105,7 @@ run_remote() {
         if [[ $recorded == stock ]]; then recorded=fusion; else recorded=stock; fi
     fi
     echo "arm=$recorded kwin=2" >"$out/arm.txt"
+    if [[ $recorded == fusion ]]; then echo 'fusion-config rc=0' >"$out/fusion-config.log"; fi
     if [[ $2 == perf-3 && $FAULT == nonfinite ]]; then
         sed -i '1s/"Pss": 1024/"Pss": NaN/' "$out/stats.jsonl"
     fi
@@ -112,6 +113,9 @@ run_remote() {
     if [[ $2 == perf-2 ]]; then
         case $FAULT in
             remote) return 1 ;;
+            failed-setup) echo 'fusion-config rc=9' >"$out/fusion-config.log" ;;
+            missing-setup) rm "$out/fusion-config.log" ;;
+            conflicting-setup) printf 'fusion-config rc=9\nfusion-config rc=0\n' >"$out/fusion-config.log" ;;
             scenario) echo 'scenario rc=1' >>"$out/scenario.log" ;;
             timeout) printf 'scenario rc=0\nsession rc=124\n' >"$out/scenario.log" ;;
             partial) echo 'scenario rc=0' >"$out/scenario.log" ;;
@@ -147,6 +151,28 @@ run_remote() {
                     self.assertTrue((evidence / 'runs/perf-3/scenario.log').exists())
                     if fault != 'absent':
                         self.assertTrue((evidence / 'runs/perf-2/scenario.log').exists())
+
+    def test_driver_requires_successful_fusion_setup(self):
+        baseline = self.root / 'reference.json'
+        for fault in ('failed-setup', 'missing-setup', 'conflicting-setup'):
+            with self.subTest(fault=fault):
+                baseline.write_text('previous')
+                result = self.driver(fault, '--save-baseline')
+                self.assertEqual(result.returncode, 3, result.stderr)
+                self.assertEqual(baseline.read_text(), 'previous')
+                self.assertIn('perf-2', result.stderr)
+                self.assertTrue((self.root / 'work dir/results/runs/perf-3/scenario.log').exists())
+
+    def test_scenario_returns_setup_failure_before_starting_shell(self):
+        device = self.root / 'pf-tools/device'
+        device.mkdir(parents=True)
+        (device / 'fusion-config.sh').write_text('exit 9\n')
+        result = subprocess.run(
+            ['bash', '-c', 'kquitapp6() { exit 77; }; source "$1"', '_', PERF / 'scen-perf.sh'],
+            env={'HOME': str(self.root), 'OUT': str(self.root), 'PATH': '/usr/bin:/bin'},
+            capture_output=True, text=True, timeout=5)
+        self.assertEqual(result.returncode, 9, result.stdout)
+        self.assertEqual((self.root / 'fusion-config.log').read_text(), 'fusion-config rc=9\n')
 
     def test_driver_preserves_baseline_on_gate_failure(self):
         baseline = self.root / 'reference.json'

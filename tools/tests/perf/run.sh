@@ -166,6 +166,10 @@ for i in $(seq 1 "$RUNS"); do
   elif ! read -r recorded _ <"$run/arm.txt" || [[ $recorded != "arm=$ARM" ]]; then
     echo "$cur: expected arm=$ARM (see $run/arm.txt)" >&2
     failed=1
+  elif [[ $ARM == fusion ]] && { ! status=$(grep '^fusion-config rc=' "$run/fusion-config.log") ||
+       [[ $status != 'fusion-config rc=0' ]]; }; then
+    echo "$cur: missing or failed Fusion setup (see $run/fusion-config.log)" >&2
+    failed=1
   fi
   # remote.sh removes the host directory; also after a failed run
   host_cleanup "$NAME-$i"; cur=
