@@ -1449,7 +1449,12 @@ Suites:
 - Icon positions: the suite now takes the desktop's Folder View from the layout when it has one
   (it writes the M1 keys itself otherwise) and runs an upgrade from an earlier build first
   (`--from-stage`, `--from-tools`: the earlier build is installed, then this one over it, and the
-  panels, dock pins and cards must survive). Run `o1ts-icons` (HEAD 3e950d4 stage over the
+  panels, dock pins and cards must survive). Each old panel needs a distinct match on the same
+  edge and, when recorded, screen. Shared panel IDs take priority. For changed or missing IDs,
+  the check uses placement, widget counts and pins. New panels and extra widgets are allowed.
+  Run `python3 tools/tests/icons/test_upgrade.py` offline for synthetic snapshots with shared
+  edges, reordered panels, legacy records, lost widgets and changed pins.
+  Run `o1ts-icons` (HEAD 3e950d4 stage over the
   3a27b3f stage and tools): upgrade PASS (panels, dock pins and cards kept), 8 PASS, 3 REWRITTEN,
   0 FAIL of 11 steps, no core dumps; the same pattern as the 282b1a5 baseline run.
 
