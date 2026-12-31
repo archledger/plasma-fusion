@@ -592,6 +592,26 @@ if cw is not None:
     rate(0.25, "a wide bottom tile faces nine and seven pixel gaps")
     cw.place(2, 724, 34, 714, 430)
     rate(1, "a two pixel strip beside a split tile remains visible")
+    grid = [(0, 0, 716, 446), (0, 454, 716, 446),
+            (724, 0, 716, 448), (724, 456, 716, 444)]
+    cw.addWindow(False)
+    cw.setProperty("workArea", QtCore.QRectF(0, 0, 1440, 900))
+    for i, frame in enumerate(grid):
+        cw.place(i, *frame)
+    rate(0.25, "staggered horizontal seams meet the same vertical gap")
+    cw.setProperty("workArea", QtCore.QRectF(0, 0, 900, 1440))
+    for i, (x, y, w, h) in enumerate(grid):
+        cw.place(i, y, x, h, w)
+    rate(0.25, "staggered vertical seams meet the same horizontal gap")
+    cw.setProperty("workArea", QtCore.QRectF(0, 0, 2348, 1440))
+    for i, (x, y, w, h) in enumerate(grid):
+        cw.addWindow(False)
+        cw.place(i + 4, 908 + x, y, w, h if not y else 1440 - y)
+    rate(0.25, "two grids can stagger their seams in different directions")
+    cw.place(7, 1632, 458, 716, 982)
+    rate(1, "a ten pixel gap in one grid stays exposed")
+    for _ in range(5):
+        cw.removeLast()
     cw.removeLast()
     cw.place(0, -1440, 34, 720, 866)
     cw.place(1, -720, 34, 720, 866)

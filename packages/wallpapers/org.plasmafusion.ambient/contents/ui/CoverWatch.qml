@@ -128,47 +128,59 @@ Item {
             ys.add(r.y);
             ys.add(bottom);
         }
-        // At a T junction each neighbor can round the same seam differently.
-        // Between consecutive frame edges the set of neighbors is constant.
-        function seam(gap) {
-            return gap <= 1 || (gap >= 7 && gap <= 9);
-        }
+        // Coverage is constant between frame edges, regardless of screen resolution.
         xs.add(x1);
         xs.add(x2);
+        ys.add(y1);
+        ys.add(y2);
         const columns = Array.from(xs).sort((a, b) => a - b);
         const rows = Array.from(ys).sort((a, b) => a - b);
-        const bottoms = new Array(columns.length - 1).fill(y1);
-        frames.sort((a, b) => a.left - b.left);
-        for (let i = 0; i + 1 < rows.length; ++i) {
-            const top = rows[i];
-            let column = 0;
-            let previous = x1;
-            for (const r of frames) {
-                if (r.top > top || r.bottom <= top) {
-                    continue;
-                }
-                if (r.left < previous) {
-                    return false;
-                }
-                // Leave wider breaks for the vertical check: a row may cross
-                // the gap between two stacked windows beside a full-height tile.
-                const gap = r.left - previous;
-                if (previous === x1 ? gap > 1 : !seam(gap)) {
-                    while (columns[column] < r.left) {
-                        ++column;
-                    }
-                }
-                const end = x2 - r.right <= 1 ? x2 : r.right;
-                while (columns[column] < end) {
-                    const bottom = bottoms[column];
-                    if (bottom === y1 ? top - bottom > 1 : !seam(top - bottom)) {
+        const width = columns.length - 1, height = rows.length - 1;
+        const cells = new Uint8Array(width * height);
+        for (const r of frames) {
+            const left = columns.indexOf(r.left);
+            for (let y = rows.indexOf(r.top); rows[y] < r.bottom; ++y) {
+                for (let x = left; columns[x] < r.right; ++x) {
+                    const index = y * width + x;
+                    if (cells[index]) {
                         return false;
                     }
-                    bottoms[column++] = rows[i + 1];
+                    cells[index] = 1;
                 }
-                previous = r.right;
             }
         }
-        return bottoms.every(bottom => y2 - bottom <= 1);
+        function bridge(grid, horizontal) {
+            const edges = horizontal ? columns : rows;
+            const lines = horizontal ? height : width;
+            const step = horizontal ? 1 : width;
+            const end = edges.length - 1;
+            for (let line = 0; line < lines; ++line) {
+                const base = horizontal ? line * width : line;
+                let start = 0;
+                for (let i = 0; i <= end; ++i) {
+                    if (i < end && !grid[base + i * step]) {
+                        continue;
+                    }
+                    const gap = edges[i] - edges[start];
+                    if (gap <= 1 || (start > 0 && i < end && gap >= 7 && gap <= 9)) {
+                        for (let j = start; j < i; ++j) {
+                            grid[base + j * step] = 1;
+                        }
+                    }
+                    start = i + 1;
+                }
+            }
+        }
+        // Staggered splits can make a crossing look wider than either seam.
+        // Separate groups on the same screen can need opposite orders.
+        const horizontalFirst = cells.slice();
+        bridge(horizontalFirst, true);
+        bridge(horizontalFirst, false);
+        if (horizontalFirst.indexOf(0) < 0) {
+            return true;
+        }
+        bridge(cells, false);
+        bridge(cells, true);
+        return cells.every((filled, i) => filled || horizontalFirst[i]);
     }
 }
