@@ -31,8 +31,6 @@ FocusScope {
     required property FusionColors pal
     required property FusionMetrics metrics
     required property Motion motion
-    // Height of the top bar (the sheet starts under it) and the wallpaper's screen.
-    property real topBar: 44
     property int screenNumber: 0
     property string glass: "full"
     // Shown (the icon delegates exist only then).
@@ -48,7 +46,13 @@ FocusScope {
     readonly property int cellWidth: 128
     readonly property int cellHeight: 120
     readonly property int columns: width < 700 ? 4 : (metrics.portrait || metrics.compactWidth ? 5 : 7)
-    readonly property int rows: Math.max(1, Math.min(7, Math.floor((height - topBar - 24 - 48 - 52 - 36 - 128) / cellHeight)))
+    // The work area can already exclude part or all of the dock's 128 px reserve.
+    readonly property real dockReserve: {
+        const area = launcher?.availableScreenRect;
+        const inset = area?.height > 0 ? launcher.screenGeometry.height - area.y - area.height : 0;
+        return Math.max(0, 128 - Math.max(0, inset));
+    }
+    readonly property int rows: Math.max(1, Math.min(7, Math.floor((height - gridY - 36 - dockReserve) / cellHeight)))
     readonly property int perPage: columns * rows
     readonly property var favoritesModel: launcher ? launcher.favoritesModel : null
     readonly property var allModel: launcher ? launcher.allAppsModel() : null
@@ -65,7 +69,7 @@ FocusScope {
             search.text, searchScope, launcher ? launcher.parsedQuickKeys : [],
             actionText.localizedMap, launcher ? launcher.workspaceSets : [])
         : []
-    readonly property real pillY: topBar + 24
+    readonly property real pillY: 24
     readonly property real gridY: pillY + 48 + 52
     readonly property real gridWidth: columns * cellWidth
     readonly property real gridHeight: rows * cellHeight
@@ -446,7 +450,12 @@ FocusScope {
                 Accessible.role: Accessible.List
                 model: KItemModels.KSortFilterProxyModel {
                     sourceModel: page.index === 0 ? sheet.favoritesModel : sheet.allModel
-                    filterRowCallback: (row, parent) => row >= page.start && row < page.start + sheet.perPage
+                    // Rotation can change the slice without changing the page count.
+                    filterRowCallback: {
+                        const start = page.start;
+                        const end = start + sheet.perPage;
+                        return (row, parent) => row >= start && row < end;
+                    }
                 }
                 delegate: SheetTile {
                     owner: sheet
@@ -525,7 +534,7 @@ FocusScope {
             x: (sheet.width - width) / 2
             y: tabletScopeChips.y + Math.max(44, tabletScopeChips.height) + 12
             width: Math.min(720, sheet.width - 32)
-            height: Math.max(120, Math.min(sheet.height - 128, sheet.keyboardTop - 16) - y)
+            height: Math.max(120, Math.min(sheet.height - sheet.dockReserve, sheet.keyboardTop - 16) - y)
             visible: sheet.searching
             pal: sheet.pal
             metrics: sheet.metrics

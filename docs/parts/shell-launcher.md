@@ -43,6 +43,20 @@ file manager's places, the removable drives and the recent folders. Plasma 6 app
   `min(screen bottom - bottomOffset, bottom of the available area - 4)`, height 700 (smaller
   screens: down to 420, pinned rows and "Recommended" shrink first). With the Plasma Fusion dock
   this gives the board's 92..792 at 1440 x 900 (verified).
+- The dim layer and tablet sheet fill the area panels leave free. KWin can place normal dialogs
+  below the top panel, so requesting the entire output height put the bottom edge off screen.
+  Both bind their size limits to `freeScreenArea()` as the output or panels change. If a late
+  Wayland configure restores the old size, `WorkAreaWindow.qml` brings the window back within
+  those limits after Plasma finishes resizing its main item. The sheet uses the applet's
+  screen; the dim layer follows the card's selected output. On a different screen the launcher
+  matches the output geometry to Plasma's screen ID and uses that screen's own work area. The
+  card stays centred between side panels and follows changes to the available area while open.
+  On the applet's screen the open card follows panel and screen changes, including after
+  the selected output disconnects.
+  If Plasma has no matching screen yet, the dim layer reserves only the primary top bar's height.
+  The search pill starts 24 px below the sheet's top edge. The grid and search results count
+  the bottom panel inset toward the dock's 128 px reserve. Rotation refilters each retained
+  page even when the new grid capacity leaves the number of pages unchanged.
 
 ### Settings (`[General]` of the applet, e.g. via layout script `writeConfig`)
 
@@ -77,8 +91,9 @@ file manager's places, the removable drives and the recent folders. Plasma 6 app
   `launcherApplet.open("search")` when it finds the applet, or the D-Bus call above.
 - The desktop card (`LauncherWindow.qml`, `LauncherCard.qml`) keeps `PlasmaCore.Dialog.StandardBackground`,
   `hideOnWindowDeactivate: true`, and synchronous `close()` (`launcherWindow.visible = false`).
-  Opening animates `LauncherWindow.opacity` (`0 -> 1`) and an unclipped `LauncherCard` reveal (`+8 px`
-  `Translate` + `opacity`) over `Motion.toggle` (`150 ms`) with `emphasizedCurve`, settling within the
+  Window opacity stays at 1 because Wayland ignores requests to fade the window. Opening animates
+  the unclipped `LauncherCard` (`+8 px` `Translate` + `opacity`) over `Motion.toggle` (`150 ms`)
+  with `emphasizedCurve`, settling within the
   `300 ms` `launcher_settled_ms` budget (`0 ms` snap when `Motion.reduced`). View switches (`chip`, `All apps`,
   `More`, search) slide `8 px` via `Motion.toggle` and `standardCurve`; `AppTile`, `Chip`, `PillButton`,
   and `RoundButton` compress on press (`0.95` on tiles/chips) via `tactileCurve`. Light mode
@@ -184,7 +199,13 @@ file manager's places, the removable drives and the recent folders. Plasma 6 app
 
 ## Verification
 
-- `tests/opening_test.py` runs the production opening, readiness and posture handlers on controlled
+- `tests/opening_test.py` checks the card and dim layer on opening, dismissal by the dim layer,
+  a second output with a negative origin and rotation of an open tablet sheet. `tests/views_test.py`
+  checks the grid clearance and the card and window opacity with motion enabled and reduced.
+  It also moves a simulated panel around all four edges with each real Plasma dialog open,
+  replays the previous size after a resize, checks the focus flags and presses the far corner
+  of the resized dim layer.
+  The opening suite runs the production opening, readiness and posture handlers on controlled
   window, loader and output-reply objects under offscreen Qt. It covers close and request replacement
   during deferred opening, both output-reply paths, posture changes, expanded-state cancellation,
   immediate readiness and retained prewarming. It also dispatches a Workspace Set and checks
@@ -454,8 +475,8 @@ Work package LAUNCH-2 of the one-pass plan (TABLET 4.5).
 
 ### Changes
 
-- **`SheetWindow.qml`**: a full-screen, frameless normal-layer dialog without the style's background (no
-  KWin blur; the top bar and the dock stay above it). It takes the focus (the dim layer's
+- **`SheetWindow.qml`**: a frameless normal-layer dialog filling the work area without the style's
+  background (no KWin blur; the top bar and the dock stay above it). It takes the focus (the dim layer's
   `WindowDoesNotAcceptFocus` is not set), does not hide by itself, and the launcher closes it when
   another window becomes active. The sheet inside is an asynchronous `Loader`, built 3 s after tablet
   posture starts or on first use, then kept; the icon delegates exist only while it is shown.
@@ -685,11 +706,12 @@ packages or background daemons:
 - **Size:** the window is as tall as its content asks (at most the free area's height less 32 px;
   beyond that the list scrolls and the footer stays). When the header, list and actions cannot
   fit together, the whole page scrolls to keep the focused control visible. The free area
-  (`main.qml`, `workspaceReviewArea()`) follows the live position and size of the selected
+  (`main.qml`, `freeScreenArea()`) follows the live position and size of the selected
   output. It uses the part of the screen that panels leave free: the applet's
-  `availableScreenRect` on its own screen. Plasma gives an applet only its own screen's panels, so
-  another screen the card opened on is taken to keep the same edges free; if that screen is gone,
-  the applet's own screen is used. Screen and panel changes move a shown review back into it. This
+  `availableScreenRect` on its own screen and the shell's global work area on another.
+  If Plasma has no matching rectangle yet, the review keeps the same insets as the applet.
+  If that screen is gone, the review returns to the applet's own screen. Screen and panel changes
+  move a shown review back into the available area. This
   places the review window only, never a set's apps. The main item's size and the limits the
   Dialog reads (`Layout.minimum*`/`maximum*`) come from `wantedWidth`/`wantedHeight`, which are
   computed from the content and never read back from the size the Dialog writes into the item

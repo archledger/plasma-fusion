@@ -440,7 +440,8 @@ PlasmoidItem {
     function placeWindows(area) {
         const s = area || screenArea();
         const m = launcherWindow.metrics;
-        let bottom = area ? s.y + s.height - 24 : Math.min(s.y + s.height - Plasmoid.configuration.bottomOffset, s.availBottom - 4);
+        const offset = area ? 24 : Plasmoid.configuration.bottomOffset;
+        let bottom = Math.min(s.y + s.height - offset, s.availBottom - 4);
         // qmllint disable missing-property
         const keyboard = Qt.inputMethod.keyboardRectangle;
         let keyboardBottom = Infinity;
@@ -455,9 +456,11 @@ PlasmoidItem {
         const portrait = s.height > s.width;
         const wanted = portrait ? m.px(960) : Math.max(m.px(420), Math.min(m.px(700), 0.78 * s.height));
         const height = Math.max(Math.min(m.px(420), bottom - top), Math.min(wanted, bottom - top));
-        launcherWindow.cardWidth = m.windowSize(Math.min(m.px(680), s.width - 32));
+        const left = area ? s.availLeft : s.x;
+        const width = area ? s.availWidth : s.width;
+        launcherWindow.cardWidth = m.windowSize(Math.max(1, Math.min(m.px(680), width - 32)));
         launcherWindow.cardHeight = m.windowSize(height);
-        launcherWindow.x = Math.round(s.x + (s.width - launcherWindow.cardWidth) / 2);
+        launcherWindow.x = Math.round(left + (width - launcherWindow.cardWidth) / 2);
         launcherWindow.y = Math.round(Math.max(top, bottom - height));
         // Beside a dock on the left or right (on its own screen): centred on the dock, kept under
         // the top bar, above an on-screen keyboard and 8 px from the screen's edges, narrower when
@@ -472,14 +475,12 @@ PlasmoidItem {
             launcherWindow.x = beside.x;
             launcherWindow.y = beside.y;
         }
-        // The dim layer covers the whole screen; panels stay above it (they are in a higher layer).
-        backdrop.area = Qt.rect(s.x, s.y, s.width, s.height);
     }
     Connections {
         target: Qt.inputMethod
         function onKeyboardRectangleChanged() {
             if (launcherWindow.visible) {
-                root.placeWindows();
+                root.placeWindows(root.lastOpenArea);
             }
         }
     }
@@ -487,7 +488,21 @@ PlasmoidItem {
     // The card is built on idle; an open request before that waits for it.
     property var pendingOpen: null
     // The screen the card last opened on (null: the applet's own), where a review opens.
-    property var lastOpenArea: null
+    property string lastOpenOutput: ""
+    readonly property var lastOpenArea: otherScreenArea(lastOpenOutput)
+    onLastOpenAreaChanged: {
+        if (launcherWindow.visible) {
+            placeWindows(lastOpenArea);
+        }
+    }
+    // On the applet's screen lastOpenArea stays null, including after another output vanishes.
+    function repositionOwnCard(): void {
+        if (launcherWindow?.visible && !lastOpenArea) {
+            placeWindows(null);
+        }
+    }
+    onScreenGeometryChanged: repositionOwnCard()
+    onAvailableScreenRectChanged: repositionOwnCard()
     property int openingSerial: 0
     property real openStarted: 0
     property bool firstShown: false
@@ -552,25 +567,32 @@ PlasmoidItem {
         }
         openOn(mode, argument, "");
     }
-    function openOn(mode, argument, output) {
-        refreshWorkspaceSets();
-        let area = null;
+    function otherScreenArea(output: string): var {
+        if (!output) {
+            return null;
+        }
         const own = root.screenGeometry;
         // qmllint disable missing-property
         for (const screen of Qt.application.screens) {
-            if (output !== "" && screen.name === output && (screen.virtualX !== own.x || screen.virtualY !== own.y)) {
-                // Another screen than the applet's: its top bar is as tall as this one's.
-                const topBar = root.availableScreenRect.y;
-                area = {
+            if (screen.name === output && (screen.virtualX !== own.x || screen.virtualY !== own.y)) {
+                const work = root.freeScreenArea({output: screen.name}, true);
+                return {
                     output: screen.name, x: screen.virtualX, y: screen.virtualY, width: screen.width, height: screen.height,
-                    availTop: screen.virtualY + topBar, availBottom: screen.virtualY + screen.height,
-                    availLeft: screen.virtualX, availWidth: screen.width, availHeight: screen.height - topBar
+                    availTop: work.y, availBottom: work.y + work.height,
+                    availLeft: work.x, availWidth: work.width, availHeight: work.height
                 };
             }
         }
         // qmllint enable missing-property
-        lastOpenArea = area;
-        placeWindows(area);
+        return null;
+    }
+    function openOn(mode, argument, output) {
+        refreshWorkspaceSets();
+        if (output) {
+            workAreas.refresh();
+        }
+        lastOpenOutput = output || "";
+        placeWindows(lastOpenArea);
         launcherWindow.card.openMode(mode || "home", argument || "");
         if (Plasmoid.configuration.dimBackground) {
             const light = !launcherWindow.card.pal.dark;
@@ -625,9 +647,6 @@ PlasmoidItem {
             return;
         }
         refreshWorkspaceSets();
-        const s = screenArea();
-        sheetWindow.area = Qt.rect(s.x, s.y, s.width, s.height);
-        sheetWindow.topBar = Math.max(0, root.availableScreenRect.y);
         sheetWindow.screenNumber = Plasmoid.containment ? Plasmoid.containment.screen : 0;
         const sheet = sheetWindow.sheet;
         sheetAnimation.stop();
@@ -717,6 +736,7 @@ PlasmoidItem {
     SheetWindow {
         id: sheetWindow
         launcher: root
+        area: root.freeScreenArea(null, false)
         glass: Plasmoid.configuration.glass
         visible: false
         property bool wasActive: false
@@ -1153,27 +1173,68 @@ PlasmoidItem {
         }
         // Track panel changes and the selected output's live geometry, even when
         // no screen is added or removed and the applet is on a different screen.
-        review.area = Qt.binding(() => root.workspaceReviewArea());
+        review.area = Qt.binding(() => root.freeScreenArea(root.workspaceReviewOn, false));
         review.start(id, name);
     }
 
     // The other screen the shown review opened on (lastOpenArea then), or null for the applet's.
     property var workspaceReviewOn: null
 
-    // Where the review window fits: the part of its screen that panels leave free. Plasma gives an
-    // applet the panels of its own screen only (availableScreenRect, relative to that screen), so
-    // another screen is taken to keep the same edges free. If that screen is gone, the applet's
-    // own screen. This places the review window only, never a set's apps.
-    function workspaceReviewArea(): rect {
+    // ShellCorona's work areas are global rectangles returned by methods, not properties.
+    Connections {
+        id: workAreas
+        target: Plasmoid.containment?.corona ?? null
+        property int revision: 0
+        property int screenCount: 0
+        // numScreens has no notify signal. Read it outside the backdrop's binding.
+        function refresh() {
+            screenCount = target?.numScreens ?? 0;
+            ++revision;
+        }
+        function onScreenAdded() { refresh(); }
+        function onScreenRemoved() { refresh(); }
+        function onAvailableScreenRectChanged() { ++revision; }
+    }
+
+    // Plasma's screen IDs need not follow Qt's screen order.
+    function otherWorkArea(s: rect): var {
+        const shell = workAreas.target;
+        if (!shell || typeof shell.screenGeometry !== "function" || typeof shell.availableScreenRect !== "function") {
+            return null;
+        }
+        const revision = workAreas.revision;
+        for (let id = 0; id < workAreas.screenCount; ++id) {
+            const g = shell.screenGeometry(id);
+            if (g.x === s.x && g.y === s.y && g.width === s.width && g.height === s.height) {
+                const area = shell.availableScreenRect(id);
+                if (area && area.width > 0 && area.height > 0 && area.x >= s.x && area.y >= s.y
+                        && area.x + area.width <= s.x + s.width && area.y + area.height <= s.y + s.height) {
+                    return area;
+                }
+            }
+        }
+        return null;
+    }
+
+    // KWin places normal dialogs below the panel even if they request the full output height.
+    function freeScreenArea(on: var, dimmer: bool): rect {
         const own = root.screenGeometry;
         const avail = root.availableScreenRect;
         let s = Qt.rect(own.x, own.y, own.width, own.height);
-        const on = workspaceReviewOn;
         if (on) {
             // qmllint disable missing-property
             for (const screen of Qt.application.screens) {
                 if (screen.name === on.output) {
                     s = Qt.rect(screen.virtualX, screen.virtualY, screen.width, screen.height);
+                    const work = root.otherWorkArea(s);
+                    if (work) {
+                        return work;
+                    }
+                    // While outputs are changing, avoid copying the primary dock to the dimmer.
+                    if (dimmer) {
+                        const bar = Math.max(0, avail.y);
+                        return Qt.rect(s.x, s.y + bar, s.width, Math.max(0, s.height - bar));
+                    }
                     break;
                 }
             }
@@ -1214,6 +1275,7 @@ PlasmoidItem {
 
     BackdropWindow {
         id: backdrop
+        area: root.freeScreenArea(root.lastOpenArea, true)
         visible: false
         onClicked: root.close()
     }

@@ -5,20 +5,17 @@
 
 import QtQuick
 import QtQuick.Layouts
-import org.kde.plasma.core as PlasmaCore
 import org.kde.kirigami as Kirigami
 
-// The tablet launcher's window (TABLET 4.5): a full-screen, frameless normal-layer dialog without
+// The tablet launcher's window (TABLET 4.5): a frameless normal-layer dialog without
 // the style's background (no KWin blur; the panels stay above it). Unlike the dim layer it takes
 // the focus, so the search pill can get the keyboard; it does not hide by itself, the launcher
 // closes it when another window becomes active. The sheet is built in the background the first
 // time it is wanted and then kept.
-PlasmaCore.Dialog {
+WorkAreaWindow {
     id: window
 
     property var launcher
-    property rect area: Qt.rect(0, 0, 1, 1)
-    property real topBar: 44
     property int screenNumber: 0
     // The widget's glass key (full, reduced, solid) for the sheet's backdrop.
     property string glass: "full"
@@ -28,22 +25,14 @@ PlasmaCore.Dialog {
     signal sheetReady()
     signal closeRequested()
 
-    type: PlasmaCore.Dialog.Normal
-    location: PlasmaCore.Types.Floating
-    backgroundHints: PlasmaCore.Dialog.NoBackground
-    flags: Qt.FramelessWindowHint
-    hideOnWindowDeactivate: false
-    x: area.x
-    y: area.y
-
     mainItem: Item {
         id: holder
-        width: Math.max(1, window.area.width)
-        height: Math.max(1, window.area.height)
-        Layout.minimumWidth: width
-        Layout.maximumWidth: width
-        Layout.minimumHeight: height
-        Layout.maximumHeight: height
+        width: window.areaWidth
+        height: window.areaHeight
+        Layout.minimumWidth: window.areaWidth
+        Layout.maximumWidth: window.areaWidth
+        Layout.minimumHeight: window.areaHeight
+        Layout.maximumHeight: window.areaHeight
 
         Kirigami.Theme.colorSet: Kirigami.Theme.Window
         Kirigami.Theme.inherit: false
@@ -78,7 +67,6 @@ PlasmaCore.Dialog {
                 pal: colors
                 metrics: fusionMetrics
                 motion: motionTokens
-                topBar: window.topBar
                 screenNumber: window.screenNumber
                 glass: window.glass
                 shown: window.visible
