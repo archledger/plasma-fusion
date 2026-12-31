@@ -37,9 +37,10 @@ yet deployed to the live test session. Last edited 2026-09-29.
 | `packages/look-and-feel/common/contents/layouts/org.kde.plasma.desktop-layout.js` | only the `CARDS` table with its placement loop, and the tray block (`TRAY_ITEMS_REPLACED`, `TRAY_ITEMS_UNLOADED`, `readList`) |
 
 Build: `bash tools/build.sh desktopcards` (with `STAGE=...` for another HOME tree). Two builds give
-identical files. Install per user as any Plasma/Applet package
-(`kpackagetool6 -t Plasma/Applet -i packages/plasmoids/org.plasmafusion.weathercard`, `-u` to
-upgrade), or through `tools/device/fusion-config.sh --install <stage>`.
+identical files. Install the staged package so it includes the shared files. For example,
+with the default stage, run
+`kpackagetool6 -t Plasma/Applet -i stage/home/.local/share/plasma/plasmoids/org.plasmafusion.weathercard`
+(`-u` to upgrade), or install the whole stage with `tools/device/fusion-config.sh --install <stage>`.
 
 ## Board values and what the cards draw
 
