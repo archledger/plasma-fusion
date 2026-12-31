@@ -23,9 +23,32 @@ set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 STAGE=${STAGE:-$ROOT/stage/home}
 export ROOT STAGE
-mkdir -p "$STAGE"
 shopt -s nullglob
 
+contains() {
+  local name=$1 candidate
+  shift
+  for candidate in "$@"; do
+    if [ "$candidate" = "$name" ]; then return 0; fi
+  done
+  return 1
+}
+
+scripts=("$ROOT"/tools/build.d/*.sh)
+parts=()
+for script in "${scripts[@]}"; do
+  part=${script##*/}
+  part=${part%.sh}
+  parts+=("${part#*-}")
+done
+for requested in "$@"; do
+  if ! contains "$requested" "${parts[@]}"; then
+    printf "build.sh: unknown part '%s'\n" "$requested" >&2
+    exit 2
+  fi
+done
+
+mkdir -p "$STAGE"
 lints=${PF_LINTS:-fail}
 case "$lints" in
   off) ;;
@@ -45,13 +68,9 @@ case "$lints" in
     ;;
   *) echo "build.sh: PF_LINTS must be warn, fail or off (not '$lints')" >&2; exit 2 ;;
 esac
-for script in "$ROOT"/tools/build.d/*.sh; do
-  part=$(basename "$script" .sh); part=${part#*-}
-  if [ $# -gt 0 ]; then
-    wanted=0
-    for p in "$@"; do [ "$p" = "$part" ] && wanted=1; done
-    [ "$wanted" = 1 ] || continue
-  fi
+for i in "${!scripts[@]}"; do
+  part=${parts[i]}
+  if [ $# -gt 0 ] && ! contains "$part" "$@"; then continue; fi
   echo "== $part"
-  bash "$script"
+  bash "${scripts[i]}"
 done

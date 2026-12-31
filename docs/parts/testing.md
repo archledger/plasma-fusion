@@ -57,6 +57,17 @@ Evidence: the tests build run of 2026-09-30, the maintainer's records (review:
 | `tools/tests/kwin-backport/verdict.py`, `verdict_test.py` | its pass rules and their unit test |
 | `tools/tests/kwin-backport/native_compare.py`, `native_compare_test.py` | the backport's KWin suites judged against the stock build's (CI `kwin-backport`, native-compare), and its unit test |
 
+## Build selection
+
+`tools/build.sh` builds every script in `tools/build.d/` in filename order. To build a subset,
+pass names without the numeric prefix or `.sh`, for example `tools/build.sh dragshelf topbar`.
+Each matching script runs once, even if you repeat a name. Both `dragshelf` scripts run.
+If any name is unknown, the command reports it and exits 2 before creating the stage, running
+checks or building any part.
+
+Run `bash tools/tests/build-selection.sh` offline to check full and partial builds, ordering,
+repeated names and invalid selections with temporary stand-in scripts.
+
 ## Running them
 
 Both tests take a built HOME tree (`tools/build.sh` output). For a clean result, build it from a
