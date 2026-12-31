@@ -335,7 +335,8 @@ packages/plasmoids/org.plasmafusion.quicksettings/
   contents/ui/NotificationEntry.qml one row of the history: an app's group header or a card,
                                     and "Show N More" (the sheet and the Notification Centre)
   contents/ui/NotificationList.qml  the sheet's history rows as a Column, with their add and move
-                                    transitions; its first 25 rows, then 25 more at a time
+                                    transitions; first 25 model rows, then up to 25 notifications
+                                    per click, excluding group headers from the click count
   contents/ui/ProfilesPage.qml      Power mode chooser (the Power mode tile's chevron)
   contents/ui/PowerPage.qml         Keep awake durations and the sleep blockers (the tile's chevron)
   contents/ui/ClipboardPage.qml     the clipboard sheet: search, All / Starred / Snippets, history and snippet lists, editors, QR code, Alt+1..9 quick-pick, and its cover while Presentation may be on
