@@ -87,10 +87,13 @@ Item {
     property rect dockRect
     function surfaceBounds(): string {
         const bounds = a => [a.x, a.y, a.width, a.height];
+        const cardBounds = () => [launcherWindow.x, launcherWindow.y, launcherWindow.cardWidth, launcherWindow.cardHeight];
         readyCard();
         openOn("home", "", "");
         const own = bounds(backdrop.area);
-        const cardRect = [launcherWindow.x, launcherWindow.y, launcherWindow.cardWidth, launcherWindow.cardHeight];
+        const cardRect = cardBounds();
+        availableScreenRect = Qt.rect(0, 34, 1440, 710);
+        const ownBottom = cardBounds();
         screens = [{}, otherScreen];
         otherScreen.virtualX = -1920;
         otherScreen.virtualY = 25;
@@ -114,7 +117,6 @@ Item {
         shell.workAreas.other = Qt.rect(0, 34, 1440, 866);
         shell.availableScreenRectChanged(0);
         const stale = bounds(backdrop.area);
-        const cardBounds = () => [launcherWindow.x, launcherWindow.y, launcherWindow.cardWidth, launcherWindow.cardHeight];
         otherScreen.width = 800;
         shell.workAreas.other = Qt.rect(-1820, 25, 700, 1080);
         openOn("home", "", "B");
@@ -122,9 +124,17 @@ Item {
         shell.workAreas.other = Qt.rect(-1920, 25, 700, 880);
         shell.availableScreenRectChanged(0);
         const rightAndBottom = cardBounds();
+        screens = [{}];
+        const fallback = cardBounds();
+        screenGeometry = Qt.rect(-1440, 50, 1440, 900);
+        const moved = cardBounds();
+        screenGeometry = Qt.rect(100, -900, 900, 1440);
+        availableScreenRect = Qt.rect(0, 45, 900, 1395);
+        const rotated = cardBounds();
         backdrop.clicked();
         const dismissed = !launcherWindow.visible;
         tablet = true;
+        screenGeometry = Qt.rect(0, 0, 1440, 900);
         availableScreenRect = Qt.rect(0, 45, 1440, 855);
         readySheet();
         openSheet("home", "", false);
@@ -132,7 +142,7 @@ Item {
         screenGeometry = Qt.rect(100, -900, 900, 1440);
         availableScreenRect = Qt.rect(0, 45, 900, 1395);
         return JSON.stringify({own, cardRect, other, taller, panelFree, detached, reattached, stale,
-                               left, rightAndBottom, dismissed, landscape,
+                               ownBottom, left, rightAndBottom, fallback, moved, rotated, dismissed, landscape,
                                portrait: bounds(sheetWindow.area)});
     }
     function refreshWorkspaceSets() { wsRefreshes += 1; }
@@ -343,11 +353,14 @@ Item {
     bounds = json.loads(QMetaObject.invokeMethod(root, "surfaceBounds", Qt.DirectConnection, Q_RETURN_ARG(str)))
     assert bounds == {
         "own": [0, 34, 1440, 866], "cardRect": [380, 92, 680, 700],
+        "ownBottom": [380, 42, 680, 698],
         "other": [-1920, 59, 1920, 1046], "dismissed": True,
         "taller": [-1920, 87, 1920, 1018], "panelFree": [-1920, 25, 1920, 1080],
         "detached": [-1920, 59, 1920, 1046], "reattached": [-1920, 25, 1920, 1080],
         "stale": [-1920, 59, 1920, 1046],
         "left": [-1804, 121, 668, 960], "rightAndBottom": [-1904, 33, 668, 868],
+        "fallback": [380, 92, 680, 700], "moved": [-1060, 142, 680, 700],
+        "rotated": [210, -528, 680, 960],
         "landscape": [0, 45, 1440, 855], "portrait": [100, -855, 900, 1395],
     }, bounds
     root.deleteLater()

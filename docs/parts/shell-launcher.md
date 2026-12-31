@@ -49,6 +49,8 @@ file manager's places, the removable drives and the recent folders. Plasma 6 app
   screen; the dim layer follows the card's selected output. On a different screen the launcher
   matches the output geometry to Plasma's screen ID and uses that screen's own work area. The
   card stays centred between side panels and follows changes to the available area while open.
+  On the applet's screen the open card follows panel and screen changes, including after
+  the selected output disconnects.
   If Plasma has no matching screen yet, the dim layer reserves only the primary top bar's height.
   The search pill starts 24 px below the sheet's top edge. The grid and search results count
   the bottom panel inset toward the dock's 128 px reserve. Rotation refilters each retained

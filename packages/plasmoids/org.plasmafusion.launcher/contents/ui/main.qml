@@ -495,6 +495,14 @@ PlasmoidItem {
             placeWindows(lastOpenArea);
         }
     }
+    // On the applet's screen lastOpenArea stays null, including after another output vanishes.
+    function repositionOwnCard(): void {
+        if (launcherWindow?.visible && !lastOpenArea) {
+            placeWindows(null);
+        }
+    }
+    onScreenGeometryChanged: repositionOwnCard()
+    onAvailableScreenRectChanged: repositionOwnCard()
     property int openingSerial: 0
     property real openStarted: 0
     property bool firstShown: false
