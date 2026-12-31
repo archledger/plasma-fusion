@@ -22,7 +22,7 @@ import org.kde.kitemmodels as KItemModels
 
 import "../code/jobs.js" as Jobs
 import "../code/pins.js" as Pins
-import "../code/date-timer.js" as DateTimer
+import "FusionDateTimer.js" as DateTimer
 import "../code/endtask.js" as EndTask
 import "../code/menu-pick.js" as MenuPick
 import "../code/metrics.js" as Metrics

@@ -3,8 +3,8 @@
     SPDX-FileCopyrightText: 2026 Wisbendji Fimerlus <archledger236@gmail.com>
     SPDX-License-Identifier: GPL-2.0-or-later
 
-    Live date for the calendar tiles (dock TaskItem, launcher AppTile): the tile paints today's
-    month and day over the art's fixed labels. Qt timers count monotonic time, which pauses across
+    Live date for the calendar card and the dock and launcher tiles.
+    Qt timers count monotonic time, which pauses across
     system suspend, so a single long "next midnight" interval can fire hours late and leave the
     tile on yesterday's date (seen 2026-10-06 on a laptop resumed from suspend). The timer
     re-arms to the next midnight capped at CAP_MS, and every tick rechecks the date.
