@@ -16,11 +16,13 @@ DOCK = {"location": "bottom", "id": 12, "screen": 0, "widgets": ["dock"], "pins"
 
 
 class UpgradeTest(unittest.TestCase):
-    def compare(self, before, after, passed, *, desktops=None, coredumps=None):
+    def compare(self, before, after, passed, *, desktops=None, coredumps=None, errors=()):
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp)
             for label, panels in (("before", before), ("after", after)):
-                state = {"plasma": {"panels": panels}}
+                state = {"plasma": {"panels": panels, "desktops": []}}
+                if label in errors:
+                    state["plasma"]["error"] = "private bus detail"
                 if label == "after":
                     state["plasma"]["desktops"] = desktops or []
                     state["coredumps"] = coredumps or []
@@ -30,10 +32,18 @@ class UpgradeTest(unittest.TestCase):
                 env={"HOME": tmp, "OUT": tmp, "PFV_T0": "10"}, capture_output=True, text=True, timeout=10)
             self.assertEqual(result.returncode, 0 if passed else 1, result.stderr or result.stdout)
             report = json.loads((out / "upgrade.json").read_text())
+            self.assertNotIn("private bus detail", result.stdout + result.stderr + json.dumps(report))
             self.assertEqual(report["pass"], passed)
             self.assertEqual(len(report["panels_before"]), len(before))
             self.assertEqual(len(report["panels_after"]), len(after))
             return report
+
+    def test_empty_inventory_requires_successful_captures(self):
+        self.compare([], [], True)
+        for errors in (("before",), ("after",), ("before", "after")):
+            with self.subTest(errors=errors):
+                report = self.compare([], [], False, errors=errors)
+                self.assertEqual(report["problems"], [f"Plasma capture failed {side} upgrade" for side in errors])
 
     def test_either_top_panel_lost(self):
         twin = dict(OTHER, widgets=TOP["widgets"])

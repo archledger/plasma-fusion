@@ -1452,6 +1452,8 @@ Suites:
   panels, dock pins and cards must survive). Each old panel needs a distinct match on the same
   edge and, when recorded, screen. Shared panel IDs take priority. For changed or missing IDs,
   the check uses placement, widget counts and pins. New panels and extra widgets are allowed.
+  A failed Plasma capture fails the check and identifies which snapshot failed. Two successful
+  captures with empty inventories pass the inventory comparison.
   Run `python3 tools/tests/icons/test_upgrade.py` offline for synthetic snapshots with shared
   edges, reordered panels, legacy records, lost widgets and changed pins.
   Run `o1ts-icons` (HEAD 3e950d4 stage over the

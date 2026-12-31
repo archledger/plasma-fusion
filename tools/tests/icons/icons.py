@@ -436,11 +436,14 @@ def upgrade(before, after):
     a = json.load(open(os.path.join(OUT, "state-%s.json" % before)))
     b = json.load(open(os.path.join(OUT, "state-%s.json" % after)))
     pa, pb = panel_inventory(a), panel_inventory(b)
-    bad = panel_problems(pa, pb)
-    cards = lambda st: sorted((w["type"], round(w["x"]), round(w["y"]), round(w["w"]), round(w["h"]))
-                              for d in st["plasma"].get("desktops", []) for w in d["widgets"])
-    if cards(a) != cards(b):
-        bad.append("desktop cards changed: %s -> %s" % (cards(a), cards(b)))
+    bad = [f"Plasma capture failed {side} upgrade" for side, state in (("before", a), ("after", b))
+           if "error" in state["plasma"]]
+    if not bad:
+        bad = panel_problems(pa, pb)
+        cards = lambda st: sorted((w["type"], round(w["x"]), round(w["y"]), round(w["w"]), round(w["h"]))
+                                  for d in st["plasma"].get("desktops", []) for w in d["widgets"])
+        if cards(a) != cards(b):
+            bad.append("desktop cards changed: %s -> %s" % (cards(a), cards(b)))
     plug = lambda st: sorted((d["screen"], d["type"]) for d in st["plasma"].get("desktops", []))
     r = {"step": "00-upgrade", "result": "FAIL" if bad else "PASS", "pass": not bad, "problems": bad,
          "desktop_before": plug(a), "desktop_after": plug(b),
