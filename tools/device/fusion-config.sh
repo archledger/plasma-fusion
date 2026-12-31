@@ -709,11 +709,18 @@ make_backup() {
       echo "absent-file $f" >>"$BACKUP/manifest"
     fi
   done
+  local lookandfeel automatic widgetstyle
+  lookandfeel=$(kreadconfig6 --file kdeglobals --group KDE --key LookAndFeelPackage) ||
+    die "cannot read LookAndFeelPackage for backup"
+  automatic=$(kreadconfig6 --file kdeglobals --group KDE --key AutomaticLookAndFeel) ||
+    die "cannot read AutomaticLookAndFeel for backup"
+  widgetstyle=$(kreadconfig6 --file kdeglobals --group KDE --key widgetStyle) ||
+    die "cannot read widgetStyle for backup"
   {
     echo "created=$stamp"
-    echo "lookandfeel=$(kreadconfig6 --file kdeglobals --group KDE --key LookAndFeelPackage)"
-    echo "automatic=$(kreadconfig6 --file kdeglobals --group KDE --key AutomaticLookAndFeel)"
-    echo "widgetstyle=$(kreadconfig6 --file kdeglobals --group KDE --key widgetStyle)"
+    echo "lookandfeel=$lookandfeel"
+    echo "automatic=$automatic"
+    echo "widgetstyle=$widgetstyle"
     echo "variant=$VARIANT"
     echo "config-version=$PREV_VERSION"
   } >"$BACKUP/info"

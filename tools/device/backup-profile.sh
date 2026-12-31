@@ -21,7 +21,7 @@ set -euo pipefail
 DEST=${1:-$HOME/.local/state/plasma-fusion/profile-backups}
 STAMP=$(date -u +%Y%m%dT%H%M%SZ)
 mkdir -p "$DEST"
-DEST=$(cd "$DEST" && pwd)
+DEST=$(CDPATH='' cd -- "$DEST" && pwd -P)
 WORK=$(mktemp -d "$DEST/.profile-$STAMP.XXXXXX")
 trap 'rm -rf "$WORK"' EXIT
 
@@ -169,8 +169,14 @@ while :; do
     ((n <= 999999)) || { echo "too many profiles for $STAMP" >&2; exit 1; }
     printf -v target '%s_v%06d.tar.gz' "$prefix" "$n"
   fi
-  mv -nT -- "$WORK/profile.tar.gz" "$target"
-  [[ -e $WORK/profile.tar.gz ]] || break
+  # Coreutils versions disagree on the exit status of a skipped no-clobber move.
+  if mv -nT -- "$WORK/profile.tar.gz" "$target"; then
+    [[ -e $WORK/profile.tar.gz ]] || break
+    status=1
+  else
+    status=$?
+  fi
+  [[ -f $WORK/profile.tar.gz && ( -e $target || -L $target ) ]] || exit "$status"
   n=$((n + 1))
 done
 echo "$target"

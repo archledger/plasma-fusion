@@ -644,7 +644,9 @@ stops immediately. A dry run leaves the state directory alone.
 Setup snapshots and profile archives keep their UTC names. Further copies in the same second
 add `_v000001`, `_v000002` and so on before the archive extension or at the end of the directory
 name, so restore finds them in order. Both commands build the snapshot under a hidden name and
-publish it only after the files are ready. Setup then records shortcut changes in that run's
+publish it only after the files are ready. Missing theme keys leave empty values in `info`.
+If `kreadconfig6` fails, setup stops before publishing a restore point. Concurrent profile
+writers retry a name collision with the next suffix. Setup records shortcut changes in that run's
 own directory. Run `bash tools/device/tests/backup-unit.sh` to check collisions, failed copies
 and archive writes, lock contention and dry runs in a temporary home.
 

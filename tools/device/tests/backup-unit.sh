@@ -3,6 +3,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 set -euo pipefail
 
+unset CDPATH
 device=$(cd "$(dirname "$0")/.." && pwd)
 base=$(mktemp -d)
 trap 'rm -rf "$base"' EXIT
@@ -24,13 +25,14 @@ awk '/^save_previous_look$/ { found = 1; exit } { print } END { exit !found }' \
 run() {
   env -i HOME="$base" PATH="$base/bin:$PATH" XDG_STATE_HOME="$base/state" \
     XDG_DATA_DIRS="$base/data" DBUS_SESSION_BUS_ADDRESS="unix:path=$base/bus" \
-    QT_QPA_PLATFORM=offscreen LC_ALL=C timeout 10 bash "$@"
+    QT_QPA_PLATFORM=offscreen LC_ALL=C CDPATH="${CDPATH:-}" timeout 10 bash "$@"
 }
 run "$base/setup" --dry-run
 [[ ! -e $state ]]
 echo first >"$config/kdedefaults/kdeglobals"
 run "$base/setup"
 first=("$state"/backup-*/)
+grep -qx 'lookandfeel=' "${first[0]}info"
 echo saved >"${first[0]}shortcuts"
 archive=$(run "$device/backup-profile.sh" "$base/profiles")
 echo second >"$config/kdedefaults/kdeglobals"
@@ -50,10 +52,62 @@ third=$(run "$device/backup-profile.sh" "$base/profiles")
 all=("$state"/backup-*/)
 [[ ${#all[@]} == 3 && ${all[1]} == "${backups[1]}" && $next < $third ]]
 
+profile=$device/backup-profile.sh
+run "$profile" "$base/race" >"$base/a" &
+pid=$!
+run "$profile" "$base/race" >"$base/b"
+wait "$pid"
+[[ $(<"$base/a") != "$(<"$base/b")" ]]
+for result in a b; do tar -tzf "$(<"$base/$result")" >/dev/null; done
+
+mkdir -p "$base/other/relative"
+(
+  cd "$base"
+  export CDPATH="$base/other"
+  path=$(run "$profile" relative)
+  [[ $path == "$(pwd -P)/relative/profile-20261230T123456Z.tar.gz" && -f $path ]]
+  [[ ! -e $base/other/relative/${path##*/} ]]
+)
+
+cat >"$base/bin/mv" <<'EOF'
+#!/bin/bash
+case ${!#} in
+  */error/*) exit 73 ;;
+  */collision*/profile-20261230T123456Z.tar.gz)
+    echo competing >"${!#}"
+    [[ ${!#} == */collision0/* ]]
+    exit $? ;;
+esac
+exec /usr/bin/mv "$@"
+EOF
+chmod +x "$base/bin/mv"
+for dir in collision0 collision1; do
+  path=$(run "$profile" "$base/$dir")
+  [[ $(<"$base/$dir/profile-20261230T123456Z.tar.gz") == competing ]]
+  tar -tzf "$path" >/dev/null
+done
+status=0
+run "$profile" "$base/error" || status=$?
+[[ $status == 73 ]]
+rm "$base/bin/mv"
+
+rm "$base/bin/kreadconfig6"
+cat >"$base/bin/kreadconfig6" <<'EOF'
+#!/bin/bash
+[[ ${!#} != "$(<"$HOME/fail-key")" ]]
+EOF
+chmod +x "$base/bin/kreadconfig6"
+for key in LookAndFeelPackage AutomaticLookAndFeel widgetStyle; do
+  echo "$key" >"$base/fail-key"
+  if run "$base/setup" 2>"$base/read-error"; then exit 1; fi
+  grep -Fq "cannot read $key for backup" "$base/read-error"
+done
+echo none >"$base/fail-key"
+
 (
   flock -xn 8
-  if run "$base/setup" 2>"$base/error"; then exit 1; fi
-  grep -q 'lock' "$base/error"
+  if run "$base/setup" 2>"$base/lock-error"; then exit 1; fi
+  grep -q 'lock' "$base/lock-error"
   run "$base/setup" --dry-run
 ) 8>>"$state/setup-restore.lock"
 ln -s /usr/bin/false "$base/bin/cp"
