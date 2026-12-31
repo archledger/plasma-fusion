@@ -199,12 +199,16 @@ check "d: a restore that cannot keep that link leaves its directory as it was" b
 cam_pol="$xdg/wireplumber/wireplumber.conf.d/99-plasmafusion-camera-kill.conf"
 mkdir -p "${cam_pol%/*}"
 printf '# Managed by plasma-fusion-camera-kill\nmonitor.v4l2.rules = []\n' >"$cam_pol"
+mkdir -p "$D/.local/libexec/plasma-fusion"
+ln -s /usr/bin/true "$D/.local/libexec/plasma-fusion/plasma-fusion-camera-kill"
 in_home "$D" env XDG_CONFIG_HOME="$xdg" bash "$RESTORE" "$snap_b" --dry-run >"$BASE/restore-cam-dry.txt" 2>&1
 check "d: dry-run schedules camera kill-switch unwind when policy exists" \
   grep -Fq "would: disable camera kill switch and remove $cam_pol" "$BASE/restore-cam-dry.txt"
 restore_custom "$snap_b" >"$BASE/restore-cam-live.txt" 2>&1
 check "d: real restore removes managed camera kill-switch policy" test ! -e "$cam_pol"
 printf '# user custom rule\n' >"$cam_pol"
+mkdir -p "$D/.local/libexec/plasma-fusion"
+ln -sf /usr/bin/true "$D/.local/libexec/plasma-fusion/plasma-fusion-camera-kill"
 restore_custom "$snap_b" >"$BASE/restore-cam-unmanaged.txt" 2>&1
 check "d: real restore preserves unmanaged wireplumber file" grep -Fxq '# user custom rule' "$cam_pol"
 rm -f -- "$cam_pol"

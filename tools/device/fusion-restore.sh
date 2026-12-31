@@ -5,7 +5,7 @@
 # Undo tools/device/fusion-config.sh from one of its backups. Run it inside the same user
 # session (terminal, or SSH with the session's DBUS_SESSION_BUS_ADDRESS and XDG_RUNTIME_DIR).
 #
-#   fusion-restore.sh [BACKUP_DIR] [--latest] [--list] [--dry-run]
+#   fusion-restore.sh [BACKUP_DIR | --latest | --list] [--dry-run]
 #
 # Without BACKUP_DIR it uses the newest backup taken while Plasma Fusion was not yet the
 # Global Theme, i.e. the state before Plasma Fusion was first configured. --latest takes the
@@ -30,6 +30,65 @@
 # screen use the restored settings.
 set -euo pipefail
 
+lock_restore() {
+  mkdir -p -- "$1"
+  exec 9>>"$1/setup-restore.lock"
+  flock -xn 9 || { echo "Cannot lock $1/setup-restore.lock; retry after setup or restore." >&2; exit 1; }
+}
+
+shell_env=()
+start_shell() {
+  if [ -n "$SHELL_UNIT" ]; then
+    systemctl --user start "$SHELL_UNIT"
+  elif [ ${#shell_env[@]} -gt 0 ]; then
+    env -i "${shell_env[@]}" setsid -f plasmashell 9>&- >/dev/null 2>&1
+  else
+    setsid -f plasmashell 9>&- >/dev/null 2>&1
+  fi
+}
+
+restore_path() {
+  case /$1/ in
+    *//*|*/./*|*/../*) echo "Invalid restore path: $1" >&2; exit 1 ;;
+  esac
+}
+
+require_source() {
+  [[ -L $1 || ( -r $1 && ( -f $1 || -d $1 ) ) ]] ||
+    { echo "Missing or unreadable backup entry: $1" >&2; exit 1; }
+}
+
+# Stage beside the destination so the final rename stays on one filesystem. Non-empty
+# directories need a separate rename; keep the original if rolling it back also fails.
+restore_copy() (
+  local src=$1 dst=$2 parent stage rc
+  if [[ $DRY == 1 || $DRY == --dry-run ]]; then
+    run cp -a "$src" "$dst"
+    return
+  fi
+  parent=$(dirname -- "$dst") || exit
+  mkdir -p -- "$parent" || exit
+  stage=$(mktemp -d "$parent/.fusion-restore.XXXXXXXX") || exit
+  trap 'if [[ ! -e $stage/old && ! -L $stage/old ]]; then rm -rf -- "$stage"; fi' EXIT
+  cp -a -- "$src" "$stage/new" || exit
+  if [[ -d $dst && ! -L $dst || -d $stage/new && ! -L $stage/new ]]; then
+    if [[ -e $dst || -L $dst ]]; then
+      mv -T -- "$dst" "$stage/old" || exit
+      mv -T -- "$stage/new" "$dst" || {
+        rc=$?
+        mv -T -- "$stage/old" "$dst" || echo "Original retained at $stage/old" >&2
+        exit "$rc"
+      }
+      rm -rf -- "$stage/old"
+      return
+    fi
+  fi
+  mv -T -- "$stage/new" "$dst"
+)
+
+# restore-profile.sh sources the shared restore functions.
+if [[ ${BASH_SOURCE[0]} != "$0" ]]; then return 0; fi
+
 STATE=${XDG_STATE_HOME:-$HOME/.local/state}/plasma-fusion
 CONFIG=${XDG_CONFIG_HOME:-$HOME/.config}
 DATA=${XDG_DATA_HOME:-$HOME/.local/share}
@@ -51,14 +110,25 @@ NOTIFICATIONS_FILES=(
   systemd/user/xdg-desktop-autostart.target.wants/plasma-fusion-notifications-notify.service
 )
 DRY=0 PICK=first-foreign BACKUP=
+command_name=fusion-restore.sh
+if [[ ${PF_CLI_NAME:-} == "plasma-fusion restore" ]]; then command_name=$PF_CLI_NAME; fi
 while [ $# -gt 0 ]; do
   case $1 in
-    --dry-run) DRY=1 ;;
-    --latest) PICK=latest ;;
-    --list) PICK=list ;;
-    -h|--help) sed -n '/^#   fusion-restore.sh/,/use the restored settings\.$/p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --dry-run) DRY=1; shift; continue ;;
+    -h|--help)
+      sed -n '/^#   fusion-restore.sh/,/use the restored settings\.$/p' "$0" |
+        sed "s/^# \\{0,1\\}//;s/^  fusion-restore\\.sh /  $command_name /"
+      exit 0 ;;
+    --latest|--list) ;;
     -*) echo "unknown option: $1" >&2; exit 2 ;;
-    *) BACKUP=$1 ;;
+  esac
+  if [[ -z $1 || $PICK != first-foreign ]]; then
+    echo "Choose only one of BACKUP_DIR, --latest or --list." >&2
+    exit 2
+  fi
+  case $1 in
+    --latest|--list) PICK=${1#--} ;;
+    *) BACKUP=$1 PICK=explicit ;;
   esac
   shift
 done
@@ -114,6 +184,11 @@ config_write() {
   kwriteconfig6 --notify "$@"
 }
 
+if [[ $PICK != list && $command_name == "plasma-fusion restore" &&
+      ( -z ${DBUS_SESSION_BUS_ADDRESS:-} || -z ${XDG_RUNTIME_DIR:-} ) ]]; then
+  die "run this in a terminal inside your Plasma session"
+fi
+if [[ $PICK != list && $DRY == 0 ]]; then lock_restore "$STATE"; fi
 shopt -s nullglob
 backups=("$STATE"/backup-*/)
 shopt -u nullglob
@@ -140,6 +215,28 @@ if [ -z "$BACKUP" ]; then
 fi
 BACKUP=${BACKUP%/}
 [ -f "$BACKUP/manifest" ] && [ -f "$BACKUP/info" ] || die "$BACKUP is not a fusion-config.sh backup"
+declare -A entries=()
+while read -r kind rel || [[ -n $kind || -n $rel ]]; do
+  restore_path "$rel"
+  entry=${kind#present}
+  entry=${entry#absent}/$rel
+  [[ ! ${entries[$entry]+yes} ]] || die "duplicate manifest entry: $rel"
+  entries[$entry]=1
+  case $kind in
+    present) require_source "$BACKUP/config/$rel" ;;
+    present-file) require_source "$BACKUP/home/$rel" ;;
+    present-data) require_source "$BACKUP/data/$rel" ;;
+    present-home|absent-home)
+      [[ $rel == .gtkrc-2.0 ]] || die "invalid home entry: $rel"
+      if [[ $kind == present-home ]]; then require_source "$BACKUP/gtkrc-2.0"; fi ;;
+    absent|absent-file|absent-data) ;;
+    *) die "invalid manifest entry: $kind $rel" ;;
+  esac
+done <"$BACKUP/manifest"
+desktops=$(python3 -c '
+import json,sys
+for d in json.load(open(sys.argv[1]))["data"]:
+    print(d[1] + "\t" + d[2])' "$BACKUP/desktops.json")
 lnf=$(sed -n 's/^lookandfeel=//p' "$BACKUP/info")
 prev_widget_style=$(sed -n 's/^widgetstyle=//p' "$BACKUP/info" | head -n 1 || true)
 echo "Restoring from $BACKUP (Global Theme before: ${lnf:-<default>})"
@@ -283,13 +380,11 @@ for b in "${LATER[@]}" "$BACKUP"; do
     run bus call org.kde.KWin /VirtualDesktopManager org.kde.KWin.VirtualDesktopManager removeDesktop s "$id"
   done <"$b/created-desktops"
 done
-python3 -c '
-import json,sys
-for d in json.load(open(sys.argv[1]))["data"]:
-    print(d[1] + "\t" + d[2])' "$BACKUP/desktops.json" | while IFS=$'\t' read -r id name; do
+while IFS=$'\t' read -r id name; do
+  [[ -n $id ]] || continue
   note "workspace $id -> \"$name\""
   run bus call org.kde.KWin /VirtualDesktopManager org.kde.KWin.VirtualDesktopManager setDesktopName ss "$id" "$name"
-done
+done <<<"$desktops"
 if [ -s "$BACKUP/rows" ]; then
   run bus set-property org.kde.KWin /VirtualDesktopManager org.kde.KWin.VirtualDesktopManager rows u "$(cat "$BACKUP/rows")"
 fi
@@ -300,29 +395,27 @@ SHELL_UNIT=plasma-plasmashell.service
 # Use the systemd unit only when it is this session's plasmashell (normal Plasma login).
 shell_pid=$(bus call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus GetConnectionUnixProcessID s org.kde.plasmashell 2>/dev/null | awk '{print $2}')
 unit_pid=$(systemctl --user show -p MainPID --value "$SHELL_UNIT" 2>/dev/null || true)
-shell_env=()
 if [ "$DRY" = 0 ]; then
   if [ -n "$shell_pid" ] && [ "$shell_pid" = "$unit_pid" ]; then
     systemctl --user stop "$SHELL_UNIT"
+    trap 'start_shell || true' EXIT
   else
     SHELL_UNIT=
     # Run from outside the session (SSH, no display), the new shell gets the old one's environment.
     if [ -z "${WAYLAND_DISPLAY:-}${DISPLAY:-}" ] && [ -n "$shell_pid" ] && [ -r "/proc/$shell_pid/environ" ]; then
       mapfile -d '' shell_env <"/proc/$shell_pid/environ"
     fi
-    kquitapp6 plasmashell >/dev/null 2>&1 || true
+    if kquitapp6 plasmashell >/dev/null 2>&1; then trap 'start_shell || true' EXIT; fi
   fi
   sleep 2
 fi
-while read -r state path; do
+while read -r state path || [[ -n $state || -n $path ]]; do
   case $state in
     present)
       # kglobalshortcutsrc is restored through kglobalaccel above.
       [ "$path" = kglobalshortcutsrc ] && continue
       note "restore ~/.config/$path"
-      run rm -rf "${CONFIG:?}/$path"
-      run mkdir -p "$(dirname "$CONFIG/$path")"
-      run cp -a "$BACKUP/config/$path" "$CONFIG/$path"
+      restore_copy "$BACKUP/config/$path" "$CONFIG/$path"
       ;;
     absent)
       [ "$path" = kglobalshortcutsrc ] && continue
@@ -334,7 +427,7 @@ while read -r state path; do
       ;;
     present-home)
       note "restore ~/$path"
-      run cp -a "$BACKUP/gtkrc-2.0" "$HOME/$path"
+      restore_copy "$BACKUP/gtkrc-2.0" "$HOME/$path"
       ;;
     absent-home)
       [ -e "$HOME/$path" ] && { note "remove ~/$path"; run rm -f "${HOME:?}/$path"; }
@@ -342,9 +435,7 @@ while read -r state path; do
     present-file)
       case $path in /* | *..*) continue ;; esac
       note "restore ~/$path"
-      run rm -rf "${HOME:?}/$path"
-      run mkdir -p "$(dirname "$HOME/$path")"
-      run cp -a "$BACKUP/home/$path" "$HOME/$path"
+      restore_copy "$BACKUP/home/$path" "$HOME/$path"
       ;;
     absent-file)
       case $path in /* | *..*) continue ;; esac
@@ -388,9 +479,7 @@ while read -r state path; do
     present-data)
       case $path in /* | *..*) continue ;; esac
       note "restore $DATA/$path"
-      run rm -rf "${DATA:?}/$path"
-      run mkdir -p "$(dirname "$DATA/$path")"
-      run cp -a "$BACKUP/data/$path" "$DATA/$path"
+      restore_copy "$BACKUP/data/$path" "$DATA/$path"
       ;;
     absent-data)
       case $path in /* | *..*) continue ;; esac
@@ -755,7 +844,7 @@ restore_flatpak_overrides() {
         { [ "$after_absent" = 1 ] && [ ! -e "$global" ]; }; }; then
       if [ "$existed" = 1 ] && [ -f "$b/flatpak-global.before" ]; then
         note "restore $global"
-        if run mkdir -p "$(dirname "$global")" && run cp -a "$b/flatpak-global.before" "$global"; then
+        if restore_copy "$b/flatpak-global.before" "$global"; then
           rollback_ok=1
           readded=("${removed[@]}")
         else
@@ -1569,7 +1658,7 @@ restore_shadow_csd_rules() {
         { [ "$after_absent" = 1 ] && [ ! -e "$kwinrules" ]; }; }; then
       if [ "$existed" = 1 ] && [ -f "$b/kwinrulesrc.before" ]; then
         note "restore $kwinrules"
-        if run mkdir -p "$(dirname "$kwinrules")" && run cp -a "$b/kwinrulesrc.before" "$kwinrules"; then
+        if restore_copy "$b/kwinrulesrc.before" "$kwinrules"; then
           rollback_ok=1
           readded=("${removed[@]}")
         else
@@ -1815,13 +1904,8 @@ if [ "$DRY" = 0 ]; then
   dbus-send --session --type=signal /KGlobalSettings org.kde.KGlobalSettings.notifyChange int32:0 int32:0 2>/dev/null || true
   dbus-send --session --type=signal /KGlobalSettings org.kde.KGlobalSettings.notifyChange int32:2 int32:0 2>/dev/null || true
   dbus-send --session --type=signal /KDEPlatformTheme org.kde.KDEPlatformTheme.refreshFonts 2>/dev/null || true
-  if [ -n "$SHELL_UNIT" ]; then
-    systemctl --user start "$SHELL_UNIT"
-  elif [ ${#shell_env[@]} -gt 0 ]; then
-    env -i "${shell_env[@]}" setsid -f plasmashell >/dev/null 2>&1 || true
-  else
-    setsid -f plasmashell >/dev/null 2>&1 || true
-  fi
+  trap - EXIT
+  start_shell
   # Up, not starting, before "Restored" (as fusion-config.sh waits after its own restart): a
   # logout while the shell still starts has its calls bring kded6 and the portals back during
   # the teardown, and the new portal dies with the compositor (seen on Arch with Qt 6.12).

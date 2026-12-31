@@ -1,0 +1,110 @@
+#!/bin/bash
+# SPDX-FileCopyrightText: 2026 Wisbendji Fimerlus <archledger236@gmail.com>
+# SPDX-License-Identifier: GPL-2.0-or-later
+#
+# Run from notifications-restore-unit.sh with its disposable session stand-ins.
+set -euo pipefail
+base=${1:?fixture root}
+for tool in systemctl busctl kquitapp6 setsid sleep dbus-send fc-cache kreadconfig6; do
+  [[ -x $base/bin/$tool ]] || { echo "Missing stand-in: $tool" >&2; exit 1; }
+done
+device=$(cd "$(dirname "$0")/.." && pwd)
+home=$base/safety
+state=$home/state/plasma-fusion
+backup=$state/backup-1
+mkdir -p "$backup/config" "$home/.config" "$home/bin" "$home/plasma-fusion/tools" "$home/tmp"
+ln -s "$device" "$home/plasma-fusion/tools/device"
+echo fixture >"$home/plasma-fusion/version"
+ln -s /usr/bin/true "$home/bin/qdbus-qt6"
+for tool in busctl systemctl tar; do
+  cat >"$home/bin/$tool" <<'EOF'
+#!/bin/bash
+PATH=${PATH#*:}
+echo "${0##*/} $*" >>"$HOME/queries"
+if [[ ${0##*/} == systemctl && $* == '--user -q is-active plasma-plasmashell.service' ]]; then exit 0; fi
+exec "${0##*/}" "$@"
+EOF
+done
+printf '#!/bin/bash\nexit 37\n' >"$home/bin/cp"
+chmod +x "$home/bin/"{busctl,systemctl,tar,cp}
+echo 'lookandfeel=old' >"$backup/info"
+echo '{"data":[]}' >"$backup/desktops.json"
+echo 'present kdeglobals' >"$backup/manifest"
+echo current >"$home/.config/kdeglobals"
+echo saved >"$backup/config/kdeglobals"
+restore=$device/fusion-restore.sh
+profile=$device/restore-profile.sh
+failures=0
+bad() { echo "FAIL $*"; failures=$((failures + 1)); }
+invoke() {
+  : >"$home/queries"
+  : >"$home/trace"
+  rc=0
+  env -i HOME="$home" XDG_STATE_HOME="$home/state" TMPDIR="$home/tmp" XDG_DATA_DIRS="$home" \
+    PATH="$home/bin:$base/bin:/usr/bin:/bin" TEST_MANAGER=owned TRACE="$home/trace" \
+    bash "$@" >"$home/out" 2>&1 || rc=$?
+}
+invalid() {
+  invoke "$@"
+  [[ $rc == 2 && ! -s $home/queries ]] || bad "accepted or queried session/archive: $*"
+}
+for entry in direct packaged; do
+  cmd=("$restore")
+  if [[ $entry == packaged ]]; then cmd=("$device/../plasma-fusion" restore); fi
+  for arg in --latest "$backup"; do
+    invalid "${cmd[@]}" --list "$arg"
+    invalid "${cmd[@]}" "$arg" --list
+    invalid "${cmd[@]}" "$backup" "$arg"
+  done
+  invalid "${cmd[@]}" --latest "$backup"
+done
+invalid "$profile" missing --dryrun
+invalid "$profile" missing --dry-run extra
+invalid "$profile" --dry-run
+invalid "$profile"
+invoke "$restore" --list
+[[ $rc == 0 && ! -e $state/setup-restore.lock ]] || bad list
+invoke "$restore" --latest --dry-run
+[[ $rc == 0 && ! -e $state/setup-restore.lock ]] || bad dry-run
+(
+  exec 8>>"$state/setup-restore.lock"
+  flock -n 8
+  invoke "$restore" --latest
+  [[ $rc != 0 && ! -s $home/queries ]] || exit 1
+  invoke "$profile" missing
+  [[ $rc != 0 && ! -s $home/queries ]] || exit 1
+) || bad contention
+for row in 'present missing' 'absent ../dummy' 'unknown file' 'absent kdeglobals'; do
+  printf 'present kdeglobals\n%s\n' "$row" >"$backup/manifest"
+  invoke "$restore" "$backup"
+  [[ $rc != 0 && ! -s $home/queries && $(cat "$home/.config/kdeglobals") == current ]] ||
+    bad "preflight $row"
+done
+echo 'present kdeglobals' >"$backup/manifest"
+echo 'invalid' >"$backup/desktops.json"
+invoke "$restore" "$backup"
+[[ $rc != 0 && ! -s $home/queries ]] || bad "workspace preflight"
+echo '{"data":[]}' >"$backup/desktops.json"
+echo .config/missing >"$backup/paths.txt"
+tar -czf "$home/incomplete.tar.gz" -C "$backup" paths.txt
+invoke "$profile" "$home/incomplete.tar.gz"
+[[ $rc != 0 && ! -s $home/trace ]] || bad "profile preflight"
+mkdir -p "$backup/config/kdedefaults" "$home/.config/kdedefaults"
+echo current >"$home/.config/kdedefaults/key"
+echo saved >"$backup/config/kdedefaults/key"
+echo .config/kdedefaults >"$backup/paths.txt"
+ln -s config "$backup/.config"
+tar -czf "$home/profile.tar.gz" -C "$backup" paths.txt .config/kdedefaults
+for item in kdeglobals kdedefaults/key profile; do
+  if [[ $item == profile ]]; then
+    invoke "$profile" "$home/profile.tar.gz"
+    item=kdedefaults/key
+  else
+    echo "present ${item%/key}" >"$backup/manifest"
+    invoke "$restore" "$backup"
+  fi
+  [[ $rc == 37 && $(cat "$home/.config/$item") == current &&
+     $(cat "$home/trace") == $'stop shell\nstart' ]] || bad "copy failure: $item ($rc)"
+done
+[[ $failures == 0 ]]
+echo "PASS restore selection, preflight, lock and copy failures"

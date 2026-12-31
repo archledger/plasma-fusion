@@ -592,6 +592,22 @@ pins go into the dock's `launchers` and `~/.config/autostart/org.kde.kalendarac.
 
 ## fusion-restore.sh
 
+Choose one backup directory, `--latest` or `--list`. Both `plasma-fusion restore` and the
+script reject conflicting choices before checking the session. `restore-profile.sh` accepts
+only a snapshot path followed optionally by `--dry-run`. Keep it beside `fusion-restore.sh`
+for the shared restore functions.
+
+Both restores check the saved paths and their sources before changing the desktop. They take
+an exclusive lock on `$XDG_STATE_HOME/plasma-fusion/setup-restore.lock` (default state home:
+`~/.local/state`). If setup or another restore holds the lock, retry when it finishes. Listing
+and dry runs leave the lock alone.
+
+Each replacement is copied beside its destination first, including directories and symbolic
+links. A failed copy leaves that destination in place. Earlier changes can remain; correct the
+error and retry the restore. If the restore stopped plasmashell, it tries to start it again on
+error. `tests/notifications-restore-unit.sh` runs `tests/restore-safety-unit.sh` with session
+stand-ins to check selection, contention, missing sources and failed copies.
+
 In addition to what `gate.md` describes, for the chosen backup and every later run, newest first:
 
 1. shortcuts through kglobalaccel (the Windows-style set included, so Klipper's pop-up gets Meta+V

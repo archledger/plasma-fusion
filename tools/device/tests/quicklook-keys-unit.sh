@@ -40,7 +40,8 @@ LIB=$BASE/lib.sh
 } >"$LIB"
 grep -q '^ensure_quicklook_space() {' "$LIB" || { echo "FAIL: ensure_quicklook_space was not found in fusion-config.sh"; exit 1; }
 UNDO=$BASE/undo.sh
-awk '/^while read -r state path; do/ { on = 1 } on { print } on && /^done <"\$BACKUP\/manifest"/ { exit }' "$RESTORE" >"$UNDO"
+printf 'source %q\n' "$RESTORE" >"$UNDO"
+awk '/^while read -r state path / { on = 1 } on { print } on && /^done <"\$BACKUP\/manifest"/ { exit }' "$RESTORE" >>"$UNDO"
 grep -q 'present-file' "$UNDO" || { echo "FAIL: the file loop was not found in fusion-restore.sh"; exit 1; }
 
 # The tools the step uses; nothing else of the system is in its PATH (no Dolphin of the machine).

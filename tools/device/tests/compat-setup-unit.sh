@@ -57,7 +57,8 @@ grep -q 'CURSOR_DEFAULT_REL' < <(awk '/^BACKUP_HOME=\(/ { on = 1 } on { print } 
 
 CURSOR_UNDO=$BASE/cursor-undo.sh
 {
-  awk '/^while read -r state path; do/ { on = 1 } on { print } on && /^done <"\$BACKUP\/manifest"/ { exit }' "$RESTORE"
+  printf 'source %q\n' "$RESTORE"
+  awk '/^while read -r state path / { on = 1 } on { print } on && /^done <"\$BACKUP\/manifest"/ { exit }' "$RESTORE"
   awk '/^# 3d\. Compatibility fallbacks/ { on = 1 } on && /^# 4\. Reload\./ { exit } on { print }' "$RESTORE"
   awk '/# Directories these runs created and the restore emptied\./ { on = 1 } on { print } on && /^  done$/ { exit }' "$RESTORE"
 } >"$CURSOR_UNDO"
@@ -263,6 +264,7 @@ grep -q '^ensure_flatpak_overrides() {' "$FLATPAK_LIB" ||
 
 FLATPAK_RESTORE_LIB=$BASE/flatpak-restore.sh
 {
+  printf 'source %q\n' "$RESTORE"
   awk '/^flatpak_remove_entries\(\) \{/ { on = 1 } on { print } on && /^}/ { exit }' "$RESTORE"
   awk '/^flatpak_add_entries\(\) \{/ { on = 1 } on { print } on && /^}/ { exit }' "$RESTORE"
   awk '/^restore_flatpak_overrides\(\) \{/ { on = 1 } on { print } on && /^}/ { exit }' "$RESTORE"
