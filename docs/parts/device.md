@@ -605,7 +605,9 @@ an exclusive lock on `$XDG_STATE_HOME/plasma-fusion/setup-restore.lock` (default
 and dry runs leave the lock alone.
 
 Each replacement is copied beside its destination first, including directories and symbolic
-links. A failed copy leaves that destination in place. If replacing or removing `kwinrc` fails
+links. A failed copy leaves that destination in place. Restore reads both keyboard settings
+before writing either the key or `kwinrc`. A missing file or key uses the default. A read
+error stops the restore before the keyboard change. If replacing or removing `kwinrc` fails
 after the keyboard notification, restore tries to notify KWin of the prior `InputMethod` value
 or remove the key if it was absent. It reports a failed rollback and returns the original error.
 Earlier changes can remain; correct the error and retry the restore. If the restore stopped

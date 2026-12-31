@@ -135,10 +135,16 @@ mkdir -p "${helper%/*}"
 cat >"$home/bin/kreadconfig6" <<'EOF'
 #!/bin/bash
 if [[ $* == *InputMethod* ]]; then
+  if [[ $2 == "$HOME/.config/kwinrc" ]]; then
+    [[ ! -e $HOME/fail-live ]] || exit 44
+  else
+    [[ ! -e $HOME/fail-source ]] || exit 43
+  fi
   if grep -q '^InputMethod=' "$2" 2>/dev/null; then
     sed -n 's/^InputMethod=//p' "$2"
   else
-    echo __plasma_fusion_unset__
+    [[ $7 == --default ]] || exit 45
+    echo "$8"
   fi
 fi
 EOF
@@ -147,6 +153,7 @@ cat >"$helper" <<'EOF'
 file=$HOME/.config/kwinrc
 if [[ ${!#} == saved ]] && grep -qx 'InputMethod=saved' "$file"; then exit 42; fi
 echo "$*" >>"$TRACE"
+if [[ -e $HOME/fail-write ]]; then exit 46; fi
 if [[ -e $HOME/fail-rollback && ${!#} == current ]]; then exit 42; fi
 sed -i '/^InputMethod=/d' "$file"
 if [[ ${!#} != --delete ]]; then echo "InputMethod=${!#}" >>"$file"; fi
@@ -168,6 +175,39 @@ if [[ ${!#} == "$HOME/.config/kwinrc" ]]; then exit 39; fi
 exec /usr/bin/mv "$@"
 EOF
 chmod +x "$home/bin/mv"
+check_read_errors() {
+  local reader expected
+  for reader in source live; do
+    expected=43
+    if [[ $reader == live ]]; then expected=44; fi
+    printf '[Wayland]\nInputMethod=current\n' >"$home/original"
+    cp "$home/original" "$home/.config/kwinrc"
+    touch "$home/fail-$reader"
+    invoke "$restore" "$backup" --dry-run
+    [[ $rc == "$expected" && ! -s $home/trace ]] || bad "$reader read error during dry run"
+    invoke "$restore" "$backup"
+    [[ $rc == "$expected" && $(cat "$home/trace") == $'stop shell\nstart' ]] &&
+      cmp -s "$home/original" "$home/.config/kwinrc" ||
+      bad "$reader read error before $(cat "$backup/manifest")"
+    rm "$home/fail-$reader"
+  done
+}
+check_read_errors
+touch "$home/fail-write"
+invoke "$restore" "$backup"
+[[ $rc == 46 && $(tail -1 "$home/trace") == start ]] &&
+  cmp -s "$home/original" "$home/.config/kwinrc" || bad "failed keyboard write allowed publication"
+rm "$home/fail-write"
+cp "$backup/config/kwinrc" "$home/.config/kwinrc"
+invoke "$restore" "$backup"
+[[ $rc == 39 && $(cat "$home/trace") == $'stop shell\nstart' ]] ||
+  bad "unchanged keyboard masked a failed rename"
+rm "$home/.config/kwinrc"
+mkdir "$home/.config/kwinrc"
+invoke "$restore" "$backup"
+[[ $rc != 0 && $(cat "$home/trace") == $'stop shell\nstart' && -d $home/.config/kwinrc ]] ||
+  bad "invalid live kwinrc treated as an absent key"
+rmdir "$home/.config/kwinrc"
 for prior in current empty missing; do
   printf '[Wayland]\nOther=keep\n' >"$home/original"
   undo=--delete
@@ -204,6 +244,7 @@ invoke "$restore" "$backup"
   bad "unchanged keyboard setting triggered a write"
 rm "$backup/config/kwinrc"
 echo 'absent kwinrc' >"$backup/manifest"
+check_read_errors
 echo 'InputMethod=current' >"$home/.config/kwinrc"
 cat >"$home/bin/rm" <<'EOF'
 #!/bin/bash

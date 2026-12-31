@@ -339,6 +339,20 @@ for unit in "${UNITS[@]}"; do
   fi
 done
 
+read_input_method() {
+  local rc
+  # kreadconfig6 also returns the default for unreadable files and directories.
+  if [[ -e $1 && ( ! -f $1 || ! -r $1 ) ]]; then
+    echo "fusion-restore: cannot read InputMethod from $1" >&2
+    return 1
+  fi
+  kreadconfig6 --file "$1" --group Wayland --key InputMethod --default __plasma_fusion_unset__ || {
+    rc=$?
+    echo "fusion-restore: cannot read InputMethod from $1 (exit $rc)" >&2
+    return "$rc"
+  }
+}
+
 write_input_method() {
   if [ "$1" = __plasma_fusion_unset__ ]; then
     note "kwinrc [Wayland] InputMethod: removed (the system's default keyboard)"
@@ -353,10 +367,8 @@ write_input_method() {
 # the same writer if the staged kwinrc cannot be published or the old one cannot be removed.
 restore_input_method() {
   local old_im cur_im rc
-  old_im=$(kreadconfig6 --file "$BACKUP/config/kwinrc" --group Wayland --key InputMethod --default __plasma_fusion_unset__ 2>/dev/null ||
-    echo __plasma_fusion_unset__)
-  cur_im=$(kreadconfig6 --file "$CONFIG/kwinrc" --group Wayland --key InputMethod --default __plasma_fusion_unset__ 2>/dev/null ||
-    echo __plasma_fusion_unset__)
+  old_im=$(read_input_method "$BACKUP/config/kwinrc") || return
+  cur_im=$(read_input_method "$CONFIG/kwinrc") || return
   if [[ $old_im == "$cur_im" ]]; then
     run "$@"
     return
