@@ -309,7 +309,9 @@ BACKLOG M4.
   `(Z - T) * zoom * max(0, 1 - ((c - x) / R)^2)` (62 / 54 / 48 at T 48, gap 8). Every slot is shifted by the
   growth to its left minus a share of the total growth proportional to its distance from Start, so Start and
   Trash stay where they are and every gap gives up the same share, never below 3 px. Task items scale around
-  the icon's bottom centre and translate; buttons and separators only translate.
+  the icon's bottom centre and translate; buttons and separators only translate. Once growth is
+  known, the dock computes each offset during hit testing and applies it to the same slot.
+  `tests/magnification.test.js` checks the gap floor, hover target and two passes over the slots.
 - **Icons stay crisp and are rasterised once.** A task shows a plain icon at rest size, and while magnified a
   second icon rendered at the magnified size. Each task starts loading its own large tile when it
   first grows and keeps it for later sweeps. Tasks outside the falloff stay at rest without loading
