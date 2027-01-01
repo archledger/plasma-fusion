@@ -1251,7 +1251,9 @@ Work package TOP-2 of the one-pass plan (TABLET 4.3 and 4.9, ADAPTIVE 5.1 fix 4,
   ("Workspace layout control" above).
   The budget watches each widget's width at every step, not just its current size hint. When a
   shorter app name would fit after the bar hid a long one, it can come back without a resize.
-  The staged `width_budget_test.py` in the Fedora build covers that case.
+  Moving the panel to a vertical edge unloads the budget. A queued calculation stops when
+  the loader detaches it, before it can change the bar. The staged `width_budget_test.py`
+  in the Fedora build covers name changes and repeated moves back to a horizontal edge.
 - **Global menu crash (Plasma 6.7.5)**: the stock appmenu crashes plasmashell when it goes from its
   compact view back to its full view after its menu changed (libplasma
   `AppletQuickItemPrivate::compactRepresentationCheck` reads the full view's size hint). Cause, in
