@@ -34,7 +34,7 @@ import dbus  # noqa: E402
 from PySide6.QtCore import QDateTime, QLibraryInfo, QLocale, QObject, QUrl, Slot, qInstallMessageHandler  # noqa: E402
 from PySide6.QtGui import QGuiApplication  # noqa: E402
 from PySide6.QtQml import QQmlComponent, QQmlEngine  # noqa: E402
-from PySide6.QtTest import QTest  # noqa: E402
+from PySide6.QtTest import QSignalSpy, QTest  # noqa: E402
 
 here = Path(__file__).resolve().parent
 bus = dbus.SessionBus()
@@ -279,6 +279,20 @@ def session(action, *args, of=None):
     of = of or quiet
     call(of, action, *args)
     wait_for(lambda: not of.property("busy"), action + " never finished")
+
+
+def cancel_pending_start():
+    changes = QSignalSpy(quiet.activeChanged)
+    assert changes.isValid() and not quiet.property("active")
+    call(quiet, "start", 30)
+    pending = quiet.property("busy") and quiet.property("acquiring") == "start"
+    call(root, "cancelQuiet")
+    # A late grant can still be on its way back to the server when Off returns.
+    wait_for(lambda: not quiet.property("busy"), "Cancelled Start never finished")
+    QTest.qWait(200)
+    check(pending and changes.count() == 0, "Off interrupts a pending Start without activating it")
+    check(not quiet.property("kept") and holds() == 0 and call_ms() == -1,
+          "Off leaves no session request or schedule")
 
 
 def holds(app="Plasma Fusion"):
@@ -591,19 +605,16 @@ check(staged.property("paused") and not staged.property("active") and staged.pro
       and "still paused" in staged.property("message"), "Global Off while Resume asks keeps the exact break")
 session("end", of=staged)
 call(root, "untilAt", time.time() * 1000 + 3600000)
-wait_for(lambda: service.property("dndActive"), "The global schedule did not start")
-call(quiet, "start", 30)
-call(root, "cancelQuiet")
-QTest.qWait(200)
+wait_for(lambda: service.property("dndActive") and quiet.property("hasSchedule"), "The global schedule did not start")
+cancel_pending_start()
 check(not quiet.property("active") and not service.property("inhibitedByApp") and not service.property("dndActive"),
       "Global Off during acquisition cannot re-enable quiet mode")
 other = client("inhibit", "org.kde.kdenlive", "Rendering")
 try:
-    wait_for(lambda: service.property("dndActive"), "The other app did not inhibit")
-    call(quiet, "start", 30)
-    call(root, "cancelQuiet")
-    QTest.qWait(200)
-    check(not quiet.property("active") and not service.property("inhibitedByApp"),
+    wait_for(lambda: service.property("dndActive") and holds("org.kde.kdenlive") == 1, "The other app did not inhibit")
+    cancel_pending_start()
+    check(not quiet.property("active") and not service.property("inhibitedByApp") and not service.property("dndActive")
+          and holds("org.kde.kdenlive") == 0,
           "Global Off revoking another app also cancels an in-flight start")
 finally:
     other.stdin.close()

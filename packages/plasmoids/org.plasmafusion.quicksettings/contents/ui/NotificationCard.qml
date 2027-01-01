@@ -122,17 +122,19 @@ Rectangle {
     // action); "none".
     readonly property string replyMode: Notes.replyMode(!!entry?.hasReplyAction, actionNames.length)
     property bool replying: false
+    readonly property bool hasDraft: replyLoader.item?.hasDraft ?? false
     readonly property bool replyShown: replyMode === "field" || (replyMode === "button" && replying)
+    onReplyModeChanged: {
+        if (replyMode === "none") {
+            replying = false;
+        } else {
+            // A replacement can withdraw Reply temporarily. Keep the draft with this card.
+            replyLoader.active = true;
+        }
+    }
     function beginReply() {
         replying = true;
-        replyField.forceActiveFocus(Qt.TabFocusReason);
-    }
-    function sendReply() {
-        if (replyField.text.length > 0) {
-            card.replied(replyField.text);
-            replyField.text = "";
-            replying = false;
-        }
+        replyLoader.item?.focusField();
     }
     readonly property bool hovered: cardHover.hovered
     readonly property bool closable: !jobRunning && entry?.closable !== false
@@ -494,24 +496,60 @@ Rectangle {
         }
 
         // A file the notification links to (x-kde-urls, a screenshot): its preview, which opens it.
-        NotificationThumbnail {
-            objectName: "notificationThumbnail"
+        Loader {
             Layout.fillWidth: true
             Layout.topMargin: card.metrics.px(2)
-            visible: card.urls.length > 0
-            pal: card.pal
-            metrics: card.metrics
-            url: card.urls.length > 0 ? card.urls[0] : ""
-            onClicked: card.urlOpened(url)
+            active: card.urls.length > 0
+            visible: active
+            sourceComponent: NotificationThumbnail {
+                objectName: "notificationThumbnail"
+                pal: card.pal
+                metrics: card.metrics
+                url: card.urls[0] || ""
+                onClicked: card.urlOpened(url)
+            }
         }
 
-        // Job progress (file copies and downloads) while it runs or is paused, with Pause/Resume
-        // and Cancel where the job offers them.
-        RowLayout {
+        // Most messages contain only text. Keep the row ready without constructing
+        // controls for transfers or actions the sender did not offer.
+        Loader {
             objectName: "jobProgress"
             Layout.fillWidth: true
             Layout.topMargin: card.metrics.px(2)
-            visible: card.jobState === "running" || card.jobState === "paused"
+            active: card.jobState === "running" || card.jobState === "paused"
+            visible: active
+            sourceComponent: progressControls
+        }
+        Loader {
+            objectName: "jobFiles"
+            Layout.fillWidth: true
+            Layout.topMargin: card.metrics.px(6)
+            active: card.fileActions.folder
+            visible: active
+            sourceComponent: fileControls
+        }
+        Loader {
+            Layout.fillWidth: true
+            Layout.topMargin: card.metrics.px(6)
+            active: !card.isJob && card.actionNames.length > 0
+            visible: active && !card.replyShown
+            sourceComponent: actionControls
+        }
+        Loader {
+            id: replyLoader
+            objectName: "replyRow"
+            Layout.fillWidth: true
+            Layout.topMargin: card.metrics.px(6)
+            active: false
+            visible: card.replyShown
+            enabled: card.replyShown
+            sourceComponent: replyControls
+        }
+    }
+
+    Component {
+        id: progressControls
+        RowLayout {
             spacing: card.metrics.px(10)
             Rectangle {
                 Layout.fillWidth: true
@@ -553,13 +591,11 @@ Rectangle {
                 onClicked: card.killJobClicked()
             }
         }
+    }
 
-        // A finished file job: open the file, or its folder (Popups board: Open, Show in folder).
+    Component {
+        id: fileControls
         RowLayout {
-            objectName: "jobFiles"
-            Layout.fillWidth: true
-            Layout.topMargin: card.metrics.px(6)
-            visible: card.fileActions.folder
             spacing: card.metrics.px(8)
 
             TextButton {
@@ -590,11 +626,11 @@ Rectangle {
                 onClicked: card.folderRequested(card.fileActions.folderUrl, card.fileActions.highlight)
             }
         }
+    }
 
+    Component {
+        id: actionControls
         RowLayout {
-            Layout.fillWidth: true
-            Layout.topMargin: card.metrics.px(6)
-            visible: !card.isJob && card.actionNames.length > 0 && !card.replyShown
             spacing: card.metrics.px(8)
 
             // "Reply" first, as in the stock applet; it opens the reply field.
@@ -631,15 +667,26 @@ Rectangle {
                 }
             }
         }
+    }
 
-        // The inline reply: the app's placeholder and button text when it gives them. Return
-        // sends, Escape goes back to the actions (when there are any).
+    Component {
+        id: replyControls
         RowLayout {
-            objectName: "replyRow"
-            Layout.fillWidth: true
-            Layout.topMargin: card.metrics.px(6)
-            visible: card.replyShown
+            id: reply
+            readonly property bool hasDraft: replyField.length > 0
             spacing: card.metrics.px(8)
+
+            function focusField(): void {
+                replyField.forceActiveFocus(Qt.TabFocusReason);
+            }
+            function sendReply(): void {
+                if (card.replyShown && replyField.text.length > 0) {
+                    const text = replyField.text;
+                    replyField.text = "";
+                    card.replying = false;
+                    card.replied(text);
+                }
+            }
 
             QQC2.TextField {
                 id: replyField
@@ -648,7 +695,7 @@ Rectangle {
                 Layout.preferredHeight: card.pal.touch ? Math.max(44, card.metrics.px(32)) : card.metrics.px(32)
                 placeholderText: card.entry?.replyPlaceholderText || i18nc("@info:placeholder", "Type a reply…")
                 Accessible.name: placeholderText
-                onAccepted: card.sendReply()
+                onAccepted: reply.sendReply()
                 Keys.onEscapePressed: event => {
                     if (card.replyMode === "button" && card.replying) {
                         card.replying = false;
@@ -669,7 +716,7 @@ Rectangle {
                 primary: true
                 enabled: replyField.text.length > 0
                 text: card.entry?.replySubmitButtonText || i18nc("@action:button send a reply", "Send")
-                onClicked: card.sendReply()
+                onClicked: reply.sendReply()
             }
         }
     }

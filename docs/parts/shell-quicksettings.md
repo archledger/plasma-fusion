@@ -335,7 +335,8 @@ packages/plasmoids/org.plasmafusion.quicksettings/
   contents/ui/NotificationEntry.qml one row of the history: an app's group header or a card,
                                     and "Show N More" (the sheet and the Notification Centre)
   contents/ui/NotificationList.qml  the sheet's history rows as a Column, with their add and move
-                                    transitions; its first 25 rows, then 25 more at a time
+                                    transitions; first 25 model rows, then up to 25 notifications
+                                    per click, excluding group headers from the click count
   contents/ui/ProfilesPage.qml      Power mode chooser (the Power mode tile's chevron)
   contents/ui/PowerPage.qml         Keep awake durations and the sleep blockers (the tile's chevron)
   contents/ui/ClipboardPage.qml     the clipboard sheet: search, All / Starred / Snippets, history and snippet lists, editors, QR code, Alt+1..9 quick-pick, and its cover while Presentation may be on
@@ -1491,7 +1492,7 @@ Return.
 A notification that offers an inline reply (`inline-reply` action, `x-kde-reply-*` hints: chat
 apps, KDE Connect's SMS) can be answered from the history, as from the stock applet
 (`ActionContainer.qml`, `NotificationReplyField.qml`): when replying is all it offers, the field is
-shown at once; otherwise a **Reply** button (the app's label) comes first among the actions and
+shown at once without an action row. Otherwise **Reply** (the app's label) comes first and
 opens the field with the focus. The field uses the app's placeholder and button text ("Type a
 reply…", **Send**), Send waits for text, Return sends and Escape goes back to the actions. The reply
 goes through `Notifications.reply()`; a notification that is not resident closes then.
@@ -1597,15 +1598,29 @@ whole history at once; the page reset after the sheet closes limits it again (`m
 `notif.moreRows` to 0). The rows made are a DelegateModel group kept as the history's first rows; a
 row's index is still its row in the history (the DelegateModel's), which the rows' Close, actions
 and group calls use. The rows already made stay when a notification arrives or goes, and a row in
-use stays when rows arriving above it push it past the limit: keyboard focus in it, or a reply being
-written; a kept group header comes with its first notification. When an app's group moves to the top
-(a new notification of an app further down), the history model remakes every row - with the list as
-it was too, then all of them. The list does not end on an app's group header: its notifications
+use stays when rows arriving above it push it past the limit: keyboard focus in it, or a nonempty
+reply draft, even if the app withdraws Reply. A kept group header comes with its first notification.
+When a new notification moves an app's group to the top, the history model remakes every row,
+as it did before paging. The list does not end on an app's group header: its notifications
 would be after the limit, so it waits with them. With keyboard focus the button asks the sheet to
 scroll it into view, as a row does, and after a click from the keyboard focus goes to the first new
 row (the button may go). After the change, the same measurement: 215 ms and 22-27 ms with 150
 notifications, 251 ms and 23-27 ms with 300. The tablet Notification Centre is unchanged (its
 ListView makes only the rows it shows).
+
+When the tablet Centre is created already open, it starts its reveal once the motion settings
+are available. The sheet keeps its first page ready while closed. Only group headers create the app heading,
+Configure and Close Group controls. The expand or collapse button is built only on a row
+that shows it, and only the tablet Centre creates stack edges. Plain messages create no preview strip,
+transfer controls, action row or reply editor. If an update withdraws Reply, the card closes
+the editor and keeps the draft in case the action returns. On each arrival, the **Show N More
+Notifications** count stops at 25 notifications, skipping group headers. Only the last card
+of a group tracks the counts for **Show N More** and **Show Fewer**. The long-history test
+hides the window for the 61st arrival, checks that a middle card's footer stays unchanged
+and the next page counts 25 of the 37 remaining notifications, then reopens the window and
+checks the order and card identity. Another test pushes three drafts past the first page, restores
+the withdrawn Reply action and reopens the editor with its text intact. Once focus leaves, Escape,
+clearing a reply-only field and sending a resident reply each release one row, back to 25.
 
 In a Plasma session (container, Fedora 44, Plasma 6.8.4, 1920x1200), 150 Konsole notifications sent
 under Do Not Disturb so that they go to the history without popups, a probe read a property of
@@ -1628,7 +1643,10 @@ comes back with `moreRows` at 0; another app's header on row 24 is not made, and
 group moves to the top with a new notification the first 25 rows are made; a focused group header
 pushed to row 24 stays with its first notification (26 rows); with a page that reaches another app's
 group, Show More lists 25 notifications and the header between them (51 rows), then **Show 1 More
-Notification**. Red runs: with the list as it was, 61 of 61 rows are made; without the kept row, the
+Notification**. The test counts model lookups for that page: 26 including the header. Reading
+the last notification before capping the count would take 27.
+
+Red runs: with the list as it was, 61 of 61 rows are made; without the kept row, the
 focused 25th row goes (25 rows); without the scroll request, the sheet is not asked to show the
 button; without the focus move, focus stays on the button; without the header's first notification,
 the list ends on the header; with Show More counting rows, it makes 50.
@@ -2031,7 +2049,10 @@ by all the bars so its commands can finish after removal of the requesting bar.
   `plasma-pa`'s `VolumeMonitor` strictly while `PreCallPage` is visible) and detected PipeWire
   cameras (`kpipewire`). The camera preview **never auto-starts** on page open or hover: it sits
   inside an opt-in `Loader` gated by an explicit **Test camera** button and immediately resets and
-  unloads when the page closes or whenever the camera kill switch activates.
+  unloads when the page closes or whenever the camera kill switch activates. The main page asks
+  for camera status when the Pre-call tile is shown, including when added while the sheet is open.
+  A hidden tile adds no status command to ordinary openings. The initial service check, direct
+  Pre-call page and refresh before a shortcut toggle remain independent of tile visibility.
 - **Zero-root kill switch (`packages/privacy-killswitch/plasma-fusion-camera-kill`):** muting
   microphones remembers which sources were previously unmuted so disabling the switch restores only
   those microphones; disabling cameras writes an atomic `0600` WirePlumber 0.5 user drop-in at

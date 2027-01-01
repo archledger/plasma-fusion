@@ -1364,7 +1364,7 @@ Item {
         if (popupOpen) {
             keepAwake.refresh();
             presentation.refresh();
-            if (precallLoader.item) {
+            if (page === "precall" && precallLoader.item) {
                 precallLoader.item.refreshCameraStatus();
             }
         }
@@ -1516,8 +1516,8 @@ Item {
         function isGroupRow(row: int): bool {
             return s ? s.isGroupRow(row) : false;
         }
-        function notificationsFrom(row: int, revision: int): int {
-            return s ? s.notificationsFrom(row, revision) : 0;
+        function notificationsFrom(row: int, limit: int): int {
+            return s ? s.notificationsFrom(row, limit) : 0;
         }
         function rowAfterNotifications(row: int, count: int): int {
             return s ? s.rowAfterNotifications(row, count) : row;
