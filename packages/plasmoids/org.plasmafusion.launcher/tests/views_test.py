@@ -80,6 +80,47 @@ def wait_for(predicate, message, seconds=10):
     raise AssertionError(message)
 
 
+def check_calendar_tile():
+    engine = QQmlEngine()
+    component = QQmlComponent(engine)
+    component.setData(b"""
+        import QtQuick
+        AppTile {
+            id: tile
+            visible: false
+            index: 0
+            property string appId: "kate.desktop"
+            model: ({favoriteId: appId, display: "Test"})
+            function labels() {
+                const result = [];
+                function visit(item) {
+                    if (item instanceof Text && item.text !== tile.label)
+                        result.push(item.text);
+                    for (const child of item.children)
+                        visit(child);
+                }
+                visit(tile);
+                return JSON.stringify(result);
+            }
+        }
+    """, QUrl.fromLocalFile(str(stage / "contents/ui/TileHarness.qml")))
+    tile = component.create()
+    assert tile is not None, component.errorString()
+
+    def labels():
+        return json.loads(QMetaObject.invokeMethod(tile, "labels", Q_RETURN_ARG("QVariant")))
+
+    check(not labels(), "ordinary apps retain no calendar labels")
+    for _ in range(2):
+        tile.setProperty("appId", "korganizer.desktop")
+        date_labels = labels()
+        check(tile.property("calendarTile") and len(date_labels) == 2 and str(time.localtime().tm_mday) in date_labels,
+              "a calendar assigned while hidden has both labels and today's day immediately")
+        tile.setProperty("appId", "kate.desktop")
+        QTest.qWait(20)
+        check(not labels(), "changing back to an ordinary app releases the calendar labels")
+
+
 def check_command_runner():
     # Exercise the same inline runner as main.qml, without starting the rest of the applet.
     source = (package / "contents/ui/main.qml").read_text()
@@ -2268,6 +2309,7 @@ subprocess.run(["bash", str(root / "tools/build-lib/shared-qml.sh"), "install", 
 
 # QApplication: the card's menus are QMenus (PlasmaExtras.Menu).
 app = QApplication(sys.argv[:1])
+check_calendar_tile()
 check_command_runner()
 bus = QDBusConnection.sessionBus()
 if not bus.isConnected():

@@ -101,6 +101,9 @@ file manager's places, the removable drives and the recent folders. Plasma 6 app
   custom accent stops) with luminous vertical gradients and top specular rims across chips, buttons, and
   tile hover plates, plus dual-layer ambient + contact `FusionShadow` under app tiles.
 - The search field is focused whenever the card opens, so "Start" and "Search" both land in search.
+- `AppTile` creates the date labels and midnight timer only for calendar artwork. The overlay
+  follows the app even while the card is hidden, so opening the card never has to load it.
+  `views_test.py` switches a hidden tile between ordinary and calendar apps and checks the labels.
 - Closing cancels pending presentation requests, not the prewarmed card or sheet. A newer open
   request or posture change invalidates old output replies; completing an old load cannot reopen
   the launcher after cancellation or replace the newer request's view.
