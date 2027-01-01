@@ -32,24 +32,10 @@ Item {
 
     // Today's date over the Calendar tile's fixed "SEP" / "28" (AppIcon board), as the dock's
     // TaskItem: the same apps, the same overlay, the same capped midnight timer (suspend-safe).
-    property var today: new Date()
-    readonly property string monthText: Qt.locale().toString(tile.today, "MMM").toUpperCase().replace(".", "")
-    readonly property string dayText: String(tile.today.getDate())
     readonly property bool calendarApp: ["korganizer", "org.kde.korganizer", "office-calendar", "gnome-calendar",
                                          "org.kde.merkuro.calendar", "org.kde.kalendar",
                                          "kalendar"].indexOf(Launcher.iconNameFor(tile.model)) !== -1
     readonly property bool calendarTile: calendarApp && !icon.foreign && !icon.familiar
-    Timer {
-        running: tile.calendarTile
-        repeat: true
-        interval: DateTimer.intervalTo(new Date(), DateTimer.CAP_MS)
-        onTriggered: {
-            const now = new Date();
-            if (DateTimer.changed(tile.today, now))
-                tile.today = now;
-            interval = DateTimer.intervalTo(now, DateTimer.CAP_MS);
-        }
-    }
 
     width: grid ? grid.cellWidth - grid.gap : 102
     height: grid ? grid.cellHeight - grid.gap : 84
@@ -134,41 +120,58 @@ Item {
     // 64-unit tile: red band 0-21 with the month, the day in 21-60). The app list is names.py
     // APPS['calendar'] (the names that draw this art) and the patch paints the art's own colours,
     // so it hides the labels without a seam; tools/checks/calendar-tile.py keeps both in step.
-    Item {
-        id: calOverlay
+    Loader {
         anchors.fill: icon
-        visible: tile.calendarTile && tile.dayText !== ""
-        readonly property real u: width / 64
+        active: tile.calendarTile
+        sourceComponent: Item {
+            id: calOverlay
+            readonly property real u: width / 64
+            property var today: new Date()
+            readonly property string monthText: Qt.locale().toString(today, "MMM").toUpperCase().replace(".", "")
+            readonly property string dayText: String(today.getDate())
 
-        Rectangle {
-            x: 14 * calOverlay.u
-            y: 3 * calOverlay.u
-            width: 36 * calOverlay.u
-            height: 16 * calOverlay.u
-            color: "#e5484d"
-            Text {
-                anchors.centerIn: parent
-                text: tile.monthText
-                color: "#ffffff"
-                font.pixelSize: 9 * calOverlay.u
-                font.weight: Font.ExtraBold
-                textFormat: Text.PlainText
+            Timer {
+                running: true
+                repeat: true
+                interval: DateTimer.intervalTo(new Date(), DateTimer.CAP_MS)
+                onTriggered: {
+                    const now = new Date();
+                    if (DateTimer.changed(calOverlay.today, now))
+                        calOverlay.today = now;
+                    interval = DateTimer.intervalTo(now, DateTimer.CAP_MS);
+                }
             }
-        }
-        Rectangle {
-            x: 10 * calOverlay.u
-            y: 23 * calOverlay.u
-            width: 44 * calOverlay.u
-            height: 35 * calOverlay.u
-            color: "#f6f4ef"
-            Text {
-                anchors.centerIn: parent
-                text: tile.dayText
-                color: "#1b2031"
-                font.pixelSize: 26 * calOverlay.u
-                font.weight: Font.ExtraBold
-                font.features: { "tnum": 1 }
-                textFormat: Text.PlainText
+
+            Rectangle {
+                x: 14 * calOverlay.u
+                y: 3 * calOverlay.u
+                width: 36 * calOverlay.u
+                height: 16 * calOverlay.u
+                color: "#e5484d"
+                Text {
+                    anchors.centerIn: parent
+                    text: calOverlay.monthText
+                    color: "#ffffff"
+                    font.pixelSize: 9 * calOverlay.u
+                    font.weight: Font.ExtraBold
+                    textFormat: Text.PlainText
+                }
+            }
+            Rectangle {
+                x: 10 * calOverlay.u
+                y: 23 * calOverlay.u
+                width: 44 * calOverlay.u
+                height: 35 * calOverlay.u
+                color: "#f6f4ef"
+                Text {
+                    anchors.centerIn: parent
+                    text: calOverlay.dayText
+                    color: "#1b2031"
+                    font.pixelSize: 26 * calOverlay.u
+                    font.weight: Font.ExtraBold
+                    font.features: { "tnum": 1 }
+                    textFormat: Text.PlainText
+                }
             }
         }
     }
