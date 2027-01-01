@@ -106,8 +106,12 @@ actions, including changes while the tooltip is open.
 
 ### Camera polling
 
-Live Chips checks direct camera readers every four seconds. Plasma keeps each source name in
-its QML property maps even after it clears the result. Giving every poll a new name made Plasma
+Live Chips checks direct camera readers every four seconds. The helper skips argument parsing
+on the normal poll and loads the JSON encoder only when it has readers to report. An empty
+result is still `[]`, followed by a newline.
+
+Plasma keeps each source name in its QML property maps even after it clears the result.
+Giving every poll a new name made Plasma
 Shell spend more and more time updating those maps during long sessions.
 
 `Exec.qml` reuses names for repeated checks. It avoids names with pending callbacks and names

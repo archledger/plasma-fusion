@@ -11,13 +11,10 @@ Reads /proc/<pid>/fd/* symlinks strictly via os.readlink() and never opens any
 
 from __future__ import annotations
 
-import argparse
-import json
 import os
 from pathlib import Path
 import re
 import sys
-import unicodedata
 
 VIDEO_DEV_RE = re.compile(r"^/dev/video([0-9]+)$")
 SYS_VIDEO_RE = re.compile(r"^video([0-9]+)$")
@@ -100,6 +97,8 @@ INTERPRETERS = frozenset({
 
 def sanitize_text(value: str) -> str:
     """Strip C0/C1 control and Unicode BiDi/format characters and normalize spaces."""
+    import unicodedata
+
     if not value:
         return ""
     out: list[str] = []
@@ -367,16 +366,32 @@ def scan_v4l2_readers(proc_root: Path, sys_root: Path) -> list[dict[str, object]
     return results
 
 
-def main(argv: list[str] | None = None) -> int:
+def scan_roots(argv: list[str]) -> tuple[Path, Path]:
+    # The four-second desktop poll never passes options.
+    proc, sysfs = Path("/proc"), Path("/sys")
+    if not argv:
+        return proc, sysfs
+
+    import argparse
+
     parser = argparse.ArgumentParser(
         prog="plasma-fusion-v4l2-readers",
         description="Emit ASCII JSON describing processes holding open /dev/video* file descriptors.",
     )
-    parser.add_argument("--proc-root", default="/proc", help="Override /proc root (testing)")
-    parser.add_argument("--sys-root", default="/sys", help="Override /sys root (testing)")
+    parser.add_argument("--proc-root", type=Path, default=proc, help="Override /proc root (testing)")
+    parser.add_argument("--sys-root", type=Path, default=sysfs, help="Override /sys root (testing)")
     args = parser.parse_args(argv)
+    return args.proc_root, args.sys_root
 
-    readers = scan_v4l2_readers(Path(args.proc_root), Path(args.sys_root))
+
+def main(argv: list[str] | None = None) -> int:
+    readers = scan_v4l2_readers(*scan_roots(sys.argv[1:] if argv is None else argv))
+    if not readers:
+        print("[]")
+        return 0
+
+    import json
+
     sys.stdout.write(json.dumps(readers, ensure_ascii=True, separators=(",", ":")) + "\n")
     return 0
 

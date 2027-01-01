@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import importlib.machinery
 import importlib.util
+import io
 import json
 import os
 from pathlib import Path
@@ -15,6 +16,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 HELPER = Path(__file__).resolve().parents[1] / "plasma-fusion-v4l2-readers"
 
@@ -117,6 +119,33 @@ class V4l2ReadersTest(unittest.TestCase):
         res2 = self.run_cli()
         self.assertEqual(res2.returncode, 0, res2.stderr)
         self.assertEqual(json.loads(res2.stdout), [])
+
+    def test_idle_poll_skips_option_parsing_and_result_formatting(self) -> None:
+        make_sys_video(self.sys, 0)
+        make_proc_entry(self.proc, 1234, fds={"3": "/dev/null"}, comm="editor")
+        with patch.dict(sys.modules):
+            optional = {"argparse", "json", "unicodedata"}
+            for name in optional:
+                sys.modules.pop(name, None)
+            helper = load_helper_module()
+            scan = helper.scan_v4l2_readers
+
+            def poll(proc: Path, sysfs: Path):
+                self.assertEqual((proc, sysfs), (Path("/proc"), Path("/sys")))
+                return scan(self.proc, self.sys)
+
+            with patch.object(helper, "scan_v4l2_readers", poll), patch.object(sys, "stdout", io.StringIO()) as output:
+                self.assertEqual(helper.main([]), 0)
+            self.assertEqual(output.getvalue(), "[]\n")
+            self.assertFalse(optional.intersection(sys.modules))
+
+    def test_invalid_option_never_falls_back_to_a_live_scan(self) -> None:
+        helper = load_helper_module()
+        with patch.object(helper, "scan_v4l2_readers") as scan, patch.object(sys, "stderr", io.StringIO()):
+            with self.assertRaises(SystemExit) as error:
+                helper.main(["--unknown"])
+            self.assertEqual(error.exception.code, 2)
+            scan.assert_not_called()
 
     def test_detects_v4l2_reader_without_opening_device(self) -> None:
         # Symlink target /dev/video9999 does not exist on host: proves os.readlink() is used and open() is never called.
