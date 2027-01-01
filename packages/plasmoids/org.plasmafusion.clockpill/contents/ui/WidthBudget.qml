@@ -290,6 +290,10 @@ Item {
     onSnapshotChanged: Qt.callLater(evaluate)
 
     function evaluate() {
+        // Loader detaches the budget and clears its QML context before deferred deletion.
+        if (!parent) {
+            return;
+        }
         const s = snapshot;
         if (!s) {
             return;

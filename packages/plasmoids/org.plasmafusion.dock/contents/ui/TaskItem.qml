@@ -297,41 +297,43 @@ Item {
         // APPS['calendar'] (the names that draw this art) and the patch paints the art's own
         // colours, so it hides the labels without a seam; tools/checks/calendar-tile.py keeps both
         // in step.
-        Item {
-            id: calOverlay
+        Loader {
             anchors.fill: parent
-            visible: task.calendarTile && task.dayText !== ""
-            readonly property real u: width / 64
+            active: task.calendarTile && task.dayText !== ""
+            sourceComponent: Item {
+                id: calOverlay
+                readonly property real u: width / 64
 
-            Rectangle {
-                x: 14 * calOverlay.u
-                y: 3 * calOverlay.u
-                width: 36 * calOverlay.u
-                height: 16 * calOverlay.u
-                color: "#e5484d"
-                Text {
-                    anchors.centerIn: parent
-                    text: task.monthText
-                    color: "#ffffff"
-                    font.pixelSize: 9 * calOverlay.u
-                    font.weight: Font.ExtraBold
-                    textFormat: Text.PlainText
+                Rectangle {
+                    x: 14 * calOverlay.u
+                    y: 3 * calOverlay.u
+                    width: 36 * calOverlay.u
+                    height: 16 * calOverlay.u
+                    color: "#e5484d"
+                    Text {
+                        anchors.centerIn: parent
+                        text: task.monthText
+                        color: "#ffffff"
+                        font.pixelSize: 9 * calOverlay.u
+                        font.weight: Font.ExtraBold
+                        textFormat: Text.PlainText
+                    }
                 }
-            }
-            Rectangle {
-                x: 10 * calOverlay.u
-                y: 23 * calOverlay.u
-                width: 44 * calOverlay.u
-                height: 35 * calOverlay.u
-                color: "#f6f4ef"
-                Text {
-                    anchors.centerIn: parent
-                    text: task.dayText
-                    color: "#1b2031"
-                    font.pixelSize: 26 * calOverlay.u
-                    font.weight: Font.ExtraBold
-                    font.features: { "tnum": 1 }
-                    textFormat: Text.PlainText
+                Rectangle {
+                    x: 10 * calOverlay.u
+                    y: 23 * calOverlay.u
+                    width: 44 * calOverlay.u
+                    height: 35 * calOverlay.u
+                    color: "#f6f4ef"
+                    Text {
+                        anchors.centerIn: parent
+                        text: task.dayText
+                        color: "#1b2031"
+                        font.pixelSize: 26 * calOverlay.u
+                        font.weight: Font.ExtraBold
+                        font.features: { "tnum": 1 }
+                        textFormat: Text.PlainText
+                    }
                 }
             }
         }

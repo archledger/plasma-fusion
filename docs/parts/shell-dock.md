@@ -407,6 +407,9 @@ Work package DOCK-2 of the one-pass plan (TABLET 4.4 and 5, BACKLOG M3, GAPS G17
   Plasma Fusion theme does not draw) over one `RectangularShadow` of the tile shape (0 3 6, .35):
   no per-icon `layer` + `MultiEffect` any more. Calendar apps (KOrganizer, Merkuro, GNOME Calendar)
   show today's month and day over the tile's fixed "SEP 28"; one timer to the next midnight.
+  `TaskItem` creates the two date patches and labels only when the icon needs a date.
+  A hidden row reassigned to a calendar gets both labels immediately, and reusing it for
+  another app releases them (`tests/task_motion_test.py`).
   `AppId`s that carry ".desktop" are stripped before they are used as icon names.
 - **Attention** (G26): one short bounce when an app asks for attention (besides the orange dot).
 - **Unread counts and progress** (G17): `TaskItem` draws the Controls board's badge (20 px, accent,
