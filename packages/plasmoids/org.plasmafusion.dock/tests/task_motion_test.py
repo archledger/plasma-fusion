@@ -64,6 +64,7 @@ Window {
     property bool darkMode: true
     property bool startupFlag: false
     property bool attentionFlag: false
+    property string taskAppId: "org.kde.konsole"
 
     Motion {
         id: motion
@@ -117,7 +118,7 @@ Window {
             IsGroupParent: false,
             ChildCount: 1,
             IsDemandingAttention: win.attentionFlag,
-            AppId: "org.kde.konsole",
+            AppId: win.taskAppId,
             AppName: "Konsole",
             AppPid: 1001,
             decoration: "utilities-terminal"
@@ -255,6 +256,29 @@ Window {
             hasContactBlurProp: shadowProbe.contactBlur !== undefined,
             hasContactOffsetProp: shadowProbe.contactOffset !== undefined
         });
+    }
+
+    function calendarLabels() {
+        function labels(item) {
+            const result = [];
+            if (item instanceof Text && ["JAN", "31", "FEB", "1"].includes(item.text))
+                result.push(item.text);
+            for (const child of item.children)
+                result.push(...labels(child));
+            return result;
+        }
+        task.monthText = "JAN";
+        task.dayText = "31";
+        const ordinary = labels(task.iconItem);
+        task.shown = false;
+        win.taskAppId = "org.kde.korganizer.desktop";
+        const hidden = labels(task.iconItem);
+        task.shown = true;
+        task.monthText = "FEB";
+        task.dayText = "1";
+        const updated = labels(task.iconItem);
+        win.taskAppId = "org.kde.konsole";
+        return JSON.stringify([ordinary, hidden, updated, labels(task.iconItem)]);
     }
 
     function taskInfo() {
@@ -440,6 +464,9 @@ def run_factor(factor, stage_home):
         # Task badge tabular numerals
         info = call_json("taskInfo")
         check(info["tnum"] is True, f"factor {factor}: TaskItem unread badge sets tnum=1")
+        dates = call_json("calendarLabels")
+        check(dates == [[], ["JAN", "31"], ["FEB", "1"], []],
+              f"factor {factor}: only calendar tasks create date labels, even on hidden reuse ({dates})")
 
         # DockButton rim containment, hover ColorAnimation, & press scale (0.94)
         win.setProperty("darkMode", False)

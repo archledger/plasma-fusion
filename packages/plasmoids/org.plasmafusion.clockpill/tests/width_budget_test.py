@@ -24,7 +24,10 @@ Item {
     height: 34
     property alias nameSpan: appName.nameSpan
     property alias partialSaving: appName.partialSaving
-    readonly property int level: budget.level
+    property bool vertical: false
+    readonly property Item budget: loader.item
+    readonly property int level: budget ? budget.level : -1
+    readonly property int appliedLevel: appName.budgetLevel
     readonly property real nameHint: nameCell.sizeHint
     component Spacer: Item {
         property bool isAppletContainer: true
@@ -61,7 +64,7 @@ Item {
         }
         Spacer {}
         Item {
-            id: clock
+            id: pill
             property int budgetLevel: 0
             property real pillWidth: 400
             function budgetSaving(at: int): real { return 0; }
@@ -69,13 +72,16 @@ Item {
         }
         Spacer {}
     }
-    FusionMetrics { id: metrics }
-    WidthBudget {
-        id: budget
-        clock: clock
-        cell: clock
-        metrics: metrics
-        tablet: false
+    FusionMetrics { id: barMetrics }
+    Loader {
+        id: loader
+        active: !parent.vertical
+        sourceComponent: WidthBudget {
+            clock: pill
+            cell: pill
+            metrics: barMetrics
+            tablet: false
+        }
     }
 }
 """
@@ -116,3 +122,20 @@ before = bar.property("nameHint")
 bar.setProperty("partialSaving", 80)
 assert bar.property("nameHint") == before == 460, "step 7 keeps the same hint and saving"
 expect_level(3, "an earlier step returns when only its hypothetical saving changes")
+
+# Moving to a side edge unloads the budget before the queued name change can run.
+warnings = []
+view.engine().warnings.connect(lambda errors: warnings.extend(e.toString() for e in errors))
+for move in range(4):
+    destroyed = []
+    bar.property("budget").destroyed.connect(lambda: destroyed.append(True))
+    bar.setProperty("nameSpan", 25)
+    bar.setProperty("vertical", True)
+    assert bar.property("level") == -1
+    QTest.qWait(10)
+    assert destroyed, "the previous budget was not destroyed"
+    assert bar.property("appliedLevel") == 3, "the unloaded budget changed the app name"
+    bar.setProperty("vertical", False)
+    bar.setProperty("nameSpan", 100)
+    expect_level(3, f"the replacement budget folds the name after move {move + 1}")
+assert not warnings, "\n".join(warnings)

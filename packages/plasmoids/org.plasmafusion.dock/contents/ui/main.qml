@@ -557,9 +557,9 @@ PlasmoidItem {
         const amplitude = (zoomSize - r.taskTile) * zoom;
         const n = r.slots.length;
         const g = new Array(n).fill(0);
-        const offsets = new Array(n).fill(0);
+        let span = 0;
+        let total = 0;
         if (amplitude > 0.01 && !isNaN(cursorX)) {
-            let total = 0;
             for (let j = 0; j < n; ++j) {
                 const s = r.slots[j];
                 if (s.kind === "task") {
@@ -568,7 +568,7 @@ PlasmoidItem {
                     total += g[j];
                 }
             }
-            const span = r.cLast - r.cFirst;
+            span = r.cLast - r.cFirst;
             // Gap floor: no gap below 3 px.
             if (total > 0 && span > 0 && total * r.maxDc / span > gap - 3) {
                 const k = (gap - 3) * span / (total * r.maxDc);
@@ -576,14 +576,6 @@ PlasmoidItem {
                     g[j] *= k;
                 }
                 total *= k;
-            }
-            let before = 0;
-            for (let j = 0; j < n; ++j) {
-                const s = r.slots[j];
-                offsets[j] = (span > 0 ? before + (s.kind === "task" ? g[j] / 2 : 0) - total * (s.c - r.cFirst) / span : 0);
-                if (s.kind === "task") {
-                    before += g[j];
-                }
             }
         } else if (zoom === 0 && !over) {
             cursorX = NaN;
@@ -600,22 +592,25 @@ PlasmoidItem {
         // the pointer's distance from the panel's edge (pendingY: set by the hover handler)
         const depth = hoverHandler.hovered ? pendingY : bottomPad + tile / 2;
         const reach = bottomPad + tile + 10;
+        let before = 0;
         for (let j = 0; j < n; ++j) {
             const s = r.slots[j];
+            const offset = span > 0 ? before + g[j] / 2 - total * (s.c - r.cFirst) / span : 0;
             const w = s.kind === "task" ? r.taskW[s.row] : (s.kind === "sep1" || s.kind === "sep2" ? sepSlot : tile);
-            const hit = !isNaN(pointer) && Math.abs(pointer - (s.c + offsets[j])) <= (w + g[j]) / 2 + gap / 2
+            const hit = !isNaN(pointer) && Math.abs(pointer - (s.c + offset)) <= (w + g[j]) / 2 + gap / 2
                 && depth <= reach + g[j];
             if (s.kind !== "task") {
-                fixed[s.kind] = offsets[j];
+                fixed[s.kind] = offset;
                 if (hit && s.kind !== "sep1" && s.kind !== "sep2") {
                     hoverKind = s.kind;
                 }
                 continue;
             }
+            before += g[j];
             const item = taskRepeater.itemAt(s.row) as TaskItem;
             if (item) {
                 item.grow = g[j];
-                item.shift = offsets[j];
+                item.shift = offset;
             }
             if (hit) {
                 hoverRow = s.row;
